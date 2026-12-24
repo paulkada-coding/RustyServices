@@ -25,6 +25,8 @@ DisableProgramGroupPage=yes
 CloseApplications=yes
 RestartApplications=no
 UninstallDisplayName={#Name}
+; The setup file has the logo, and so has the entry among the installed apps: it comes from the program.
+SetupIconFile=..\..\assets\rustyservices.ico
 UninstallDisplayIcon={app}\rsvc-app.exe
 Compression=lzma2
 SolidCompression=yes

@@ -1,3 +1,5 @@
+<img src="assets/rustyservices.svg" alt="The logo of RustyServices: a gear with a clock face" width="96" height="96">
+
 # RustyServices
 
 A native Windows app, written in Rust, to **manage services and scheduled tasks in one window**.

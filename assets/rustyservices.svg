@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>RustyServices</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7B4FE0"/>
+      <stop offset="1" stop-color="#2F6FE8"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="60" fill="url(#tile)"/>
+  <!-- The gear: services, which run by themselves. -->
+  <circle cx="128" cy="128" r="65" fill="none" stroke="#FFFFFF" stroke-width="20"/>
+  <g fill="#FFFFFF" stroke="#FFFFFF" stroke-width="8" stroke-linejoin="round">
+    <path d="M112 64L117 30H139L144 64Z"/>
+    <path d="M112 64L117 30H139L144 64Z" transform="rotate(45 128 128)"/>
+    <path d="M112 64L117 30H139L144 64Z" transform="rotate(90 128 128)"/>
+    <path d="M112 64L117 30H139L144 64Z" transform="rotate(135 128 128)"/>
+    <path d="M112 64L117 30H139L144 64Z" transform="rotate(180 128 128)"/>
+    <path d="M112 64L117 30H139L144 64Z" transform="rotate(225 128 128)"/>
+    <path d="M112 64L117 30H139L144 64Z" transform="rotate(270 128 128)"/>
+    <path d="M112 64L117 30H139L144 64Z" transform="rotate(315 128 128)"/>
+  </g>
+  <!-- The hands of the clock: tasks, which run at a set time. -->
+  <path d="M128 90V128L156 144" fill="none" stroke="#FFFFFF" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
