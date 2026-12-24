@@ -21,6 +21,8 @@ impl Demo {
             revision: 1,
             services: (0..services).map(|ix| Arc::new(invent_service(ix, &mut random))).collect(),
             tasks: (0..tasks).map(|ix| Arc::new(invent_task(ix, &mut random))).collect(),
+            processes: Loadable::Pending,
+            origins_progress: Progress::default(),
             services_progress: done.clone(),
             tasks_progress: done,
         };
@@ -67,11 +69,18 @@ fn invent_service(ix: usize, random: &mut Random) -> Service {
         },
         config: Loadable::Ready(ServiceConfig {
             start_type,
-            trigger_start: random.below(4) == 0,
+            triggers: if random.below(4) == 0 {
+                vec![ServiceTrigger { kind: ServiceTriggerKind::Device, starts: true }]
+            } else {
+                Vec::new()
+            },
+            depends_on: Vec::new(),
+            recovery: Loadable::Ready(Recovery::default()),
             account: "LocalSystem".into(),
             command: format!(r"C:\Example\service{}.exe", ix + 1),
             description: Loadable::Ready("An invented service".into()),
         }),
+        provenance: invent_provenance(random),
     }
 }
 
@@ -96,9 +105,25 @@ fn invent_task(ix: usize, random: &mut Random) -> Task {
             description: "An invented task".into(),
             author: "Contoso".into(),
             hidden: random.below(5) == 0,
-            triggers: vec![Trigger { kind, enabled: true }],
+            account: "SYSTEM".into(),
+            elevated: false,
+            triggers: vec![Trigger::new(kind)],
+            actions: vec![Action::Program {
+                command: r"C:\Example\task.exe".into(),
+                arguments: "/run".into(),
+            }],
         }),
+        provenance: invent_provenance(random),
     }
+}
+
+fn invent_provenance(random: &mut Random) -> Loadable<Provenance> {
+    let origin = match random.below(3) {
+        0 => Origin::ThirdParty("Contoso".into()),
+        1 => Origin::Unsigned,
+        _ => Origin::Windows,
+    };
+    Loadable::Ready(Provenance { origin, file: r"C:\Example\file.exe".into() })
 }
 
 fn invent_status(random: &mut Random) -> TaskStatus {

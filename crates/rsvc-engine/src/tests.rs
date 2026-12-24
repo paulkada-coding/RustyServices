@@ -30,6 +30,9 @@ struct State {
     /// Every call to the tasks waits while this is set.
     tasks_blocked: bool,
     calls: Vec<String>,
+    /// The process of every service.
+    usage: Option<Usage>,
+    origins_blocked: bool,
 }
 
 impl World {
@@ -49,6 +52,7 @@ impl World {
 
     fn unblock(&self) {
         self.lock().tasks_blocked = false;
+        self.lock().origins_blocked = false;
         self.opened.notify_all();
     }
 
@@ -74,7 +78,7 @@ impl ServiceSource for Fake {
             name: ServiceName((*name).into()),
             display_name: (*name).into(),
             state: *state,
-            pid: None,
+            pid: Some(4),
             failure: None,
         };
         Ok(state.services.iter().map(status).collect())
@@ -87,9 +91,11 @@ impl ServiceSource for Fake {
             Some(error) => Err(error.clone()),
             None => Ok(ServiceConfig {
                 start_type: StartType::Manual,
-                trigger_start: false,
+                triggers: Vec::new(),
+                depends_on: Vec::new(),
+                recovery: Loadable::Ready(Recovery::default()),
                 account: String::new(),
-                command: String::new(),
+                command: format!("{name}.exe"),
                 description: Loadable::Ready(String::new()),
             }),
         }
@@ -129,8 +135,40 @@ impl TaskSource for Fake {
             description: String::new(),
             author: String::new(),
             hidden: false,
+            account: String::new(),
+            elevated: false,
             triggers: Vec::new(),
+            actions: vec![Action::Retired(path.name().into())],
         })
+    }
+}
+
+impl ProcessSource for Fake {
+    fn processes(&mut self) -> Result<Processes, SourceError> {
+        let usage = self.0.lock().usage.ok_or(SourceError::Denied)?;
+        Ok([(4, usage), (5, usage)].into())
+    }
+}
+
+/// The file of the answer is what the engine passed.
+impl OriginSource for Fake {
+    fn service(&mut self, name: &ServiceName, command: &str) -> Result<Provenance, SourceError> {
+        self.origin_call(format!("origin {name}"));
+        Ok(Provenance { origin: Origin::Windows, file: command.into() })
+    }
+
+    fn task(&mut self, path: &TaskPath, actions: &[Action]) -> Result<Provenance, SourceError> {
+        self.origin_call(format!("origin {path}"));
+        let [Action::Retired(file)] = actions else { panic!("{actions:?}") };
+        Ok(Provenance { origin: Origin::Unsigned, file: file.as_str().into() })
+    }
+}
+
+impl Fake {
+    fn origin_call(&self, call: String) {
+        let mut state = self.0.lock();
+        state.calls.push(call);
+        drop(self.0.opened.wait_while(state, |state| state.origins_blocked).unwrap());
     }
 }
 
@@ -155,9 +193,11 @@ fn quiet() -> Timing {
 
 fn start(world: &Arc<World>, timing: Timing, task_workers: usize) -> Test {
     let (sender, snapshots) = channel();
-    let (a, b) = (world.clone(), world.clone());
+    let (a, b, c, d) = (world.clone(), world.clone(), world.clone(), world.clone());
     let sources = Sources {
         services: Box::new(move || Box::new(Fake(a))),
+        processes: Box::new(move || Box::new(Fake(c))),
+        origins: Box::new(move || Box::new(Fake(d))),
         tasks: Arc::new(move || Box::new(Fake(b.clone()))),
         task_workers,
     };
@@ -183,6 +223,7 @@ impl Test {
     fn wait_loaded(&self) -> Snapshot {
         self.wait("everything is read", |snapshot| {
             [&snapshot.services_progress, &snapshot.tasks_progress].iter().all(|p| p.listed && !p.reading)
+                && !snapshot.origins_progress.reading
         })
     }
 }
@@ -244,6 +285,69 @@ fn entries_that_cannot_be_read_stay_in_the_list_with_the_reason() {
         matches!(&task(&done, r"\T1").unwrap().status, Loadable::Failed(problem) if problem.code == 5000)
     );
     assert_eq!(task_state(&done, r"\T2"), Some(TaskState::Ready));
+}
+
+#[test]
+fn origins_are_asked_with_what_was_read_before() {
+    let world = World::new(&["A", "B"], &[r"\F\T"]);
+    world.lock().service_errors.insert("B", SourceError::Denied);
+    let test = start(&world, quiet(), 2);
+    let done = test.wait_loaded();
+    let origin = |origin, file: &str| Loadable::Ready(Provenance { origin, file: file.into() });
+    assert_eq!(done.services[0].provenance, origin(Origin::Windows, "A.exe"));
+    assert_eq!(done.services[1].provenance, Loadable::Denied, "without a command nothing can be said");
+    assert_eq!(done.tasks[0].provenance, origin(Origin::Unsigned, "T"));
+    let asked = || world.lock().calls.iter().filter(|call| call.starts_with("origin")).count();
+    assert_eq!(asked(), 2);
+    test.engine.send(Request::Refresh);
+    wait_until("they are asked again", || asked() == 4);
+}
+
+#[test]
+fn reading_the_same_entry_again_does_not_check_its_files_again() {
+    let world = World::new(&["A"], &[]);
+    let test = start(&world, Timing { selected: Duration::from_millis(5), ..quiet() }, 1);
+    test.wait_loaded();
+    test.engine.send(Request::Select(Some(EntryId::Service(ServiceName("A".into())))));
+    let count = |text: &str| world.lock().calls.iter().filter(|call| *call == text).count();
+    wait_until("A is read repeatedly", || count("config A") >= 4);
+    assert_eq!(count("origin A"), 1);
+}
+
+#[test]
+fn slow_checks_do_not_stop_the_rest() {
+    let world = World::new(&["A"], &[r"\T"]);
+    world.lock().origins_blocked = true;
+    let test = start(&world, Timing { stalled: Duration::from_millis(50), ..quiet() }, 1);
+    let snapshot = test.wait("everything else is read", |snapshot| {
+        [&snapshot.services_progress, &snapshot.tasks_progress].iter().all(|p| p.listed && !p.reading)
+    });
+    assert!(snapshot.origins_progress.reading);
+    test.wait("the user is told", |snapshot| snapshot.origins_progress.stalled);
+    world.unblock();
+    assert!(!test.wait_loaded().origins_progress.stalled);
+}
+
+#[test]
+fn processes_are_published_only_when_the_difference_can_be_seen() {
+    let world = World::new(&["A"], &[]);
+    let megabytes = |count: u64| Some(Usage { memory: count << 20, cpu: Some(1.) });
+    world.lock().usage = megabytes(50);
+    let test = start(&world, Timing { services: Duration::from_millis(5), ..quiet() }, 1);
+    let done = test.wait_loaded();
+    let processes = done.processes.ready().unwrap();
+    assert_eq!(processes.keys().collect::<Vec<_>>(), [&4], "only those of the services");
+    let lists = || world.lock().calls.iter().filter(|call| *call == "list").count();
+    let before = lists();
+    world.lock().usage = megabytes(50).map(|usage| Usage { memory: usage.memory + 10, cpu: Some(1.01) });
+    wait_until("it was read again", || lists() > before + 3);
+    assert!(test.snapshots.try_recv().is_err(), "nothing visible changed");
+    world.lock().usage = megabytes(60);
+    test.wait("the new number", |snapshot| {
+        snapshot.processes.ready().is_some_and(|processes| processes[&4].memory == 60 << 20)
+    });
+    world.lock().usage = None;
+    test.wait("the failure", |snapshot| snapshot.processes == Loadable::Denied);
 }
 
 #[test]
@@ -322,7 +426,13 @@ fn the_selected_entry_and_the_visible_ones_go_first() {
     wait_until("the walk began", || world.lock().calls.iter().any(|call| call == "walk"));
     world.unblock();
     test.wait_loaded();
-    let calls: Vec<String> = world.lock().calls.iter().filter(|call| call.contains('\\')).cloned().collect();
+    let calls: Vec<String> = world
+        .lock()
+        .calls
+        .iter()
+        .filter(|call| call.contains('\\') && !call.starts_with("origin"))
+        .cloned()
+        .collect();
     // The first one can start before the walk is complete, when only some names are known.
     let position = |call: &str| calls.iter().position(|other| other == call).unwrap();
     assert!(position(r"status \E") < position(r"status \C"), "{calls:?}");

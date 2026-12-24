@@ -51,6 +51,80 @@ fn civil(days: i64) -> (i32, u32, u32) {
     (year as i32, month as u32, day as u32)
 }
 
+impl LocalTime {
+    /// Reads the date and time of `2026-12-24T14:05:00`, with the time zone if there is one: `(time, Some(minutes))`
+    /// means that the time is that many minutes ahead of UTC.
+    pub fn parse(text: &str) -> Option<(Self, Option<i32>)> {
+        let (date, rest) = text.trim().split_once('T')?;
+        let mut date = date.splitn(3, '-');
+        let (year, month, day) = (date.next()?, date.next()?, date.next()?);
+        let zone_at = rest.find(['Z', '+', '-']).unwrap_or(rest.len());
+        let (clock, zone) = rest.split_at(zone_at);
+        let mut clock = clock.split(':');
+        let time = Self {
+            year: year.parse().ok()?,
+            month: month.parse().ok().filter(|month| (1..=12).contains(month))?,
+            day: day.parse().ok().filter(|day| (1..=31).contains(day))?,
+            hour: clock.next()?.parse().ok().filter(|hour| *hour < 24)?,
+            minute: clock.next()?.parse().ok().filter(|minute| *minute < 60)?,
+        };
+        let zone = match zone.chars().next() {
+            None => None,
+            Some('Z') => Some(0),
+            Some(sign) => {
+                let (hours, minutes) = zone[1..].split_once(':')?;
+                let minutes = hours.parse::<i32>().ok()? * 60 + minutes.parse::<i32>().ok()?;
+                Some(if sign == '-' { -minutes } else { minutes })
+            }
+        };
+        Some((time, zone))
+    }
+
+    pub fn plus_minutes(self, minutes: i32) -> Self {
+        let total = days(self.year, self.month, self.day) * 1440
+            + i64::from(self.hour * 60 + self.minute)
+            + i64::from(minutes);
+        let (year, month, day) = civil(total.div_euclid(1440));
+        let minute = total.rem_euclid(1440) as u32;
+        Self { year, month, day, hour: minute / 60, minute: minute % 60 }
+    }
+}
+
+/// Seconds of a duration such as `PT15M` or `P1DT12H`. Months and years, which have no fixed length, are refused.
+pub fn parse_duration(text: &str) -> Option<u64> {
+    let mut seconds = 0;
+    let mut number = String::new();
+    let mut in_time = false;
+    for c in text.trim().strip_prefix('P')?.chars() {
+        match c {
+            '0'..='9' => number.push(c),
+            'T' => in_time = true,
+            _ => {
+                let unit = match (c, in_time) {
+                    ('W', false) => 604_800,
+                    ('D', false) => 86_400,
+                    ('H', true) => 3600,
+                    ('M', true) => 60,
+                    ('S', true) => 1,
+                    _ => return None,
+                };
+                seconds += std::mem::take(&mut number).parse::<u64>().ok()?.checked_mul(unit)?;
+            }
+        }
+    }
+    (number.is_empty() && seconds > 0).then_some(seconds)
+}
+
+/// The opposite of [`civil`].
+fn days(year: i32, month: u32, day: u32) -> i64 {
+    let year = i64::from(year) - i64::from(month <= 2);
+    let era = year.div_euclid(400);
+    let year_of_era = year.rem_euclid(400);
+    let shifted_month = i64::from(if month > 2 { month - 3 } else { month + 9 });
+    let day_of_year = (153 * shifted_month + 2) / 5 + i64::from(day) - 1;
+    era * 146_097 + year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year - 719_468
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -71,6 +145,34 @@ mod tests {
     fn a_time_just_below_the_minute_is_not_truncated() {
         let date = 46380. + (14. * 60. + 5.) / 1440. - 1e-9;
         assert_eq!(text(date).as_deref(), Some("2026-12-24 14:05"));
+    }
+
+    #[test]
+    fn times_written_in_the_definitions() {
+        let parse = |text| LocalTime::parse(text).map(|(time, zone)| (time.to_string(), zone));
+        assert_eq!(parse("2026-12-24T14:05:00"), Some(("2026-12-24 14:05".into(), None)));
+        assert_eq!(parse("2026-12-24T14:05:00.123Z"), Some(("2026-12-24 14:05".into(), Some(0))));
+        assert_eq!(parse("2026-12-24T14:05:00-03:30"), Some(("2026-12-24 14:05".into(), Some(-210))));
+        for wrong in ["", "2026-12-24", "2026-13-24T14:05:00", "2026-12-24T25:05:00", "T"] {
+            assert_eq!(parse(wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn moving_a_time() {
+        let (time, _) = LocalTime::parse("2027-01-01T00:30:00").unwrap();
+        assert_eq!(time.plus_minutes(-60).to_string(), "2026-12-31 23:30");
+        let (time, _) = LocalTime::parse("2024-02-28T23:30:00").unwrap();
+        assert_eq!(time.plus_minutes(60).to_string(), "2024-02-29 00:30");
+    }
+
+    #[test]
+    fn durations() {
+        assert_eq!(parse_duration("PT15M"), Some(900));
+        assert_eq!(parse_duration("P1DT12H"), Some(129_600));
+        for wrong in ["", "P", "PT", "P1M", "15M", "PT5", "PT0S"] {
+            assert_eq!(parse_duration(wrong), None, "{wrong}");
+        }
     }
 
     #[test]

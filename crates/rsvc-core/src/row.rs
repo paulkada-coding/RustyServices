@@ -2,10 +2,11 @@
 
 use crate::{
     model::{
-        LastResult, Loadable, Service, ServiceName, ServiceState, Snapshot, StartType, Task, TaskDefinition,
-        TaskPath, TaskState, TaskStatus, TriggerKind,
+        LastResult, Loadable, Origin, Processes, Provenance, Service, ServiceName, ServiceState, Snapshot,
+        StartType, Task, TaskPath, TaskState, TaskStatus,
     },
     text::fold,
+    words,
 };
 use std::{collections::HashMap, sync::Arc};
 
@@ -95,6 +96,15 @@ pub struct Facts {
     pub disabled: Option<bool>,
 }
 
+/// What the process of a service uses.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Load {
+    pub memory: u64,
+    pub cpu: Option<f32>,
+    /// How many other services live in the same process: the numbers belong to all of them.
+    pub shared_with: u32,
+}
+
 #[derive(Clone, Debug)]
 pub struct Row {
     /// Identifies the row for as long as the app runs; quicker to compare than `id`.
@@ -105,6 +115,11 @@ pub struct Row {
     /// When it starts, in words: "Automatic", "At sign-in".
     pub starts: Loadable<Arc<str>>,
     pub facts: Facts,
+    /// `Ready(None)` when it does not apply: it has no process, or it is a task.
+    pub load: Loadable<Option<Load>>,
+    /// Certainly part of Windows. While the origin is not known, this is false.
+    pub is_windows: bool,
+    pid: Option<u32>,
     /// Something about this entry could not be read.
     pub unreadable: bool,
     pub(crate) folded_name: String,
@@ -129,7 +144,7 @@ impl Row {
             id: EntryId::Service(status.name.clone()),
             name: status.display_name.clone(),
             state: Loadable::Ready(state),
-            starts: service.config.map(|config| start_text(config.start_type, config.trigger_start).into()),
+            starts: service.config.map(|config| start_text(config.start_type, config.trigger_start()).into()),
             facts: Facts {
                 running: known_state(status.state).map(|state| state == ServiceState::Running),
                 automatic: config.and_then(|config| config.starts_by_itself()),
@@ -139,6 +154,9 @@ impl Row {
                     start_type => Some(start_type == StartType::Disabled),
                 }),
             },
+            load: Loadable::Pending,
+            is_windows: is_windows(&service.provenance),
+            pid: status.pid,
             unreadable: service.config.is_unreadable(),
             folded_name: fold(&status.display_name),
             searchable: searchable([
@@ -160,7 +178,7 @@ impl Row {
             id: EntryId::Task(task.path.clone()),
             name: task.path.name().into(),
             state: task.status.map(task_state),
-            starts: task.definition.map(|definition| triggers_text(definition).into()),
+            starts: task.definition.map(|definition| words::starts(definition).into()),
             facts: Facts {
                 running: status.map(|status| status.state == TaskState::Running),
                 automatic: match (disabled, triggered) {
@@ -171,11 +189,18 @@ impl Row {
                 failed: status.map(|status| matches!(status.last_result, LastResult::Failed(_))),
                 disabled,
             },
+            load: Loadable::Ready(None),
+            is_windows: is_windows(&task.provenance),
+            pid: None,
             unreadable: task.status.is_unreadable() || task.definition.is_unreadable(),
             folded_name: fold(task.path.name()),
             searchable: searchable([&task.path.0, description, ""]),
         }
     }
+}
+
+fn is_windows(provenance: &Loadable<Provenance>) -> bool {
+    provenance.ready().is_some_and(|provenance| provenance.origin == Origin::Windows)
 }
 
 /// A line break between the texts keeps a word from matching across two of them.
@@ -224,35 +249,6 @@ pub fn start_text(start_type: StartType, trigger_start: bool) -> &'static str {
         (StartType::Disabled, _) => "Disabled",
         (StartType::Unknown, _) => "Unknown",
     }
-}
-
-pub fn trigger_text(kind: TriggerKind) -> &'static str {
-    match kind {
-        TriggerKind::Once => "At a set time",
-        TriggerKind::Daily => "Daily",
-        TriggerKind::Weekly => "Weekly",
-        TriggerKind::Monthly => "Monthly",
-        TriggerKind::SignIn => "At sign-in",
-        TriggerKind::Startup => "At startup",
-        TriggerKind::Idle => "When idle",
-        TriggerKind::Event => "On an event",
-        TriggerKind::Session => "On lock or unlock",
-        TriggerKind::Registration => "When registered",
-        TriggerKind::Maintenance => "During maintenance",
-        TriggerKind::Other => "On a Windows signal",
-    }
-}
-
-/// The kinds of trigger that are switched on, each one once.
-pub fn triggers_text(definition: &TaskDefinition) -> String {
-    let mut kinds: Vec<&str> = Vec::new();
-    for trigger in definition.triggers.iter().filter(|trigger| trigger.enabled) {
-        let kind = trigger_text(trigger.kind);
-        if !kinds.contains(&kind) {
-            kinds.push(kind);
-        }
-    }
-    if kinds.is_empty() { "On request".into() } else { kinds.join(", ") }
 }
 
 #[derive(Clone)]
@@ -308,16 +304,44 @@ impl Rows {
             known.insert(id, (entry, key));
         }
         self.known = known;
+        self.update_load(&snapshot.processes);
+    }
+
+    fn update_load(&mut self, processes: &Loadable<Arc<Processes>>) {
+        let mut services: HashMap<u32, u32> = HashMap::new();
+        for pid in self.list.iter().filter_map(|row| row.pid) {
+            *services.entry(pid).or_default() += 1;
+        }
+        for row in &mut self.list {
+            row.load = match (row.pid, processes) {
+                (None, _) => Loadable::Ready(None),
+                (Some(pid), Loadable::Ready(processes)) => match processes.get(&pid) {
+                    Some(usage) => Loadable::Ready(Some(Load {
+                        memory: usage.memory,
+                        cpu: usage.cpu,
+                        shared_with: services[&pid] - 1,
+                    })),
+                    // It started after the processes were read, or it is ending.
+                    None => Loadable::Pending,
+                },
+                (Some(_), other) => other.map(|_| None),
+            };
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{demo::Demo, model::Trigger, source::Problem};
+    use crate::{
+        demo::Demo,
+        model::{TaskDefinition, Trigger, TriggerKind, Usage},
+        source::Problem,
+    };
 
     fn task(state: TaskState, last_result: LastResult, triggers: &[(TriggerKind, bool)]) -> Row {
-        let triggers = triggers.iter().map(|&(kind, enabled)| Trigger { kind, enabled }).collect();
+        let triggers =
+            triggers.iter().map(|&(kind, enabled)| Trigger { enabled, ..Trigger::new(kind) }).collect();
         Row::task(
             1,
             &Task {
@@ -327,8 +351,12 @@ mod tests {
                     description: "Copies the files".into(),
                     author: String::new(),
                     hidden: false,
+                    account: String::new(),
+                    elevated: false,
                     triggers,
+                    actions: Vec::new(),
                 }),
+                provenance: Loadable::Pending,
             },
         )
     }
@@ -373,11 +401,15 @@ mod tests {
 
     #[test]
     fn what_was_not_read_is_unknown_and_not_false() {
-        let pending =
-            Task { path: TaskPath(r"\A".into()), status: Loadable::Pending, definition: Loadable::Denied };
+        let pending = Task {
+            path: TaskPath(r"\A".into()),
+            status: Loadable::Pending,
+            definition: Loadable::Denied,
+            provenance: Loadable::Denied,
+        };
         let row = Row::task(1, &pending);
         assert_eq!(row.facts, Facts { running: None, automatic: None, failed: None, disabled: None });
-        assert!(row.unreadable);
+        assert!(row.unreadable && !row.is_windows);
         assert_eq!(row.starts, Loadable::Denied);
     }
 
@@ -394,6 +426,29 @@ mod tests {
         assert!(before.iter().zip(rows.list()).any(|(a, b)| a.state != b.state));
         let keys: std::collections::HashSet<u64> = rows.list().iter().map(|row| row.key).collect();
         assert_eq!(keys.len(), 50);
+    }
+
+    #[test]
+    fn processes_shared_by_several_services_are_marked() {
+        let mut snapshot = Demo::new(4, 1, 7).snapshot();
+        for (service, pid) in snapshot.services.iter_mut().zip([Some(10), Some(10), Some(20), None]) {
+            Arc::make_mut(service).status.pid = pid;
+        }
+        let mut rows = Rows::default();
+        rows.update(&snapshot);
+        assert_eq!(rows.list()[0].load, Loadable::Pending);
+        snapshot.processes = Loadable::Ready(Arc::new([(10, Usage { memory: 5, cpu: None })].into()));
+        rows.update(&snapshot);
+        let loads: Vec<_> = rows.list().iter().map(|row| row.load.clone()).collect();
+        let shared = Loadable::Ready(Some(Load { memory: 5, cpu: None, shared_with: 1 }));
+        assert_eq!(
+            loads,
+            [shared.clone(), shared, Loadable::Pending, Loadable::Ready(None), Loadable::Ready(None)]
+        );
+        snapshot.processes = Loadable::Denied;
+        rows.update(&snapshot);
+        assert_eq!(rows.list()[0].load, Loadable::Denied);
+        assert_eq!(rows.list()[3].load, Loadable::Ready(None));
     }
 
     #[test]

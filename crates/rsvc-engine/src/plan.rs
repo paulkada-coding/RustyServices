@@ -4,8 +4,8 @@
 use crate::{Request, Timing};
 use rsvc_core::{
     model::{
-        Loadable, Progress, Service, ServiceConfig, ServiceName, ServiceStatus, Snapshot, Task,
-        TaskDefinition, TaskPath, TaskState, TaskStatus,
+        Action, Loadable, Processes, Progress, Provenance, Service, ServiceConfig, ServiceName,
+        ServiceStatus, Snapshot, Task, TaskDefinition, TaskPath, TaskState, TaskStatus, Usage,
     },
     row::EntryId,
     source::{SourceError, UnreadableFolder},
@@ -24,7 +24,7 @@ pub enum ServiceJob {
 }
 
 pub enum ServiceReply {
-    List(Read<Vec<ServiceStatus>>),
+    List(Read<Vec<ServiceStatus>>, Read<Processes>),
     Config(ServiceName, Read<ServiceConfig>),
 }
 
@@ -42,6 +42,14 @@ pub enum TaskReply {
     Definition(TaskPath, Read<TaskDefinition>),
 }
 
+/// Who made an entry. It needs what was read before: the command, or the actions.
+pub enum OriginJob {
+    Service(ServiceName, String),
+    Task(TaskPath, Vec<Action>),
+}
+
+pub struct OriginReply(pub EntryId, pub Read<Provenance>);
+
 /// Whether a value has to be read.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Due {
@@ -55,12 +63,14 @@ enum Due {
 struct ServiceSlot {
     entry: Arc<Service>,
     config: Due,
+    origin: Due,
 }
 
 struct TaskSlot {
     entry: Arc<Task>,
     status: Due,
     definition: Due,
+    origin: Due,
     /// The last walk that found it.
     walk: u64,
 }
@@ -75,6 +85,7 @@ pub struct Plan {
     timing: Timing,
     services: BTreeMap<ServiceName, ServiceSlot>,
     tasks: BTreeMap<TaskPath, TaskSlot>,
+    processes: Loadable<Arc<Processes>>,
 
     selected: Option<EntryId>,
     shown: Vec<EntryId>,
@@ -90,10 +101,12 @@ pub struct Plan {
 
     service_job: Option<InFlight>,
     task_jobs: Vec<Option<InFlight>>,
+    origin_job: Option<InFlight>,
 
+    origins_progress: Progress,
     services_progress: Progress,
     tasks_progress: Progress,
-    last_progress: Option<(Progress, Progress)>,
+    last_progress: Option<[Progress; 3]>,
     changed: bool,
     published: Option<Instant>,
     revision: u64,
@@ -106,6 +119,7 @@ impl Plan {
             timing,
             services: BTreeMap::new(),
             tasks: BTreeMap::new(),
+            processes: Loadable::Pending,
             selected: None,
             shown: Vec::new(),
             visible: true,
@@ -118,6 +132,8 @@ impl Plan {
             walk: 0,
             service_job: None,
             task_jobs: (0..task_workers).map(|_| None).collect(),
+            origin_job: None,
+            origins_progress: reading.clone(),
             services_progress: reading.clone(),
             tasks_progress: reading,
             last_progress: None,
@@ -220,6 +236,31 @@ impl Plan {
         Some((worker, job))
     }
 
+    pub fn next_origin_job(&mut self, now: Instant) -> Option<OriginJob> {
+        if !self.visible || self.origin_job.is_some() {
+            return None;
+        }
+        let (job, with_all) = self.choose_origin_job()?;
+        self.origin_job = Some(InFlight { since: now, with_all });
+        Some(job)
+    }
+
+    fn choose_origin_job(&mut self) -> Option<(OriginJob, bool)> {
+        for entry in self.selected.iter().chain(&self.shown) {
+            let job = match entry {
+                EntryId::Service(name) => self.services.get_mut(name).and_then(ServiceSlot::take_origin),
+                EntryId::Task(path) => self.tasks.get_mut(path).and_then(TaskSlot::take_origin),
+            };
+            if job.is_some() {
+                return job;
+            }
+        }
+        self.services
+            .values_mut()
+            .find_map(ServiceSlot::take_origin)
+            .or_else(|| self.tasks.values_mut().find_map(TaskSlot::take_origin))
+    }
+
     fn choose_task_job(&mut self, now: Instant) -> Option<(TaskJob, bool)> {
         if let Some(EntryId::Task(path)) = &self.selected
             && let Some(slot) = self.tasks.get_mut(path)
@@ -267,24 +308,71 @@ impl Plan {
     // What Windows answered.
 
     pub fn service_reply(&mut self, reply: ServiceReply, now: Instant) {
-        self.service_job = None;
+        let with_all = self.service_job.take().is_some_and(|job| job.with_all);
         match reply {
-            ServiceReply::List(result) => {
+            ServiceReply::List(result, processes) => {
                 self.list_at = now + self.timing.services;
                 match result {
                     Ok(list) => self.services_listed(list),
                     Err(error) => self.services_progress.problem = Some(error),
                 }
+                self.processes_read(processes);
             }
             ServiceReply::Config(name, result) => {
                 if let Some(slot) = self.services.get_mut(&name) {
                     let config = Loadable::from(result);
+                    let command =
+                        |config: &Loadable<ServiceConfig>| config.map(|config| config.command.clone());
+                    if with_all || command(&slot.entry.config) != command(&config) {
+                        slot.origin = Due::WithAll;
+                    }
                     if slot.entry.config != config {
                         Arc::make_mut(&mut slot.entry).config = config;
                         self.changed = true;
                     }
+                    // Without the command there is nothing to check: the origin is unknown for the same reason.
+                    if slot.entry.config.is_unreadable() {
+                        slot.origin = Due::No;
+                        let unknown = slot.entry.config.map(|_| unreachable!("it is unreadable"));
+                        self.changed |= slot.set_provenance(unknown);
+                    }
                 }
             }
+        }
+    }
+
+    /// The programs that are not services are left out, and so are the changes too small to be seen.
+    fn processes_read(&mut self, processes: Read<Processes>) {
+        let pids: HashSet<u32> = self.services.values().filter_map(|slot| slot.entry.status.pid).collect();
+        let processes = Loadable::from(processes.map(|mut processes| {
+            processes.retain(|pid, _| pids.contains(pid));
+            Arc::new(processes)
+        }));
+        let same = match (&self.processes, &processes) {
+            (Loadable::Ready(before), Loadable::Ready(now)) => {
+                before.len() == now.len()
+                    && now
+                        .iter()
+                        .all(|(pid, usage)| before.get(pid).is_some_and(|old| looks_same(old, usage)))
+            }
+            (before, now) => before == now,
+        };
+        if !same {
+            self.processes = processes;
+            self.changed = true;
+        }
+    }
+
+    pub fn origin_reply(&mut self, reply: OriginReply) {
+        self.origin_job = None;
+        let provenance = Loadable::from(reply.1);
+        match reply.0 {
+            EntryId::Service(name) => {
+                if let Some(slot) = self.services.get_mut(&name) {
+                    self.changed |= slot.set_provenance(provenance);
+                }
+            }
+            EntryId::Task(path) => self.update_task(&path, |task| &mut task.provenance, provenance),
         }
     }
 
@@ -304,8 +392,12 @@ impl Plan {
                 }
                 None => {
                     let name = status.name.clone();
-                    let entry = Arc::new(Service { status, config: Loadable::Pending });
-                    self.services.insert(name, ServiceSlot { entry, config: Due::WithAll });
+                    let entry = Arc::new(Service {
+                        status,
+                        config: Loadable::Pending,
+                        provenance: Loadable::Pending,
+                    });
+                    self.services.insert(name, ServiceSlot { entry, config: Due::WithAll, origin: Due::No });
                     self.changed = true;
                 }
             }
@@ -316,8 +408,13 @@ impl Plan {
         let walk = self.walk;
         let slot = self.tasks.entry(path).or_insert_with_key(|path| {
             self.changed = true;
-            let entry = Task { path: path.clone(), status: Loadable::Pending, definition: Loadable::Pending };
-            TaskSlot { entry: Arc::new(entry), status: Due::No, definition: Due::No, walk }
+            let entry = Task {
+                path: path.clone(),
+                status: Loadable::Pending,
+                definition: Loadable::Pending,
+                provenance: Loadable::Pending,
+            };
+            TaskSlot { entry: Arc::new(entry), status: Due::No, definition: Due::No, origin: Due::No, walk }
         });
         slot.walk = walk;
         slot.status = Due::WithAll;
@@ -325,7 +422,7 @@ impl Plan {
     }
 
     pub fn task_reply(&mut self, worker: usize, reply: TaskReply, now: Instant) {
-        self.task_jobs[worker] = None;
+        let with_all = self.task_jobs[worker].take().is_some_and(|job| job.with_all);
         match reply {
             TaskReply::Walk(result) => {
                 self.walking = false;
@@ -347,6 +444,17 @@ impl Plan {
             }
             TaskReply::Definition(path, result) => {
                 let definition = Loadable::from(result);
+                let actions =
+                    |definition: &Loadable<TaskDefinition>| definition.map(|task| task.actions.clone());
+                if let Some(slot) = self.tasks.get_mut(&path)
+                    && (with_all || actions(&slot.entry.definition) != actions(&definition))
+                {
+                    slot.origin = if definition.is_unreadable() { Due::No } else { Due::WithAll };
+                }
+                if definition.is_unreadable() {
+                    let unknown = definition.map(|_| unreachable!("it is unreadable"));
+                    self.update_task(&path, |task| &mut task.provenance, unknown);
+                }
                 self.update_task(&path, |task| &mut task.definition, definition);
             }
         }
@@ -406,6 +514,8 @@ impl Plan {
             revision: self.revision,
             services: self.services.values().map(|slot| slot.entry.clone()).collect(),
             tasks: self.tasks.values().map(|slot| slot.entry.clone()).collect(),
+            processes: self.processes.clone(),
+            origins_progress: self.origins_progress.clone(),
             services_progress: self.services_progress.clone(),
             tasks_progress: self.tasks_progress.clone(),
         })
@@ -430,9 +540,21 @@ impl Plan {
             stalled: self.task_jobs.iter().flatten().any(is_stalled),
             ..self.tasks_progress.clone()
         };
-        (self.services_progress, self.tasks_progress) = (services.clone(), tasks.clone());
+        let origins = Progress {
+            // An origin can be asked only after the rest of its entry.
+            reading: services.reading
+                || tasks.reading
+                || self.origin_job.as_ref().is_some_and(|job| job.with_all)
+                || self.services.values().any(|slot| slot.origin == Due::WithAll)
+                || self.tasks.values().any(|slot| slot.origin == Due::WithAll),
+            stalled: self.origin_job.as_ref().is_some_and(is_stalled),
+            ..Default::default()
+        };
+        self.services_progress = services.clone();
+        self.tasks_progress = tasks.clone();
+        self.origins_progress = origins.clone();
         // Before the first answer there is nothing to show.
-        let progress = Some((services, tasks));
+        let progress = Some([services, tasks, origins]);
         if self.last_progress != progress {
             self.changed |= self.last_progress.is_some();
             self.last_progress = progress;
@@ -449,7 +571,7 @@ impl Plan {
         if !self.visible {
             return publication;
         }
-        let running_jobs = || self.task_jobs.iter().chain([&self.service_job]).flatten();
+        let running_jobs = || self.task_jobs.iter().chain([&self.service_job, &self.origin_job]).flatten();
         let list = self.service_job.is_none().then_some(self.list_at);
         let free_worker = self.task_jobs.iter().any(Option::is_none);
         let running = (free_worker && !self.walking).then_some(self.running_at);
@@ -474,7 +596,36 @@ impl Due {
     }
 }
 
+/// Compared as the user reads them: tenths of a megabyte, and tenths of a point.
+fn looks_same(a: &Usage, b: &Usage) -> bool {
+    let shown = |usage: &Usage| (usage.memory / 104_858, usage.cpu.map(|cpu| (cpu * 10.).round() as u32));
+    shown(a) == shown(b)
+}
+
+impl ServiceSlot {
+    /// Whether it changed.
+    fn set_provenance(&mut self, provenance: Loadable<Provenance>) -> bool {
+        let changed = self.entry.provenance != provenance;
+        if changed {
+            Arc::make_mut(&mut self.entry).provenance = provenance;
+        }
+        changed
+    }
+
+    fn take_origin(&mut self) -> Option<(OriginJob, bool)> {
+        let config = self.entry.config.ready()?;
+        let with_all = self.origin.take()?;
+        Some((OriginJob::Service(self.entry.status.name.clone(), config.command.clone()), with_all))
+    }
+}
+
 impl TaskSlot {
+    fn take_origin(&mut self) -> Option<(OriginJob, bool)> {
+        let definition = self.entry.definition.ready()?;
+        let with_all = self.origin.take()?;
+        Some((OriginJob::Task(self.entry.path.clone(), definition.actions.clone()), with_all))
+    }
+
     fn take_status(&mut self) -> Option<(TaskJob, bool)> {
         self.status.take().map(|with_all| (TaskJob::Status(self.entry.path.clone()), with_all))
     }

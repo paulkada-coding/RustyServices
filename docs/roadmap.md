@@ -25,7 +25,9 @@ Results in [m1-results.md](m1-results.md).
 **Done when** every service and task that the Windows consoles show to the same user is in the list, unreadable entries
 are reported, the speed targets are met, and the window stays responsive while the sources are slow.
 
-## M2: Understanding
+## M2: Understanding (done)
+
+Results in [m2-results.md](m2-results.md).
 
 - Full details: dependencies in both directions, triggers in words, actions, recovery options.
 - Origin of each entry and the "Hide Windows" filter.

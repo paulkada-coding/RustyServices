@@ -11,8 +11,10 @@
 │ │          ├─────────►│           │  commands  │     │  read the state back         │
 │ └──────────┘ requests └─┬───────┬─┘            │     └──────────────────────────────┘
 │                  ┌──────┘       └──────┐       │      started on the first change,
-│           services worker        tasks worker  │      exits when no longer needed
+│           services worker        tasks workers │      exits when no longer needed
 │           (SCM functions)        (COM, MTA)    │
+│                  origin worker                 │
+│               (signatures of files)            │
 └────────────────────────────────────────────────┘
 ```
 
@@ -29,7 +31,7 @@ Three rules hold everywhere:
 | `rsvc-core` | Types, filters, search, commands, policy, undo rules. No Windows code | denied |
 | `rsvc-services` | Reads and changes services through the Service Control Manager | allowed |
 | `rsvc-tasks` | Reads and changes tasks through the Task Scheduler COM API | allowed |
-| `rsvc-platform` | Error messages, clock, opening the Windows consoles; later named pipe, elevation, file signatures, process memory and CPU | allowed |
+| `rsvc-platform` | Error messages, clock, account names, opening the Windows consoles, memory and CPU of the processes, file signatures; later named pipe and elevation | allowed |
 | `rsvc-engine` | Workers, refresh schedule, snapshots, change history | denied |
 | `rsvc-helper` | Elevated executable: receives, checks and executes commands | denied |
 | `rsvc-app` | GPUI interface | denied |
@@ -39,7 +41,7 @@ Dependencies point one way: everything may use `rsvc-core`, which uses none of t
 `rsvc-services` and `rsvc-tasks` also use `rsvc-platform`. Only `rsvc-app` puts the engine and the real sources together. The names
 carry a prefix because a crate called `core` would clash with Rust's own `core` library.
 
-`rsvc-engine` sees Windows only through two traits, defined in `rsvc-core`, so it can be tested with invented data. A source
+`rsvc-engine` sees Windows only through four traits, defined in `rsvc-core`, so it can be tested with invented data. A source
 is created in the worker thread that uses it and never leaves it, because COM objects cannot. It connects by itself, and again if
 the connection breaks.
 
@@ -54,6 +56,15 @@ pub trait TaskSource {
     fn running(&mut self) -> Result<Vec<TaskPath>, SourceError>;
     fn status(&mut self, path: &TaskPath) -> Result<TaskStatus, SourceError>;
     fn definition(&mut self, path: &TaskPath) -> Result<TaskDefinition, SourceError>;
+}
+
+pub trait ProcessSource {
+    fn processes(&mut self) -> Result<Processes, SourceError>;
+}
+
+pub trait OriginSource {
+    fn service(&mut self, name: &ServiceName, command: &str) -> Result<Provenance, SourceError>;
+    fn task(&mut self, path: &TaskPath, actions: &[Action]) -> Result<Provenance, SourceError>;
 }
 ```
 
@@ -73,23 +84,26 @@ pub enum Loadable<T> {
 
 pub struct Service {
     pub status: ServiceStatus,             // name (identity), display name, state, PID, reason of a failure
-    pub config: Loadable<ServiceConfig>,   // start type, account, command, description...
-    pub origin: Loadable<Origin>,          // M2
+    pub config: Loadable<ServiceConfig>,   // start type, account, command, needs, triggers, recovery...
+    pub provenance: Loadable<Provenance>,  // origin, and the file it was decided on
 }
 
 pub struct Task {
     pub path: TaskPath,             // identity, e.g. \Microsoft\Windows\Defrag\ScheduledDefrag
     pub status: Loadable<TaskStatus>,       // state, last run, last result, next run
     pub definition: Loadable<TaskDefinition>, // parsed from XML: triggers, actions, hidden...
-    pub origin: Loadable<Origin>,             // M2
+    pub provenance: Loadable<Provenance>,
 }
 
-pub enum Origin { Windows, Microsoft, ThirdParty(String), Unsigned }
+/// From the least to the most known. `Through`: it runs something through a program that says nothing about who made it.
+pub enum Origin { Unsigned, Through(Arc<str>), ThirdParty(Arc<str>), Microsoft, Windows }
 
 pub struct Snapshot {
     pub revision: u64,
     pub services: Vec<Arc<Service>>,   // entries that did not change are shared with the previous snapshot
     pub tasks: Vec<Arc<Task>>,
+    pub processes: Loadable<Arc<Processes>>, // memory and CPU, by process number
+    pub origins_progress: Progress,
     pub services_progress: Progress,   // names complete? still reading? no answer? why did it fail?
     pub tasks_progress: Progress,
 }
@@ -98,9 +112,22 @@ pub struct Snapshot {
 For the filters each `Row` holds four answers (running, automatic, failed, disabled) that can also be "not known". A filter
 shows only the entries whose answer is yes, and the status bar says how many could not be judged.
 
-`Origin` comes from the signature of the file that really runs, not from the author written in the
-entry, which anyone can set. For services hosted by `svchost.exe` that file is the service's DLL. An entry
-whose origin is `Pending`, `Denied` or `Failed` is **never hidden** by the "hide Windows" filter.
+### Origin
+
+`Origin` comes from the signature of the files that really run, not from the author written in the
+entry, which anyone can set. The rules are in `rsvc_core::origin`, without Windows code, and are tested on an invented PC:
+
+- For a service hosted by `svchost.exe` the file is the service's DLL; for a task that uses a component, the file registered for it.
+- When an entry involves several files, the least known one decides.
+- `rundll32`, `msiexec` and similar programs count for the file they are given; `cmd`, PowerShell and the other shells always
+  give `Through`, because a command can do anything.
+- A task counts as Windows only inside `\Microsoft\Windows\`, where only administrators can write. Elsewhere anybody can make a
+  task that runs a program of Windows, and the answer is `Through`.
+- A component registered only for the user never counts as Windows, whatever its file: any program can register one.
+- `Windows` needs three things: Microsoft's own root certificate, a certificate reserved to the parts of Windows, and a file in a
+  folder where only administrators can write. Drivers of others that Microsoft certified do not qualify.
+
+Only `Windows` is hidden by "Hide Windows". An entry whose origin is `Pending`, `Denied` or `Failed` is **never hidden**.
 
 About 500 entries fit in memory many times over: no database, no search index and no async runtime.
 Threads and channels are enough, and filtering is a plain scan on the UI thread.
@@ -113,7 +140,8 @@ The costs below were measured (see [windows-apis.md](windows-apis.md)). They dic
 |---|---|---|
 | 1. Names | Name, state and PID of all: ~2 ms | Paths, folder by folder: 0.1-0.6 s, shown as they arrive |
 | 2. Columns | Configuration: 0.4-0.9 s | State, run times, result: 0.2-1.5 s |
-| 3. The rest | Origin, resources | XML definition: 0.1-0.4 s; origin |
+| 3. The rest | | XML definition: 0.1-0.4 s |
+| 4. Origin | 2-7 s for all the entries, in a thread of its own | |
 
 Tasks can take several times longer when the PC is busy, so the window must be useful before they are complete.
 
@@ -128,7 +156,8 @@ results and publishes at most one snapshot every 50 ms, so loading never floods 
 | Data | When it is read again |
 |---|---|
 | Service list and states | Every 2 s |
-| Memory and CPU | Every 2 s, only if the columns or the details are visible |
+| Memory and CPU | Every 2 s, right after the list of services |
+| Origin | With everything else, on F5; for one entry, when its command or its actions change |
 | Running tasks | Every 10 s |
 | Selected entry | On selection, then every 5 s, while the details are open |
 | All task states and all configurations | On F5, and when the window regains focus after more than 60 s |

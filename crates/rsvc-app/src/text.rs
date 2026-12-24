@@ -3,7 +3,7 @@
 
 use rsvc_core::{
     model::{Loadable, Progress},
-    row::EntryKind,
+    row::{EntryKind, Load},
     source::{Problem, SourceError},
     time::LocalTime,
     view::Filter,
@@ -13,6 +13,9 @@ pub const APP_NAME: &str = "RustyServices";
 pub const LIST_LABEL: &str = "Services and scheduled tasks";
 pub const SEARCH: &str = "Search services and tasks...";
 pub const REFRESH: &str = "Refresh everything (F5)";
+pub const HIDE_WINDOWS: &str = "Hide Windows";
+pub const HIDE_WINDOWS_HINT: &str =
+    "Leaves out what is certainly part of Windows, according to the signature of its files (Ctrl+H)";
 pub const MORE: &str = "More";
 pub const CLOSE_DETAILS: &str = "Close the details (Esc)";
 pub const OPEN_SERVICES: &str = "Open Windows Services";
@@ -22,6 +25,8 @@ pub const COLUMN_NAME: &str = "Name";
 pub const COLUMN_KIND: &str = "Kind";
 pub const COLUMN_STATE: &str = "State";
 pub const COLUMN_STARTS: &str = "Starts";
+pub const COLUMN_MEMORY: &str = "Memory";
+pub const COLUMN_CPU: &str = "CPU";
 
 pub const FIELD_STARTS: &str = "Starts";
 pub const FIELD_SERVICE_NAME: &str = "Service name";
@@ -36,6 +41,16 @@ pub const FIELD_LAST_RESULT: &str = "Last result";
 pub const FIELD_NEXT_RUN: &str = "Next run";
 pub const FIELD_AUTHOR: &str = "Declared author";
 pub const FIELD_HIDDEN: &str = "Hidden";
+pub const FIELD_MADE_BY: &str = "Made by";
+pub const FIELD_FILE: &str = "File checked";
+pub const FIELD_MEMORY: &str = "Memory";
+pub const FIELD_CPU: &str = "CPU";
+pub const FIELD_SHARED: &str = "Same process as";
+pub const FIELD_TRIGGERS: &str = "Triggers";
+pub const FIELD_NEEDS: &str = "Needs";
+pub const FIELD_USED_BY: &str = "Used by";
+pub const FIELD_RECOVERY: &str = "If it fails";
+pub const FIELD_DOES: &str = "What it does";
 
 pub const PENDING: &str = "…";
 pub const DENIED: &str = "Access denied";
@@ -45,6 +60,8 @@ pub const YES: &str = "Yes";
 pub const NEVER: &str = "Never";
 pub const SUCCESS: &str = "Success";
 pub const READING: &str = "Reading…";
+pub const CHECKING: &str = "Checking who made each entry…";
+pub const CHECKING_SLOW: &str = "Checking a file is taking long";
 pub const NO_MATCH: &str = "Nothing matches the search and the filters";
 
 pub fn kind(kind: Option<EntryKind>) -> &'static str {
@@ -85,6 +102,61 @@ pub fn loadable<T>(value: &Loadable<T>, show: impl FnOnce(&T) -> String) -> Stri
 
 pub fn failed(problem: &Problem) -> String {
     format!("Cannot be read: {problem}")
+}
+
+/// "48 MB". Like Windows, 1 MB is 1024 KB.
+pub fn memory(bytes: u64) -> String {
+    let megabytes = bytes as f64 / 1_048_576.;
+    // Some idle services really use almost nothing: a zero would look like a failed read.
+    if megabytes < 0.05 {
+        "<0.1 MB".into()
+    } else if megabytes < 9.95 {
+        format!("{megabytes:.1} MB")
+    } else if megabytes < 1023.5 {
+        format!("{megabytes:.0} MB")
+    } else {
+        format!("{:.1} GB", megabytes / 1024.)
+    }
+}
+
+pub fn cpu(percentage: Option<f32>) -> String {
+    match percentage {
+        None => PENDING.into(),
+        Some(percentage) => format!("{percentage:.1}%"),
+    }
+}
+
+/// For the list. The star says that the number belongs to several services together.
+pub fn load(load: &Loadable<Option<Load>>, show: impl FnOnce(&Load) -> String) -> String {
+    loadable(load, |load| match load {
+        None => NOTHING.into(),
+        Some(load) if load.shared_with > 0 => format!("{}*", show(load)),
+        Some(load) => show(load),
+    })
+}
+
+/// For the details, and for a screen reader, which would say "star".
+pub fn load_in_words(load: &Loadable<Option<Load>>, show: impl FnOnce(&Load) -> String) -> String {
+    loadable(load, |load| match load {
+        None => NOTHING.into(),
+        Some(load) => match load.shared_with {
+            0 => show(load),
+            1 => format!("{}, together with another service", show(load)),
+            others => format!("{}, together with {others} other services", show(load)),
+        },
+    })
+}
+
+pub fn hidden(count: usize) -> String {
+    format!("{count} of Windows hidden")
+}
+
+pub fn unreadable_services(count: usize) -> String {
+    if count == 1 {
+        "Not known for 1 service that could not be read".into()
+    } else {
+        format!("Not known for {count} services that could not be read")
+    }
 }
 
 fn entries(count: usize) -> String {
@@ -143,6 +215,24 @@ mod tests {
         assert_eq!(shown(1, 1), "1 entry");
         assert_eq!(shown(473, 473), "473 entries");
         assert_eq!(shown(1, 473), "1 of 473 entries");
+    }
+
+    #[test]
+    fn numbers_of_the_processes() {
+        assert_eq!(memory(20_000), "<0.1 MB");
+        assert_eq!(memory(3_565_158), "3.4 MB");
+        assert_eq!(memory(10_433_332), "10 MB");
+        assert_eq!(memory(48 << 20), "48 MB");
+        assert_eq!(memory(1536 << 20), "1.5 GB");
+        let load =
+            |shared_with| Loadable::Ready(Some(Load { memory: 48 << 20, cpu: Some(1.26), shared_with }));
+        let show = |load: &Load| memory(load.memory);
+        assert_eq!(super::load(&load(0), show), "48 MB");
+        assert_eq!(super::load(&load(2), show), "48 MB*");
+        assert_eq!(load_in_words(&load(2), show), "48 MB, together with 2 other services");
+        assert_eq!(super::load(&load(0), |load| cpu(load.cpu)), "1.3%");
+        assert_eq!(super::load(&Loadable::Ready(None), show), NOTHING);
+        assert_eq!(super::load(&Loadable::Denied, show), DENIED);
     }
 
     #[test]

@@ -6188,6 +6188,7 @@ name = "rsvc-probe"
 version = "0.0.1"
 dependencies = [
  "rsvc-core",
+ "rsvc-platform",
  "rsvc-services",
  "rsvc-tasks",
  "windows 0.101.0",

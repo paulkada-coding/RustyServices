@@ -16,15 +16,17 @@ function Compare-Lists([string]$Kind, $Ours, $Windows, [scriptblock]$SameState) 
     $different | ForEach-Object { "  different: $_  app '$($Ours[$_] -join ', ')', Windows '$($Windows[$_] -join ', ')'" }
 }
 
-$services = @{}; $tasks = @{}
+$services = @{}; $tasks = @{}; $details = @{}
 & $Probe --entries | ForEach-Object {
-    $kind, $id, $state, $starts = $_ -split "`t"
+    $kind, $id, $state, $starts, $more = $_ -split "`t"
+    $details["$kind $id"] = $more
     if ($kind -eq 'Service') { $services[$id] = @($state, $starts) } else { $tasks[$id] = @($state, $starts) }
 }
 $windowsServices = @{}
 Get-CimInstance Win32_Service | ForEach-Object { $windowsServices[$_.Name] = @($_.State, $_.StartMode) }
 $windowsTasks = @{}
-Get-ScheduledTask | ForEach-Object { $windowsTasks[$_.TaskPath + $_.TaskName] = @([string]$_.State) }
+$scheduled = Get-ScheduledTask
+$scheduled | ForEach-Object { $windowsTasks[$_.TaskPath + $_.TaskName] = @([string]$_.State) }
 
 # "Failed" is our own word for a stopped service or a waiting task whose last run went wrong.
 Compare-Lists 'Services' $services $windowsServices {
@@ -41,3 +43,45 @@ $unreadable = @(@($services.Values) + @($tasks.Values) | Where-Object { ($_ -joi
 "Shown as unreadable: $($unreadable.Count)"
 "Starts of the tasks:"
 $tasks.Values | Group-Object { $_[1] } | Sort-Object Count -Descending | ForEach-Object { "  {0,4} {1}" -f $_.Count, $_.Name }
+
+# What services need, and what tasks do.
+$same = 0; $different = @()
+Get-Service | ForEach-Object {
+    $ours = $details["Service $($_.Name)"]
+    if ($null -eq $ours -or $ours -eq 'Denied') { return }
+    $theirs = (@($_.ServicesDependedOn | ForEach-Object { $_.Name }) | Sort-Object -Unique) -join ';'
+    $ours = (@($ours -split ';' | Where-Object { $_ }) | Sort-Object -Unique) -join ';'
+    if ($ours -eq $theirs) { $same++ } else { $different += "  $($_.Name): app '$ours', Windows '$theirs'" }
+}
+"Needs of the services: same $same, different $($different.Count)"; $different
+$same = 0; $different = @()
+$scheduled | ForEach-Object {
+    $ours = $details["Task $($_.TaskPath)$($_.TaskName)"]
+    if ($null -eq $ours) { return }
+    $theirs = @($_.Actions | ForEach-Object {
+        if ($_.ClassId) { "Component of Windows or of a program: $($_.ClassId)" } else { "$($_.Execute) $($_.Arguments)".Trim() }
+    }) -join ';'
+    if ($ours -eq $theirs) { $same++ } else { $different += "  $($_.TaskName): app '$ours', Windows '$theirs'" }
+}
+"Actions of the tasks: same $same, different $($different.Count)"; $different
+
+# Memory: the counter called "Working Set - Private", which is also what Task Manager shows. The two reads are not at
+# the same instant, so small differences are normal.
+$ours = @{}
+& $Probe --processes | ForEach-Object { $id, $memory = $_ -split "`t"; $ours[[int]$id] = [double]$memory }
+$rows = Get-CimInstance Win32_PerfRawData_PerfProc_Process | Where-Object { $_.IDProcess -and $ours.ContainsKey([int]$_.IDProcess) } | ForEach-Object {
+    $mine = $ours[[int]$_.IDProcess]; $theirs = [double]$_.WorkingSetPrivate
+    [pscustomobject]@{ Name = $_.Name; Mine = $mine; Theirs = $theirs; Off = [math]::Abs($mine - $theirs) }
+}
+$close = @($rows | Where-Object { $_.Off -le [math]::Max(1MB, $_.Theirs * 0.05) })
+"Memory of $($rows.Count) processes: $(@($rows | Where-Object { $_.Off -eq 0 }).Count) identical, $($close.Count) within 1 MB or 5%"
+$rows | Sort-Object Off -Descending | Select-Object -First 3 | ForEach-Object { "  most different: {0}, app {1:n1} MB, Windows {2:n1} MB" -f $_.Name, ($_.Mine / 1MB), ($_.Theirs / 1MB) }
+
+# Origin: every file that made an entry count as "Windows" must be signed as a part of Windows for PowerShell too.
+$files = & $Probe --origins | Where-Object { $_ -like "Windows`t*" } | ForEach-Object { ($_ -split "`t")[2] } | Sort-Object -Unique
+$bad = @($files | Where-Object {
+    $signature = Get-AuthenticodeSignature -LiteralPath $_
+    -not ($signature.Status -eq 'Valid' -and $signature.IsOSBinary)
+})
+"Files of the entries called Windows: $($files.Count), not confirmed $($bad.Count)"
+$bad | ForEach-Object { "  $_" }

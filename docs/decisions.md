@@ -28,6 +28,10 @@ says so.
 | 21 | 2026-12-24 | Descriptions stored in libraries are resolved, but never from the network | 118 of 184 are stored this way; a network path would identify the user to a stranger |
 | 22 | 2026-12-24 | The Windows consoles are opened through `mmc.exe`, not through their `.msc` file | After the replacement (M4) the file would open this app again |
 | 23 | 2026-12-24 | No Memory column until M2 | An empty column would look like a failed read |
+| 24 | 2026-12-24 | Memory is the private working set, read with `NtQuerySystemInformation` | The same number as Task Manager, for every process, in 2 ms and without privileges. The field is not documented: a test compares it with the documented call |
+| 25 | 2026-12-24 | "Hide Windows" hides only what is certainly part of Windows ([rules](architecture.md#origin)) | Showing a few entries too many is harmless, hiding a stranger is not |
+| 26 | 2026-12-24 | Signatures are checked without the network | Reading must not contact anybody; the price is that revoked certificates are not recognized |
+| 27 | 2026-12-24 | Sorting has two directions and no "unsorted" state | The third state of the widget made the second click seem broken |
 
 ## Open questions
 

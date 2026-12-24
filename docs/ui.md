@@ -22,8 +22,8 @@
   * shared with 3 other services
 ```
 
-This is the complete design. M1 has everything except: Hide Windows, Memory, dependencies (M2); buttons and History (M3).
-A Kind column says whether a row is a service or a task.
+This is the complete design. Buttons and History arrive with M3; settings are not there yet.
+A Kind column says whether a row is a service or a task, and a CPU column follows the memory.
 
 - The left column combines a kind (all, services, tasks) with one filter at a time. Choosing the active filter again removes it.
   The numbers of the filters refer to the chosen kind.
@@ -33,6 +33,11 @@ A Kind column says whether a row is a service or a task.
   running again or disabled.
 - The details panel can be closed; the list then takes its space. Its texts can be selected and copied.
 - Until M3 the action buttons do not exist: they are not shown greyed out.
+- **Details** list what an entry needs and what needs it, with the state of each, every trigger in words, what a task does, what
+  Windows does if a service fails, who made it and the file that says so.
+- **Memory and CPU** are those of the process. If it hosts several services the number has a star, and the details name the others.
+  CPU is a percentage of the whole PC, like in Task Manager.
+- **Clicking a column** sorts by it; again, reverses the order. Numbers start from the largest.
 - `⋯` holds "Open Windows Services", "Open Windows Task Scheduler", settings and about.
 
 ## Behavior
@@ -45,7 +50,9 @@ A Kind column says whether a row is a service or a task.
 - **Search** matches every word typed, in any order, ignoring case and accents. It covers the name, display
   name, path and description.
 - **Hide Windows** is off at first start, so the first view is complete. The status bar says how many entries
-  are hidden.
+  are hidden, and the button stays colored. It hides only what is
+  [certainly part of Windows](architecture.md#origin): programs of Microsoft that are not part of it, and what could not be checked,
+  stay in the list. The numbers of the left column do not include what is hidden.
 
 ## Preview of a change
 

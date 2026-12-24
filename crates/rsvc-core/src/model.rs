@@ -4,7 +4,7 @@ use crate::{
     source::{Problem, SourceError, UnreadableFolder},
     time::LocalTime,
 };
-use std::{fmt, sync::Arc};
+use std::{collections::HashMap, fmt, sync::Arc};
 
 /// The internal name, such as `wuauserv`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -38,8 +38,9 @@ impl fmt::Display for TaskPath {
 }
 
 /// Used for every value that arrives after the name.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Loadable<T> {
+    #[default]
     Pending,
     Ready(T),
     /// Access denied: say so, do not guess.
@@ -117,24 +118,78 @@ pub enum StartType {
     Unknown,
 }
 
+/// Something that makes Windows start or stop a service.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ServiceTrigger {
+    pub kind: ServiceTriggerKind,
+    /// `false`: it stops the service instead.
+    pub starts: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServiceTriggerKind {
+    Device,
+    Network,
+    Domain,
+    Firewall,
+    GroupPolicy,
+    /// A program contacts the service.
+    Request,
+    /// A signal internal to Windows.
+    Signal,
+    Event,
+    Other,
+}
+
+/// What has to run before a service can start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Dependency {
+    /// The name as it was written: upper and lower case can differ from the real one.
+    Service(ServiceName),
+    /// At least one service of a group.
+    Group(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecoveryAction {
+    Nothing,
+    Restart,
+    RestartPc,
+    RunCommand,
+}
+
+/// What Windows does when a service fails.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Recovery {
+    /// For the first failure, the second, and so on; the last one is repeated. With the delay in milliseconds.
+    pub actions: Vec<(RecoveryAction, u32)>,
+    pub command: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServiceConfig {
     pub start_type: StartType,
-    /// Windows starts it when something happens, whatever the start type says (unless it is disabled).
-    pub trigger_start: bool,
+    pub triggers: Vec<ServiceTrigger>,
     pub account: String,
     pub command: String,
+    pub depends_on: Vec<Dependency>,
+    pub recovery: Loadable<Recovery>,
     /// Read on its own: a few services point to a text that is missing.
     pub description: Loadable<String>,
 }
 
 impl ServiceConfig {
+    /// Windows starts it when something happens, whatever the start type says (unless it is disabled).
+    pub fn trigger_start(&self) -> bool {
+        self.triggers.iter().any(|trigger| trigger.starts)
+    }
+
     pub fn starts_by_itself(&self) -> Option<bool> {
         match self.start_type {
             StartType::Boot | StartType::System | StartType::Automatic | StartType::AutomaticDelayed => {
                 Some(true)
             }
-            StartType::Manual => Some(self.trigger_start),
+            StartType::Manual => Some(self.trigger_start()),
             StartType::Disabled => Some(false),
             StartType::Unknown => None,
         }
@@ -145,6 +200,27 @@ impl ServiceConfig {
 pub struct Service {
     pub status: ServiceStatus,
     pub config: Loadable<ServiceConfig>,
+    pub provenance: Loadable<Provenance>,
+}
+
+/// Who made an entry, according to the signature of the file that really runs.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Origin {
+    /// Not signed, or the signature is not valid.
+    Unsigned,
+    /// It runs something through this program, which says nothing about who made it.
+    Through(Arc<str>),
+    ThirdParty(Arc<str>),
+    /// Made by Microsoft, but not part of Windows.
+    Microsoft,
+    Windows,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Provenance {
+    pub origin: Origin,
+    /// The file the origin was decided on.
+    pub file: Arc<str>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -208,10 +284,67 @@ pub enum TriggerKind {
     Other,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// On which days a trigger repeats.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Calendar {
+    /// Every how many days or weeks.
+    pub every: u32,
+    /// 0 is Sunday.
+    pub weekdays: Vec<u8>,
+    /// Which weeks of the month, as written by Windows: "1" to "4", or "Last".
+    pub weeks: Vec<String>,
+    /// Days of the month, or "Last".
+    pub days: Vec<String>,
+    /// 1 is January. Empty means all.
+    pub months: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Trigger {
     pub kind: TriggerKind,
     pub enabled: bool,
+    pub calendar: Calendar,
+    pub start: Option<LocalTime>,
+    pub end: Option<LocalTime>,
+    /// Seconds between the repetitions.
+    pub repeat: Option<u64>,
+    /// Seconds to wait after the event.
+    pub delay: Option<u64>,
+    /// Only for this user.
+    pub user: Option<String>,
+    /// What else is known, in words of Windows: the log of an event, the change of a session.
+    pub detail: Option<String>,
+}
+
+impl Trigger {
+    pub fn new(kind: TriggerKind) -> Self {
+        Self {
+            kind,
+            enabled: true,
+            calendar: Calendar::default(),
+            start: None,
+            end: None,
+            repeat: None,
+            delay: None,
+            user: None,
+            detail: None,
+        }
+    }
+}
+
+/// What a task does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    Program {
+        command: String,
+        arguments: String,
+    },
+    /// Code that runs inside Windows, known only by its identifier.
+    Component {
+        class: String,
+    },
+    /// Mail and messages, which Windows does not execute any more.
+    Retired(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -219,7 +352,11 @@ pub struct TaskDefinition {
     pub description: String,
     pub author: String,
     pub hidden: bool,
+    pub account: String,
+    /// Runs with administrator rights, if the account has them.
+    pub elevated: bool,
     pub triggers: Vec<Trigger>,
+    pub actions: Vec<Action>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -227,7 +364,19 @@ pub struct Task {
     pub path: TaskPath,
     pub status: Loadable<TaskStatus>,
     pub definition: Loadable<TaskDefinition>,
+    pub provenance: Loadable<Provenance>,
 }
+
+/// What a process uses. Its number can be taken by another process after it ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Usage {
+    /// Memory that only this process uses: the same number as in Task Manager.
+    pub memory: u64,
+    /// Percentage of the whole PC. `None` until it has been observed for a while.
+    pub cpu: Option<f32>,
+}
+
+pub type Processes = HashMap<u32, Usage>;
 
 /// How far the reading of one kind of entry is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -250,6 +399,10 @@ pub struct Snapshot {
     pub revision: u64,
     pub services: Vec<Arc<Service>>,
     pub tasks: Vec<Arc<Task>>,
+    /// The processes of the services.
+    pub processes: Loadable<Arc<Processes>>,
+    /// Only `reading` and `stalled` are used.
+    pub origins_progress: Progress,
     pub services_progress: Progress,
     pub tasks_progress: Progress,
 }

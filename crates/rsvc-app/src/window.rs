@@ -11,7 +11,7 @@ use gpui_kit::component::{
     table::{DataTable, TableEvent, TableState},
     v_flex,
 };
-use gpui_kit::*;
+use gpui_kit::{prelude::FluentBuilder as _, *};
 use rsvc_core::{
     model::{Progress, Snapshot},
     row::{EntryId, EntryKind},
@@ -29,7 +29,17 @@ const IN_SEARCH: &str = "MainWindow > Input";
 
 actions!(
     main_window,
-    [FocusSearch, FocusList, Back, ShowAll, ShowServices, ShowTasks, ToggleDetails, RefreshAll]
+    [
+        FocusSearch,
+        FocusList,
+        Back,
+        ShowAll,
+        ShowServices,
+        ShowTasks,
+        ToggleHideWindows,
+        ToggleDetails,
+        RefreshAll
+    ]
 );
 
 /// To be called after `gpui_kit::init`: the last binding wins, and some keys already mean something to the widgets.
@@ -39,6 +49,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-1", ShowAll, Some(CONTEXT)),
         KeyBinding::new("ctrl-2", ShowServices, Some(CONTEXT)),
         KeyBinding::new("ctrl-3", ShowTasks, Some(CONTEXT)),
+        KeyBinding::new("ctrl-h", ToggleHideWindows, Some(CONTEXT)),
+        KeyBinding::new("ctrl-h", ToggleHideWindows, Some(IN_SEARCH)),
         KeyBinding::new("f5", RefreshAll, Some(CONTEXT)),
         KeyBinding::new("escape", Back, Some(CONTEXT)),
         KeyBinding::new("escape", Back, Some(IN_LIST)),
@@ -184,9 +196,9 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn details(&self) -> Option<Details> {
+    fn details(&self, cx: &App) -> Option<Details> {
         let selected = self.selected.as_ref().filter(|_| self.details_open)?;
-        Details::new(&self.snapshot, selected)
+        Details::new(&self.snapshot, selected, self.table.read(cx).delegate().find(selected))
     }
 
     fn set_kind(&mut self, kind: Option<EntryKind>, cx: &mut Context<Self>) {
@@ -196,6 +208,10 @@ impl MainWindow {
     /// Choosing the active filter again removes it.
     fn toggle_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
         self.change_query(cx, |query| query.filter = (query.filter != Some(filter)).then_some(filter));
+    }
+
+    fn toggle_hide_windows(&mut self, cx: &mut Context<Self>) {
+        self.change_query(cx, |query| query.hide_windows = !query.hide_windows);
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -270,6 +286,7 @@ impl MainWindow {
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.weak_entity();
+        let hide_windows = self.table.read(cx).delegate().query().hide_windows;
         h_flex()
             .w_full()
             .p_2()
@@ -285,6 +302,15 @@ impl MainWindow {
                 ),
             )
             .child(div().flex_1())
+            .child(
+                Button::new("hide-windows")
+                    // Entries are missing from the list: it has to be evident.
+                    .map(|button| if hide_windows { button.primary() } else { button.outline() })
+                    .label(text::HIDE_WINDOWS)
+                    .toggled(hide_windows)
+                    .tooltip(text::HIDE_WINDOWS_HINT)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_hide_windows(cx))),
+            )
             .child(
                 Button::new("refresh")
                     .ghost()
@@ -428,6 +454,9 @@ impl MainWindow {
         ];
         let reading = progress.iter().any(|(_, progress)| progress.reading || !progress.listed);
         let mut parts = vec![(text::shown(lines.order.len(), total), false)];
+        if lines.hidden > 0 {
+            parts.push((text::hidden(lines.hidden), false));
+        }
         if counts.unreadable > 0 {
             parts.push((text::unreadable(counts.unreadable), false));
         }
@@ -443,8 +472,14 @@ impl MainWindow {
             progress.iter().filter_map(|(kind, progress)| Some((text::trouble(*kind, progress)?, true))),
         );
         parts.extend(self.notice.clone().map(|notice| (notice, true)));
+        let origins = &self.snapshot.origins_progress;
+        if origins.stalled {
+            parts.push((text::CHECKING_SLOW.into(), true));
+        }
         if reading {
             parts.push((text::READING.into(), false));
+        } else if origins.reading {
+            parts.push((text::CHECKING.into(), false));
         } else if let Some(time) = self.read_at {
             parts.push((text::read_at(time), false));
         }
@@ -467,7 +502,7 @@ fn choice(name: &'static str, count: usize, selected: bool) -> Button {
 impl Render for MainWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let list = DataTable::new(&self.table).bordered(false).accessibility_label(text::LIST_LABEL);
-        let details = self.details().map(|details| self.render_details(details, cx).into_any_element());
+        let details = self.details(cx).map(|details| self.render_details(details, cx).into_any_element());
         let theme = cx.theme();
         let status = self.status(cx).into_iter().enumerate().map(|(ix, (part, is_trouble))| {
             let color = if is_trouble { theme.danger } else { theme.muted_foreground };
@@ -497,6 +532,7 @@ impl Render for MainWindow {
                 cx.listener(|this, _: &ShowServices, _, cx| this.set_kind(Some(EntryKind::Service), cx)),
             )
             .on_action(cx.listener(|this, _: &ShowTasks, _, cx| this.set_kind(Some(EntryKind::Task), cx)))
+            .on_action(cx.listener(|this, _: &ToggleHideWindows, _, cx| this.toggle_hide_windows(cx)))
             .on_action(cx.listener(|this, _: &RefreshAll, _, cx| this.refresh(cx)))
             .on_action(cx.listener(|this, _: &ToggleDetails, _, cx| {
                 this.details_open = !this.details_open;
@@ -614,7 +650,7 @@ mod tests {
         }
 
         fn has_details(&self, cx: &mut VisualTestContext) -> bool {
-            self.view.read_with(cx, |view, _| view.details().is_some())
+            self.view.read_with(cx, |view, cx| view.details(cx).is_some())
         }
     }
 
@@ -654,6 +690,36 @@ mod tests {
         let line = test.table.read_with(cx, |table, _| table.selected_row()).expect("still selected");
         assert_ne!(line, 3, "the sort was expected to move the entry");
         assert_eq!(test.ids(cx)[line], selected);
+    }
+
+    #[gpui_kit::test]
+    fn the_same_column_again_reverses_the_order(cx: &mut TestAppContext) {
+        let (mut test, cx) = open(cx);
+        let by_name = test.ids(cx);
+        test.sort_by_state(cx);
+        let icons = |test: &Test, cx: &mut VisualTestContext| {
+            test.table.read_with(cx, |table, cx| {
+                [0, STATE_COLUMN].map(|column| table.delegate().column(column, cx).sort)
+            })
+        };
+        assert_eq!(icons(&test, cx), [Some(ColumnSort::Default), Some(ColumnSort::Ascending)]);
+        // New data must not make the list forget its order.
+        test.tick(cx);
+        test.sort_by_state(cx);
+        assert_eq!(icons(&test, cx), [Some(ColumnSort::Default), Some(ColumnSort::Descending)]);
+        for descending in [false, true] {
+            cx.update(|window, cx| {
+                test.table.update(cx, |table, cx| {
+                    table.delegate_mut().perform_sort(0, ColumnSort::Default, window, cx);
+                });
+            });
+            draw(cx);
+            let mut expected = by_name.clone();
+            if descending {
+                expected.reverse();
+            }
+            assert_eq!(test.ids(cx), expected);
+        }
     }
 
     #[gpui_kit::test]
@@ -715,6 +781,29 @@ mod tests {
         cx.simulate_keystrokes("ctrl-1");
         draw(cx);
         assert_eq!(test.ids(cx).len(), SERVICES + TASKS);
+    }
+
+    #[gpui_kit::test]
+    fn windows_can_be_hidden(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        let windows = |cx: &mut VisualTestContext| {
+            test.table.read_with(cx, |table, cx| {
+                let list = table.delegate();
+                (0..list.rows_count(cx)).filter(|line| list.row(*line).is_windows).count()
+            })
+        };
+        let count = windows(cx);
+        assert!(count > 0);
+        // From the search box too, where the key could mean "delete a letter".
+        cx.simulate_keystrokes("ctrl-f ctrl-h");
+        draw(cx);
+        assert_eq!((windows(cx), test.ids(cx).len()), (0, SERVICES + TASKS - count));
+        let status = test.view.read_with(cx, |view, cx| view.status(cx));
+        assert_eq!(status[0].0, format!("{} entries", SERVICES + TASKS - count));
+        assert_eq!(status[1].0, format!("{count} of Windows hidden"));
+        cx.simulate_keystrokes("ctrl-h");
+        draw(cx);
+        assert_eq!(windows(cx), count);
     }
 
     #[gpui_kit::test]

@@ -76,6 +76,7 @@ fn watch_loading(options: &Rc<RefCell<Options>>, view: &Entity<MainWindow>, cx: 
         (services.listed && !services.reading, "every service column"),
         (tasks.listed, "all task names"),
         (tasks.listed && !tasks.reading, "every task column"),
+        (tasks.listed && services.listed && !snapshot.origins_progress.reading, "every origin"),
     ] {
         if reached {
             options.step(name);

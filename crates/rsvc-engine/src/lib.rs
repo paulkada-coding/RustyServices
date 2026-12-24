@@ -5,7 +5,7 @@
 //!                 │      ▲
 //!            one job    replies
 //!                 ▼      │
-//!               workers (1 for the services, some for the tasks)
+//!               workers (1 for the services, some for the tasks, 1 for the origins)
 //! ```
 //!
 //! A worker receives one job at a time, so what matters to the user (the selected entry, then the visible ones) can
@@ -16,11 +16,11 @@ mod plan;
 #[cfg(test)]
 mod tests;
 
-use plan::{Plan, ServiceJob, ServiceReply, TaskJob, TaskReply};
+use plan::{OriginJob, OriginReply, Plan, ServiceJob, ServiceReply, TaskJob, TaskReply};
 use rsvc_core::{
     model::{Snapshot, TaskPath},
     row::EntryId,
-    source::{ServiceSource, TaskSource},
+    source::{OriginSource, ProcessSource, ServiceSource, TaskSource},
 };
 use std::{
     sync::{
@@ -34,6 +34,9 @@ use std::{
 /// Each source is created in the thread that uses it: those of Windows cannot move between threads.
 pub struct Sources {
     pub services: Box<dyn FnOnce() -> Box<dyn ServiceSource> + Send>,
+    /// Used by the same thread as the services.
+    pub processes: Box<dyn FnOnce() -> Box<dyn ProcessSource> + Send>,
+    pub origins: Box<dyn FnOnce() -> Box<dyn OriginSource> + Send>,
     pub tasks: Arc<dyn Fn() -> Box<dyn TaskSource> + Send + Sync>,
     /// How many tasks can be read at the same time.
     pub task_workers: usize,
@@ -87,6 +90,7 @@ enum Event {
     /// A name found by a walk that is still in progress.
     TaskFound(TaskPath),
     Task(usize, TaskReply),
+    Origin(OriginReply),
     Stop,
 }
 
@@ -127,7 +131,8 @@ fn run(
     events: Sender<Event>,
     inbox: Receiver<Event>,
 ) {
-    let service_worker = start_service_worker(sources.services, events.clone());
+    let service_worker = start_service_worker(sources.services, sources.processes, events.clone());
+    let origin_worker = start_origin_worker(sources.origins, events.clone());
     let task_workers: Vec<Sender<TaskJob>> = (0..sources.task_workers)
         .map(|ix| start_task_worker(ix, sources.tasks.clone(), events.clone()))
         .collect();
@@ -139,6 +144,9 @@ fn run(
         }
         while let Some((worker, job)) = plan.next_task_job(now) {
             let _ = task_workers[worker].send(job);
+        }
+        while let Some(job) = plan.next_origin_job(now) {
+            let _ = origin_worker.send(job);
         }
         if let Some(snapshot) = plan.snapshot(now) {
             publish(snapshot);
@@ -159,6 +167,7 @@ fn run(
                 Event::Service(reply) => plan.service_reply(reply, now),
                 Event::TaskFound(path) => plan.task_found(path),
                 Event::Task(worker, reply) => plan.task_reply(worker, reply, now),
+                Event::Origin(reply) => plan.origin_reply(reply),
                 Event::Stop => return,
             }
             next = inbox.try_recv().ok();
@@ -169,20 +178,51 @@ fn run(
 /// Workers end when the engine drops their channel.
 fn start_service_worker(
     source: Box<dyn FnOnce() -> Box<dyn ServiceSource> + Send>,
+    processes: Box<dyn FnOnce() -> Box<dyn ProcessSource> + Send>,
     events: Sender<Event>,
 ) -> Sender<ServiceJob> {
     let (jobs, inbox) = channel();
     spawn("services", move || {
         let mut source = source();
+        let mut processes = processes();
         for job in inbox {
             let reply = match job {
-                ServiceJob::List => ServiceReply::List(source.list()),
+                ServiceJob::List => {
+                    let list = source.list();
+                    ServiceReply::List(list, processes.processes())
+                }
                 ServiceJob::Config(name) => {
                     let result = source.config(&name);
                     ServiceReply::Config(name, result)
                 }
             };
             if events.send(Event::Service(reply)).is_err() {
+                return;
+            }
+        }
+    });
+    jobs
+}
+
+fn start_origin_worker(
+    source: Box<dyn FnOnce() -> Box<dyn OriginSource> + Send>,
+    events: Sender<Event>,
+) -> Sender<OriginJob> {
+    let (jobs, inbox) = channel();
+    spawn("origins", move || {
+        let mut source = source();
+        for job in inbox {
+            let reply = match job {
+                OriginJob::Service(name, command) => {
+                    let result = source.service(&name, &command);
+                    OriginReply(EntryId::Service(name), result)
+                }
+                OriginJob::Task(path, actions) => {
+                    let result = source.task(&path, &actions);
+                    OriginReply(EntryId::Task(path), result)
+                }
+            };
+            if events.send(Event::Origin(reply)).is_err() {
                 return;
             }
         }

@@ -1,13 +1,24 @@
 use rsvc_core::{
-    model::{Loadable, Service, Snapshot, Task},
+    model::{Dependency, Loadable, Service, Snapshot, Task},
     row::Rows,
-    source::{ServiceSource as _, TaskSource as _},
+    source::{ProcessSource as _, ServiceSource as _, TaskSource as _},
+    words,
 };
+use rsvc_platform::process::WindowsProcesses;
 use rsvc_services::WindowsServices;
 use rsvc_tasks::WindowsTasks;
 use std::sync::Arc;
 
-/// One line for each entry: kind, identity, state and start as the app shows them, separated by tabs.
+/// One line for each process: number and memory in bytes.
+pub fn print_processes() {
+    match WindowsProcesses::default().processes() {
+        Ok(processes) => processes.iter().for_each(|(pid, usage)| println!("{pid}\t{}", usage.memory)),
+        Err(error) => eprintln!("processes: {error:?}"),
+    }
+}
+
+/// One line for each entry: kind, identity, state and start as the app shows them, then what a service needs or what a
+/// task does, separated by tabs.
 pub fn print() {
     let mut services = WindowsServices::default();
     let mut tasks = WindowsTasks::default();
@@ -25,7 +36,7 @@ pub fn print() {
             .into_iter()
             .map(|status| {
                 let config = Loadable::from(services.config(&status.name));
-                Arc::new(Service { status, config })
+                Arc::new(Service { status, config, provenance: Loadable::Pending })
             })
             .collect(),
         tasks: paths
@@ -33,14 +44,37 @@ pub fn print() {
             .map(|path| {
                 let status = Loadable::from(tasks.status(&path));
                 let definition = Loadable::from(tasks.definition(&path));
-                Arc::new(Task { path, status, definition })
+                Arc::new(Task { path, status, definition, provenance: Loadable::Pending })
             })
             .collect(),
         ..Default::default()
     };
     let mut rows = Rows::default();
     rows.update(&snapshot);
-    for row in rows.list() {
+    let services = snapshot.services.iter().map(|service| {
+        let needs = service.config.map(|config| {
+            let names = config.depends_on.iter().filter_map(|dependency| match dependency {
+                Dependency::Service(name) => Some(name.to_string()),
+                Dependency::Group(_) => None,
+            });
+            names.collect::<Vec<_>>().join(";")
+        });
+        needs.ready().cloned().unwrap_or_else(|| "Denied".into())
+    });
+    let tasks = snapshot.tasks.iter().map(|task| {
+        let actions = task.definition.map(|definition| {
+            definition
+                .actions
+                .iter()
+                .map(words::action)
+                .collect::<Vec<_>>()
+                .join(";")
+                .replace(['\n', '\t'], " ")
+        });
+        actions.ready().cloned().unwrap_or_else(|| "Denied".into())
+    });
+    // The rows are in the order of the snapshot.
+    for (row, more) in rows.list().iter().zip(services.chain(tasks)) {
         let id = match &row.id {
             rsvc_core::row::EntryId::Service(name) => name.to_string(),
             rsvc_core::row::EntryId::Task(path) => path.to_string(),
@@ -53,6 +87,6 @@ pub fn print() {
             Loadable::Ready(starts) => starts.to_string(),
             other => format!("{other:?}"),
         };
-        println!("{}\t{id}\t{state}\t{starts}", row.id.kind().label());
+        println!("{}\t{id}\t{state}\t{starts}\t{more}", row.id.kind().label());
     }
 }

@@ -1,7 +1,10 @@
 //! How the rest of the app sees Windows. The real sources are in `rsvc-services` and `rsvc-tasks`; the tests use
 //! invented ones.
 
-use crate::model::{ServiceConfig, ServiceName, ServiceStatus, TaskDefinition, TaskPath, TaskStatus};
+use crate::model::{
+    Action, Processes, Provenance, ServiceConfig, ServiceName, ServiceStatus, TaskDefinition, TaskPath,
+    TaskStatus,
+};
 use std::{fmt, sync::Arc};
 
 /// An error of Windows: its number, which can be searched online, and its own words.
@@ -53,6 +56,18 @@ pub trait TaskSource {
     fn running(&mut self) -> Result<Vec<TaskPath>, SourceError>;
     fn status(&mut self, path: &TaskPath) -> Result<TaskStatus, SourceError>;
     fn definition(&mut self, path: &TaskPath) -> Result<TaskDefinition, SourceError>;
+}
+
+/// Used by the worker of the services, right after each list.
+pub trait ProcessSource {
+    /// Every process of the PC.
+    fn processes(&mut self) -> Result<Processes, SourceError>;
+}
+
+/// Decides who made an entry. Slower than the other reads: it checks the signature of whole files.
+pub trait OriginSource {
+    fn service(&mut self, name: &ServiceName, command: &str) -> Result<Provenance, SourceError>;
+    fn task(&mut self, path: &TaskPath, actions: &[Action]) -> Result<Provenance, SourceError>;
 }
 
 #[cfg(test)]

@@ -3,7 +3,10 @@
 #![allow(unsafe_code)] // it exists to call Windows directly
 
 use rsvc_core::{
-    model::{Loadable, ServiceConfig, ServiceName, ServiceState, ServiceStatus, StartType},
+    model::{
+        Dependency, Loadable, Recovery, RecoveryAction, ServiceConfig, ServiceName, ServiceState,
+        ServiceStatus, ServiceTrigger, ServiceTriggerKind, StartType,
+    },
     source::{Problem, ServiceSource, SourceError},
 };
 use rsvc_platform::error::{problem, source_error};
@@ -95,11 +98,16 @@ impl WindowsServices {
         }
         let mut needed = 0;
         // SAFETY: the buffer has the declared size; the strings point inside it and are copied before it is reused.
-        let (start_type, account, command) = unsafe {
+        let (start_type, account, command, depends_on) = unsafe {
             let config = self.buffer.as_mut_ptr().cast::<QUERY_SERVICE_CONFIGW>();
             QueryServiceConfigW(service.0, Some(config), (CONFIG_SIZE * 8) as u32, &mut needed)?;
             let config = &*config;
-            (config.dwStartType, text(config.lpServiceStartName), text(config.lpBinaryPathName))
+            (
+                config.dwStartType,
+                text(config.lpServiceStartName),
+                text(config.lpBinaryPathName),
+                texts(config.lpDependencies).into_iter().map(dependency).collect(),
+            )
         };
         // SAFETY: as above; the structure is the one documented for each level.
         let delayed = unsafe {
@@ -110,14 +118,15 @@ impl WindowsServices {
                 .as_bool()
         };
         // SAFETY: as above; `pTriggers` points to `cTriggers` structures inside the buffer.
-        let trigger_start = unsafe {
+        let triggers = unsafe {
             let info = &*self.query(&service, SERVICE_CONFIG_TRIGGER_INFO)?.cast::<SERVICE_TRIGGER_INFO>();
-            info.cTriggers > 0
-                && !info.pTriggers.is_null()
-                && std::slice::from_raw_parts(info.pTriggers, info.cTriggers as usize)
-                    .iter()
-                    .any(|trigger| trigger.dwAction == SERVICE_TRIGGER_ACTION_SERVICE_START)
+            slice(info.pTriggers, info.cTriggers).iter().map(trigger).collect()
         };
+        let recovery = self
+            .query(&service, SERVICE_CONFIG_FAILURE_ACTIONS)
+            // SAFETY: as above.
+            .map(|info| unsafe { recovery(&*info.cast::<SERVICE_FAILURE_ACTIONSW>()) })
+            .map_err(source_error);
         let description = self
             .query(&service, SERVICE_CONFIG_DESCRIPTION)
             // SAFETY: as above.
@@ -133,9 +142,11 @@ impl WindowsServices {
                 SERVICE_DISABLED => StartType::Disabled,
                 _ => StartType::Unknown,
             },
-            trigger_start,
+            triggers,
             account,
             command,
+            depends_on,
+            recovery: Loadable::from(recovery),
             description: Loadable::from(description),
         })
     }
@@ -207,6 +218,74 @@ unsafe fn text(text: PWSTR) -> String {
     if text.is_null() { String::new() } else { String::from_utf16_lossy(unsafe { text.as_wide() }) }
 }
 
+/// The texts of a list that ends with an empty one.
+///
+/// # Safety
+/// `list` must be null or point to such a list.
+unsafe fn texts(list: PWSTR) -> Vec<String> {
+    let mut texts = Vec::new();
+    let mut next = list;
+    // SAFETY: each text ends with a zero and is followed by another one, until the empty one.
+    unsafe {
+        while !next.is_null() && *next.0 != 0 {
+            let text = next.as_wide();
+            texts.push(String::from_utf16_lossy(text));
+            next = PWSTR(next.0.add(text.len() + 1));
+        }
+    }
+    texts
+}
+
+/// # Safety
+/// `first` must be null or point to `count` values, which must live as long as the result is used.
+unsafe fn slice<'a, T>(first: *const T, count: u32) -> &'a [T] {
+    if first.is_null() { &[] } else { unsafe { std::slice::from_raw_parts(first, count as usize) } }
+}
+
+fn dependency(name: String) -> Dependency {
+    // Windows writes groups with a plus sign before their name.
+    match name.strip_prefix('+') {
+        Some(group) => Dependency::Group(group.into()),
+        None => Dependency::Service(ServiceName(name.into())),
+    }
+}
+
+fn trigger(trigger: &SERVICE_TRIGGER) -> ServiceTrigger {
+    ServiceTrigger {
+        kind: match trigger.dwTriggerType {
+            SERVICE_TRIGGER_TYPE_DEVICE_INTERFACE_ARRIVAL => ServiceTriggerKind::Device,
+            SERVICE_TRIGGER_TYPE_IP_ADDRESS_AVAILABILITY => ServiceTriggerKind::Network,
+            SERVICE_TRIGGER_TYPE_DOMAIN_JOIN => ServiceTriggerKind::Domain,
+            SERVICE_TRIGGER_TYPE_FIREWALL_PORT_EVENT => ServiceTriggerKind::Firewall,
+            SERVICE_TRIGGER_TYPE_GROUP_POLICY => ServiceTriggerKind::GroupPolicy,
+            SERVICE_TRIGGER_TYPE_NETWORK_ENDPOINT => ServiceTriggerKind::Request,
+            SERVICE_TRIGGER_TYPE(SERVICE_TRIGGER_TYPE_CUSTOM_SYSTEM_STATE_CHANGE) => {
+                ServiceTriggerKind::Signal
+            }
+            SERVICE_TRIGGER_TYPE_CUSTOM => ServiceTriggerKind::Event,
+            _ => ServiceTriggerKind::Other,
+        },
+        starts: trigger.dwAction == SERVICE_TRIGGER_ACTION_SERVICE_START,
+    }
+}
+
+/// # Safety
+/// The pointers in `info` must be null or valid.
+unsafe fn recovery(info: &SERVICE_FAILURE_ACTIONSW) -> Recovery {
+    // SAFETY: guaranteed by the caller.
+    let (actions, command) = unsafe { (slice(info.lpsaActions, info.cActions), text(info.lpCommand)) };
+    let action = |action: &SC_ACTION| {
+        let kind = match action.Type {
+            SC_ACTION_RESTART | SC_ACTION_OWN_RESTART => RecoveryAction::Restart,
+            SC_ACTION_REBOOT => RecoveryAction::RestartPc,
+            SC_ACTION_RUN_COMMAND => RecoveryAction::RunCommand,
+            _ => RecoveryAction::Nothing,
+        };
+        (kind, action.Delay)
+    };
+    Recovery { actions: actions.iter().map(action).collect(), command }
+}
+
 fn bytes(buffer: &mut [u64]) -> &mut [u8] {
     // SAFETY: same memory, and u8 has no alignment or validity requirement.
     unsafe { std::slice::from_raw_parts_mut(buffer.as_mut_ptr().cast(), buffer.len() * 8) }
@@ -237,7 +316,19 @@ mod tests {
         assert!(!config.account.is_empty());
         assert!(config.description.ready().is_some_and(|text| !text.is_empty()));
 
+        let system = |name: &str| Dependency::Service(ServiceName(name.into()));
+        assert!(config.depends_on.contains(&system("RpcEptMapper")), "{:?}", config.depends_on);
+        assert!(config.recovery.ready().is_some());
+
         let services = source.list().unwrap();
+        let configs: Vec<_> =
+            services.iter().filter_map(|service| source.config(&service.name).ok()).collect();
+        assert!(configs.iter().any(|config| config.triggers.iter().any(|trigger| trigger.starts)));
+        assert!(
+            configs.iter().any(|config| {
+                config.recovery.ready().is_some_and(|recovery| !recovery.actions.is_empty())
+            })
+        );
         let read = services.iter().filter(|service| source.config(&service.name).is_ok()).count();
         assert!(read * 10 > services.len() * 9, "only {read} of {} could be read", services.len());
     }

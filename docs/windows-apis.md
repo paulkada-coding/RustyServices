@@ -56,6 +56,15 @@ The services, measured in the same moments, did not change. This is why tasks ar
 These figures cover only the tasks a normal user can see. The number seen by an administrator has not been
 measured.
 
+### Processes and signatures
+
+| Operation | Result |
+|---|---|
+| Memory and CPU times of all processes, in one call | 1.7-2 ms |
+| Origin of 473 entries, about 350 different files, not read recently | 6.8 s, at most 0.8 s for one |
+| The same, with the files already in memory | 2.3 s |
+| The same, in the app, just after a new version was compiled | 13.6 s |
+
 ## Services
 
 | Purpose | Function | Rights |
@@ -114,12 +123,29 @@ Pitfalls:
 - "Never run" arrives as a date of 1899 or 1999.
 - An action can be a COM object instead of a program: there is no path to show, only a class identifier.
 
+## Processes
+
+`NtQuerySystemInformation(SystemProcessInformation)` gives a normal user the memory and the CPU times of every process, including those
+that cannot be opened. The private working set and the times are in the part of the structure that the public headers call "reserved".
+
+- Task Manager shows the private working set. The plain working set also counts memory shared with other programs.
+- A process number is used again after the process ends: CPU times are compared only if the start time is the same.
+
+## Signatures
+
+`WinVerifyTrust` checks the signature inside a file. Most files of Windows have none: their fingerprint is in a signed catalog, found
+with the `CryptCATAdmin` functions.
+
+- "Microsoft Windows" in a certificate is only a name. What counts is the root (`CERT_CHAIN_POLICY_MICROSOFT_ROOT`) and the permitted
+  use `1.3.6.1.4.1.311.10.3.6`, reserved to the parts of Windows.
+- Microsoft also signs drivers made by others, with the use `1.3.6.1.4.1.311.10.3.5`: they are not its products.
+- `lmhosts` and `nsi` let everybody read their configuration but not the registry key with the name of their DLL.
+- Some components are registered with an `AppID` that points to a service instead of a file.
+
 ## To be verified
 
 | Question | When |
 |---|---|
-| Which source gives memory and CPU of all processes without elevation? | M2 |
-| Cost of checking signatures, including Windows files signed through catalogs | M2 |
 | How many more tasks does an administrator see? | M3 |
 
 ## Libraries

@@ -2,9 +2,13 @@
 
 use crate::text;
 use rsvc_core::{
-    model::{LastResult, Loadable, Service, Snapshot, Task},
-    row::{EntryId, EntryKind, service_state, start_text, task_state, triggers_text},
+    model::{
+        Dependency, LastResult, Loadable, Provenance, Service, ServiceConfig, ServiceName, Snapshot, Task,
+        TaskDefinition,
+    },
+    row::{EntryId, EntryKind, Row, service_state, start_text, task_state},
     time::LocalTime,
+    words,
 };
 
 pub struct Details {
@@ -16,21 +20,21 @@ pub struct Details {
 }
 
 impl Details {
-    /// `None` if the entry does not exist any more.
-    pub fn new(snapshot: &Snapshot, id: &EntryId) -> Option<Self> {
+    /// `None` if the entry does not exist any more. `row` is its row in the list.
+    pub fn new(snapshot: &Snapshot, id: &EntryId, row: Option<&Row>) -> Option<Self> {
         match id {
             EntryId::Service(name) => snapshot
                 .services
                 .iter()
                 .find(|service| service.status.name == *name)
-                .map(|service| Self::service(service)),
+                .map(|service| Self::service(service, snapshot, row)),
             EntryId::Task(path) => {
                 snapshot.tasks.iter().find(|task| task.path == *path).map(|task| Self::task(task))
             }
         }
     }
 
-    fn service(service: &Service) -> Self {
+    fn service(service: &Service, snapshot: &Snapshot, row: Option<&Row>) -> Self {
         let status = &service.status;
         let config = &service.config;
         let state = service_state(service);
@@ -41,13 +45,35 @@ impl Details {
         fields.extend([
             (
                 text::FIELD_STARTS,
-                text::loadable(config, |config| start_text(config.start_type, config.trigger_start).into()),
+                text::loadable(config, |config| start_text(config.start_type, config.trigger_start()).into()),
             ),
             (text::FIELD_PID, status.pid.map_or_else(|| text::NOTHING.into(), |pid| pid.to_string())),
         ]);
+        if let Some(pid) = status.pid {
+            if let Some(row) = row {
+                fields.extend([
+                    (text::FIELD_MEMORY, text::load_in_words(&row.load, |load| text::memory(load.memory))),
+                    (text::FIELD_CPU, text::load_in_words(&row.load, |load| text::cpu(load.cpu))),
+                ]);
+            }
+            let others = snapshot.services.iter().map(|other| &other.status);
+            let others = others.filter(|other| other.pid == Some(pid) && other.name != status.name);
+            let others: Vec<String> = others.map(|other| other.display_name.to_string()).collect();
+            if !others.is_empty() {
+                fields.push((text::FIELD_SHARED, others.join("\n")));
+            }
+        }
+        fields.extend(made_by(&service.provenance));
         // One line is enough to say that nothing else can be known.
         if let Loadable::Ready(config) = config {
             fields.extend([
+                (text::FIELD_TRIGGERS, service_triggers(config)),
+                (text::FIELD_NEEDS, needs(config, snapshot)),
+                (text::FIELD_USED_BY, used_by(service, snapshot)),
+                (
+                    text::FIELD_RECOVERY,
+                    text::loadable(&config.recovery, |plan| words::recovery(plan).join("\n")),
+                ),
                 (text::FIELD_ACCOUNT, or_nothing(&config.account)),
                 (text::FIELD_COMMAND, or_nothing(&config.command)),
                 (text::FIELD_DESCRIPTION, text::loadable(&config.description, |text| or_nothing(text))),
@@ -63,7 +89,7 @@ impl Details {
     fn task(task: &Task) -> Self {
         let mut fields = vec![
             (text::FIELD_PATH, task.path.to_string()),
-            (text::FIELD_STARTS, text::loadable(&task.definition, triggers_text)),
+            (text::FIELD_STARTS, text::loadable(&task.definition, task_triggers)),
         ];
         if let Loadable::Ready(status) = &task.status {
             fields.extend([
@@ -72,7 +98,15 @@ impl Details {
                 (text::FIELD_NEXT_RUN, time_or(status.next_run, text::NOTHING)),
             ]);
         }
+        fields.extend(made_by(&task.provenance));
         if let Loadable::Ready(definition) = &task.definition {
+            let actions: Vec<String> = definition.actions.iter().map(words::action).collect();
+            fields.push((text::FIELD_DOES, or_nothing(&actions.join("\n"))));
+            let mut account = or_nothing(&definition.account);
+            if definition.elevated {
+                account += ", with administrator rights if it has them";
+            }
+            fields.push((text::FIELD_ACCOUNT, account));
             fields.push((text::FIELD_AUTHOR, or_nothing(&definition.author)));
             if definition.hidden {
                 fields.push((text::FIELD_HIDDEN, text::YES.into()));
@@ -86,6 +120,82 @@ impl Details {
 
 fn summary(kind: EntryKind, state: &str) -> String {
     format!("{}, {}", kind.label(), state.to_lowercase())
+}
+
+fn made_by(provenance: &Loadable<Provenance>) -> Vec<(&'static str, String)> {
+    let mut fields =
+        vec![(text::FIELD_MADE_BY, text::loadable(provenance, |found| words::origin(&found.origin)))];
+    if let Some(found) = provenance.ready()
+        && !found.file.is_empty()
+    {
+        fields.push((text::FIELD_FILE, found.file.to_string()));
+    }
+    fields
+}
+
+fn task_triggers(definition: &TaskDefinition) -> String {
+    if definition.triggers.is_empty() {
+        return words::starts(definition);
+    }
+    definition.triggers.iter().map(words::trigger).collect::<Vec<_>>().join("\n")
+}
+
+fn service_triggers(config: &ServiceConfig) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for trigger in &config.triggers {
+        let what = if trigger.starts { "Starts" } else { "Stops" };
+        let line = format!("{what} when {}", words::service_trigger(trigger.kind));
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    or_nothing(&lines.join("\n"))
+}
+
+/// Windows does not distinguish upper and lower case in these names.
+fn is_same(a: &ServiceName, b: &ServiceName) -> bool {
+    a.0.to_lowercase() == b.0.to_lowercase()
+}
+
+fn with_state(service: &Service) -> String {
+    let state = service_state(service).label().to_lowercase();
+    format!("{} ({state})", service.status.display_name)
+}
+
+fn needs(config: &ServiceConfig, snapshot: &Snapshot) -> String {
+    let line = |dependency: &Dependency| match dependency {
+        Dependency::Group(group) => format!("One service of the group {group}"),
+        Dependency::Service(name) => {
+            match snapshot.services.iter().find(|service| is_same(&service.status.name, name)) {
+                Some(service) => with_state(service),
+                None => format!("{name} (not a service: probably a driver)"),
+            }
+        }
+    };
+    or_nothing(&config.depends_on.iter().map(line).collect::<Vec<_>>().join("\n"))
+}
+
+/// The services that need this one directly.
+fn used_by(service: &Service, snapshot: &Snapshot) -> String {
+    let needs_it = |other: &Service| {
+        let config = other.config.ready()?;
+        Some(config.depends_on.iter().any(|dependency| {
+            matches!(dependency, Dependency::Service(name) if is_same(name, &service.status.name))
+        }))
+    };
+    let users = snapshot.services.iter().filter(|other| needs_it(other) == Some(true));
+    let mut lines: Vec<String> = users.map(|other| with_state(other)).collect();
+    if lines.is_empty() {
+        lines.push(text::NOTHING.into());
+    }
+    if snapshot.services.iter().any(|other| other.config.is_pending()) {
+        lines.push(text::READING.into());
+    }
+    match snapshot.services.iter().filter(|other| other.config.is_unreadable()).count() {
+        0 => {}
+        unreadable => lines.push(text::unreadable_services(unreadable)),
+    }
+    lines.join("\n")
 }
 
 fn or_nothing(value: &str) -> String {
@@ -122,7 +232,7 @@ mod tests {
         service.config = Loadable::Denied;
         let snapshot = Snapshot { services: vec![Arc::new(service)], ..Default::default() };
         let id = EntryId::Service(ServiceName("DemoSvc1".into()));
-        let details = Details::new(&snapshot, &id).unwrap();
+        let details = Details::new(&snapshot, &id, None).unwrap();
         assert_eq!(details.summary, "Service, failed");
         assert_eq!(value(&details, text::FIELD_FAILURE), Some("Too slow. (error 1053)"));
         assert_eq!(value(&details, text::FIELD_STARTS), Some(text::DENIED));
@@ -130,12 +240,56 @@ mod tests {
     }
 
     #[test]
+    fn services_that_need_each_other() {
+        let mut snapshot = Demo::new(4, 0, 1).snapshot();
+        let mut change = |ix: usize, change: &dyn Fn(&mut Service)| {
+            change(Arc::make_mut(&mut snapshot.services[ix]));
+        };
+        for (ix, name) in ["Base", "User", "Other", "Secret"].into_iter().enumerate() {
+            change(ix, &|service| {
+                service.status.display_name = name.into();
+                service.status.state = rsvc_core::model::ServiceState::Running;
+                service.status.pid = Some(if ix < 2 { 10 } else { 20 + ix as u32 });
+            });
+        }
+        change(1, &|service| {
+            let Loadable::Ready(config) = &mut service.config else { panic!() };
+            config.depends_on = vec![
+                Dependency::Service(ServiceName("DEMOSVC1".into())),
+                Dependency::Service(ServiceName("Tcpip".into())),
+                Dependency::Group("Net".into()),
+            ];
+        });
+        change(3, &|service| service.config = Loadable::Denied);
+        let mut rows = rsvc_core::row::Rows::default();
+        rows.update(&snapshot);
+        let details = |ix: usize| {
+            let row = &rows.list()[ix];
+            Details::new(&snapshot, &row.id, Some(row)).unwrap()
+        };
+        let (base, user) = (details(0), details(1));
+        assert_eq!(
+            value(&user, text::FIELD_NEEDS).unwrap().lines().collect::<Vec<_>>(),
+            ["Base (running)", "Tcpip (not a service: probably a driver)", "One service of the group Net"]
+        );
+        assert_eq!(value(&base, text::FIELD_NEEDS), Some(text::NOTHING));
+        assert_eq!(
+            value(&base, text::FIELD_USED_BY),
+            Some("User (running)\nNot known for 1 service that could not be read")
+        );
+        assert_eq!(value(&base, text::FIELD_SHARED), Some("User"));
+        assert_eq!(value(&details(2), text::FIELD_SHARED), None);
+    }
+
+    #[test]
     fn a_task_and_an_entry_that_is_gone() {
         let snapshot = Demo::new(0, 1, 1).snapshot();
         let id = EntryId::Task(snapshot.tasks[0].path.clone());
-        let details = Details::new(&snapshot, &id).unwrap();
+        let details = Details::new(&snapshot, &id, None).unwrap();
         assert_eq!(value(&details, text::FIELD_LAST_RUN).map(|time| &time[..8]), Some("2026-12-"));
         assert_eq!(value(&details, text::FIELD_NEXT_RUN), Some(text::NOTHING));
-        assert!(Details::new(&Snapshot::default(), &id).is_none());
+        assert_eq!(value(&details, text::FIELD_DOES), Some(r"C:\Example\task.exe /run"));
+        assert!(value(&details, text::FIELD_MADE_BY).is_some_and(|text| !text.is_empty()));
+        assert!(Details::new(&Snapshot::default(), &id, None).is_none());
     }
 }

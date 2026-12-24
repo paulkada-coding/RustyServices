@@ -2,11 +2,12 @@
 //!
 //! `cargo run --release -p rsvc-probe`. The results are recorded in `docs/windows-apis.md`.
 //!
-//! With `--entries` it prints instead what the app would list, for `tools/compare.ps1`.
+//! With `--entries`, `--processes` or `--origins` it prints instead what the app would show, for `tools/compare.ps1`.
 
 #![allow(unsafe_code)] // it exists to call Windows directly
 
 mod entries;
+mod origins;
 mod services;
 mod tasks;
 
@@ -42,6 +43,16 @@ fn main() -> windows::core::Result<()> {
         entries::print();
         return Ok(());
     }
+    if std::env::args().any(|argument| argument == "--processes") {
+        entries::print_processes();
+        return Ok(());
+    }
+    if std::env::args().any(|argument| argument == "--origins") {
+        origins::measure(true);
+        return Ok(());
+    }
     services::measure()?;
-    tasks::measure()
+    tasks::measure()?;
+    origins::measure(false);
+    Ok(())
 }

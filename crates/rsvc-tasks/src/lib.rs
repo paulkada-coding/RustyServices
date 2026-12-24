@@ -9,7 +9,11 @@ use rsvc_core::{
     source::{SourceError, TaskSource, UnreadableFolder},
     time::LocalTime,
 };
-use rsvc_platform::error::{message, source_error};
+use rsvc_platform::{
+    account::account_name,
+    clock::utc_offset,
+    error::{message, source_error},
+};
 use std::marker::PhantomData;
 use windows::{
     Win32::{
@@ -170,7 +174,12 @@ impl TaskSource for WindowsTasks {
     fn definition(&mut self, path: &TaskPath) -> std::result::Result<TaskDefinition, SourceError> {
         // SAFETY: a normal COM call.
         let xml = self.with(|connection| unsafe { connection.task(path)?.Xml() })?;
-        definition::parse(&string(&xml), resolve)
+        let mut definition = definition::parse(&string(&xml), resolve, &utc_offset)?;
+        definition.account = account_name(&definition.account);
+        for trigger in &mut definition.triggers {
+            trigger.user = trigger.user.as_deref().map(account_name);
+        }
+        Ok(definition)
     }
 }
 

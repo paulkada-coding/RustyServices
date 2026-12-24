@@ -20,6 +20,8 @@ impl Link {
         let (sender, snapshots) = async_channel::unbounded();
         let sources = Sources {
             services: Box::new(|| Box::new(rsvc_services::WindowsServices::default())),
+            processes: Box::new(|| Box::new(rsvc_platform::process::WindowsProcesses::default())),
+            origins: Box::new(|| Box::new(rsvc_platform::origin::WindowsOrigins::default())),
             tasks: Arc::new(|| Box::new(rsvc_tasks::WindowsTasks::default())),
             task_workers: TASK_WORKERS,
         };

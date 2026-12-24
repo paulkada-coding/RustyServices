@@ -1,7 +1,6 @@
 //! Which rows the list shows, and in what order.
 
 use crate::{
-    model::Loadable,
     row::{EntryKind, Row},
     text::fold,
 };
@@ -35,6 +34,8 @@ pub struct Query {
     /// `None` shows both services and tasks.
     pub kind: Option<EntryKind>,
     pub filter: Option<Filter>,
+    /// Leaves out what is certainly part of Windows.
+    pub hide_windows: bool,
     words: Vec<String>,
 }
 
@@ -42,6 +43,10 @@ impl Query {
     /// Every word has to be found, in any order.
     pub fn set_search(&mut self, text: &str) {
         self.words = fold(text).split_whitespace().map(Into::into).collect();
+    }
+
+    fn hides(&self, row: &Row) -> bool {
+        self.hide_windows && row.is_windows
     }
 
     fn accepts_kind(&self, row: &Row) -> bool {
@@ -56,7 +61,7 @@ impl Query {
     }
 }
 
-/// Numbers shown next to the kinds and the filters. The search does not change them.
+/// Numbers shown next to the kinds and the filters. The search does not change them, "Hide Windows" does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
     pub services: usize,
@@ -70,11 +75,14 @@ impl Counts {
     pub fn new(rows: &[Row], query: &Query) -> Self {
         let mut counts = Self::default();
         for row in rows {
+            counts.unreadable += usize::from(row.unreadable);
+            if query.hides(row) {
+                continue;
+            }
             match row.id.kind() {
                 EntryKind::Service => counts.services += 1,
                 EntryKind::Task => counts.tasks += 1,
             }
-            counts.unreadable += usize::from(row.unreadable);
             if query.accepts_kind(row) {
                 for (count, filter) in counts.filters.iter_mut().zip(Filter::ALL) {
                     *count += usize::from(filter.accepts(row) == Some(true));
@@ -91,6 +99,8 @@ pub enum SortKey {
     Kind,
     State,
     Starts,
+    Memory,
+    Cpu,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,8 +122,10 @@ impl Sort {
         let main = match self.key {
             SortKey::Name => Ok(by_name()),
             SortKey::Kind => Ok(a.id.kind().cmp(&b.id.kind())),
-            SortKey::State => compare_values(&a.state, &b.state),
-            SortKey::Starts => compare_values(&a.starts, &b.starts),
+            SortKey::State => compare_values(a.state.ready(), b.state.ready()),
+            SortKey::Starts => compare_values(a.starts.ready(), b.starts.ready()),
+            SortKey::Memory => compare_values(memory(a), memory(b)),
+            SortKey::Cpu => compare_values(cpu(a), cpu(b)),
         };
         let main = match main {
             Ok(order) if self.descending => order.reverse(),
@@ -124,13 +136,22 @@ impl Sort {
 }
 
 /// `Err` holds an order that does not depend on the direction: entries without a value stay at the bottom.
-fn compare_values<T: Ord>(a: &Loadable<T>, b: &Loadable<T>) -> Result<Ordering, Ordering> {
-    match (a.ready(), b.ready()) {
-        (Some(a), Some(b)) => Ok(a.cmp(b)),
+fn compare_values<T: Ord>(a: Option<T>, b: Option<T>) -> Result<Ordering, Ordering> {
+    match (a, b) {
+        (Some(a), Some(b)) => Ok(a.cmp(&b)),
         (Some(_), None) => Err(Ordering::Less),
         (None, Some(_)) => Err(Ordering::Greater),
         (None, None) => Ok(Ordering::Equal),
     }
+}
+
+fn memory(row: &Row) -> Option<u64> {
+    Some((*row.load.ready()?)?.memory)
+}
+
+/// In thousandths of a point, because `f32` has no complete order.
+fn cpu(row: &Row) -> Option<u32> {
+    Some(((*row.load.ready()?)?.cpu? * 1000.) as u32)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -139,6 +160,8 @@ pub struct Lines {
     pub order: Vec<usize>,
     /// How many entries the filter could neither accept nor refuse, because their data are not known.
     pub undecided: usize,
+    /// How many entries of Windows would be in the list if they were not hidden.
+    pub hidden: usize,
 }
 
 /// Works out the list from scratch.
@@ -146,8 +169,10 @@ pub fn arrange(rows: &[Row], query: &Query, sort: Sort) -> Lines {
     let mut lines = Lines::default();
     for (ix, row) in rows.iter().enumerate() {
         match query.accepts(row) {
+            Some(true) if query.hides(row) => lines.hidden += 1,
             Some(true) => lines.order.push(ix),
             Some(false) => {}
+            None if query.hides(row) => {}
             None => lines.undecided += 1,
         }
     }
@@ -194,10 +219,13 @@ mod tests {
                 pid: None,
                 failure: None,
             },
+            provenance: Loadable::Pending,
             config: config.map_or(Loadable::Denied, |start_type| {
                 Loadable::Ready(ServiceConfig {
                     start_type,
-                    trigger_start: false,
+                    triggers: Vec::new(),
+                    depends_on: Vec::new(),
+                    recovery: Loadable::Pending,
                     account: String::new(),
                     command: String::new(),
                     description: Loadable::Ready("Keeps the clock right".into()),
@@ -216,6 +244,7 @@ mod tests {
                 next_run: None,
             }),
             definition: Loadable::Pending,
+            provenance: Loadable::Pending,
         })
     }
 
@@ -290,6 +319,46 @@ mod tests {
         let counts = Counts::new(rows.list(), &query);
         assert_eq!((counts.services, counts.tasks, counts.unreadable), (3, 2, 1));
         assert_eq!(counts.filters, [2, 1, 1, 0]);
+    }
+
+    #[test]
+    fn windows_can_be_hidden_but_not_what_is_unknown() {
+        let mut snapshot = crate::demo::Demo::new(3, 1, 7).snapshot();
+        let origins = [Origin::Windows, Origin::Microsoft, Origin::Through("cmd.exe".into())];
+        for (service, origin) in snapshot.services.iter_mut().zip(origins) {
+            let provenance = Provenance { origin, file: "".into() };
+            Arc::make_mut(service).provenance = Loadable::Ready(provenance);
+        }
+        Arc::make_mut(&mut snapshot.tasks[0]).provenance = Loadable::Denied;
+        let mut rows = Rows::default();
+        rows.update(&snapshot);
+        let query = Query { hide_windows: true, ..Default::default() };
+        let lines = arrange(rows.list(), &query, Sort::default());
+        assert_eq!((lines.order.len(), lines.hidden), (3, 1));
+        assert!(!lines.order.contains(&0));
+        let counts = Counts::new(rows.list(), &query);
+        assert_eq!((counts.services, counts.tasks), (2, 1));
+        let query = Query { kind: Some(EntryKind::Task), ..query };
+        assert_eq!(arrange(rows.list(), &query, Sort::default()).hidden, 0);
+    }
+
+    #[test]
+    fn the_heaviest_first() {
+        let mut snapshot = crate::demo::Demo::new(3, 1, 7).snapshot();
+        let mut processes = Processes::new();
+        for (ix, service) in snapshot.services.iter_mut().enumerate() {
+            let pid = ix as u32 + 1;
+            Arc::make_mut(service).status.pid = Some(pid);
+            processes.insert(pid, Usage { memory: [20, 30, 10][ix], cpu: [None, Some(0.5), Some(1.5)][ix] });
+        }
+        snapshot.processes = Loadable::Ready(Arc::new(processes));
+        let mut rows = Rows::default();
+        rows.update(&snapshot);
+        let sorted =
+            |key, descending| arrange(rows.list(), &Query::default(), Sort { key, descending }).order;
+        assert_eq!(sorted(SortKey::Memory, true), [1, 0, 2, 3]);
+        assert_eq!(sorted(SortKey::Cpu, true)[..2], [2, 1]);
+        assert_eq!(sorted(SortKey::Cpu, false)[..2], [1, 2], "without a value: last in both directions");
     }
 
     #[test]
