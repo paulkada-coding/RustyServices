@@ -1,0 +1,44 @@
+# Distribution
+
+**Status:** the installer is written and has not been run yet. Nothing is published: that needs the signature and the end of the
+[tests of the changes](vm-tests.md).
+
+## Installer
+
+Made with [Inno Setup](https://jrsoftware.org/isinfo.php): `tools/installer`.
+
+- **Only in `Program Files`**, for all the users of the PC. Another folder is refused, on the command line too: where a normal program
+  can write, it could replace the helper that runs with administrator rights. For the same reason there is no portable version.
+- Two programs (`rsvc-app.exe` and `rsvc-helper.exe`), the license, and the licenses of the libraries that are inside them. Nothing
+  starts by itself: no service, no task, no startup entry.
+- The programs hold the C library they need (`.cargo/config.toml`), so a new Windows needs nothing else.
+- A new version installs over the old one, closing the app if it is open.
+- Uninstalling removes everything except the history of the changes (`%LOCALAPPDATA%\RustyServices`), which belongs to each user and is
+  needed to know what was changed.
+
+To build it, on a PC with Inno Setup 6:
+
+```
+powershell -ExecutionPolicy Bypass -File tools\installer\build.ps1
+```
+
+On GitHub, Actions > Installer > Run workflow builds it, and on that disposable virtual machine installs it, checks that a normal
+user cannot replace its files, installs it again over itself with the app open, and removes it.
+
+## Signature
+
+Without a signature Windows shows "unknown publisher" when the helper asks for permission, and SmartScreen warns about the download.
+No signature removes the SmartScreen warnings at once: trust grows with the downloads, for the more expensive "EV" ones too
+([Microsoft](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options)).
+
+Options for a single developer in the European Union, checked on 2026-12-24:
+
+| Option | Cost | Publisher shown | Notes |
+|---|---|---|---|
+| [SignPath Foundation](https://signpath.org/terms) | Free | SignPath Foundation | For open source. The project has to be already released and to have some reputation. Built on GitHub, each release approved by hand |
+| [Certum Open Source](https://shop.certum.eu/open-source-code-signing-on-simplysign.html) | About 49 euros plus VAT; whether each year is to be verified | To be verified | Their check of the identity comes first |
+| Certificate from another authority | 150-300 dollars a year | The holder | |
+| Azure Artifact Signing | About 10 dollars a month | The holder | Not available to single developers in the European Union |
+
+Proposal: ask SignPath, after a first release marked as a preview. If they refuse, Certum. The programs already have the product name
+and version that SignPath requires.

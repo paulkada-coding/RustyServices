@@ -1,11 +1,13 @@
 # RustyServices
 
-A native Windows app, written in Rust, that shows **services and scheduled tasks in one window**.
+A native Windows app, written in Rust, to **manage services and scheduled tasks in one window**.
 It answers a question Windows splits across two tools (`services.msc` and `taskschd.msc`):
-*what starts by itself on this PC, and what is it costing me?*
+*what starts by itself on this PC, and what is it costing me?* Then it lets you act on the answer: task managers can list the
+services, here every change shows its effects first and can be undone.
 
-> **Status: early development (M2).** The app lists the real services and scheduled tasks with their memory, CPU, origin and
-> details, and can hide what belongs to Windows. It can preview a change, but cannot change anything yet. There is nothing to download.
+> **Status: early development (M3).** The app lists the real services and scheduled tasks with their memory, CPU, origin and
+> details, and can hide what belongs to Windows. It previews changes, but does not let you
+> confirm them until they are [fully tested](docs/vm-tests.md). There is nothing to download.
 
 ## What it will do
 
@@ -23,6 +25,7 @@ It answers a question Windows splits across two tools (`services.msc` and `tasks
 | [Architecture](docs/architecture.md) | Crates, threads, data model, refresh, changes and undo |
 | [User interface](docs/ui.md) | Window layout, states, keyboard |
 | [Tests in the virtual machine](docs/vm-tests.md) | How the changes are tested, and with what result |
+| [Distribution](docs/distribution.md) | Installer and code signing |
 | [Security](docs/security.md) | Elevation, helper process, protected services |
 | [Windows APIs](docs/windows-apis.md) | APIs used, measured costs, known pitfalls |
 | [Decisions](docs/decisions.md) | What was decided and why, open questions |

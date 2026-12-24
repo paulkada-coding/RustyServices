@@ -41,7 +41,7 @@ test PCs.
 1. **Plans and previews (done)**: policy, effects of every change, history file, undo. The app shows the preview and cannot confirm it.
 2. **Real changes (written, automatic tests passed)**: `rsvc-helper`, the pipe, reading the state back, the History view. The confirm button stays off
    until the [tests in a virtual machine](vm-tests.md) pass.
-3. **Distribution**: installer in `Program Files`, code signing.
+3. **[Distribution](distribution.md)**: installer in `Program Files` (written, to be tested), code signing (to be chosen).
 
 **Done when**, in a virtual machine, every command and its undo work on the test service and task, all hostile requests to
 the helper are refused, and closing the app halfway through a change leaves a correct history.

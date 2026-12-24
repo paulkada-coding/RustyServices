@@ -1,0 +1,4 @@
+# The programs hold the C library they need, instead of looking for it: a newly installed Windows may not have it, and the
+# helper with administrator rights loads one library less.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

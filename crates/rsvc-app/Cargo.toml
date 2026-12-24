@@ -27,3 +27,6 @@ rsvc-tasks.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
+
+[build-dependencies]
+winresource.workspace = true

@@ -25,7 +25,5 @@ Copy-Item "$release\rsvc-probe.exe" $kit -Force
 Copy-Item "$release\rsvc-helper.exe" "$kit\tests" -Force
 Copy-Item "$release\rsvc-probe.exe" "$kit\tests\rsvc-app.exe" -Force
 Copy-Item "$PSScriptRoot\run.ps1" $kit -Force
-# A newly installed Windows may not have the library that every program made with Visual Studio needs.
-foreach ($folder in $kit, "$kit\tests") { Copy-Item "$env:SystemRoot\System32\vcruntime140.dll" $folder -Force }
 "Ready: $kit"
 Get-ChildItem $kit -Recurse -File | ForEach-Object { '  {0,-32} {1,6:N1} MB' -f $_.FullName.Substring($kit.Length + 1), ($_.Length / 1MB) }

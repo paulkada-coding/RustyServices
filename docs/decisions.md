@@ -42,10 +42,14 @@ says so.
 | 35 | 2026-12-24 | `Enter` does not confirm a change | A key pressed by mistake must not stop a service |
 | 36 | 2026-12-24 | A service that does not stop makes those already stopped start again | The user asked for the whole change, not for a part of it |
 | 37 | 2026-12-24 | The automatic tests of the changes run also on GitHub Actions, started by hand | Its computers are disposable virtual machines with administrator rights. The permission prompt and the window still need a Windows 11 |
+| 38 | 2026-12-24 | Installer made with Inno Setup | One readable file, Italian included, already on the computers of GitHub. An `.msi` would serve companies, which are not the first users |
+| 39 | 2026-12-24 | The installer accepts only `Program Files`, and there is no portable version | The helper must not be replaceable by a normal program |
+| 40 | 2026-12-24 | The C library is inside the programs | Nothing else to install, and one library less for the helper to load |
+| 41 | 2026-12-24 | Uninstalling keeps the history | It belongs to each user, and says what was changed on the PC |
 
 ## Open questions
 
 | Question | Proposal | Needed by |
 |---|---|---|
-| **Code signing**: which certificate, and at what cost | Look for programs for open-source projects | M3 |
+| **Code signing**: which certificate, and at what cost | SignPath Foundation, free; otherwise Certum ([comparison](distribution.md#signature)) | M3 |
 | **Virtual machine** for testing changes. Windows Home does not include Hyper-V | VirtualBox or VMware | M3 |

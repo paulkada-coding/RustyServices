@@ -7,7 +7,8 @@ Repository: https://github.com/paulkada-coding/RustyServices (public, branch `ma
 
 **Status:** M2 done ([results](docs/m2-results.md)). M3 in progress: part 1 of 3 done (plans and previews); part 2 (real
 changes) written, and the automatic [tests in a virtual machine](docs/vm-tests.md) pass on GitHub Actions (workflow "Real changes");
-missing are Windows 11 and the tests by hand. Until they pass, the confirm button works only with the feature `changes`. See
+missing are Windows 11 and the tests by hand. Until they pass, the confirm button works only with the feature `changes`.
+Part 3: [installer](docs/distribution.md) written, signature to be chosen. See
 [docs/roadmap.md](docs/roadmap.md). Existing crates: `rsvc-core`, `rsvc-services`, `rsvc-tasks`, `rsvc-platform`, `rsvc-engine`,
 `rsvc-helper`, `rsvc-app`, `tools/probe`; the others are created when needed.
 

@@ -82,8 +82,8 @@ applies to an undo as to any other change, and the user has to confirm it.
 - **Malware already running as the same user** could manipulate our app while the helper is active. Microsoft does not
   consider UAC a complete security boundary, and neither do we. The short life of the helper and the closed list
   of commands limit the damage.
-- **Portable copy**: in a folder the user can write to, the helper file can be replaced. If a portable version is
-  published, it will be read-only.
+- **Copy in another folder**: where the user can write, the helper file can be replaced. This is why the
+  [installer](distribution.md) accepts only `Program Files` and there is no portable version.
 - **Unsigned releases**: SmartScreen and antivirus programs may warn. Code signing should be in place before M3 is
   distributed, and is a requirement for M4.
 
