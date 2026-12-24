@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 
 /// To be increased whenever a message changes. The two programs are installed together, so there is no need to
 /// understand other versions: only to notice them.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// Longer messages are refused before reading them.
 const MAX_LENGTH: usize = 64 * 1024;

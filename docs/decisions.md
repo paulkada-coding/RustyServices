@@ -49,6 +49,9 @@ says so.
 | 42 | 2026-12-24 | The logo is a gear with a clock face, with a simpler drawing up to 24 px | Services run by themselves, tasks at a set time. Half a gear and half a clock was more original, but not readable at 16 px |
 | 43 | 2026-12-24 | In the tree, a service with several dependencies is only under the first that exists | Repeating it would make the numbers wrong and the selection ambiguous; the details list them all |
 | 44 | 2026-12-24 | The app has the look of HyperTask and draws its own title bar ([appearance](ui.md#appearance-and-language)) | Asked by the user. HyperTask is made with the same libraries and its MIT license allows taking the colours. The accent is ours and not that of Windows, so that the contrast can be checked by a test |
+| 45 | 2026-12-24 | Services and tasks are in two tabs instead of one list | Asked by the user. Each kind can have the columns that make sense for it; during a search the tabs say what is found in each |
+| 46 | 2026-12-24 | The properties of a service that can be changed are the start type and what happens if it fails | They are those of the Windows console, without the account, and can be undone. No password and no command line reach the program with administrator rights |
+| 47 | 2026-12-24 | The choices of the properties become one change, with its preview | The same checks, history and undo as the others |
 
 ## Open questions
 

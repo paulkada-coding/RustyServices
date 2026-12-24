@@ -9,19 +9,30 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use rsvc_core::{
     model::{Loadable, Snapshot},
     outline::{Branch, Layout, Line, Outline, View},
-    row::{EntryId, EntryState, Row, Rows},
+    row::{EntryId, EntryKind, EntryState, Row, Rows},
     view::{Counts, Lines, Query, Sort, SortKey, arrange, arrange_in_place},
 };
 use rsvc_engine::Request;
 use std::{ops::Range, rc::Rc};
 
-const COLUMNS: [(SortKey, &str, f32); 6] = [
-    (SortKey::Name, text::COLUMN_NAME, 300.),
-    (SortKey::Kind, text::COLUMN_KIND, 75.),
-    (SortKey::State, text::COLUMN_STATE, 115.),
-    (SortKey::Starts, text::COLUMN_STARTS, 185.),
-    (SortKey::Memory, text::COLUMN_MEMORY, 85.),
-    (SortKey::Cpu, text::COLUMN_CPU, 65.),
+const COLUMNS: usize = 5;
+
+/// In the order of [`EntryKind::ALL`]: each kind has the columns that make sense for it.
+const TABS: [[(SortKey, &str, f32); COLUMNS]; 2] = [
+    [
+        (SortKey::Name, text::COLUMN_NAME, 340.),
+        (SortKey::State, text::COLUMN_STATE, 115.),
+        (SortKey::Starts, text::COLUMN_STARTS, 185.),
+        (SortKey::Memory, text::COLUMN_MEMORY, 85.),
+        (SortKey::Cpu, text::COLUMN_CPU, 65.),
+    ],
+    [
+        (SortKey::Name, text::COLUMN_NAME, 300.),
+        (SortKey::State, text::COLUMN_STATE, 105.),
+        (SortKey::Starts, text::COLUMN_STARTS, 185.),
+        (SortKey::LastRun, text::COLUMN_LAST_RUN, 130.),
+        (SortKey::NextRun, text::COLUMN_NEXT_RUN, 130.),
+    ],
 ];
 
 /// How much further in the lines are for each level; also the room of the arrow that opens and closes.
@@ -29,6 +40,21 @@ const LEVEL: f32 = 20.;
 
 /// As that of the table, for the cells that have it inside.
 const CELL_MARGIN: Pixels = px(8.);
+
+/// To be called after every change of the list, instead of the function of the widget: that one asks for the columns again,
+/// and would put them back to their first width, even while the user is dragging one.
+pub fn refresh(table: &mut TableState<EntryList>, cx: &mut Context<TableState<EntryList>>) {
+    // Until the next line but one the widget has the columns of the tab it was showing.
+    let shown = table.delegate().shown_tab;
+    for column in 0..COLUMNS {
+        if let Some(width) = table.col_width(column) {
+            table.delegate_mut().widths[shown][column] = width;
+        }
+    }
+    let list = table.delegate_mut();
+    list.shown_tab = list.tab();
+    table.refresh(cx);
+}
 
 pub struct EntryList {
     rows: Rows,
@@ -38,7 +64,8 @@ pub struct EntryList {
     layout: Layout,
     counts: Counts,
     query: Query,
-    sort: Sort,
+    /// One for each tab, like the widths.
+    sorts: [Sort; 2],
     /// The pointer is over the list: no line may move under it.
     pointed: bool,
     /// Some names are still missing.
@@ -46,6 +73,10 @@ pub struct EntryList {
     /// Who made each entry has been read once: until then those of Windows are among the others.
     sorted_out: bool,
     visible: Range<usize>,
+    /// As the user has made them.
+    widths: [[Pixels; COLUMNS]; 2],
+    /// The tab whose columns the widget has.
+    shown_tab: usize,
     send: Rc<dyn Fn(Request)>,
 }
 
@@ -58,11 +89,13 @@ impl EntryList {
             layout: Layout::default(),
             counts: Counts::default(),
             query: Query::default(),
-            sort: Sort::default(),
+            sorts: Default::default(),
             pointed: false,
             incomplete: true,
             sorted_out: false,
             visible: 0..0,
+            widths: TABS.map(|columns| columns.map(|(_, _, width)| px(width))),
+            shown_tab: 0,
             send,
         }
     }
@@ -77,11 +110,23 @@ impl EntryList {
         let first_time = sorted_out && !self.sorted_out;
         self.sorted_out |= sorted_out;
         if self.pointed && !first_time {
-            self.lines = arrange_in_place(self.rows.list(), &self.query, self.sort, &shown);
+            self.lines = arrange_in_place(self.rows.list(), &self.query, self.sort(), &shown);
             self.update_outline(true);
         } else {
             self.arrange();
         }
+    }
+
+    fn tab(&self) -> usize {
+        self.query.kind as usize
+    }
+
+    fn sort(&self) -> Sort {
+        self.sorts[self.tab()]
+    }
+
+    fn key(&self, column: usize) -> SortKey {
+        TABS[self.tab()][column].0
     }
 
     pub fn query(&self) -> &Query {
@@ -113,6 +158,11 @@ impl EntryList {
     /// `None` if the line is a heading or a folder, which are not entries.
     pub fn row(&self, line: usize) -> Option<&Row> {
         Some(&self.rows.list()[self.outline.lines.get(line)?.entry?])
+    }
+
+    /// Where an entry is now, if it can be seen.
+    pub fn line_of(&self, id: &EntryId) -> Option<usize> {
+        (0..self.outline.lines.len()).find(|&line| self.row(line).is_some_and(|row| row.id == *id))
     }
 
     pub fn first_entry(&self) -> Option<usize> {
@@ -177,14 +227,14 @@ impl EntryList {
     }
 
     fn arrange(&mut self) {
-        self.lines = arrange(self.rows.list(), &self.query, self.sort);
+        self.lines = arrange(self.rows.list(), &self.query, self.sort());
         self.update_outline(false);
     }
 
     /// `in_place`: the entries already shown stay in their section and under their parent.
     fn update_outline(&mut self, in_place: bool) {
         let before = in_place.then_some(&self.outline);
-        self.outline = Outline::new(self.rows.list(), &self.lines.order, self.sort, &self.layout, before);
+        self.outline = Outline::new(self.rows.list(), &self.lines.order, self.sort(), &self.layout, before);
         self.tell_visible();
     }
 
@@ -194,10 +244,9 @@ impl EntryList {
         (self.send)(Request::Show(entries.collect()));
     }
 
-    fn cell(row: &Row, column: usize) -> SharedString {
-        match COLUMNS[column].0 {
+    fn cell(&self, row: &Row, column: usize) -> SharedString {
+        match self.key(column) {
             SortKey::Name => row.name.clone().into(),
-            SortKey::Kind => row.id.kind().label().into(),
             SortKey::State => text::loadable(&row.state, |state| state.label().into()).into(),
             SortKey::Starts => match &row.starts {
                 Loadable::Ready(starts) => starts.clone().into(),
@@ -205,6 +254,12 @@ impl EntryList {
             },
             SortKey::Memory => text::load(&row.load, |load| text::memory(load.memory)).into(),
             SortKey::Cpu => text::load(&row.load, |load| text::cpu(load.cpu)).into(),
+            SortKey::LastRun => {
+                text::loadable(&row.last_run, |time| text::time_or(*time, text::NEVER)).into()
+            }
+            SortKey::NextRun => {
+                text::loadable(&row.next_run, |time| text::time_or(*time, text::NOTHING)).into()
+            }
         }
     }
 }
@@ -228,7 +283,7 @@ fn is_number(key: SortKey) -> bool {
 fn toggle(table: &mut TableState<EntryList>, branch: &Branch, cx: &mut Context<TableState<EntryList>>) {
     table.delegate_mut().toggle(branch);
     // The selection has to find its entry again.
-    table.refresh(cx);
+    refresh(table, cx);
     cx.notify();
 }
 
@@ -250,14 +305,18 @@ fn render_heading(line: &Line, column: usize, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The same column again reverses the order. Numbers start from the largest, which is what one looks for.
+/// The same column again reverses the order. Numbers start from the largest and runs from the last one, which is what one
+/// looks for.
 fn next_sort(now: Sort, key: SortKey) -> Sort {
-    Sort { key, descending: if now.key == key { !now.descending } else { is_number(key) } }
+    Sort {
+        key,
+        descending: if now.key == key { !now.descending } else { is_number(key) || key == SortKey::LastRun },
+    }
 }
 
 impl TableDelegate for EntryList {
     fn columns_count(&self, _: &App) -> usize {
-        COLUMNS.len()
+        COLUMNS
     }
 
     fn rows_count(&self, _: &App) -> usize {
@@ -265,10 +324,12 @@ impl TableDelegate for EntryList {
     }
 
     fn column(&self, ix: usize, _: &App) -> Column {
-        let (key, name, width) = COLUMNS[ix];
-        let column = Column::new(name, name).width(px(width)).movable(false);
+        let (key, name, _) = TABS[self.tab()][ix];
+        // Never so narrow that it cannot be found again.
+        let column =
+            Column::new(name, name).min_width(px(50.)).width(self.widths[self.tab()][ix]).movable(false);
         // The widget asks again at every refresh: without the real order it would forget it.
-        let column = match self.sort {
+        let column = match self.sort() {
             Sort { key: current, .. } if current != key => column.sortable(),
             Sort { descending: true, .. } => column.descending(),
             _ => column.ascending(),
@@ -285,12 +346,12 @@ impl TableDelegate for EntryList {
         cx: &mut Context<TableState<Self>>,
     ) {
         // The order proposed by the widget goes through "none", which this list does not have.
-        self.sort = next_sort(self.sort, COLUMNS[column].0);
+        self.sorts[self.tab()] = next_sort(self.sort(), self.key(column));
         self.arrange();
         // The selection has to find its entry in the new order; the table is busy until this call ends.
         let table = cx.weak_entity();
         cx.defer(move |cx| {
-            table.update(cx, |table, cx| table.refresh(cx)).ok();
+            table.update(cx, refresh).ok();
         });
     }
 
@@ -301,9 +362,10 @@ impl TableDelegate for EntryList {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        let (key, name, _) = COLUMNS[column];
+        let (key, name, _) = TABS[self.tab()][column];
         div()
             .id(("title", column))
+            .debug_selector(|| format!("title-{column}"))
             .flex_1()
             .when(is_number(key), |title| title.pl(CELL_MARGIN).text_right())
             .child(name)
@@ -330,11 +392,11 @@ impl TableDelegate for EntryList {
             return Some(text::heading_in_words(branch, shown.count, shown.open).into());
         };
         let load = &row.load;
-        Some(match COLUMNS[column].0 {
+        Some(match self.key(column) {
             SortKey::Name if shown.branch.is_some() => text::parent_in_words(&row.name, shown.open).into(),
             SortKey::Memory => text::load_in_words(load, |load| text::memory(load.memory)).into(),
             SortKey::Cpu => text::load_in_words(load, |load| text::cpu(load.cpu)).into(),
-            _ => Self::cell(row, column),
+            _ => self.cell(row, column),
         })
     }
 
@@ -365,7 +427,13 @@ impl TableDelegate for EntryList {
     }
 
     fn render_empty(&mut self, _: &mut Window, cx: &mut Context<TableState<Self>>) -> impl IntoElement {
-        let label = if self.incomplete { text::READING } else { text::NO_MATCH };
+        let other = EntryKind::ALL[1 - self.tab()];
+        let label = match self.counts.found[other as usize] {
+            _ if self.incomplete => text::READING.into(),
+            // The user may be looking for something of the other kind.
+            found if found > 0 && self.query.is_search() => text::found_elsewhere(other, found),
+            _ => text::NO_MATCH.into(),
+        };
         h_flex().size_full().justify_center().text_color(cx.theme().muted_foreground).child(label)
     }
 
@@ -382,8 +450,8 @@ impl TableDelegate for EntryList {
         let Some(row) = self.row(line) else {
             return render_heading(shown, column, cx);
         };
-        let label = Self::cell(row, column);
-        if COLUMNS[column].0 == SortKey::Name && self.layout.view != View::List {
+        let (key, label) = (self.key(column), self.cell(row, column));
+        if key == SortKey::Name && self.layout.view != View::List {
             let arrow = shown.branch.clone().map(|branch| {
                 // Over the arrow drawn by `indent`, as tall as the line to be easy to click.
                 div()
@@ -406,8 +474,8 @@ impl TableDelegate for EntryList {
                 .into_any_element();
         }
         let theme = cx.theme();
-        let known = match COLUMNS[column].0 {
-            SortKey::Name | SortKey::Kind => true,
+        let known = match key {
+            SortKey::Name => true,
             SortKey::State => row.state.ready().is_some(),
             SortKey::Starts => row.starts.ready().is_some(),
             // Most services use no CPU at a given moment: the numbers that matter have to stand out.
@@ -415,14 +483,16 @@ impl TableDelegate for EntryList {
             SortKey::Cpu => {
                 row.load.ready().is_some_and(|load| load.is_some_and(|load| load.cpu >= Some(0.05)))
             }
+            SortKey::LastRun => row.last_run.ready().is_some_and(Option::is_some),
+            SortKey::NextRun => row.next_run.ready().is_some_and(Option::is_some),
         };
         let load = row.load.ready().copied().flatten();
-        let heat = load.map_or(0., |load| match COLUMNS[column].0 {
+        let heat = load.map_or(0., |load| match key {
             SortKey::Memory => heat::memory(load.memory),
             SortKey::Cpu => load.cpu.map_or(0., heat::cpu),
             _ => 0.,
         });
-        if is_number(COLUMNS[column].0) {
+        if is_number(key) {
             return h_flex()
                 .size_full()
                 .justify_end()
@@ -436,7 +506,7 @@ impl TableDelegate for EntryList {
             return div().truncate().text_color(theme.muted_foreground).child(label).into_any_element();
         }
         let state = match row.state {
-            Loadable::Ready(state) if COLUMNS[column].0 == SortKey::State => state,
+            Loadable::Ready(state) if key == SortKey::State => state,
             _ => return div().truncate().child(label).into_any_element(),
         };
         let color = match state {

@@ -8,6 +8,7 @@ mod history;
 mod link;
 mod look;
 mod preview;
+mod properties;
 mod table;
 mod text;
 mod window;

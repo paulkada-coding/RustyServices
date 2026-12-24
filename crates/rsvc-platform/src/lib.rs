@@ -9,5 +9,6 @@ pub mod error;
 pub mod helper;
 pub mod origin;
 pub mod pipe;
+pub mod privilege;
 pub mod process;
 pub mod signature;

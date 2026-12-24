@@ -156,19 +156,35 @@ pub enum Dependency {
     Group(String),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RecoveryAction {
     Nothing,
     Restart,
+    /// A second way of restarting a service, which few of them use.
+    OwnRestart,
     RestartPc,
     RunCommand,
+    /// Added by a version of Windows newer than this app, which could not put it back.
+    Unknown,
 }
 
-/// What Windows does when a service fails.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Recovery {
+/// What Windows does when a service fails. All that this app can change: not the command, or it could be used to run any
+/// program with full rights.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OnFailure {
     /// For the first failure, the second, and so on; the last one is repeated. With the delay in milliseconds.
     pub actions: Vec<(RecoveryAction, u32)>,
+    /// After how many seconds without failures the next one is again the first. `None`: never, or there are no actions.
+    pub forget_after: Option<u32>,
+    /// Also when the service stops by itself and reports an error, not only when its process disappears.
+    pub on_errors: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Recovery {
+    pub on_failure: OnFailure,
+    /// For [`RecoveryAction::RunCommand`].
     pub command: String,
 }
 

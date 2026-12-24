@@ -11,6 +11,7 @@ hand have not been done, and nothing has been tried on Windows 11 for ordinary (
 | 2026-12-24 | GitHub Actions, Windows Server 2025 | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51596584817): 105 checks, all passed |
 | 2026-12-24 | GitHub Actions, Windows Server 2025 and Windows 11 Enterprise for ARM | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51611183176): 105 checks, and 10 steps from the window, all passed on both |
 
+The changes to what happens if a service fails were added after these runs, and have not been tested yet.
 
 ## Preparation
 
@@ -42,13 +43,13 @@ and tests refuse to run if the firmware does not say that this is a virtual mach
 
 | Tested | How |
 |---|---|
-| Every command and its undo | State and start type are compared with those of before, also between every pair of start types |
+| Every command and its undo | State, start type and what happens if it fails are compared with those of before, also between every pair of choices |
 | Dependents | They stop with the service, and start again with the undo |
 | A service that fails to start, one that takes 75 s to stop | An error with its code; "still stopping", which is not an error |
 | Requests that the app would not make | Essential, protected or missing service, dependent not mentioned, wrong starting point, two entries together |
 | Messages that make no sense | Too long, not JSON, unknown command, another version: the helper closes without an answer |
 | Wrong ways to start the helper | Without a name, with a path instead of a name, with a pipe made by another program |
-| From the window | Start, disable and their undo, for services and a task; a preview without confirming; the history |
+| From the window | Start, disable, properties and their undo, for services and a task; a preview without confirming; the history |
 | Closing the app while a service is stopping | The app closes at once, the helper completes the change and ends, and the next start says that the result is not known |
 
 ## Tests by hand

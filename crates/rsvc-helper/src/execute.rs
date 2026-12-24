@@ -107,6 +107,12 @@ impl<S: ServiceControl, T: TaskControl> Executor<S, T> {
                 [name].into_iter().chain(dependents.iter().rev()).try_for_each(|name| self.start(name))
             }
             Command::SetStartType { name, to, .. } => self.set_start_type(name, *to),
+            Command::SetOnFailure { name, to, .. } => {
+                self.services.set_on_failure(name, to)?;
+                let now = self.services.config(name)?.recovery;
+                let is_kept = now.ready().is_some_and(|now| now.on_failure == *to);
+                if is_kept { Ok(()) } else { Err(explain("Windows did not keep the change.")) }
+            }
             Command::SetTaskEnabled { path, to, .. } => {
                 self.tasks.set_enabled(path, *to)?;
                 let is_enabled = self.tasks.status(path)?.state != TaskState::Disabled;

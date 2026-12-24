@@ -102,13 +102,13 @@ impl Test {
         Snapshot { services, tasks: vec![Arc::new(task)], ..Default::default() }
     }
 
-    /// What the tests can change: the state and the start type of the test services, and whether the task is enabled.
+    /// What the tests can change: the state and the properties of the test services, and whether the task is enabled.
     fn state(&mut self) -> Vec<String> {
         let snapshot = self.snapshot();
         let ours = snapshot.services.iter().filter(|service| service.status.name.0.starts_with("rsvc-test-"));
         let state = |service: &Arc<Service>| {
-            let start_type = service.config.ready().map(|config| config.start_type);
-            format!("{} {:?} {start_type:?}", service.status.name.0, service.status.state)
+            let config = service.config.ready().map(|config| (config.start_type, &config.recovery));
+            format!("{} {:?} {config:?}", service.status.name.0, service.status.state)
         };
         let task = snapshot.tasks[0].status.ready().map(|status| status.state != TaskState::Disabled);
         ours.map(state).chain([format!("task enabled {task:?}")]).collect()
@@ -180,6 +180,7 @@ impl Test {
             }
         }
         self.change(&base, &[Change::Stop]);
+        self.recovery(&base);
 
         let (_, answer) = self.execute(&service("rsvc-test-fails"), &[Change::Start]);
         let failed = matches!(&answer, Answer::Failed { done: 0, problem } if problem.code != 0);
@@ -198,6 +199,35 @@ impl Test {
         self.change(&task, &[Change::StopTask]);
     }
 
+    /// Each choice starting from each other one. The service has to be stopped and manual.
+    fn recovery(&mut self, entry: &EntryId) {
+        use RecoveryAction::{Nothing, OwnRestart, Restart, RestartPc};
+        let choice = |actions: &[(RecoveryAction, u32)], forget_after, on_errors| {
+            Change::SetOnFailure(OnFailure { actions: actions.to_vec(), forget_after, on_errors })
+        };
+        let choices = [
+            choice(&[(Restart, 60_000); 3], Some(86_400), false),
+            choice(&[(Nothing, 0), (OwnRestart, 5), (Restart, 0)], None, true),
+            // It asks for a right that is switched off at first.
+            choice(&[(Restart, 1000), (RestartPc, 60_000)], Some(0), false),
+            choice(&[], None, true),
+            choice(&[], None, false),
+        ];
+        for (ix, from) in choices.iter().enumerate() {
+            // A new service already is as in the last one.
+            if ix > 0 {
+                self.change(entry, std::slice::from_ref(from));
+            } else {
+                self.there_and_back(entry, std::slice::from_ref(from));
+                self.change(entry, std::slice::from_ref(from));
+            }
+            for to in choices.iter().filter(|to| *to != from) {
+                self.there_and_back(entry, std::slice::from_ref(to));
+            }
+        }
+        self.there_and_back(entry, &[choices[0].clone(), Change::SetStartType(StartType::Disabled)]);
+    }
+
     /// Well written, but not something that the app would ask.
     fn hostile_requests(&mut self) {
         let name = |name: &str| ServiceName(name.into());
@@ -206,6 +236,11 @@ impl Test {
         let before = self.state();
         let (from, to) = (StartType::Automatic, StartType::Disabled);
         let set = |target: &str, from, to| Command::SetStartType { name: name(target), from, to };
+        let fail = |target: &str, action| Command::SetOnFailure {
+            name: name(target),
+            from: OnFailure::default(),
+            to: OnFailure { actions: vec![(action, 0)], ..Default::default() },
+        };
         let mut requests = vec![
             ("an essential service", vec![stop("RpcSs")], Refusal::Essential),
             ("the start of an essential service", vec![set("RpcSs", from, to)], Refusal::Essential),
@@ -220,6 +255,16 @@ impl Test {
                 "a start type for drivers",
                 vec![set("rsvc-test-base", StartType::Manual, StartType::Boot)],
                 Refusal::NotKnown,
+            ),
+            (
+                "the recovery of an essential service",
+                vec![fail("RpcSs", RecoveryAction::Nothing)],
+                Refusal::Essential,
+            ),
+            (
+                "a command that it does not have",
+                vec![fail("rsvc-test-base", RecoveryAction::RunCommand)],
+                Refusal::Invalid,
             ),
             ("nothing", vec![], Refusal::Invalid),
             ("two entries at once", vec![stop("rsvc-test-user"), stop("rsvc-test-slow")], Refusal::Invalid),

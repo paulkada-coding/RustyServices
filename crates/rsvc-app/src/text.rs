@@ -10,10 +10,10 @@ use rsvc_core::{
     source::{Problem, SourceError},
     time::LocalTime,
     view::Filter,
+    words,
 };
 
 pub const APP_NAME: &str = "RustyServices";
-pub const LIST_LABEL: &str = "Services and scheduled tasks";
 pub const SEARCH: &str = "Search services and tasks...";
 pub const REFRESH: &str = "Refresh everything (F5)";
 pub const HIDE_WINDOWS: &str = "Hide Windows";
@@ -25,11 +25,12 @@ pub const OPEN_SERVICES: &str = "Open Windows Services";
 pub const OPEN_TASKS: &str = "Open Windows Task Scheduler";
 
 pub const COLUMN_NAME: &str = "Name";
-pub const COLUMN_KIND: &str = "Kind";
 pub const COLUMN_STATE: &str = "State";
 pub const COLUMN_STARTS: &str = "Starts";
 pub const COLUMN_MEMORY: &str = "Memory";
 pub const COLUMN_CPU: &str = "CPU";
+pub const COLUMN_LAST_RUN: &str = "Last run";
+pub const COLUMN_NEXT_RUN: &str = "Next run";
 
 pub const FIELD_STARTS: &str = "Starts";
 pub const FIELD_SERVICE_NAME: &str = "Service name";
@@ -56,6 +57,16 @@ pub const FIELD_RECOVERY: &str = "If it fails";
 pub const FIELD_DOES: &str = "What it does";
 
 pub const START_TYPE: &str = "Start type";
+pub const PROPERTIES: &str = "Properties…";
+pub const CONTINUE: &str = "Continue…";
+pub const IF_IT_FAILS: &str = "IF IT FAILS, WINDOWS WILL";
+pub const FAILURES: [&str; 3] = ["The first time", "The second time", "After that"];
+/// For a screen reader, next to the action of each failure.
+pub const FAILURE_DELAYS: [&str; 3] = ["Wait the first time", "Wait the second time", "Wait after that"];
+pub const START_OVER: &str = "Count again from one";
+pub const ON_ERRORS: &str = "Also when it stops by itself and reports an error";
+pub const FAILURE_NOT_KNOWN: &str = "This cannot be changed for this service.";
+pub const OTHER_PROPERTIES: &str = "Account and password can be changed only in Windows Services.";
 pub const CLOSE: &str = "Close";
 pub const HISTORY: &str = "History of changes";
 pub const NO_CHANGES: &str = "Nothing has been changed with this app yet.";
@@ -79,17 +90,31 @@ pub const CHECKING: &str = "Checking who made each entry…";
 pub const CHECKING_SLOW: &str = "Checking a file is taking long";
 pub const NO_MATCH: &str = "Nothing matches the search and the filters";
 
-pub fn kind(kind: Option<EntryKind>) -> &'static str {
+/// The name of a tab.
+pub fn kind(kind: EntryKind) -> &'static str {
     match kind {
-        None => "All",
-        Some(EntryKind::Service) => "Services",
-        Some(EntryKind::Task) => "Tasks",
+        EntryKind::Service => "Services",
+        EntryKind::Task => "Scheduled tasks",
     }
+}
+
+/// For a screen reader: "Services, 289 entries".
+pub fn kind_in_words(kind: EntryKind, count: usize) -> String {
+    format!("{}, {}", self::kind(kind), entries(count))
+}
+
+/// The search found nothing in this tab, but `count` in the other one.
+pub fn found_elsewhere(other: EntryKind, count: usize) -> String {
+    format!("Nothing here. In “{}”: {}", kind(other), entries(count))
+}
+
+pub fn time_or(time: Option<LocalTime>, otherwise: &str) -> String {
+    time.map_or_else(|| otherwise.into(), |time| time.to_string())
 }
 
 pub fn view(view: View) -> &'static str {
     match view {
-        View::ByType => "By type",
+        View::Sections => "Groups",
         View::List => "List",
         View::Tree => "Tree",
     }
@@ -97,7 +122,7 @@ pub fn view(view: View) -> &'static str {
 
 pub fn view_hint(view: View) -> &'static str {
     match view {
-        View::ByType => "Services and tasks apart, those of Windows at the end",
+        View::Sections => "What is part of Windows apart, at the end",
         View::List => "One list, without groups",
         View::Tree => "Tasks in their folders, services under the one they depend on",
     }
@@ -106,8 +131,8 @@ pub fn view_hint(view: View) -> &'static str {
 /// The name of a heading or of a folder.
 pub fn branch(branch: &Branch) -> &str {
     match branch {
-        Branch::Section(Section::Services) | Branch::Kind(EntryKind::Service) => "Services",
-        Branch::Section(Section::Tasks) | Branch::Kind(EntryKind::Task) => "Scheduled tasks",
+        Branch::Section(Section::Services) => "Services",
+        Branch::Section(Section::Tasks) => "Scheduled tasks",
         Branch::Section(Section::WindowsServices) => "Windows services",
         Branch::Section(Section::WindowsTasks) => "Windows tasks",
         Branch::Folder(path) => path.rsplit('\\').next().unwrap_or(path),
@@ -157,6 +182,32 @@ pub fn undo(name: &str) -> String {
     format!("{UNDO} the change to {name}")
 }
 
+pub fn properties_of(name: &str) -> String {
+    format!("Properties of “{name}”")
+}
+
+pub fn its_command(command: &str) -> String {
+    format!("Its command, which can be changed only in Windows Services: {command}")
+}
+
+/// Milliseconds.
+pub fn delay(delay: u32) -> String {
+    match delay {
+        0 => "at once".into(),
+        1..1000 => format!("after {delay} ms"),
+        _ => format!("after {}", words::duration(u64::from(delay / 1000))),
+    }
+}
+
+/// Seconds without failures.
+pub fn forget_after(time: Option<u32>) -> String {
+    match time {
+        None => "never".into(),
+        Some(0) => "every time".into(),
+        Some(time) => format!("after {} without failures", words::duration(time.into())),
+    }
+}
+
 pub fn changing(name: &str) -> String {
     format!("Changing “{name}”… Windows may ask for permission.")
 }
@@ -191,7 +242,7 @@ pub fn unreadable_changes(count: usize) -> String {
 }
 
 /// The choice next to a suggested change: "Also set it to manual".
-pub fn also(change: Change) -> String {
+pub fn also(change: &Change) -> String {
     let label = change.label().to_lowercase();
     match label.strip_prefix("set to ") {
         Some(start_type) => format!("Also set it to {start_type}"),
@@ -295,7 +346,7 @@ pub fn unreadable_folders(count: usize) -> String {
 
 /// `None` if reading this kind goes well.
 pub fn trouble(kind: EntryKind, progress: &Progress) -> Option<String> {
-    let what = self::kind(Some(kind));
+    let what = self::kind(kind);
     if let Some(error) = &progress.problem {
         let reason = match error {
             SourceError::Denied => DENIED.into(),
@@ -322,8 +373,8 @@ mod tests {
     #[test]
     fn suggested_changes() {
         use rsvc_core::model::StartType;
-        assert_eq!(also(Change::SetStartType(StartType::Manual)), "Also set it to manual");
-        assert_eq!(also(Change::Stop), "Also stop it");
+        assert_eq!(also(&Change::SetStartType(StartType::Manual)), "Also set it to manual");
+        assert_eq!(also(&Change::Stop), "Also stop it");
     }
 
     #[test]
@@ -364,6 +415,9 @@ mod tests {
         let good = Progress { reading: true, ..Default::default() };
         assert_eq!(trouble(EntryKind::Task, &good), None);
         let denied = Progress { problem: Some(SourceError::Denied), ..Default::default() };
-        assert_eq!(trouble(EntryKind::Task, &denied).unwrap(), "Tasks cannot be read: Access denied");
+        assert_eq!(
+            trouble(EntryKind::Task, &denied).unwrap(),
+            "Scheduled tasks cannot be read: Access denied"
+        );
     }
 }

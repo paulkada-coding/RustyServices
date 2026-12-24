@@ -3,8 +3,8 @@
 
 use crate::{
     model::{
-        Dependency, Loadable, Origin, Service, ServiceConfig, ServiceName, ServiceState, Snapshot, StartType,
-        Task, TaskPath, TaskState,
+        Dependency, Loadable, OnFailure, Origin, RecoveryAction, Service, ServiceConfig, ServiceName,
+        ServiceState, Snapshot, StartType, Task, TaskPath, TaskState,
     },
     policy::{self, Class},
     row::{EntryId, start_text},
@@ -18,12 +18,13 @@ use std::{
 };
 
 /// What the user asks for one entry.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
     Start,
     Stop,
     Restart,
     SetStartType(StartType),
+    SetOnFailure(OnFailure),
     EnableTask,
     DisableTask,
     RunTask,
@@ -54,6 +55,11 @@ pub enum Command {
         name: ServiceName,
         from: StartType,
         to: StartType,
+    },
+    SetOnFailure {
+        name: ServiceName,
+        from: OnFailure,
+        to: OnFailure,
     },
     SetTaskEnabled {
         path: TaskPath,
@@ -127,7 +133,7 @@ impl fmt::Display for Refusal {
             Self::Disabled(name) => write!(f, "“{name}” is disabled, so it cannot start."),
             Self::UserCopy => write!(
                 f,
-                "Windows makes this service again at each sign-in, so how it starts cannot be changed here."
+                "Windows makes this service again at each sign-in, so its properties cannot be changed here."
             ),
             Self::NothingToDo => write!(f, "It is already so."),
             Self::ChangedSince => write!(f, "It was changed again in the meantime."),
@@ -169,11 +175,17 @@ pub struct Plan {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Offers {
     pub possible: Vec<Change>,
+    /// What happens if it fails can be changed too: there are too many ways to list them.
+    pub on_failure: bool,
     /// Why others are not, each reason once.
     pub refused: Vec<Refusal>,
 }
 
-const START_TYPES: [StartType; 4] =
+/// Much more than any service has.
+const MAX_ACTIONS: usize = 32;
+
+/// Those of services, from the most available to the least. The others are for drivers.
+pub const START_TYPES: [StartType; 4] =
     [StartType::Automatic, StartType::AutomaticDelayed, StartType::Manual, StartType::Disabled];
 
 pub fn offers(snapshot: &Snapshot, entry: &EntryId) -> Offers {
@@ -185,8 +197,9 @@ pub fn offers(snapshot: &Snapshot, entry: &EntryId) -> Offers {
             return offers;
         }
     };
+    offers.on_failure = planner.on_failure().is_ok();
     for change in planner.candidates() {
-        match planner.clone().plan(&[change]) {
+        match planner.clone().plan(std::slice::from_ref(&change)) {
             Ok(_) => offers.possible.push(change),
             Err(Refusal::NothingToDo) => {}
             Err(refusal) if offers.refused.contains(&refusal) => {}
@@ -231,6 +244,15 @@ pub fn undo(snapshot: &Snapshot, commands: &[Command]) -> Result<Option<Plan>, R
                 }
                 Change::SetStartType(*from)
             }
+            Command::SetOnFailure { name, from, to } => {
+                let now = Planner::new(snapshot, &EntryId::Service(name.clone()))?.on_failure()?.0;
+                if now == *from {
+                    continue;
+                } else if now != *to {
+                    return Err(Refusal::ChangedSince);
+                }
+                Change::SetOnFailure(from.clone())
+            }
             Command::SetTaskEnabled { from: true, .. } => Change::EnableTask,
             Command::SetTaskEnabled { from: false, .. } => Change::DisableTask,
             Command::RestartService { .. } | Command::RunTask { .. } | Command::StopTask { .. } => continue,
@@ -242,10 +264,10 @@ pub fn undo(snapshot: &Snapshot, commands: &[Command]) -> Result<Option<Plan>, R
     // Someone may have already put back a part of it.
     let mut left = Vec::new();
     for change in &changes {
-        match planner.clone().plan(&[*change]) {
+        match planner.clone().plan(std::slice::from_ref(change)) {
             Err(Refusal::NothingToDo) => {}
             // It can become possible with the other change: a disabled service that has to start.
-            _ => left.push(*change),
+            _ => left.push(change.clone()),
         }
     }
     if left.is_empty() {
@@ -272,6 +294,7 @@ pub fn verify(snapshot: &Snapshot, commands: &[Command]) -> Result<(), Refusal> 
         Command::StopService { .. } => Change::Stop,
         Command::RestartService { .. } => Change::Restart,
         Command::SetStartType { to, .. } => Change::SetStartType(*to),
+        Command::SetOnFailure { to, .. } => Change::SetOnFailure(to.clone()),
         Command::SetTaskEnabled { to: true, .. } => Change::EnableTask,
         Command::SetTaskEnabled { to: false, .. } => Change::DisableTask,
         Command::RunTask { .. } => Change::RunTask,
@@ -310,6 +333,10 @@ pub fn is_in_place(snapshot: &Snapshot, command: &Command) -> Option<bool> {
         Command::SetStartType { name, to, .. } => {
             let service = snapshot.services.iter().find(|service| service.status.name == *name)?;
             Some(service.config.ready()?.start_type == *to)
+        }
+        Command::SetOnFailure { name, to, .. } => {
+            let service = snapshot.services.iter().find(|service| service.status.name == *name)?;
+            Some(service.config.ready()?.recovery.ready()?.on_failure == *to)
         }
         Command::SetTaskEnabled { path, to, .. } => {
             let task = snapshot.tasks.iter().find(|task| task.path == *path)?;
@@ -432,6 +459,8 @@ struct Planner<'a> {
     then: Vec<ServiceName>,
     /// What the start type is going to be, if one of the changes sets it.
     new_start_type: Option<StartType>,
+    /// What happens if it fails, after the changes already planned.
+    new_on_failure: Option<OnFailure>,
     plan: Plan,
 }
 
@@ -478,7 +507,7 @@ impl<'a> Planner<'a> {
             notes: Vec::new(),
             also: None,
         };
-        Ok(Self { target, then: Vec::new(), new_start_type: None, plan })
+        Ok(Self { target, then: Vec::new(), new_start_type: None, new_on_failure: None, plan })
     }
 
     /// What to offer: the changes that would not change anything are left out.
@@ -514,20 +543,23 @@ impl<'a> Planner<'a> {
             _ => None,
         });
         for change in &changes {
-            planner.add(*change)?;
+            planner.add(change)?;
         }
         let mut plan = planner.plan;
-        plan.also = plan.also.filter(|also| changes.len() == 1 && alone.plan(&[changes[0], *also]).is_ok());
+        plan.also = plan
+            .also
+            .filter(|also| changes.len() == 1 && alone.plan(&[changes[0].clone(), also.clone()]).is_ok());
         plan.changes = changes;
         Ok(plan)
     }
 
-    fn add(&mut self, change: Change) -> Result<(), Refusal> {
+    fn add(&mut self, change: &Change) -> Result<(), Refusal> {
         match (self.target.clone(), change) {
             (Target::Service { .. }, Change::Start) => self.start(),
             (Target::Service { .. }, Change::Stop) => self.stop(false),
             (Target::Service { .. }, Change::Restart) => self.stop(true),
-            (Target::Service { .. }, Change::SetStartType(to)) => self.set_start_type(to),
+            (Target::Service { .. }, Change::SetStartType(to)) => self.set_start_type(*to),
+            (Target::Service { .. }, Change::SetOnFailure(to)) => self.set_on_failure(to),
             (Target::Task { task, state }, change) => self.change_task(task, state, change),
             (Target::Service { .. }, _) => Err(Refusal::NothingToDo),
         }
@@ -751,7 +783,88 @@ impl<'a> Planner<'a> {
         Ok(())
     }
 
-    fn change_task(&mut self, task: &Task, state: TaskState, change: Change) -> Result<(), Refusal> {
+    /// What happens now if it fails, and whether it has a command to run. An error if it cannot be changed.
+    fn on_failure(&self) -> Result<(OnFailure, bool), Refusal> {
+        let Target::Service { service, config, .. } = &self.target else {
+            return Err(Refusal::NothingToDo);
+        };
+        let recovery = match &config.recovery {
+            Loadable::Ready(recovery) => recovery,
+            Loadable::Pending => return Err(Refusal::StillReading),
+            Loadable::Denied | Loadable::Failed(_) => return Err(Refusal::NotKnown),
+        };
+        if recovery.on_failure.actions.iter().any(|(action, _)| *action == RecoveryAction::Unknown) {
+            return Err(Refusal::NotKnown);
+        } else if service.status.is_user_copy {
+            return Err(Refusal::UserCopy);
+        }
+        Self::check(&[service])?;
+        let now = self.new_on_failure.as_ref().unwrap_or(&recovery.on_failure);
+        Ok((now.clone(), !recovery.command.is_empty()))
+    }
+
+    fn set_on_failure(&mut self, to: &OnFailure) -> Result<(), Refusal> {
+        let (from, has_command) = self.on_failure()?;
+        let Target::Service { service, config, start_type, .. } = &self.target else {
+            return Err(Refusal::NothingToDo);
+        };
+        let (service, start_type) = (*service, *start_type);
+        let command = config.recovery.ready().map_or("", |recovery| recovery.command.as_str());
+        if from == *to {
+            return Err(Refusal::NothingToDo);
+        }
+        let has = |plan: &OnFailure, wanted| plan.actions.iter().any(|(action, _)| *action == wanted);
+        // Windows keeps no time without actions, and writes "never" as the largest number.
+        let is_strange = to.actions.len() > MAX_ACTIONS
+            || to.forget_after == Some(u32::MAX)
+            || (to.actions.is_empty() && to.forget_after.is_some());
+        if is_strange
+            || has(to, RecoveryAction::Unknown)
+            || (has(to, RecoveryAction::RunCommand) && !has_command)
+        {
+            return Err(Refusal::Invalid);
+        }
+        let names = words::on_failure(to, command).into_iter().map(Into::into).collect();
+        self.plan.effects.push(Effect { text: "This is what Windows will do if it fails:", names });
+        if has(to, RecoveryAction::RestartPc) && !has(&from, RecoveryAction::RestartPc) {
+            self.warn("If it fails, the PC restarts by itself: work not saved is lost.".into());
+        }
+        let restarts =
+            |plan: &OnFailure| has(plan, RecoveryAction::Restart) || has(plan, RecoveryAction::OwnRestart);
+        if restarts(&from) && !restarts(to) {
+            self.warn_about(&[service]);
+            self.plan.notes.push("If it fails, Windows will not start it again any more.".into());
+        }
+        if to.actions.iter().any(|(action, _)| *action != RecoveryAction::Nothing) {
+            self.plan.notes.push(if to.on_errors {
+                "Also when it stops by itself and reports an error.".into()
+            } else {
+                "Only when it ends without saying why: not when it stops by itself and reports an error."
+                    .into()
+            });
+            if to.actions.iter().any(|action| *action != to.actions[0]) {
+                self.plan.notes.push(match to.forget_after {
+                    Some(0) => "Every failure counts as the first.".into(),
+                    Some(time) => {
+                        format!(
+                            "After {} without failures, it starts from the first again.",
+                            words::duration(time.into())
+                        )
+                    }
+                    None => "Failures are counted until the PC restarts.".into(),
+                });
+            }
+            if restarts(to) && start_type == StartType::Disabled {
+                self.plan.notes.push("Windows cannot restart it while it is disabled.".into());
+            }
+        }
+        self.new_on_failure = Some(to.clone());
+        let name = service.status.name.clone();
+        self.plan.commands.push(Command::SetOnFailure { name, from, to: to.clone() });
+        Ok(())
+    }
+
+    fn change_task(&mut self, task: &Task, state: TaskState, change: &Change) -> Result<(), Refusal> {
         let is_active = matches!(state, TaskState::Running | TaskState::Queued);
         let path = task.path.clone();
         let command = match change {
@@ -825,7 +938,7 @@ fn starting_triggers(config: &ServiceConfig) -> String {
 
 impl Change {
     /// For a button.
-    pub fn label(self) -> &'static str {
+    pub fn label(&self) -> &'static str {
         match self {
             Self::Start => "Start",
             Self::Stop | Self::StopTask => "Stop",
@@ -834,6 +947,7 @@ impl Change {
             Self::SetStartType(StartType::Automatic) => "Set to automatic",
             Self::SetStartType(StartType::AutomaticDelayed) => "Set to automatic (delayed)",
             Self::SetStartType(_) => "Set to manual",
+            Self::SetOnFailure(_) => "Change recovery",
             Self::EnableTask => "Enable",
             Self::RunTask => "Run now",
         }
@@ -848,6 +962,9 @@ impl Plan {
             match change.label().strip_prefix("Set to ") {
                 Some(start_type) => format!("Set {what} to {start_type}"),
                 None if *change == Change::RunTask => format!("Run {what} now"),
+                None if matches!(change, Change::SetOnFailure(_)) => {
+                    format!("Change what happens if {what} fails")
+                }
                 None => format!("{} {what}", change.label()),
             }
         };
@@ -890,7 +1007,8 @@ impl Command {
             Self::StartService { name, .. }
             | Self::StopService { name, .. }
             | Self::RestartService { name, .. }
-            | Self::SetStartType { name, .. } => EntryId::Service(name.clone()),
+            | Self::SetStartType { name, .. }
+            | Self::SetOnFailure { name, .. } => EntryId::Service(name.clone()),
             Self::SetTaskEnabled { path, .. } | Self::RunTask { path } | Self::StopTask { path } => {
                 EntryId::Task(path.clone())
             }
@@ -920,6 +1038,12 @@ impl Command {
             Self::RestartService { dependents, .. } => with("Restarted", dependents.len()),
             Self::SetStartType { from, to, .. } => {
                 format!("Start type from {} to {}", start_text(*from, false), start_text(*to, false))
+            }
+            Self::SetOnFailure { to, .. } => {
+                format!(
+                    "If it fails: {}",
+                    words::on_failure(to, "").join(", ").to_lowercase().replace("pc", "PC")
+                )
             }
             Self::SetTaskEnabled { to: true, .. } => "Enabled".into(),
             Self::SetTaskEnabled { to: false, .. } => "Disabled".into(),

@@ -1,8 +1,10 @@
 //! Which rows the list shows, and in what order.
 
 use crate::{
+    model::Loadable,
     row::{EntryKind, Row},
     text::fold,
+    time::LocalTime,
 };
 use std::{cmp::Ordering, collections::HashMap};
 
@@ -31,8 +33,7 @@ impl Filter {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Query {
-    /// `None` shows both services and tasks.
-    pub kind: Option<EntryKind>,
+    pub kind: EntryKind,
     pub filter: Option<Filter>,
     /// Leaves out what is certainly part of Windows.
     pub hide_windows: bool,
@@ -54,24 +55,31 @@ impl Query {
     }
 
     fn accepts_kind(&self, row: &Row) -> bool {
-        self.kind.is_none_or(|kind| row.id.kind() == kind)
+        row.id.kind() == self.kind
+    }
+
+    fn accepts_words(&self, row: &Row) -> bool {
+        self.words.iter().all(|word| row.searchable.contains(word))
     }
 
     fn accepts(&self, row: &Row) -> Option<bool> {
-        if !self.accepts_kind(row) || !self.words.iter().all(|word| row.searchable.contains(word)) {
+        if !self.accepts_kind(row) || !self.accepts_words(row) {
             return Some(false);
         }
         self.filter.map_or(Some(true), |filter| filter.accepts(row))
     }
 }
 
-/// Numbers shown next to the kinds and the filters. The search does not change them, "Hide Windows" does.
+/// Numbers shown next to the kinds and the filters. "Hide Windows" changes them all, the search only `found`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
-    pub services: usize,
-    pub tasks: usize,
+    /// In the order of [`EntryKind::ALL`].
+    pub all: [usize; 2],
+    /// As `all`, only what matches the words of the search.
+    pub found: [usize; 2],
     /// In the order of [`Filter::ALL`], within the chosen kind.
     pub filters: [usize; 4],
+    /// Of the chosen kind.
     pub unreadable: usize,
 }
 
@@ -79,14 +87,12 @@ impl Counts {
     pub fn new(rows: &[Row], query: &Query) -> Self {
         let mut counts = Self::default();
         for row in rows {
-            counts.unreadable += usize::from(row.unreadable);
+            counts.unreadable += usize::from(row.unreadable && query.accepts_kind(row));
             if query.hides(row) {
                 continue;
             }
-            match row.id.kind() {
-                EntryKind::Service => counts.services += 1,
-                EntryKind::Task => counts.tasks += 1,
-            }
+            counts.all[row.id.kind() as usize] += 1;
+            counts.found[row.id.kind() as usize] += usize::from(query.accepts_words(row));
             if query.accepts_kind(row) {
                 for (count, filter) in counts.filters.iter_mut().zip(Filter::ALL) {
                     *count += usize::from(filter.accepts(row) == Some(true));
@@ -100,11 +106,12 @@ impl Counts {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SortKey {
     Name,
-    Kind,
     State,
     Starts,
     Memory,
     Cpu,
+    LastRun,
+    NextRun,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,11 +132,12 @@ impl Sort {
         let by_name = || a.folded_name.cmp(&b.folded_name);
         let main = match self.key {
             SortKey::Name => Ok(by_name()),
-            SortKey::Kind => Ok(a.id.kind().cmp(&b.id.kind())),
             SortKey::State => compare_values(a.state.ready(), b.state.ready()),
             SortKey::Starts => compare_values(a.starts.ready(), b.starts.ready()),
             SortKey::Memory => compare_values(memory(a), memory(b)),
             SortKey::Cpu => compare_values(cpu(a), cpu(b)),
+            SortKey::LastRun => compare_values(time(&a.last_run), time(&b.last_run)),
+            SortKey::NextRun => compare_values(time(&a.next_run), time(&b.next_run)),
         };
         let main = match main {
             Ok(order) if self.descending => order.reverse(),
@@ -147,6 +155,10 @@ fn compare_values<T: Ord>(a: Option<T>, b: Option<T>) -> Result<Ordering, Orderi
         (None, Some(_)) => Err(Ordering::Greater),
         (None, None) => Ok(Ordering::Equal),
     }
+}
+
+fn time(time: &Loadable<Option<LocalTime>>) -> Option<LocalTime> {
+    *time.ready()?
 }
 
 fn memory(row: &Row) -> Option<u64> {
@@ -280,20 +292,21 @@ mod tests {
         lines.order.iter().map(|&ix| rows[ix].name.to_string()).collect()
     }
 
-    fn found(query: &Query) -> Vec<String> {
+    fn found(kind: EntryKind, filter: Option<Filter>, text: &str) -> Vec<String> {
         let rows = rows();
-        names(rows.list(), &arrange(rows.list(), query, Sort::default()))
+        let mut query = Query { kind, filter, ..Default::default() };
+        query.set_search(text);
+        names(rows.list(), &arrange(rows.list(), &query, Sort::default()))
     }
 
+    /// The services, then the tasks.
     fn search(text: &str) -> Vec<String> {
-        let mut query = Query::default();
-        query.set_search(text);
-        found(&query)
+        EntryKind::ALL.into_iter().flat_map(|kind| found(kind, None, text)).collect()
     }
 
     #[test]
     fn search_covers_names_paths_and_descriptions() {
-        assert_eq!(search(""), ["Attività", "audio", "Backup", "Mobile", "Ora di Windows"]);
+        assert_eq!(search(""), ["audio", "Mobile", "Ora di Windows", "Attività", "Backup"]);
         assert_eq!(search("ATTIVITA"), ["Attività"]);
         assert_eq!(search("contoso"), ["Attività"]);
         assert_eq!(search("w32"), ["Ora di Windows"]);
@@ -309,23 +322,29 @@ mod tests {
 
     #[test]
     fn filters_combine_with_the_kind() {
-        let query = |kind, filter| Query { kind, filter, ..Default::default() };
-        assert_eq!(found(&query(Some(EntryKind::Task), None)), ["Attività", "Backup"]);
-        assert_eq!(found(&query(None, Some(Filter::Running))), ["audio", "Ora di Windows"]);
-        assert_eq!(found(&query(None, Some(Filter::Failed))), ["Backup"]);
-        assert!(found(&query(Some(EntryKind::Service), Some(Filter::Failed))).is_empty());
+        let found = |kind, filter| found(kind, Some(filter), "");
+        assert_eq!(found(EntryKind::Service, Filter::Running), ["audio", "Ora di Windows"]);
+        assert!(found(EntryKind::Task, Filter::Running).is_empty());
+        assert_eq!(found(EntryKind::Task, Filter::Failed), ["Backup"]);
+        assert!(found(EntryKind::Service, Filter::Failed).is_empty());
     }
 
     #[test]
     fn entries_a_filter_cannot_judge_are_counted() {
         let rows = rows();
-        let query = Query { filter: Some(Filter::Automatic), ..Default::default() };
+        let mut query = Query { filter: Some(Filter::Automatic), ..Default::default() };
+        query.set_search("windows");
+        let counts = Counts::new(rows.list(), &query);
+        assert_eq!((counts.all, counts.found, counts.unreadable), ([3, 2], [1, 0], 1));
+        assert_eq!(counts.filters, [2, 1, 0, 0]);
+        query.set_search("");
         let lines = arrange(rows.list(), &query, Sort::default());
         assert_eq!(names(rows.list(), &lines), ["Ora di Windows"]);
-        assert_eq!(lines.undecided, 3, "one denied service and two tasks still loading");
+        assert_eq!(lines.undecided, 1, "a denied service");
+        query.kind = EntryKind::Task;
+        assert_eq!(arrange(rows.list(), &query, Sort::default()).undecided, 2, "still loading");
         let counts = Counts::new(rows.list(), &query);
-        assert_eq!((counts.services, counts.tasks, counts.unreadable), (3, 2, 1));
-        assert_eq!(counts.filters, [2, 1, 1, 0]);
+        assert_eq!((counts.found, counts.unreadable, counts.filters), ([3, 2], 0, [0, 0, 1, 0]));
     }
 
     #[test]
@@ -341,11 +360,11 @@ mod tests {
         rows.update(&snapshot);
         let query = Query { hide_windows: true, ..Default::default() };
         let lines = arrange(rows.list(), &query, Sort::default());
-        assert_eq!((lines.order.len(), lines.hidden), (3, 1));
+        assert_eq!((lines.order.len(), lines.hidden), (2, 1));
         assert!(!lines.order.contains(&0));
         let counts = Counts::new(rows.list(), &query);
-        assert_eq!((counts.services, counts.tasks), (2, 1));
-        let query = Query { kind: Some(EntryKind::Task), ..query };
+        assert_eq!(counts.all, [2, 1]);
+        let query = Query { kind: EntryKind::Task, ..query };
         assert_eq!(arrange(rows.list(), &query, Sort::default()).hidden, 0);
     }
 
@@ -363,7 +382,7 @@ mod tests {
         rows.update(&snapshot);
         let sorted =
             |key, descending| arrange(rows.list(), &Query::default(), Sort { key, descending }).order;
-        assert_eq!(sorted(SortKey::Memory, true), [1, 0, 2, 3]);
+        assert_eq!(sorted(SortKey::Memory, true), [1, 0, 2]);
         assert_eq!(sorted(SortKey::Cpu, true)[..2], [2, 1]);
         assert_eq!(sorted(SortKey::Cpu, false)[..2], [1, 2], "without a value: last in both directions");
     }
@@ -374,14 +393,28 @@ mod tests {
         let sorted = |key, descending| {
             names(rows.list(), &arrange(rows.list(), &Query::default(), Sort { key, descending }))
         };
-        assert_eq!(
-            sorted(SortKey::State, false),
-            ["Backup", "audio", "Ora di Windows", "Attività", "Mobile"]
-        );
-        assert_eq!(sorted(SortKey::Name, true), ["Ora di Windows", "Mobile", "Backup", "audio", "Attività"]);
+        assert_eq!(sorted(SortKey::State, false), ["audio", "Ora di Windows", "Mobile"]);
+        assert_eq!(sorted(SortKey::Name, true), ["Ora di Windows", "Mobile", "audio"]);
         // Without a value: last in both directions.
         assert_eq!(sorted(SortKey::Starts, false)[..2], ["Ora di Windows", "audio"]);
         assert_eq!(sorted(SortKey::Starts, true)[..2], ["audio", "Ora di Windows"]);
+    }
+
+    #[test]
+    fn the_last_run_first() {
+        let mut snapshot = crate::demo::Demo::new(0, 3, 7).snapshot();
+        for (task, day) in snapshot.tasks.iter_mut().zip([Some(5), None, Some(9)]) {
+            let Loadable::Ready(status) = &mut Arc::make_mut(task).status else { panic!() };
+            status.last_run = day.map(|day| LocalTime { year: 2026, month: 12, day, hour: 9, minute: 5 });
+            status.next_run = status.last_run;
+        }
+        let mut rows = Rows::default();
+        rows.update(&snapshot);
+        let query = Query { kind: EntryKind::Task, ..Default::default() };
+        for key in [SortKey::LastRun, SortKey::NextRun] {
+            let sorted = |descending| arrange(rows.list(), &query, Sort { key, descending }).order;
+            assert_eq!((sorted(true), sorted(false)), (vec![2, 0, 1], vec![0, 2, 1]), "never is always last");
+        }
     }
 
     #[test]

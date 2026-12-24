@@ -54,6 +54,10 @@ The helper accepts only the [listed commands](architecture.md#making-a-change). 
 "write this registry value". It does not trust the names or the lists it receives: it works out on its own what the change would be on
 the PC as it is now, and executes only if the request is identical. Then it reads the result back.
 
+For the same reason some properties of a service cannot be changed from here. A command to run when it fails would be a way to run any
+program with full rights: an existing one can be kept or removed, never written. The account would need its password to pass through
+the app.
+
 This is tested on an invented PC and, with the real helper, on a virtual machine ([results](vm-tests.md)).
 
 ## Policy

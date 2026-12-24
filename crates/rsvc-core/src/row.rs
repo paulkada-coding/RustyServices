@@ -6,6 +6,7 @@ use crate::{
         ServiceState, Snapshot, StartType, Task, TaskPath, TaskState, TaskStatus,
     },
     text::fold,
+    time::LocalTime,
     words,
 };
 use std::{collections::HashMap, sync::Arc};
@@ -26,13 +27,16 @@ impl EntryId {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum EntryKind {
+    #[default]
     Service,
     Task,
 }
 
 impl EntryKind {
+    pub const ALL: [Self; 2] = [Self::Service, Self::Task];
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Service => "Service",
@@ -117,6 +121,9 @@ pub struct Row {
     pub facts: Facts,
     /// `Ready(None)` when it does not apply: it has no process, or it is a task.
     pub load: Loadable<Option<Load>>,
+    /// Only for tasks. `Ready(None)`: never.
+    pub last_run: Loadable<Option<LocalTime>>,
+    pub next_run: Loadable<Option<LocalTime>>,
     /// Certainly part of Windows. While the origin is not known, this is false.
     pub is_windows: bool,
     pid: Option<u32>,
@@ -157,6 +164,8 @@ impl Row {
                 }),
             },
             load: Loadable::Pending,
+            last_run: Loadable::Ready(None),
+            next_run: Loadable::Ready(None),
             is_windows: is_windows(&service.provenance),
             pid: status.pid,
             needs: config.map_or_else(Vec::new, needs),
@@ -193,6 +202,8 @@ impl Row {
                 disabled,
             },
             load: Loadable::Ready(None),
+            last_run: task.status.map(|status| status.last_run),
+            next_run: task.status.map(|status| status.next_run),
             is_windows: is_windows(&task.provenance),
             pid: None,
             needs: Vec::new(),

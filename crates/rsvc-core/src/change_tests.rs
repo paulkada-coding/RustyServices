@@ -107,6 +107,11 @@ fn execute(pc: &mut Snapshot, commands: &[Command]) {
                 assert_eq!(config(service).start_type, *from);
                 config(service).start_type = *to;
             }),
+            Command::SetOnFailure { name, from, to } => change(pc, &name.0, |service| {
+                let Loadable::Ready(recovery) = &mut config(service).recovery else { panic!() };
+                assert_eq!(recovery.on_failure, *from);
+                recovery.on_failure = to.clone();
+            }),
             _ => panic!("not for services"),
         }
     }
@@ -214,7 +219,7 @@ fn services_that_windows_needs_are_not_touched() {
     for change in [Change::Stop, Change::Restart, Change::SetStartType(Manual)] {
         assert_eq!(ask(&pc, "RpcSs", &[change]), Err(Refusal::Essential));
     }
-    assert_eq!(offers(&pc, &id("RpcSs")), Offers { possible: vec![], refused: vec![Refusal::Essential] });
+    assert_eq!(offers(&pc, &id("RpcSs")), Offers { refused: vec![Refusal::Essential], ..Default::default() });
     let reaches = Refusal::Reaches { name: "The Power".into(), essential: true };
     for refused in [Change::Stop, Change::Restart, Change::SetStartType(Disabled)] {
         assert_eq!(ask(&pc, "Base", &[refused]), Err(reaches.clone()));
@@ -413,4 +418,102 @@ fn tasks() {
     Arc::make_mut(&mut unread.tasks[0]).status = Loadable::Denied;
     assert_eq!(plan(&unread, &id, &[Change::RunTask]), Err(Refusal::NotKnown));
     assert_eq!(plan(&ready, &id, &[Change::Stop]), Err(Refusal::NothingToDo));
+}
+
+fn on_failure(actions: &[(RecoveryAction, u32)], forget_after: Option<u32>) -> OnFailure {
+    OnFailure { actions: actions.to_vec(), forget_after, on_errors: false }
+}
+
+#[test]
+fn what_happens_if_it_fails() {
+    use RecoveryAction::{Nothing, Restart, RestartPc, RunCommand, Unknown};
+    let mut pc = chain();
+    let to = on_failure(&[(Restart, 60_000), (Nothing, 0)], Some(86_400));
+    let recovery = ask(&pc, "A", &[Change::SetOnFailure(to.clone())]).unwrap();
+    assert_eq!(recovery.title(), "Change what happens if “The A” fails?");
+    assert_eq!(recovery.confirm(), "Change recovery");
+    assert_eq!(
+        recovery.effects[0].names,
+        ["Failure 1: restart it after 1 min".into(), "Then always: nothing".into()]
+    );
+    assert_eq!(recovery.notes[1], "After 1 day without failures, it starts from the first again.");
+    assert_eq!(recovery.warnings, Vec::<String>::new());
+
+    // Together with the start type, and back.
+    let before = pc.clone();
+    let both = [Change::SetOnFailure(to.clone()), Change::SetStartType(Disabled)];
+    let plan = ask(&pc, "A", &both).unwrap();
+    assert_eq!(plan.commands.len(), 2);
+    assert_eq!(verify(&pc, &plan.commands), Ok(()));
+    assert_eq!(is_in_place(&pc, &recovery.commands[0]), Some(false));
+    execute(&mut pc, &plan.commands);
+    assert_eq!(is_in_place(&pc, &recovery.commands[0]), Some(true));
+    let back = undo(&pc, &plan.commands).unwrap().unwrap();
+    assert_eq!(verify(&pc, &back.commands), Ok(()));
+    let mut undone = pc.clone();
+    execute(&mut undone, &back.commands);
+    assert_eq!(undone.services, before.services);
+    assert_eq!(undo(&undone, &plan.commands), Err(Refusal::NothingToDo));
+    // Somebody else changed it in the meantime.
+    let mut other = pc.clone();
+    let pc_restarts = on_failure(&[(RestartPc, 0)], None);
+    change(&mut other, "A", |service| {
+        config(service).recovery =
+            Loadable::Ready(Recovery { on_failure: pc_restarts.clone(), command: String::new() });
+    });
+    assert_eq!(undo(&other, &recovery.commands), Err(Refusal::ChangedSince));
+
+    // Restarting the PC is not a small thing.
+    let plan = ask(&pc, "A", &[Change::SetOnFailure(pc_restarts.clone())]).unwrap();
+    assert!(plan.warnings[0].contains("the PC restarts by itself"), "{:?}", plan.warnings);
+    assert!(plan.notes[0].contains("will not start it again"), "{:?}", plan.notes);
+
+    // Requests that the app does not make.
+    let refused = |pc: &Snapshot, to: OnFailure| ask(pc, "A", &[Change::SetOnFailure(to)]).unwrap_err();
+    assert_eq!(refused(&pc, to), Refusal::NothingToDo);
+    assert_eq!(refused(&pc, on_failure(&[(RunCommand, 0)], None)), Refusal::Invalid, "it has no command");
+    assert_eq!(refused(&pc, on_failure(&[(Unknown, 0)], None)), Refusal::Invalid);
+    assert_eq!(refused(&pc, on_failure(&[(Restart, 0); 33], None)), Refusal::Invalid);
+    assert_eq!(refused(&pc, on_failure(&[], Some(5))), Refusal::Invalid);
+    let forged =
+        Command::SetOnFailure { name: ServiceName("A".into()), from: OnFailure::default(), to: pc_restarts };
+    assert_eq!(verify(&pc, &[forged]), Err(Refusal::Different), "a wrong starting point");
+}
+
+#[test]
+fn when_what_happens_if_it_fails_cannot_be_changed() {
+    use RecoveryAction::{Restart, RunCommand, Unknown};
+    let mut pc = pc(vec![service("RpcSs", true, Automatic, &[]), service("X", true, Manual, &[])]);
+    let ask = |pc: &Snapshot, name: &str| {
+        plan(pc, &id(name), &[Change::SetOnFailure(on_failure(&[(Restart, 0)], None))]).map(|_| ())
+    };
+    let set = |pc: &mut Snapshot, recovery: Loadable<Recovery>| {
+        change(pc, "X", |service| config(service).recovery = recovery);
+    };
+    assert_eq!(ask(&pc, "RpcSs"), Err(Refusal::Essential));
+    assert!(!offers(&pc, &id("RpcSs")).on_failure);
+    assert!(offers(&pc, &id("X")).on_failure);
+    let unknown = Recovery { on_failure: on_failure(&[(Unknown, 0)], None), command: String::new() };
+    for (recovery, refusal) in [
+        (Loadable::Pending, Refusal::StillReading),
+        (Loadable::Denied, Refusal::NotKnown),
+        (Loadable::Ready(unknown), Refusal::NotKnown),
+    ] {
+        set(&mut pc, recovery);
+        assert_eq!(ask(&pc, "X"), Err(refusal));
+        assert!(!offers(&pc, &id("X")).on_failure);
+    }
+    // The command that it already has can be kept, moved or removed.
+    set(
+        &mut pc,
+        Loadable::Ready(Recovery {
+            on_failure: on_failure(&[(RunCommand, 0)], None),
+            command: "a.exe".into(),
+        }),
+    );
+    let moved = Change::SetOnFailure(on_failure(&[(Restart, 0), (RunCommand, 0)], None));
+    let plan = plan(&pc, &id("X"), &[moved]).unwrap();
+    assert_eq!(plan.effects[0].names[1], "Then always: run a.exe".into());
+    change(&mut pc, "X", |service| service.status.is_user_copy = true);
+    assert_eq!(ask(&pc, "X"), Err(Refusal::UserCopy));
 }

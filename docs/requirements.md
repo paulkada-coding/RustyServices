@@ -10,14 +10,14 @@
 
 | ID | Requirement | Milestone |
 |---|---|---|
-| R1 | One list with services and tasks; each kind can also be shown alone | M1 |
+| R1 | Services and tasks in one window, each kind in its own tab | M1 |
 | R2 | Search as you type on name, display name, path and description | M1 |
 | R3 | Filters: running, starts automatically, failed last run, disabled | M1 |
 | R4 | Entries that could not be read are shown as such, never silently dropped | M1 |
 | R5 | Filter that hides Windows components, based on file signatures | M2 |
 | R6 | Details: dependencies, triggers, actions, account, recovery options | M2 |
 | R7 | Memory and CPU per service; shared processes are labelled as shared | M2 |
-| R8 | Start, stop, restart a service; change its start type | M3 |
+| R8 | Start, stop, restart a service; change its start type and what happens if it fails | M3 |
 | R9 | Enable, disable, run and stop a task | M3 |
 | R10 | Preview before every change, history and undo after it | M3 |
 | R11 | Optional replacement of `services.msc` and `taskschd.msc`, reversible with one switch | M4 |

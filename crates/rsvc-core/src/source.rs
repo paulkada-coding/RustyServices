@@ -5,8 +5,8 @@ use crate::{
     change::Command,
     history::Record,
     model::{
-        Action, Processes, Provenance, ServiceConfig, ServiceName, ServiceStatus, StartType, TaskDefinition,
-        TaskPath, TaskStatus,
+        Action, OnFailure, Processes, Provenance, ServiceConfig, ServiceName, ServiceStatus, StartType,
+        TaskDefinition, TaskPath, TaskStatus,
     },
     protocol::Answer,
 };
@@ -109,6 +109,7 @@ pub trait ServiceControl: ServiceSource {
     fn start(&mut self, name: &ServiceName) -> Result<(), SourceError>;
     fn stop(&mut self, name: &ServiceName) -> Result<(), SourceError>;
     fn set_start_type(&mut self, name: &ServiceName, to: StartType) -> Result<(), SourceError>;
+    fn set_on_failure(&mut self, name: &ServiceName, to: &OnFailure) -> Result<(), SourceError>;
 }
 
 /// Changes the tasks. Only `rsvc-helper` uses it.

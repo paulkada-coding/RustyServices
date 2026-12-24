@@ -192,6 +192,7 @@ pub enum Command {
     StopService    { name: ServiceName, dependents: Vec<ServiceName> },
     RestartService { name: ServiceName, dependents: Vec<ServiceName> },
     SetStartType   { name: ServiceName, from: StartType, to: StartType },
+    SetOnFailure   { name: ServiceName, from: OnFailure, to: OnFailure }, // without the command to run
     SetTaskEnabled { path: TaskPath, from: bool, to: bool },
     RunTask        { path: TaskPath },
     StopTask       { path: TaskPath },

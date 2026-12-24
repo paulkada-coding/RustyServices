@@ -72,7 +72,28 @@ try {
         Wait-Result $base 'undo.*Done$'
         if ((Get-StartType 'rsvc-test-base') -ne 'Manual') { throw (Get-StartType 'rsvc-test-base') }
     }
+    Step 'choose what happens if a service fails, from its properties' {
+        Push-Button '^Properties'
+        [void](Wait-Element '^Properties of .*base')
+        Start-Sleep -Milliseconds 700
+        Push-Button '^The first time: Nothing$'
+        Push-Button '^Restart it$'
+        [void](Wait-Element '^The first time: Restart it$')
+        Push-Button '^Continue'
+        Confirm-Preview '^Change what happens if .*base.* fails\?$' 'Change recovery'
+        Wait-Result $base 'If it fails.*Done$'
+        $says = (sc.exe qfailure 'rsvc-test-base') -join ' '
+        if ($says -notmatch '60000') { throw $says }
+    }
+    Step 'undo it' {
+        Undo-Change $base
+        Confirm-Preview '^Change what happens if .*base.* fails\?$' 'Change recovery'
+        Wait-Result $base 'undo.*Done$'
+        $says = (sc.exe qfailure 'rsvc-test-base') -join ' '
+        if ($says -match '60000') { throw $says }
+    }
     Step 'disable a task' {
+        Open-Tab 'Scheduled tasks'
         Select-Entry 'rsvc' 'task'
         Push-Button '^Disable$'
         Confirm-Preview '^Disable .*task.*\?$' 'Disable'
@@ -87,6 +108,7 @@ try {
     }
     Step 'a change that is only previewed does nothing' {
         $before = (Get-History).Count
+        Open-Tab 'Services'
         Select-Entry 'rsvc' $base
         Push-Button '^Stop$'
         [void](Wait-Element '^Stop .*base.*\?$')
@@ -121,8 +143,8 @@ try {
     }
     Step 'the history is complete' {
         $outcomes = (Get-History | ForEach-Object { $_.outcome }) -join ' '
-        if ($outcomes -ne 'done done done done done done done interrupted') { throw $outcomes }
-        if (@(Get-History | Where-Object { $_.PSObject.Properties['undoes'] }).Count -ne 3) { throw 'the undos are not three' }
+        if ($outcomes -ne 'done done done done done done done done done interrupted') { throw $outcomes }
+        if (@(Get-History | Where-Object { $_.PSObject.Properties['undoes'] }).Count -ne 4) { throw 'the undos are not four' }
     }
 } catch {
     $script:failed++; "FAILED  $_"

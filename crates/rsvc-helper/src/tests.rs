@@ -24,6 +24,7 @@ struct World {
     task: Option<TaskState>,
     /// Drivers that need a service.
     drivers: HashMap<&'static str, &'static str>,
+    on_failure: HashMap<String, OnFailure>,
     fails: HashSet<String>,
     never_ends: HashSet<&'static str>,
     ignores_changes: bool,
@@ -114,7 +115,10 @@ impl ServiceSource for Pc {
             account: String::new(),
             command: String::new(),
             depends_on: needs.iter().map(|n| Dependency::Service(ServiceName((*n).into()))).collect(),
-            recovery: Loadable::Pending,
+            recovery: Loadable::Ready(Recovery {
+                on_failure: world.on_failure.get(&*name.0).cloned().unwrap_or_default(),
+                command: String::new(),
+            }),
             protected: Loadable::Ready(false),
             description: Loadable::Pending,
         })
@@ -143,6 +147,15 @@ impl ServiceControl for Pc {
         let mut world = self.0.borrow_mut();
         if !world.ignores_changes {
             world.services.iter_mut().find(|service| service.0 == &*name.0).unwrap().2 = to;
+        }
+        Ok(())
+    }
+
+    fn set_on_failure(&mut self, name: &ServiceName, to: &OnFailure) -> Result<(), SourceError> {
+        self.act("recovery", &name.0)?;
+        let mut world = self.0.borrow_mut();
+        if !world.ignores_changes {
+            world.on_failure.insert(name.0.to_string(), to.clone());
         }
         Ok(())
     }
@@ -343,5 +356,29 @@ fn after_a_message_that_makes_no_sense_nothing_else_is_heard() {
     assert_eq!((end, answers.len()), (io::ErrorKind::InvalidData, 0), "another version");
     let (end, answers) = talk(&pc, protocol::VERSION, &[], &[2, 0, 0, 0, b'h', b'i', 0, 0]);
     assert_eq!((end, answers.len()), (io::ErrorKind::InvalidData, 0));
+    assert!(pc.done().is_empty());
+}
+
+#[test]
+fn what_happens_if_a_service_fails() {
+    let pc = pc();
+    let actions = vec![(RecoveryAction::Restart, 60_000)];
+    let to = OnFailure { actions, forget_after: Some(0), on_errors: true };
+    let commands = pc.plan("User", &[Change::SetOnFailure(to.clone())]);
+    pc.0.borrow_mut().ignores_changes = true;
+    assert!(matches!(pc.execute(&commands), Answer::Failed { done: 0, .. }), "it is read again");
+    pc.0.borrow_mut().ignores_changes = false;
+    assert_eq!(pc.execute(&commands), Answer::Done);
+    assert_eq!(pc.done(), ["recovery User"]);
+    assert_eq!(pc.0.borrow().on_failure["User"], to);
+    assert_eq!(pc.execute(&commands), Answer::Refused(Refusal::NothingToDo));
+
+    let undo = change::undo(&pc.snapshot(), &commands).unwrap().unwrap();
+    assert_eq!(pc.execute(&undo.commands), Answer::Done);
+    assert_eq!(pc.0.borrow().on_failure["User"], OnFailure::default());
+
+    let (name, from) = (ServiceName("RpcSs".into()), OnFailure::default());
+    let essential = Command::SetOnFailure { name, from, to };
+    assert_eq!(pc.execute(&[essential]), Answer::Refused(Refusal::Essential));
     assert!(pc.done().is_empty());
 }

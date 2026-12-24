@@ -3,18 +3,18 @@
 
 use crate::{Handle, WindowsServices, slice, text};
 use rsvc_core::{
-    model::{ServiceName, StartType},
+    model::{OnFailure, RecoveryAction, ServiceName, StartType},
     source::{ServiceControl, SourceError},
 };
-use rsvc_platform::error::source_error;
+use rsvc_platform::{error::source_error, privilege};
 use windows::{
     Win32::{
         Foundation::{
             ERROR_INVALID_PARAMETER, ERROR_MORE_DATA, ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_NOT_ACTIVE,
         },
-        System::Services::*,
+        System::{Services::*, Threading::INFINITE},
     },
-    core::{Error, HSTRING, PCWSTR},
+    core::{Error, HSTRING, PCWSTR, PWSTR},
 };
 
 impl WindowsServices {
@@ -97,6 +97,47 @@ impl WindowsServices {
         }
         if delayed { set_delayed(true) } else { Ok(()) }
     }
+
+    fn write_on_failure(&mut self, name: &ServiceName, to: &OnFailure) -> Result<(), Error> {
+        let mut access = SERVICE_CHANGE_CONFIG;
+        let mut actions = Vec::new();
+        for &(action, delay) in &to.actions {
+            let kind = match action {
+                RecoveryAction::Nothing => SC_ACTION_NONE,
+                RecoveryAction::Restart => SC_ACTION_RESTART,
+                RecoveryAction::OwnRestart => SC_ACTION_OWN_RESTART,
+                RecoveryAction::RestartPc => SC_ACTION_REBOOT,
+                RecoveryAction::RunCommand => SC_ACTION_RUN_COMMAND,
+                RecoveryAction::Unknown => return Err(ERROR_INVALID_PARAMETER.into()),
+            };
+            // Windows asks for the right to do what the service will do.
+            match action {
+                RecoveryAction::Restart | RecoveryAction::OwnRestart => access |= SERVICE_START,
+                RecoveryAction::RestartPc => privilege::allow_shutdown()?,
+                _ => {}
+            }
+            actions.push(SC_ACTION { Type: kind, Delay: delay });
+        }
+        let count = actions.len() as u32;
+        // Without actions there still has to be a list, or Windows would leave everything as it is.
+        actions.push(SC_ACTION::default());
+        let info = SERVICE_FAILURE_ACTIONSW {
+            dwResetPeriod: to.forget_after.unwrap_or(INFINITE),
+            // Null: the message and the command stay as they are.
+            lpRebootMsg: PWSTR::null(),
+            lpCommand: PWSTR::null(),
+            cActions: count,
+            lpsaActions: actions.as_mut_ptr(),
+        };
+        let flag = SERVICE_FAILURE_ACTIONS_FLAG { fFailureActionsOnNonCrashFailures: to.on_errors.into() };
+        let service = self.open(name, access)?;
+        let (info, flag): (*const _, *const _) = (&info, &flag);
+        // SAFETY: the structures are those documented for each level; they and the list live until the end of the calls.
+        unsafe {
+            ChangeServiceConfig2W(service.0, SERVICE_CONFIG_FAILURE_ACTIONS, Some(info.cast()))?;
+            ChangeServiceConfig2W(service.0, SERVICE_CONFIG_FAILURE_ACTIONS_FLAG, Some(flag.cast()))
+        }
+    }
 }
 
 impl ServiceControl for WindowsServices {
@@ -128,6 +169,10 @@ impl ServiceControl for WindowsServices {
     fn set_start_type(&mut self, name: &ServiceName, to: StartType) -> Result<(), SourceError> {
         self.write_start_type(name, to).map_err(source_error)
     }
+
+    fn set_on_failure(&mut self, name: &ServiceName, to: &OnFailure) -> Result<(), SourceError> {
+        self.write_on_failure(name, to).map_err(source_error)
+    }
 }
 
 #[cfg(test)]
@@ -142,6 +187,7 @@ mod tests {
         assert_eq!(source.start(&name), Err(SourceError::NotFound));
         assert_eq!(source.stop(&name), Err(SourceError::NotFound));
         assert_eq!(source.set_start_type(&name, StartType::Manual), Err(SourceError::NotFound));
+        assert_eq!(source.set_on_failure(&name, &OnFailure::default()), Err(SourceError::NotFound));
         assert_eq!(source.running_dependents(&name), Err(SourceError::NotFound));
     }
 

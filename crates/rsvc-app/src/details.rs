@@ -8,7 +8,6 @@ use rsvc_core::{
         TaskDefinition,
     },
     row::{EntryId, EntryKind, Row, service_state, start_text, task_state},
-    time::LocalTime,
     words,
 };
 
@@ -97,9 +96,9 @@ impl Details {
         ];
         if let Loadable::Ready(status) = &task.status {
             fields.extend([
-                (text::FIELD_LAST_RUN, time_or(status.last_run, text::NEVER)),
+                (text::FIELD_LAST_RUN, text::time_or(status.last_run, text::NEVER)),
                 (text::FIELD_LAST_RESULT, last_result(&status.last_result)),
-                (text::FIELD_NEXT_RUN, time_or(status.next_run, text::NOTHING)),
+                (text::FIELD_NEXT_RUN, text::time_or(status.next_run, text::NOTHING)),
             ]);
         }
         fields.extend(made_by(&task.provenance));
@@ -209,10 +208,6 @@ fn used_by(service: &Service, snapshot: &Snapshot) -> String {
 
 fn or_nothing(value: &str) -> String {
     if value.trim().is_empty() { text::NOTHING.into() } else { value.trim().into() }
-}
-
-fn time_or(time: Option<LocalTime>, otherwise: &str) -> String {
-    time.map_or_else(|| otherwise.into(), |time| time.to_string())
 }
 
 fn last_result(result: &LastResult) -> String {

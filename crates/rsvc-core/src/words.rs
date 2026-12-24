@@ -2,7 +2,8 @@
 
 use crate::{
     model::{
-        Action, Origin, Recovery, RecoveryAction, ServiceTriggerKind, TaskDefinition, Trigger, TriggerKind,
+        Action, OnFailure, Origin, Recovery, RecoveryAction, ServiceTriggerKind, TaskDefinition, Trigger,
+        TriggerKind,
     },
     time::LocalTime,
 };
@@ -168,7 +169,12 @@ pub fn service_trigger(kind: ServiceTriggerKind) -> &'static str {
 
 /// One line for each failure.
 pub fn recovery(recovery: &Recovery) -> Vec<String> {
-    let mut actions = recovery.actions.clone();
+    on_failure(&recovery.on_failure, &recovery.command)
+}
+
+/// `command` is empty if it is not known.
+pub fn on_failure(on_failure: &OnFailure, command: &str) -> Vec<String> {
+    let mut actions = on_failure.actions.clone();
     while actions.len() > 1 && actions[actions.len() - 1] == actions[actions.len() - 2] {
         actions.pop();
     }
@@ -184,9 +190,8 @@ pub fn recovery(recovery: &Recovery) -> Vec<String> {
         };
         let what = match action {
             RecoveryAction::Nothing => return format!("{failure}: nothing"),
-            RecoveryAction::Restart => "restart it".into(),
-            RecoveryAction::RestartPc => "restart the PC".into(),
-            RecoveryAction::RunCommand => format!("run {}", recovery.command),
+            RecoveryAction::RunCommand if !command.is_empty() => format!("run {command}"),
+            action => recovery_action(*action).to_lowercase().replace("pc", "PC"),
         };
         if *delay < 1000 {
             format!("{failure}: {what}")
@@ -195,6 +200,17 @@ pub fn recovery(recovery: &Recovery) -> Vec<String> {
         }
     };
     actions.iter().enumerate().map(line).collect()
+}
+
+/// For a choice.
+pub fn recovery_action(action: RecoveryAction) -> &'static str {
+    match action {
+        RecoveryAction::Nothing => "Nothing",
+        RecoveryAction::Restart | RecoveryAction::OwnRestart => "Restart it",
+        RecoveryAction::RestartPc => "Restart the PC",
+        RecoveryAction::RunCommand => "Run its command",
+        RecoveryAction::Unknown => "Something this app does not know",
+    }
 }
 
 pub fn origin(origin: &Origin) -> String {
@@ -267,8 +283,10 @@ mod tests {
 
     #[test]
     fn recovery_options() {
-        let options =
-            |actions: &[_]| recovery(&Recovery { actions: actions.to_vec(), command: "a.exe".into() });
+        let options = |actions: &[_]| {
+            let on_failure = OnFailure { actions: actions.to_vec(), ..Default::default() };
+            recovery(&Recovery { on_failure, command: "a.exe".into() })
+        };
         assert_eq!(options(&[]), ["Nothing"]);
         assert_eq!(options(&[(RecoveryAction::Restart, 60_000); 3]), ["Every time: restart it after 1 min"]);
         assert_eq!(
@@ -279,5 +297,7 @@ mod tests {
             ]),
             ["Failure 1: restart it", "Failure 2: run a.exe after 5 s", "Then always: nothing"]
         );
+        let pc = OnFailure { actions: vec![(RecoveryAction::RestartPc, 0)], ..Default::default() };
+        assert_eq!(on_failure(&pc, ""), ["Every time: restart the PC"]);
     }
 }

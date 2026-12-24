@@ -6,7 +6,7 @@ mod control;
 
 use rsvc_core::{
     model::{
-        Dependency, Loadable, Recovery, RecoveryAction, ServiceConfig, ServiceName, ServiceState,
+        Dependency, Loadable, OnFailure, Recovery, RecoveryAction, ServiceConfig, ServiceName, ServiceState,
         ServiceStatus, ServiceTrigger, ServiceTriggerKind, StartType,
     },
     source::{Problem, ServiceSource, SourceError},
@@ -18,7 +18,7 @@ use windows::{
             ERROR_MORE_DATA, ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SERVICE_NEVER_STARTED,
             ERROR_SERVICE_SPECIFIC_ERROR,
         },
-        System::Services::*,
+        System::{Services::*, Threading},
     },
     core::{Error, HSTRING, PCWSTR, PWSTR},
 };
@@ -140,6 +140,13 @@ impl WindowsServices {
             .query(&service, SERVICE_CONFIG_FAILURE_ACTIONS)
             // SAFETY: as above.
             .map(|info| unsafe { recovery(&*info.cast::<SERVICE_FAILURE_ACTIONSW>()) })
+            .and_then(|mut recovery| {
+                let info = self.query(&service, SERVICE_CONFIG_FAILURE_ACTIONS_FLAG)?;
+                // SAFETY: as above.
+                let info = unsafe { &*info.cast::<SERVICE_FAILURE_ACTIONS_FLAG>() };
+                recovery.on_failure.on_errors = info.fFailureActionsOnNonCrashFailures.as_bool();
+                Ok(recovery)
+            })
             .map_err(source_error);
         let protected = self
             .query(&service, SERVICE_CONFIG_LAUNCH_PROTECTED)
@@ -341,14 +348,20 @@ unsafe fn recovery(info: &SERVICE_FAILURE_ACTIONSW) -> Recovery {
     let (actions, command) = unsafe { (slice(info.lpsaActions, info.cActions), text(info.lpCommand)) };
     let action = |action: &SC_ACTION| {
         let kind = match action.Type {
-            SC_ACTION_RESTART | SC_ACTION_OWN_RESTART => RecoveryAction::Restart,
+            SC_ACTION_NONE => RecoveryAction::Nothing,
+            SC_ACTION_RESTART => RecoveryAction::Restart,
+            SC_ACTION_OWN_RESTART => RecoveryAction::OwnRestart,
             SC_ACTION_REBOOT => RecoveryAction::RestartPc,
             SC_ACTION_RUN_COMMAND => RecoveryAction::RunCommand,
-            _ => RecoveryAction::Nothing,
+            _ => RecoveryAction::Unknown,
         };
         (kind, action.Delay)
     };
-    Recovery { actions: actions.iter().map(action).collect(), command }
+    let actions: Vec<_> = actions.iter().map(action).collect();
+    // Without actions the time means nothing, and Windows forgets it.
+    let forget_after =
+        Some(info.dwResetPeriod).filter(|&time| time != Threading::INFINITE && !actions.is_empty());
+    Recovery { on_failure: OnFailure { actions, forget_after, on_errors: false }, command }
 }
 
 fn bytes(buffer: &mut [u64]) -> &mut [u8] {
@@ -390,11 +403,9 @@ mod tests {
         let configs: Vec<_> =
             services.iter().filter_map(|service| source.config(&service.name).ok()).collect();
         assert!(configs.iter().any(|config| config.triggers.iter().any(|trigger| trigger.starts)));
-        assert!(
-            configs.iter().any(|config| {
-                config.recovery.ready().is_some_and(|recovery| !recovery.actions.is_empty())
-            })
-        );
+        assert!(configs.iter().any(|config| {
+            config.recovery.ready().is_some_and(|recovery| !recovery.on_failure.actions.is_empty())
+        }));
         let read = services.iter().filter(|service| source.config(&service.name).is_ok()).count();
         let known = configs.iter().filter(|config| config.protected.ready().is_some()).count();
         assert_eq!(known, configs.len(), "whether Windows protects them");

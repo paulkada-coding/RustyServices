@@ -4,30 +4,34 @@
 
 ```text
 ┌───────────────────────────────────────────────────────────────────────────────────┐
-│  [ Search services and tasks...     ] [By type|List|Tree] [Hide Windows] [↻] [⋯]  │
+│  Services 289   Scheduled tasks 184                                               │
+│  ‾‾‾‾‾‾‾‾‾‾‾‾                                                                     │
+│  [ Search services and tasks...      ] [Groups|List|Tree] [Hide Windows] [↻] [⋯]  │
 ├──────────────┬────────────────────────────────────────────────┬───────────────────┤
-│ All      473 │ Name              State     Starts     Memory  │ Example Updater   │
-│ Services 289 │ ● Example Updater Running   Automatic   48 MB  │ Service, running  │
-│ Tasks    184 │ ○ Example Sync    Stopped   Manual       —     │                   │
-│              │ ◷ Nightly backup  Ready     02:00 daily  —     │ Starts: automatic │
-│ Running      │ ✕ Report task     Failed    Mon 09:00    —     │ Used by: 2        │
-│ Automatic    │ ● Shared host A   Running   Automatic  12 MB*  │ Needs: 1          │
-│ Failed       │                                                │ File, account...  │
-│ Disabled     │                                                │                   │
-│              │                                                │ [Stop] [Restart]  │
-│ History      │                                                │ [Start type ▾]    │
+│ Running  139 │ Name              State     Starts     Memory  │ Example Updater   │
+│ Automatic    │ ● Example Updater Running   Automatic   48 MB  │ Service, running  │
+│ Failed       │ ○ Example Sync    Stopped   Manual       —     │ [Stop] [Restart]  │
+│ Disabled     │ ✕ Example Report  Failed    Manual       —     │ [Start type ▾]    │
+│              │ ● Shared host A   Running   Automatic  12 MB*  │ [Properties…]     │
+│              │                                                │                   │
+│              │                                                │ Starts: automatic │
+│              │                                                │ Used by: 2        │
+│              │                                                │ Needs: 1          │
+│ History      │                                                │ File, account...  │
 ├──────────────┴────────────────────────────────────────────────┴───────────────────┤
-│ 473 entries · 1 could not be read · updated 2 s ago                               │
+│ 289 entries · 1 could not be read · updated 2 s ago                               │
 └───────────────────────────────────────────────────────────────────────────────────┘
   * shared with 3 other services
 ```
 
 This is the complete design. The buttons open a preview, but in the normal version nothing can be confirmed until the
 [tests in a virtual machine](vm-tests.md) pass. Settings are not there yet.
-A Kind column says whether a row is a service or a task, and a CPU column follows the memory.
 
-- The left column combines a kind (all, services, tasks) with one filter at a time. Choosing the active filter again removes it.
-  The numbers of the filters refer to the chosen kind.
+- **Services and tasks are in two tabs.** Services have the columns Memory and CPU, tasks have Last run and Next run. Each tab
+  keeps its own selection, order and width of the columns until the app closes; search, filter and view are the same for both.
+- During a search the number of each tab says how many of its entries match. If the open tab has none, the list says how many are in
+  the other one.
+- The left column has one filter at a time, for the open tab. Choosing the active filter again removes it.
 - **Automatic** means "starts by itself": it includes manual services that Windows starts when something happens, and tasks
   with an enabled trigger or run during maintenance.
 - **Failed** is a stopped service that ended with an error, or a task whose last run did. The filter also finds those that are
@@ -45,9 +49,8 @@ A Kind column says whether a row is a service or a task, and a CPU column follow
 
 A control next to the search chooses how the list is laid out. The choice is not kept when the app closes.
 
-- **By type**, the first one: up to four sections, `Services`, `Scheduled tasks`, `Windows services` and `Windows tasks`, each with
-  how many entries it has. The Windows sections hold only what is [certainly part of Windows](architecture.md#origin); what is not
-  known stays in the first two. An empty section is not shown.
+- **Groups**, the first one: what is [certainly part of Windows](architecture.md#origin) is in a section of its own, at the end, and
+  everything else in the one above, also what is not known. Each says how many entries it has. An empty section is not shown.
 - **List**: no groups. This is the list of the drawing above.
 - **Tree**: tasks in the folders of their path, services under the service they depend on. Each service appears only once, under the
   first of its dependencies that exists. It is at the top if there is none, or if its configuration could not be read. When services
@@ -79,6 +82,18 @@ In all of them:
   are hidden, and the button stays colored. It hides only what is
   [certainly part of Windows](architecture.md#origin): programs of Microsoft that are not part of it, and what could not be checked,
   stay in the list. The numbers of the left column do not include what is hidden.
+
+## Properties of a service
+
+"Properties…" in the details, or `Alt+Enter`, opens what can be chosen about a service:
+
+- **Start type.**
+- **What Windows does if it fails**: the first time, the second and after that. Nothing, restart it or restart the PC, and after how
+  long; when to count again from one; whether it counts also when the service stops by itself and reports an error.
+
+"Continue…" opens the preview of all the choices together. Closing the preview goes back to the choices. If the service already runs a
+command when it fails, that can be kept or removed, but the command itself is only shown. Account, password and command stay in
+Windows Services ([why](security.md#commands)).
 
 ## Preview of a change
 
@@ -113,7 +128,8 @@ back.
 | `↑` `↓` | Move in the list |
 | `←` `→` | Close or open a heading, a folder or a service with others under it. Otherwise move to what holds it, or to the first inside |
 | `Enter` | Open or close the details. On a heading or a folder, close or open it |
-| `Ctrl+1` / `2` / `3` | All / services / tasks |
+| `Ctrl+1` / `Ctrl+2` | Services / scheduled tasks. `Ctrl+Tab` goes to the other |
+| `Alt+Enter` | Properties of the service |
 | `F5` | Refresh everything |
 | `Ctrl+Z` | Undo the last change (with preview). In the search it undoes the typing |
 

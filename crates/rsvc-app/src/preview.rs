@@ -18,7 +18,8 @@ use std::rc::Rc;
 /// What the user asked for.
 #[derive(Clone, Debug)]
 pub enum Goal {
-    Change(EntryId, Change),
+    /// They are all for this entry.
+    Change(EntryId, Vec<Change>),
     Undo(Record),
 }
 
@@ -47,11 +48,12 @@ impl Preview {
     pub fn update(&mut self, snapshot: &Snapshot) {
         self.busy = snapshot.changes.running.is_some();
         match &self.goal {
-            Goal::Change(entry, change) => {
-                self.plan = change::plan(snapshot, entry, &[*change]);
-                self.also = self.plan.as_ref().ok().and_then(|plan| plan.also);
-                if let Some(also) = self.also.filter(|_| self.with_also) {
-                    self.plan = change::plan(snapshot, entry, &[*change, also]);
+            Goal::Change(entry, changes) => {
+                self.plan = change::plan(snapshot, entry, changes);
+                self.also = self.plan.as_ref().ok().and_then(|plan| plan.also.clone());
+                if let Some(also) = self.also.clone().filter(|_| self.with_also) {
+                    let changes: Vec<Change> = changes.iter().cloned().chain([also]).collect();
+                    self.plan = change::plan(snapshot, entry, &changes);
                 }
             }
             Goal::Undo(record) => {
@@ -67,7 +69,7 @@ impl Preview {
 
     fn label(&self) -> &'static str {
         match &self.goal {
-            Goal::Change(_, change) => change.label(),
+            Goal::Change(_, changes) => changes.first().map_or(text::CONTINUE, Change::label),
             Goal::Undo(_) => text::UNDO,
         }
     }
@@ -94,11 +96,13 @@ impl Preview {
     }
 }
 
-/// `snapshot` gives the last known state each time it is called.
+/// `snapshot` gives the last known state each time it is called. `below`: how many dialogs under this one close with it, once
+/// the change is confirmed.
 pub fn open(
     snapshot: impl Fn(&App) -> Option<Snapshot> + 'static,
     goal: Goal,
     confirm: Confirm,
+    below: usize,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<Entity<Preview>> {
@@ -142,7 +146,7 @@ pub fn open(
                     look::evident(Button::new("confirm"), cx).label(label).disabled(!is_possible).on_click(
                         move |_, window, cx| {
                             if on_confirm(cx) {
-                                window.close_dialog(cx);
+                                (0..=below).for_each(|_| window.close_dialog(cx));
                             }
                         },
                     ),
@@ -191,7 +195,7 @@ fn content(
     let warnings = warnings.map(|(ix, warning)| look::notice(("warning", ix), warning.clone(), true, cx));
     let notes = plan.notes.iter().enumerate();
     let notes = notes.map(|(ix, note)| Label::new(note.clone()).id(("note", ix)).text_color(muted));
-    let also = preview.also.map(|also| {
+    let also = preview.also.as_ref().map(|also| {
         Checkbox::new("also").label(text::also(also)).checked(preview.with_also).on_change(on_also)
     });
     body.children(effects).children(warnings).children(notes).children(also).child(if !can_change {

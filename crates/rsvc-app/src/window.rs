@@ -1,4 +1,4 @@
-//! The main window: search, kinds and filters, the list, the details and a status bar.
+//! The main window: a tab for the services and one for the tasks, search and filters, the list, the details and a status bar.
 
 use crate::{
     details::Details,
@@ -6,7 +6,8 @@ use crate::{
     link::Link,
     look,
     preview::{self, Goal, Preview},
-    table::EntryList,
+    properties::{self, Properties},
+    table::{self, EntryList},
     text,
 };
 use gpui_kit::component::{
@@ -16,6 +17,7 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState},
     label::Label,
     menu::{DropdownMenu as _, PopupMenuItem},
+    tab::{Tab, TabBar},
     table::{DataTable, TableEvent, TableState},
     v_flex,
 };
@@ -46,11 +48,12 @@ actions!(
         FocusSearch,
         FocusList,
         Back,
-        ShowAll,
         ShowServices,
         ShowTasks,
+        SwitchKind,
         ToggleHideWindows,
         ToggleDetails,
+        ShowProperties,
         GoIn,
         GoOut,
         RefreshAll,
@@ -62,9 +65,9 @@ actions!(
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-f", FocusSearch, Some(CONTEXT)),
-        KeyBinding::new("ctrl-1", ShowAll, Some(CONTEXT)),
-        KeyBinding::new("ctrl-2", ShowServices, Some(CONTEXT)),
-        KeyBinding::new("ctrl-3", ShowTasks, Some(CONTEXT)),
+        KeyBinding::new("ctrl-1", ShowServices, Some(CONTEXT)),
+        KeyBinding::new("ctrl-2", ShowTasks, Some(CONTEXT)),
+        KeyBinding::new("ctrl-tab", SwitchKind, Some(CONTEXT)),
         KeyBinding::new("ctrl-h", ToggleHideWindows, Some(CONTEXT)),
         KeyBinding::new("ctrl-h", ToggleHideWindows, Some(IN_SEARCH)),
         KeyBinding::new("f5", RefreshAll, Some(CONTEXT)),
@@ -74,6 +77,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Back, Some(IN_LIST)),
         KeyBinding::new("escape", Back, Some(IN_SEARCH)),
         KeyBinding::new("enter", ToggleDetails, Some(IN_LIST)),
+        // As in the windows of Windows.
+        KeyBinding::new("alt-enter", ShowProperties, Some(CONTEXT)),
+        KeyBinding::new("alt-enter", ShowProperties, Some(IN_LIST)),
         KeyBinding::new("right", GoIn, Some(IN_LIST)),
         KeyBinding::new("left", GoOut, Some(IN_LIST)),
         KeyBinding::new("enter", FocusList, Some(IN_SEARCH)),
@@ -88,12 +94,15 @@ pub struct MainWindow {
     /// When the last read of everything ended.
     read_at: Option<LocalTime>,
     selected: Option<EntryId>,
+    /// What was selected in the other tab.
+    selected_before: Option<EntryId>,
     /// The user wants the details, whenever there is a selected entry.
     details_open: bool,
     /// Something the user asked for that did not work.
     notice: Option<String>,
     /// Alive while its dialog is open.
     preview: Option<WeakEntity<Preview>>,
+    properties: Option<WeakEntity<Properties>>,
     send: Rc<dyn Fn(Request)>,
     /// Otherwise the changes can only be previewed.
     can_change: bool,
@@ -150,9 +159,11 @@ impl MainWindow {
             snapshot: Snapshot::default(),
             read_at: None,
             selected: None,
+            selected_before: None,
             details_open: true,
             notice: None,
             preview: None,
+            properties: None,
             send,
             can_change,
             closed_change: None,
@@ -202,7 +213,7 @@ impl MainWindow {
     fn change_list(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut EntryList, &Snapshot)) {
         self.table.update(cx, |table, cx| {
             change(table.delegate_mut(), &self.snapshot);
-            table.refresh(cx);
+            table::refresh(table, cx);
             cx.notify();
         });
         cx.notify();
@@ -239,8 +250,29 @@ impl MainWindow {
         Details::new(&self.snapshot, selected, self.table.read(cx).delegate().find(selected))
     }
 
-    fn set_kind(&mut self, kind: Option<EntryKind>, cx: &mut Context<Self>) {
+    fn kind(&self, cx: &App) -> EntryKind {
+        self.table.read(cx).delegate().query().kind
+    }
+
+    /// Each tab finds again the entry that was selected there.
+    fn set_kind(&mut self, kind: EntryKind, cx: &mut Context<Self>) {
+        if self.kind(cx) == kind {
+            return;
+        }
         self.change_query(cx, |query| query.kind = kind);
+        std::mem::swap(&mut self.selected, &mut self.selected_before);
+        let line = self.selected.as_ref().and_then(|id| self.table.read(cx).delegate().line_of(id));
+        self.table.update(cx, |table, cx| {
+            table.clear_selection(cx);
+            if let Some(line) = line {
+                table.set_selected_row(line, cx);
+            }
+            table.scroll_to_row(line.unwrap_or(0), cx);
+        });
+        if line.is_none() {
+            self.selected = None;
+        }
+        self.details_changed(cx);
     }
 
     /// Choosing the active filter again removes it.
@@ -289,7 +321,7 @@ impl MainWindow {
                 table.set_selected_row(line, cx);
                 table.scroll_to_row(line, cx);
             }
-            table.refresh(cx);
+            table::refresh(table, cx);
             cx.notify();
         });
     }
@@ -344,15 +376,33 @@ impl MainWindow {
     /// Shows what the change would do to the selected entry.
     fn open_preview(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(entry) = self.selected.clone() {
-            self.open_goal(Goal::Change(entry, change), window, cx);
+            self.open_goal(Goal::Change(entry, vec![change]), 0, window, cx);
         }
+    }
+
+    /// Only for services: the tasks have none that can be changed from here.
+    fn open_properties(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(EntryId::Service(name)) = &self.selected else { return };
+        let Some(properties) = Properties::new(&self.snapshot, name) else { return };
+        let view = cx.weak_entity();
+        window.defer(cx, move |window, cx| {
+            let preview = {
+                let view = view.clone();
+                move |entry, changes, window: &mut Window, cx: &mut App| {
+                    let goal = Goal::Change(entry, changes);
+                    view.update(cx, |this, cx| this.open_goal(goal, 1, window, cx)).ok();
+                }
+            };
+            let form = properties::open(properties, preview, window, cx);
+            view.update(cx, |this, _| this.properties = Some(form.downgrade())).ok();
+        });
     }
 
     /// Shows what undoing a change of the history would do.
     pub fn open_undo(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let record = self.changes().history.records.iter().find(|record| record.id == id);
         if let Some(record) = record.cloned() {
-            self.open_goal(Goal::Undo(record), window, cx);
+            self.open_goal(Goal::Undo(record), 0, window, cx);
         }
     }
 
@@ -377,7 +427,7 @@ impl MainWindow {
         window.defer(cx, move |window, cx| history::open(view, window, cx));
     }
 
-    fn open_goal(&mut self, goal: Goal, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_goal(&mut self, goal: Goal, below: usize, window: &mut Window, cx: &mut Context<Self>) {
         let view = cx.weak_entity();
         let send = self.send.clone();
         let confirm: preview::Confirm =
@@ -388,7 +438,7 @@ impl MainWindow {
                 let view = view.clone();
                 move |cx: &App| Some(view.upgrade()?.read(cx).snapshot.clone())
             };
-            let preview = preview::open(snapshot, goal, confirm, window, cx);
+            let preview = preview::open(snapshot, goal, confirm, below, window, cx);
             view.update(cx, |this, _| this.preview = preview.map(|preview| preview.downgrade())).ok();
         });
     }
@@ -401,14 +451,22 @@ impl MainWindow {
         let (start_types, others): (Vec<Change>, Vec<Change>) =
             offers.possible.into_iter().partition(|change| matches!(change, Change::SetStartType(_)));
         let buttons = others.into_iter().map(|change| {
-            Button::new(change.label())
-                .outline()
-                .small()
-                .label(change.label())
-                .on_click(cx.listener(move |this, _, window, cx| this.open_preview(change, window, cx)))
+            Button::new(change.label()).outline().small().label(change.label()).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.open_preview(change.clone(), window, cx);
+                },
+            ))
         });
         let buttons: Vec<Button> = buttons.collect();
         let view = cx.weak_entity();
+        let properties = (offers.on_failure || !start_types.is_empty()).then(|| {
+            Button::new("properties")
+                .debug_selector(|| "properties".into())
+                .outline()
+                .small()
+                .label(text::PROPERTIES)
+                .on_click(cx.listener(|this, _, window, cx| this.open_properties(window, cx)))
+        });
         let menu = (!start_types.is_empty()).then(|| {
             Button::new("start-type")
                 .outline()
@@ -416,9 +474,10 @@ impl MainWindow {
                 .label(text::START_TYPE)
                 .dropdown_caret(true)
                 .dropdown_menu(move |menu, _, _| {
-                    start_types.iter().copied().fold(menu, |menu, change| {
+                    start_types.iter().cloned().fold(menu, |menu, change| {
                         let view = view.clone();
                         menu.item(PopupMenuItem::new(change.label()).on_click(move |_, window, cx| {
+                            let change = change.clone();
                             view.update(cx, |this, cx| this.open_preview(change, window, cx)).ok();
                         }))
                     })
@@ -430,14 +489,16 @@ impl MainWindow {
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
         });
-        let has_buttons = !buttons.is_empty() || menu.is_some();
+        let has_buttons = !buttons.is_empty() || properties.is_some();
         Some(
             v_flex()
                 .px_4()
                 .pb_4()
                 .gap_2()
                 .when(has_buttons, |this| {
-                    this.child(h_flex().flex_wrap().gap_2().children(buttons).children(menu))
+                    this.child(
+                        h_flex().flex_wrap().gap_2().children(buttons).children(menu).children(properties),
+                    )
                 })
                 .children(reasons),
         )
@@ -469,10 +530,9 @@ impl MainWindow {
         h_flex()
             .w_full()
             .px_3()
-            .pt_1()
-            .pb_3()
+            .py_3()
             .gap_2()
-            // One surface with the title bar.
+            // One surface with the title bar and the tabs.
             .bg(cx.theme().title_bar)
             .border_b_1()
             .border_color(cx.theme().title_bar_border)
@@ -536,23 +596,32 @@ impl MainWindow {
         ButtonGroup::new("views").flex_none().outline().children(buttons)
     }
 
+    /// During a search each tab says how many entries match, so that nothing is missed in the other one.
+    fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let list = self.table.read(cx).delegate();
+        let counts = if list.query().is_search() { list.counts().found } else { list.counts().all };
+        let muted = cx.theme().muted_foreground;
+        let tabs = EntryKind::ALL.map(|kind| {
+            let count = counts[kind as usize];
+            Tab::new()
+                .label(text::kind(kind))
+                .aria_label(text::kind_in_words(kind, count))
+                .suffix(div().text_xs().text_color(muted).child(count.to_string()))
+        });
+        TabBar::new("kinds")
+            .underline()
+            .px_3()
+            .selected_index(list.query().kind as usize)
+            .children(tabs)
+            .on_click(cx.listener(|this, ix: &usize, _, cx| this.set_kind(EntryKind::ALL[*ix], cx)))
+    }
+
     fn render_side(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let list = self.table.read(cx).delegate();
         let (counts, query) = (*list.counts(), list.query().clone());
-        let kinds = [
-            (None, counts.services + counts.tasks),
-            (Some(EntryKind::Service), counts.services),
-            (Some(EntryKind::Task), counts.tasks),
-        ];
         let marked = |button: Button, selected: bool, cx: &App| {
             div().relative().child(button).children(selected.then(|| look::mark(cx)))
         };
-        let kinds = kinds.map(|(kind, count)| {
-            let selected = query.kind == kind;
-            let button = choice(text::kind(kind), count, selected, cx)
-                .on_click(cx.listener(move |this, _, _, cx| this.set_kind(kind, cx)));
-            marked(button, selected, cx)
-        });
         let filters = std::array::from_fn::<_, 4, _>(|ix| {
             let filter = Filter::ALL[ix];
             let selected = query.filter == Some(filter);
@@ -570,9 +639,7 @@ impl MainWindow {
             .bg(cx.theme().sidebar)
             .border_r_1()
             .border_color(cx.theme().sidebar_border)
-            .child(look::caption("KIND", cx).pt_1())
-            .children(kinds)
-            .child(look::caption("ONLY", cx).pt_4())
+            .child(look::caption("ONLY", cx).pt_1())
             .children(filters)
             .child(div().flex_1())
             .child(
@@ -674,11 +741,8 @@ impl MainWindow {
     fn status(&self, cx: &App) -> Vec<(String, bool)> {
         let list = self.table.read(cx).delegate();
         let (counts, lines) = (list.counts(), list.lines());
-        let total = match list.query().kind {
-            None => counts.services + counts.tasks,
-            Some(EntryKind::Service) => counts.services,
-            Some(EntryKind::Task) => counts.tasks,
-        };
+        let kind = list.query().kind;
+        let total = counts.all[kind as usize];
         let progress = [
             (EntryKind::Service, &self.snapshot.services_progress),
             (EntryKind::Task, &self.snapshot.tasks_progress),
@@ -696,7 +760,7 @@ impl MainWindow {
             parts.push((text::undecided(lines.undecided), false));
         }
         let folders = self.snapshot.tasks_progress.unreadable_folders.len();
-        if folders > 0 {
+        if folders > 0 && kind == EntryKind::Task {
             parts.push((text::unreadable_folders(folders), false));
         }
         parts.extend(
@@ -747,8 +811,10 @@ fn choice(name: &'static str, count: usize, selected: bool, cx: &App) -> Button 
 
 impl Render for MainWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let list =
-            DataTable::new(&self.table).bordered(false).stripe(true).accessibility_label(text::LIST_LABEL);
+        let list = DataTable::new(&self.table)
+            .bordered(false)
+            .stripe(true)
+            .accessibility_label(text::kind(self.kind(cx)));
         let details = self.details(cx).map(|details| self.render_details(details, cx).into_any_element());
         let last_change = history::render_last(&self.snapshot.changes, self.closed_change, cx);
         let theme = cx.theme();
@@ -788,20 +854,22 @@ impl Render for MainWindow {
             }))
             .on_action(cx.listener(|this, _: &FocusList, window, cx| this.focus_list(window, cx)))
             .on_action(cx.listener(|this, _: &Back, window, cx| this.go_back(window, cx)))
-            .on_action(cx.listener(|this, _: &ShowAll, _, cx| this.set_kind(None, cx)))
-            .on_action(
-                cx.listener(|this, _: &ShowServices, _, cx| this.set_kind(Some(EntryKind::Service), cx)),
-            )
-            .on_action(cx.listener(|this, _: &ShowTasks, _, cx| this.set_kind(Some(EntryKind::Task), cx)))
+            .on_action(cx.listener(|this, _: &ShowServices, _, cx| this.set_kind(EntryKind::Service, cx)))
+            .on_action(cx.listener(|this, _: &ShowTasks, _, cx| this.set_kind(EntryKind::Task, cx)))
+            .on_action(cx.listener(|this, _: &SwitchKind, _, cx| {
+                this.set_kind(EntryKind::ALL[1 - this.kind(cx) as usize], cx);
+            }))
             .on_action(cx.listener(|this, _: &ToggleHideWindows, _, cx| this.toggle_hide_windows(cx)))
             .on_action(cx.listener(|this, _: &UndoLast, window, cx| this.undo_last(window, cx)))
             .on_action(cx.listener(|this, _: &RefreshAll, _, cx| this.refresh(cx)))
             .on_action(cx.listener(|this, _: &ToggleDetails, _, cx| this.toggle_details(cx)))
+            .on_action(cx.listener(|this, _: &ShowProperties, window, cx| this.open_properties(window, cx)))
             .on_action(cx.listener(|this, _: &GoIn, _, cx| this.go(cx, EntryList::go_in)))
             .on_action(cx.listener(|this, _: &GoOut, _, cx| this.go(cx, EntryList::go_out)))
             .on_key_down(cx.listener(Self::on_key_down))
             // Without `occlude` Windows would find the dialog under the buttons.
             .child(deferred(div().occlude().child(title_bar)).with_priority(TITLE_BAR_PRIORITY))
+            .child(self.render_tabs(cx))
             .child(self.render_toolbar(cx))
             .child(
                 h_flex()
@@ -836,19 +904,22 @@ mod tests {
         WindowExt as _,
         table::{ColumnSort, TableDelegate as _, TableState},
     };
-    use gpui_kit::{App, AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, base::Root};
+    use gpui_kit::{
+        App, AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, base::Root,
+        point, px,
+    };
     use rsvc_core::{
         change::{Change, Command, Refusal},
         demo::Demo,
         history::{Outcome, Record},
-        model::{Dependency, Loadable, Service, ServiceState, Snapshot, StartType},
+        model::{Dependency, Loadable, RecoveryAction, Service, ServiceState, Snapshot, StartType},
         outline::View,
         time::LocalTime,
     };
     use rsvc_engine::ChangeRequest;
     use std::{cell::RefCell, rc::Rc};
 
-    const STATE_COLUMN: usize = 2;
+    const STATE_COLUMN: usize = 1;
     const SERVICES: usize = 60;
     const TASKS: usize = 40;
 
@@ -978,7 +1049,7 @@ mod tests {
     #[gpui_kit::test]
     fn the_first_frame_already_shows_the_list(cx: &mut TestAppContext) {
         let (test, cx) = open(cx);
-        assert_eq!(test.ids(cx).len(), SERVICES + TASKS);
+        assert_eq!(test.ids(cx).len(), SERVICES);
         assert!(
             test.requests
                 .borrow()
@@ -1055,12 +1126,12 @@ mod tests {
         draw(cx);
         assert_eq!(test.search(cx), "contoso up");
         let found = test.labels(cx);
-        assert!(!found.is_empty() && found.len() < SERVICES + TASKS);
+        assert!(!found.is_empty() && found.len() < SERVICES);
 
         cx.simulate_keystrokes("escape");
         draw(cx);
         assert_eq!(test.search(cx), "");
-        assert_eq!(test.ids(cx).len(), SERVICES + TASKS);
+        assert_eq!(test.ids(cx).len(), SERVICES);
         assert!(test.has_details(cx), "the first Esc only clears the search");
         cx.simulate_keystrokes("escape");
         draw(cx);
@@ -1072,7 +1143,7 @@ mod tests {
     fn from_the_search_to_the_list_with_the_keyboard(cx: &mut TestAppContext) {
         let (test, cx) = open(cx);
         cx.simulate_keystrokes("ctrl-f");
-        cx.simulate_input("report");
+        cx.simulate_input("updater");
         cx.simulate_keystrokes("enter");
         draw(cx);
         assert_eq!(test.table.read_with(cx, |table, _| table.selected_row()), Some(1));
@@ -1086,14 +1157,14 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn kinds_and_filters(cx: &mut TestAppContext) {
+    fn services_and_tasks_are_in_two_tabs(cx: &mut TestAppContext) {
         let (test, cx) = open(cx);
-        cx.simulate_keystrokes("ctrl-2");
-        draw(cx);
         let ids = test.ids(cx);
         assert_eq!(ids.len(), SERVICES);
         assert!(ids.iter().all(|id| id.kind() == EntryKind::Service));
-        cx.simulate_keystrokes("ctrl-3");
+        cx.simulate_keystrokes("ctrl-2");
+        draw(cx);
+        assert_eq!(test.ids(cx).len(), TASKS);
         test.view.update(cx, |view, cx| view.toggle_filter(Filter::Failed, cx));
         draw(cx);
         let failed = test.ids(cx).len();
@@ -1101,9 +1172,50 @@ mod tests {
         let status = test.view.read_with(cx, |view, cx| view.status(cx));
         assert_eq!(status[0].0, format!("{failed} of {TASKS} entries"));
         test.view.update(cx, |view, cx| view.toggle_filter(Filter::Failed, cx));
+        cx.simulate_keystrokes("ctrl-tab");
+        draw(cx);
+        assert_eq!(test.ids(cx), ids);
+    }
+
+    #[gpui_kit::test]
+    fn each_tab_keeps_its_selection_order_and_columns(cx: &mut TestAppContext) {
+        let (mut test, cx) = open(cx);
+        test.set_view(View::List, cx);
+        let service = test.ids(cx)[5].clone();
+        test.select(&service, cx);
+        test.sort_by_state(cx);
+        let services = test.ids(cx);
+        let columns = |test: &Test, cx: &mut VisualTestContext| {
+            test.table.read_with(cx, |table, cx| {
+                [3, 4].map(|column| table.delegate().column(column, cx).name.to_string())
+            })
+        };
+        assert_eq!(columns(&test, cx), ["Memory", "CPU"]);
+
+        cx.simulate_keystrokes("ctrl-2");
+        draw(cx);
+        assert_eq!(columns(&test, cx), ["Last run", "Next run"]);
+        assert!(!test.has_details(cx), "nothing was selected here");
+        assert_eq!(test.requests.borrow().last(), Some(&Request::Select(None)));
+        let sort = test.table.read_with(cx, |table, cx| table.delegate().column(0, cx).sort);
+        assert_eq!(sort, Some(ColumnSort::Ascending), "still by name");
+        let task = test.ids(cx)[7].clone();
+        test.select(&task, cx);
+        test.tick(cx);
+
+        for (key, id) in [("ctrl-1", &service), ("ctrl-2", &task)] {
+            cx.simulate_keystrokes(key);
+            draw(cx);
+            assert_eq!(test.view.read_with(cx, |view, _| view.selected.clone()).as_ref(), Some(id));
+            let line = test.table.read_with(cx, |table, _| table.selected_row()).unwrap();
+            assert_eq!(test.lines(cx)[line].as_ref(), Some(id));
+            assert_eq!(test.requests.borrow().last(), Some(&Request::Select(Some(id.clone()))));
+        }
         cx.simulate_keystrokes("ctrl-1");
         draw(cx);
-        assert_eq!(test.ids(cx).len(), SERVICES + TASKS);
+        assert_eq!(test.ids(cx).len(), services.len());
+        let sort = test.table.read_with(cx, |table, cx| table.delegate().column(STATE_COLUMN, cx).sort);
+        assert_eq!(sort, Some(ColumnSort::Ascending));
     }
 
     #[gpui_kit::test]
@@ -1122,9 +1234,9 @@ mod tests {
         // From the search box too, where the key could mean "delete a letter".
         cx.simulate_keystrokes("ctrl-f ctrl-h");
         draw(cx);
-        assert_eq!((windows(cx), test.ids(cx).len()), (0, SERVICES + TASKS - count));
+        assert_eq!((windows(cx), test.ids(cx).len()), (0, SERVICES - count));
         let status = test.view.read_with(cx, |view, cx| view.status(cx));
-        assert_eq!(status[0].0, format!("{} entries", SERVICES + TASKS - count));
+        assert_eq!(status[0].0, format!("{} entries", SERVICES - count));
         assert_eq!(status[1].0, format!("{count} of Windows hidden"));
         cx.simulate_keystrokes("ctrl-h");
         draw(cx);
@@ -1280,6 +1392,43 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn from_the_properties_to_the_change(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        let service = select_running(&test, cx);
+        cx.simulate_keystrokes("alt-enter");
+        draw(cx);
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+        click("continue".into(), cx);
+        assert!(test.view.read_with(cx, |view, _| view.preview.is_none()), "nothing was chosen");
+
+        let form = test.view.read_with(cx, |view, _| view.properties.clone().unwrap().upgrade().unwrap());
+        form.update(cx, |form, cx| {
+            form.choose(StartType::Manual, 0, RecoveryAction::Restart);
+            cx.notify();
+        });
+        draw(cx);
+        click("continue".into(), cx);
+        let preview = |cx: &mut VisualTestContext| {
+            let preview = test.view.read_with(cx, |view, _| view.preview.clone().unwrap().upgrade().unwrap());
+            preview.read_with(cx, |it, _| it.plan().clone().unwrap())
+        };
+        assert_eq!(preview(cx).commands.len(), 2);
+        assert_eq!(asked(&test), []);
+        // Back to the choices, which are still there.
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+        assert_eq!(form.read_with(cx, |form, _| form.changes().len()), 2);
+        click("continue".into(), cx);
+        press_confirm(cx);
+        assert!(!cx.update(|window, cx| window.has_active_dialog(cx)), "both close");
+        let [request] = &asked(&test)[..] else { panic!("exactly one") };
+        assert!(matches!(&request.commands[..],
+            [Command::SetStartType { name, to: StartType::Manual, .. }, Command::SetOnFailure { to, .. }]
+                if *name == service.status.name && to.actions[0] == (RecoveryAction::Restart, 60_000)));
+    }
+
+    #[gpui_kit::test]
     fn f5_reads_everything_again(cx: &mut TestAppContext) {
         let (test, cx) = open(cx);
         cx.simulate_keystrokes("f5");
@@ -1335,11 +1484,11 @@ mod tests {
     fn sections_close_with_a_click_and_stay_closed(cx: &mut TestAppContext) {
         let (mut test, cx) = open(cx);
         let headings = test.headings(cx);
-        let names = ["Services, ", "Scheduled tasks, ", "Windows services, ", "Windows tasks, "];
-        assert_eq!(headings.len(), 4);
+        let names = ["Services, ", "Windows services, "];
+        assert_eq!(headings.len(), 2);
         assert!(headings.iter().zip(names).all(|(it, name)| it.starts_with(name) && it.ends_with("open")));
         let all = test.ids(cx).len();
-        assert_eq!(all, SERVICES + TASKS);
+        assert_eq!(all, SERVICES);
 
         click("line-0".into(), cx);
         let left = test.ids(cx).len();
@@ -1350,7 +1499,7 @@ mod tests {
         test.tick(cx);
         test.set_view(View::List, cx);
         assert_eq!((test.ids(cx).len(), test.headings(cx).len()), (all, 0));
-        test.set_view(View::ByType, cx);
+        test.set_view(View::Sections, cx);
         assert_eq!(test.ids(cx).len(), left);
         click("line-0".into(), cx);
         assert_eq!(test.ids(cx).len(), all);
@@ -1376,14 +1525,47 @@ mod tests {
         list.update(&unknown);
         list.set_pointed(true);
         list.update(&unknown);
-        cx.update(|_, cx| assert_eq!(headings(&list, cx), 2));
+        cx.update(|_, cx| assert_eq!(headings(&list, cx), 1));
         list.update(&known);
-        cx.update(|_, cx| assert_eq!(headings(&list, cx), 4));
+        cx.update(|_, cx| assert_eq!(headings(&list, cx), 2));
         // From now on nothing moves under the pointer.
         list.update(&unknown);
         list.update(&known);
         list.update(&unknown);
-        cx.update(|_, cx| assert_eq!(headings(&list, cx), 4));
+        cx.update(|_, cx| assert_eq!(headings(&list, cx), 2));
+    }
+
+    /// With the mouse, as the user does: a refresh arrives while the button is still down.
+    #[gpui_kit::test]
+    fn a_column_keeps_the_width_given_by_the_user(cx: &mut TestAppContext) {
+        let (mut test, cx) = open(cx);
+        let width = |test: &Test, cx: &mut VisualTestContext| {
+            test.table.read_with(cx, |table, _| f32::from(table.col_width(0).unwrap()))
+        };
+        let before = width(&test, cx);
+        let title = cx.debug_bounds("title-0").expect("it is on the screen");
+        let next = cx.debug_bounds("title-1").expect("it is on the screen");
+        // The border is in the middle of the margins between the two titles.
+        let edge = point(next.left() - px(9.), title.center().y);
+        let by = |x: f32| point(edge.x + px(x), edge.y);
+        cx.simulate_mouse_down(edge, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(by(20.), MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(by(60.), MouseButton::Left, Modifiers::default());
+        assert_eq!(width(&test, cx), before + 60.);
+        test.tick(cx);
+        assert_eq!(width(&test, cx), before + 60., "still dragging");
+        cx.simulate_mouse_move(by(80.), MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(by(80.), MouseButton::Left, Modifiers::default());
+        test.tick(cx);
+        test.sort_by_state(cx);
+        test.set_view(View::List, cx);
+        assert_eq!(width(&test, cx), before + 80.);
+        cx.simulate_keystrokes("ctrl-2");
+        draw(cx);
+        assert_ne!(width(&test, cx), before + 80., "the other tab has its own");
+        cx.simulate_keystrokes("ctrl-1");
+        draw(cx);
+        assert_eq!(width(&test, cx), before + 80.);
     }
 
     #[gpui_kit::test]
@@ -1394,12 +1576,12 @@ mod tests {
         let found = test.ids(cx);
         cx.simulate_keystrokes("escape");
         draw(cx);
-        for _ in 0..4 {
+        for _ in 0..2 {
             let line = test.headings(cx).iter().position(|heading| heading.ends_with("open")).unwrap();
             // Those before it are closed: each one takes one line.
             click(format!("line-{line}"), cx);
         }
-        assert_eq!((test.ids(cx).len(), test.headings(cx).len()), (0, 4));
+        assert_eq!((test.ids(cx).len(), test.headings(cx).len()), (0, 2));
         cx.simulate_input("contoso");
         draw(cx);
         assert_eq!(test.ids(cx), found);
@@ -1423,10 +1605,10 @@ mod tests {
         assert!(test.selected(cx).unwrap().ends_with("closed"));
         cx.simulate_keystrokes("enter enter left down");
         draw(cx);
-        assert!(test.selected(cx).unwrap().starts_with("Scheduled tasks, "));
+        assert!(test.selected(cx).unwrap().starts_with("Windows services, "));
         cx.simulate_keystrokes("right");
         draw(cx);
-        assert!(!test.selected(cx).unwrap().starts_with("Scheduled tasks, "), "already open: it goes in");
+        assert!(!test.selected(cx).unwrap().starts_with("Windows services, "), "already open: it goes in");
         assert!(test.has_details(cx));
     }
 
@@ -1449,8 +1631,12 @@ mod tests {
     fn services_in_the_tree_open_and_close(cx: &mut TestAppContext) {
         let (test, cx) = open_tree(cx);
         let all = test.ids(cx).len();
-        assert_eq!(all, SERVICES + TASKS);
+        assert_eq!(all, SERVICES);
+        cx.simulate_keystrokes("ctrl-2");
+        draw(cx);
         assert!(test.headings(cx).iter().any(|heading| heading.starts_with("Contoso, folder, ")));
+        cx.simulate_keystrokes("ctrl-1");
+        draw(cx);
         let (id, name) = parent(&test);
         test.select(&id, cx);
         assert_eq!(test.selected(cx), Some(format!("{name}, open")));
@@ -1469,7 +1655,7 @@ mod tests {
         assert_eq!(test.ids(cx).len(), all - 2);
         cx.simulate_keystrokes("left");
         draw(cx);
-        assert!(test.selected(cx).unwrap().starts_with("Services, "));
+        assert_eq!(test.selected(cx), Some(format!("{name}, closed")), "nothing holds it");
 
         // The arrow does not touch the selection.
         let line = test.lines(cx).iter().position(|other| other.as_ref() == Some(&id)).unwrap();
@@ -1477,8 +1663,7 @@ mod tests {
         draw(cx);
         click(format!("arrow-{line}"), cx);
         assert_eq!(test.ids(cx).len(), all);
-        assert!(test.selected(cx).unwrap().starts_with("Services, "));
-        assert!(!test.has_details(cx));
+        assert_eq!(test.selected(cx), Some(format!("{name}, open")));
     }
 
     #[gpui_kit::test]
@@ -1530,7 +1715,7 @@ mod tests {
     #[gpui_kit::test]
     fn the_buttons_choose_the_view(cx: &mut TestAppContext) {
         let (test, cx) = open(cx);
-        for view in [View::Tree, View::List, View::ByType] {
+        for view in [View::Tree, View::List, View::Sections] {
             click(format!("view-{view:?}"), cx);
             assert_eq!(test.table.read_with(cx, |table, _| table.delegate().view()), view);
         }

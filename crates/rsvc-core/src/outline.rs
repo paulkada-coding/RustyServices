@@ -1,4 +1,4 @@
-//! The three ways of seeing the list: in sections, flat, or as a tree. [`crate::view`] says which entries are shown and in
+//! The three ways of seeing the services or the tasks: in sections, flat, or as a tree. [`crate::view`] says which entries are shown and in
 //! what order; here they get headings, folders and parents, and what is closed is left out.
 
 use crate::{
@@ -14,16 +14,16 @@ use std::{
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum View {
     #[default]
-    ByType,
+    Sections,
     List,
     Tree,
 }
 
 impl View {
-    pub const ALL: [Self; 3] = [Self::ByType, Self::List, Self::Tree];
+    pub const ALL: [Self; 3] = [Self::Sections, Self::List, Self::Tree];
 }
 
-/// The parts of [`View::ByType`]. An entry is in a part of Windows only if it is certainly part of Windows.
+/// The parts of [`View::Sections`]. An entry is in a part of Windows only if it is certainly part of Windows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Section {
     Services,
@@ -49,8 +49,6 @@ impl Section {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Branch {
     Section(Section),
-    /// At the top of the tree.
-    Kind(EntryKind),
     /// A folder of tasks, with its full path.
     Folder(Arc<str>),
     /// A service that others depend on, by the key of its row.
@@ -105,7 +103,7 @@ impl Outline {
         let mut outline = Self::default();
         let place = |row: &Row| before.and_then(|before| before.places.get(&row.key).copied());
         match layout.view {
-            View::ByType => outline.add_sections(rows, order, layout, place),
+            View::Sections => outline.add_sections(rows, order, layout, place),
             View::List => outline.lines.extend(order.iter().map(|&ix| entry(ix, 0))),
             View::Tree => {
                 outline.add_services(rows, order, layout, place);
@@ -162,20 +160,15 @@ impl Outline {
         let parents = shown_parents(rows, order, place);
         let mut children: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut top = Vec::new();
-        let mut count = 0;
         for &ix in order.iter().filter(|&&ix| rows[ix].id.kind() == EntryKind::Service) {
-            count += 1;
             self.places.insert(rows[ix].key, Place::Under(parents[ix].map(|parent| rows[parent].key)));
             match parents[ix] {
                 Some(parent) => children.entry(parent).or_default().push(ix),
                 None => top.push(ix),
             }
         }
-        if count == 0 || !self.add_heading(Branch::Kind(EntryKind::Service), count, 0, layout) {
-            return;
-        }
         // The next one to add is the last.
-        let mut waiting: Vec<(usize, usize)> = top.into_iter().rev().map(|ix| (ix, 1)).collect();
+        let mut waiting: Vec<(usize, usize)> = top.into_iter().rev().map(|ix| (ix, 0)).collect();
         while let Some((ix, depth)) = waiting.pop() {
             let mut line = entry(ix, depth);
             if let Some(children) = children.get(&ix) {
@@ -197,9 +190,7 @@ impl Outline {
                 root.add(&path.0, ix);
             }
         }
-        if root.count > 0 && self.add_heading(Branch::Kind(EntryKind::Task), root.count, 0, layout) {
-            self.add_folder(root, 1, sort, layout);
-        }
+        self.add_folder(root, 0, sort, layout);
     }
 
     /// Folders come before tasks. They have only a name, so the other columns do not move them.
@@ -351,7 +342,9 @@ mod tests {
             let mut rows = Rows::default();
             rows.update(snapshot);
             let layout = Layout { view, ..Default::default() };
-            Self { rows, query: Query::default(), sort: BY_NAME, layout }
+            let mut query = Query::default();
+            query.kind = if snapshot.services.is_empty() { EntryKind::Task } else { EntryKind::Service };
+            Self { rows, query, sort: BY_NAME, layout }
         }
 
         fn outline(&self) -> Outline {
@@ -378,7 +371,6 @@ mod tests {
                     (Some(ix), _) => self.rows.list()[ix].name.to_string(),
                     (None, Some(Branch::Folder(path))) => format!("{path} {}", line.count),
                     (None, Some(Branch::Section(section))) => format!("{section:?} {}", line.count),
-                    (None, Some(Branch::Kind(kind))) => format!("{kind:?} {}", line.count),
                     other => panic!("{other:?}"),
                 };
                 let sign = match (&line.branch, line.open) {
@@ -401,16 +393,19 @@ mod tests {
         let mut snapshot = snapshot(&["a", "b", "c"], &[r"\x\t", r"\u"]);
         Arc::make_mut(&mut snapshot.services[1]).provenance = made_by_windows();
         Arc::make_mut(&mut snapshot.services[2]).provenance = Loadable::Denied;
-        let mut test = Test::new(View::ByType, &snapshot);
+        let mut test = Test::new(View::Sections, &snapshot);
         assert_eq!(
             test.lines(),
-            ["-Services 2", "  a", "  c", "-Tasks 2", "  t", "  u", "-WindowsServices 1", "  b"],
-            "what is not known stays with the others, and an empty section is not shown"
+            ["-Services 2", "  a", "  c", "-WindowsServices 1", "  b"],
+            "what is not known stays with the others"
         );
+        test.query.kind = EntryKind::Task;
+        assert_eq!(test.lines(), ["-Tasks 2", "  t", "  u"], "an empty section is not shown");
+        test.query.kind = EntryKind::Service;
         test.sort.descending = true;
         assert_eq!(test.lines()[..3], ["-Services 2", "  c", "  a"]);
         test.layout.closed.insert(Branch::Section(Section::Services));
-        assert_eq!(test.lines()[..2], ["+Services 2", "-Tasks 2"]);
+        assert_eq!(test.lines()[..2], ["+Services 2", "-WindowsServices 1"]);
     }
 
     #[test]
@@ -427,46 +422,32 @@ mod tests {
     fn tasks_are_in_their_folders() {
         let paths = [r"\Z", r"\a\t2", r"\a\t1", r"\B\c\t3", r"\B\t4"];
         let mut test = Test::new(View::Tree, &snapshot(&[], &paths));
-        assert_eq!(
-            test.lines(),
-            [
-                "-Task 5",
-                r"  -\a 2",
-                "    t1",
-                "    t2",
-                r"  -\B 2",
-                r"    -\B\c 1",
-                "      t3",
-                "    t4",
-                "  Z"
-            ]
-        );
+        assert_eq!(test.lines(), [r"-\a 2", "  t1", "  t2", r"-\B 2", r"  -\B\c 1", "    t3", "  t4", "Z"]);
         test.layout.closed.insert(Branch::Folder(r"\B".into()));
         test.sort.descending = true;
-        assert_eq!(test.lines(), ["-Task 5", r"  +\B 2", r"  -\a 2", "    t2", "    t1", "  Z"]);
+        assert_eq!(test.lines(), [r"+\B 2", r"-\a 2", "  t2", "  t1", "Z"]);
     }
 
     #[test]
     fn services_are_under_the_first_one_they_depend_on() {
         let services = ["rpc", "b:+group driver RPC a", "a:rpc", "c:b a", "d:missing"];
         let mut test = Test::new(View::Tree, &snapshot(&services, &[]));
-        let lines = ["-Service 5", "  d", "  -rpc", "    a", "    -b", "      c"];
+        let lines = ["d", "-rpc", "  a", "  -b", "    c"];
         assert_eq!(test.lines(), lines);
         test.sort.descending = true;
-        assert_eq!(test.lines(), ["-Service 5", "  -rpc", "    -b", "      c", "    a", "  d"]);
+        assert_eq!(test.lines(), ["-rpc", "  -b", "    c", "  a", "d"]);
         let key = test.rows.list()[1].key;
         test.layout.closed.insert(Branch::Entry(key));
-        assert_eq!(test.lines(), ["-Service 5", "  -rpc", "    +b", "    a", "  d"]);
+        assert_eq!(test.lines(), ["-rpc", "  +b", "  a", "d"]);
         let outline = test.outline();
-        assert_eq!([1, 2, 4].map(|line| outline.parent(line)), [Some(0), Some(1), Some(0)]);
-        assert_eq!(outline.parent(0), None);
+        assert_eq!([0, 1, 2, 3].map(|line| outline.parent(line)), [None, Some(0), Some(0), None]);
     }
 
     #[test]
     fn a_service_that_could_not_be_read_is_at_the_top() {
         let mut snapshot = snapshot(&["a", "b:a"], &[]);
         Arc::make_mut(&mut snapshot.services[1]).config = Loadable::Denied;
-        assert_eq!(Test::new(View::Tree, &snapshot).lines(), ["-Service 2", "  a", "  b"]);
+        assert_eq!(Test::new(View::Tree, &snapshot).lines(), ["a", "b"]);
     }
 
     #[test]
@@ -474,7 +455,7 @@ mod tests {
         let services = ["a:b", "b:c", "c:a", "d:a", "e:e", "f:e"];
         assert_eq!(
             Test::new(View::Tree, &snapshot(&services, &[])).lines(),
-            ["-Service 6", "  -c", "    -b", "      -a", "        d", "  -e", "    f"]
+            ["-c", "  -b", "    -a", "      d", "-e", "  f"]
         );
     }
 
@@ -484,31 +465,30 @@ mod tests {
         Arc::make_mut(&mut snapshot.services[1]).status.state = ServiceState::Stopped;
         let mut test = Test::new(View::Tree, &snapshot);
         test.query.filter = Some(Filter::Running);
-        assert_eq!(test.lines(), ["-Service 3", "  -a", "    -c", "      d"]);
+        assert_eq!(test.lines(), ["-a", "  -c", "    d"]);
         test.query.set_search("d");
-        assert_eq!(test.lines()[..], ["-Service 3", "  -a", "    -c", "      d"], "the description matches");
+        assert_eq!(test.lines()[..], ["-a", "  -c", "    d"], "the description matches");
         let Loadable::Ready(config) = &mut Arc::make_mut(&mut snapshot.services[0]).config else { panic!() };
         config.description = Loadable::Pending;
         test.rows.update(&snapshot);
-        assert_eq!(test.lines(), ["-Service 2", "  -c", "    d"]);
+        assert_eq!(test.lines(), ["-c", "  d"]);
     }
 
     #[test]
     fn a_search_opens_everything_without_forgetting() {
-        let mut test = Test::new(View::Tree, &snapshot(&["a", "b:a"], &[r"\x\t"]));
-        let closed = [Branch::Kind(EntryKind::Service), Branch::Folder(r"\x".into())];
-        test.layout.closed.extend(closed);
-        assert_eq!(test.lines(), ["+Service 2", "-Task 1", r"  +\x 1"]);
+        let mut test = Test::new(View::Tree, &snapshot(&[], &[r"\x\t", r"\u"]));
+        test.layout.closed.insert(Branch::Folder(r"\x".into()));
+        assert_eq!(test.lines(), [r"+\x 1", "u"]);
         test.layout.all_open = true;
-        assert_eq!(test.lines().len(), 6);
+        assert_eq!(test.lines(), [r"-\x 1", "  t", "u"]);
         test.layout.all_open = false;
-        assert_eq!(test.lines().len(), 3);
+        assert_eq!(test.lines(), [r"+\x 1", "u"]);
     }
 
     #[test]
     fn nothing_changes_section_under_the_pointer() {
         let mut snapshot = snapshot(&["a", "b", "c"], &[]);
-        let mut test = Test::new(View::ByType, &snapshot);
+        let mut test = Test::new(View::Sections, &snapshot);
         let (before, keys) = (test.outline(), test.keys());
         Arc::make_mut(&mut snapshot.services[0]).provenance = made_by_windows();
         test.rows.update(&snapshot);
@@ -524,13 +504,13 @@ mod tests {
         let new = snapshot.services.pop().unwrap();
         let mut test = Test::new(View::Tree, &snapshot);
         let (before, keys) = (test.outline(), test.keys());
-        assert_eq!(test.draw(&before), ["-Service 2", "  a", "  b"]);
+        assert_eq!(test.draw(&before), ["a", "b"]);
         set_needs(Arc::make_mut(&mut snapshot.services[0]), "b");
         snapshot.services.push(new);
         test.rows.update(&snapshot);
         let after = test.in_place(&before, &keys);
-        assert_eq!(test.draw(&after), ["-Service 3", "  a", "  -b", "    c"], "what is new finds its place");
-        assert_eq!(test.lines(), ["-Service 3", "  -b", "    a", "    c"]);
+        assert_eq!(test.draw(&after), ["a", "-b", "  c"], "what is new finds its place");
+        assert_eq!(test.lines(), ["-b", "  a", "  c"]);
     }
 
     #[test]
@@ -545,6 +525,6 @@ mod tests {
         set_needs(Arc::make_mut(&mut snapshot.services[1]), "");
         test.rows.update(&snapshot);
         let lines = test.draw(&test.in_place(&before, &keys));
-        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert_eq!(lines.len(), 2, "{lines:?}");
     }
 }

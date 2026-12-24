@@ -70,7 +70,13 @@ function Send-Key([int]$Code) {
     [void][Rsvc.Window]::PostMessage($script:window, 0x101, [IntPtr]$Code, [IntPtr]0xC0000001L)
 }
 
-# Searches for some words and selects the entry with this name.
+# 'Services' or 'Scheduled tasks'.
+function Open-Tab([string]$Name) {
+    Push-Mouse (Wait-For "the tab '$Name'" { Find-All "^$Name, " | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'TabItem' } | Select-Object -First 1 })
+    Start-Sleep -Milliseconds 500
+}
+
+# Searches for some words in the open tab and selects the entry with this name.
 function Select-Entry([string]$Words, [string]$Name) {
     # Not with Esc: when there is nothing to clear, it closes the details.
     if (Find-All '^Clear$') { Push-Button '^Clear$'; Start-Sleep -Milliseconds 300 }
