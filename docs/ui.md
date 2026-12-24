@@ -22,15 +22,23 @@
   * shared with 3 other services
 ```
 
-- The left column combines a kind (all, services, tasks) with filters.
-- The details panel can be closed; the list then takes its space.
+This is the complete design. M1 has everything except: Hide Windows, Memory, dependencies (M2); buttons and History (M3).
+A Kind column says whether a row is a service or a task.
+
+- The left column combines a kind (all, services, tasks) with one filter at a time. Choosing the active filter again removes it.
+  The numbers of the filters refer to the chosen kind.
+- **Automatic** means "starts by itself": it includes manual services that Windows starts when something happens, and tasks
+  with an enabled trigger or run during maintenance.
+- **Failed** is a stopped service that ended with an error, or a task whose last run did. The filter also finds those that are
+  running again or disabled.
+- The details panel can be closed; the list then takes its space. Its texts can be selected and copied.
 - Until M3 the action buttons do not exist: they are not shown greyed out.
 - `⋯` holds "Open Windows Services", "Open Windows Task Scheduler", settings and about.
 
 ## Behavior
 
 - **Rows do not jump.** A refresh updates values in place. If the list is sorted by a value that changes, the
-  order is updated only when the user is not pointing at the list.
+  order is updated only when the user is not pointing at the list. The same goes for a row that no longer matches the filter.
 - **Selection follows the entry**, not its position.
 - **Loading** values show a faint placeholder. `—` means "does not apply"; "Access denied" is written out.
 - **State is never shown by color alone**: there is always a symbol and a word.
@@ -61,6 +69,7 @@ available in History.
 | Keys | Action |
 |---|---|
 | Typing, or `Ctrl+F` | Search |
+| `Enter` or `↓` in the search | Move to the list |
 | `Esc` | Clear the search, then close the details |
 | `↑` `↓` | Move in the list |
 | `Enter` | Open or close the details |
@@ -75,4 +84,3 @@ No shortcut stops or disables anything without a preview.
 - Follows the light or dark theme of Windows. Every action works from the keyboard and with a screen reader.
 - App text is in English, kept in one module so that translations can be added. Names and descriptions of
   services come from Windows, already in the user's language.
-- To check in M0: flicker on OLED monitors with variable refresh rate, caused by irregular frame timing.

@@ -1,0 +1,222 @@
+//! Decides what to read from Windows and when, and publishes the result as snapshots.
+//!
+//! ```text
+//!  requests ──► engine thread ──► snapshots
+//!                 │      ▲
+//!            one job    replies
+//!                 ▼      │
+//!               workers (1 for the services, some for the tasks)
+//! ```
+//!
+//! A worker receives one job at a time, so what matters to the user (the selected entry, then the visible ones) can
+//! always overtake the rest. The engine thread never calls Windows: a source that does not answer blocks only its
+//! own worker.
+
+mod plan;
+#[cfg(test)]
+mod tests;
+
+use plan::{Plan, ServiceJob, ServiceReply, TaskJob, TaskReply};
+use rsvc_core::{
+    model::{Snapshot, TaskPath},
+    row::EntryId,
+    source::{ServiceSource, TaskSource},
+};
+use std::{
+    sync::{
+        Arc,
+        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+/// Each source is created in the thread that uses it: those of Windows cannot move between threads.
+pub struct Sources {
+    pub services: Box<dyn FnOnce() -> Box<dyn ServiceSource> + Send>,
+    pub tasks: Arc<dyn Fn() -> Box<dyn TaskSource> + Send + Sync>,
+    /// How many tasks can be read at the same time.
+    pub task_workers: usize,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Timing {
+    /// Shortest time between two snapshots.
+    pub publish: Duration,
+    /// How often the list of services is read.
+    pub services: Duration,
+    /// How often Windows is asked which tasks are running.
+    pub running: Duration,
+    /// How often the selected entry is read.
+    pub selected: Duration,
+    /// After this time without an answer, the user is told.
+    pub stalled: Duration,
+    /// Everything is read again when the user comes back after at least this time.
+    pub away: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Self {
+            publish: Duration::from_millis(50),
+            services: Duration::from_secs(2),
+            running: Duration::from_secs(10),
+            selected: Duration::from_secs(5),
+            stalled: Duration::from_secs(10),
+            away: Duration::from_secs(60),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Request {
+    /// Reads everything again.
+    Refresh,
+    Select(Option<EntryId>),
+    /// The entries on screen, which are read before the others.
+    Show(Vec<EntryId>),
+    /// The window can be seen. While it cannot, nothing is read.
+    Visible(bool),
+    /// The window has the focus.
+    Active(bool),
+}
+
+enum Event {
+    Request(Request),
+    Service(ServiceReply),
+    /// A name found by a walk that is still in progress.
+    TaskFound(TaskPath),
+    Task(usize, TaskReply),
+    Stop,
+}
+
+/// Works until it is dropped.
+pub struct Engine {
+    events: Sender<Event>,
+}
+
+impl Engine {
+    /// `publish` is called from the engine thread and must not block.
+    pub fn start(sources: Sources, timing: Timing, publish: impl FnMut(Snapshot) + Send + 'static) -> Self {
+        let (events, inbox) = channel();
+        let to_engine = events.clone();
+        spawn("engine", move || run(sources, timing, publish, to_engine, inbox));
+        Self { events }
+    }
+
+    pub fn send(&self, request: Request) {
+        // It fails only if the engine thread is gone, and then nobody can answer.
+        let _ = self.events.send(Event::Request(request));
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        let _ = self.events.send(Event::Stop);
+    }
+}
+
+fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
+    thread::Builder::new().name(name.into()).spawn(work).expect("Windows can create a thread");
+}
+
+fn run(
+    sources: Sources,
+    timing: Timing,
+    mut publish: impl FnMut(Snapshot),
+    events: Sender<Event>,
+    inbox: Receiver<Event>,
+) {
+    let service_worker = start_service_worker(sources.services, events.clone());
+    let task_workers: Vec<Sender<TaskJob>> = (0..sources.task_workers)
+        .map(|ix| start_task_worker(ix, sources.tasks.clone(), events.clone()))
+        .collect();
+    let mut plan = Plan::new(timing, task_workers.len(), Instant::now());
+    loop {
+        let now = Instant::now();
+        while let Some(job) = plan.next_service_job(now) {
+            let _ = service_worker.send(job);
+        }
+        while let Some((worker, job)) = plan.next_task_job(now) {
+            let _ = task_workers[worker].send(job);
+        }
+        if let Some(snapshot) = plan.snapshot(now) {
+            publish(snapshot);
+        }
+        let first = match plan.wake_up(now) {
+            None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            Some(time) => inbox.recv_timeout(time.saturating_duration_since(now)),
+        };
+        let mut next = match first {
+            Ok(event) => Some(event),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        let now = Instant::now();
+        while let Some(event) = next {
+            match event {
+                Event::Request(request) => plan.request(request, now),
+                Event::Service(reply) => plan.service_reply(reply, now),
+                Event::TaskFound(path) => plan.task_found(path),
+                Event::Task(worker, reply) => plan.task_reply(worker, reply, now),
+                Event::Stop => return,
+            }
+            next = inbox.try_recv().ok();
+        }
+    }
+}
+
+/// Workers end when the engine drops their channel.
+fn start_service_worker(
+    source: Box<dyn FnOnce() -> Box<dyn ServiceSource> + Send>,
+    events: Sender<Event>,
+) -> Sender<ServiceJob> {
+    let (jobs, inbox) = channel();
+    spawn("services", move || {
+        let mut source = source();
+        for job in inbox {
+            let reply = match job {
+                ServiceJob::List => ServiceReply::List(source.list()),
+                ServiceJob::Config(name) => {
+                    let result = source.config(&name);
+                    ServiceReply::Config(name, result)
+                }
+            };
+            if events.send(Event::Service(reply)).is_err() {
+                return;
+            }
+        }
+    });
+    jobs
+}
+
+fn start_task_worker(
+    ix: usize,
+    source: Arc<dyn Fn() -> Box<dyn TaskSource> + Send + Sync>,
+    events: Sender<Event>,
+) -> Sender<TaskJob> {
+    let (jobs, inbox) = channel();
+    spawn("tasks", move || {
+        let mut source = source();
+        for job in inbox {
+            let reply = match job {
+                TaskJob::Walk => TaskReply::Walk(source.paths(&mut |path| {
+                    let _ = events.send(Event::TaskFound(path));
+                })),
+                TaskJob::Running => TaskReply::Running(source.running()),
+                TaskJob::Status(path) => {
+                    let result = source.status(&path);
+                    TaskReply::Status(path, result)
+                }
+                TaskJob::Definition(path) => {
+                    let result = source.definition(&path);
+                    TaskReply::Definition(path, result)
+                }
+            };
+            if events.send(Event::Task(ix, reply)).is_err() {
+                return;
+            }
+        }
+    });
+    jobs
+}

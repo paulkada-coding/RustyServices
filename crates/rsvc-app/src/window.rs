@@ -1,56 +1,128 @@
-//! The main window: the list and a status bar.
+//! The main window: search, kinds and filters, the list, the details and a status bar.
 
-use crate::{table::EntryList, text};
+use crate::{details::Details, link::Link, table::EntryList, text};
 use gpui_kit::component::{
-    ActiveTheme as _, Sizable as _, Theme,
-    checkbox::Checkbox,
+    ActiveTheme as _, IconName, Selectable as _, Sizable as _, Theme,
+    button::{Button, ButtonVariants as _},
     h_flex,
-    table::{DataTable, TableState},
+    input::{Input, InputEvent, InputState},
+    label::Label,
+    menu::{DropdownMenu as _, PopupMenuItem},
+    table::{DataTable, TableEvent, TableState},
     v_flex,
 };
 use gpui_kit::*;
-use rsvc_core::demo::Demo;
-use std::time::Duration;
+use rsvc_core::{
+    model::{Progress, Snapshot},
+    row::{EntryId, EntryKind},
+    time::LocalTime,
+    view::{Filter, Query},
+};
+use rsvc_engine::Request;
+use rsvc_platform::{clock, console, console::Console};
+use std::rc::Rc;
 
-const ROWS: usize = 500;
-const REFRESH_EVERY: Duration = Duration::from_millis(500);
+const CONTEXT: &str = "MainWindow";
+/// The context names are those of the widgets of `gpui-component`.
+const IN_LIST: &str = "MainWindow > DataTable";
+const IN_SEARCH: &str = "MainWindow > Input";
+
+actions!(
+    main_window,
+    [FocusSearch, FocusList, Back, ShowAll, ShowServices, ShowTasks, ToggleDetails, RefreshAll]
+);
+
+/// To be called after `gpui_kit::init`: the last binding wins, and some keys already mean something to the widgets.
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("ctrl-f", FocusSearch, Some(CONTEXT)),
+        KeyBinding::new("ctrl-1", ShowAll, Some(CONTEXT)),
+        KeyBinding::new("ctrl-2", ShowServices, Some(CONTEXT)),
+        KeyBinding::new("ctrl-3", ShowTasks, Some(CONTEXT)),
+        KeyBinding::new("f5", RefreshAll, Some(CONTEXT)),
+        KeyBinding::new("escape", Back, Some(CONTEXT)),
+        KeyBinding::new("escape", Back, Some(IN_LIST)),
+        KeyBinding::new("escape", Back, Some(IN_SEARCH)),
+        KeyBinding::new("enter", ToggleDetails, Some(IN_LIST)),
+        KeyBinding::new("enter", FocusList, Some(IN_SEARCH)),
+        KeyBinding::new("down", FocusList, Some(IN_SEARCH)),
+    ]);
+}
 
 pub struct MainWindow {
     table: Entity<TableState<EntryList>>,
-    status: Entity<StatusBar>,
-    demo: Demo,
-    /// Exists only while the window can be seen: dropping it stops the refresh.
-    refresh: Option<Task<()>>,
-    _subscriptions: [Subscription; 2],
+    search: Entity<InputState>,
+    snapshot: Snapshot,
+    /// When the last read of everything ended.
+    read_at: Option<LocalTime>,
+    selected: Option<EntryId>,
+    /// The user wants the details, whenever there is a selected entry.
+    details_open: bool,
+    /// Something the user asked for that did not work.
+    notice: Option<String>,
+    send: Rc<dyn Fn(Request)>,
+    _receiver: Task<()>,
+    _subscriptions: [Subscription; 5],
 }
 
 impl MainWindow {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(link: Link, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Theme::sync_system_appearance(Some(window), cx);
-        let demo = Demo::new(ROWS, 2026);
-        let list = EntryList::new(demo.rows());
+        let Link { snapshots, send } = link;
+        let list = EntryList::new(send.clone());
         let table =
             cx.new(|cx| TableState::new(list, window, cx).col_selectable(false).loop_selection(false));
-        let status = cx.new(|_| StatusBar { entries: ROWS, constant_frames: false });
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(text::SEARCH));
+        // From the start the arrows move in the list, and typing searches.
+        table.focus_handle(cx).focus(window, cx);
 
-        let theme = cx.observe_window_appearance(window, |_, window, cx| {
-            Theme::sync_system_appearance(Some(window), cx);
+        let subscriptions = [
+            cx.subscribe(&table, Self::on_table_event),
+            cx.subscribe(&search, |this, search, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let value = search.read(cx).value();
+                    this.change_query(cx, |query| query.set_search(&value));
+                }
+            }),
+            cx.observe_window_appearance(window, |_, window, cx| {
+                Theme::sync_system_appearance(Some(window), cx);
+            }),
+            cx.observe_window_visibility(window, |this, visibility, _, _| {
+                (this.send)(Request::Visible(visibility.is_visible()));
+            }),
+            cx.observe_window_activation(window, |this, window, _| {
+                (this.send)(Request::Active(window.is_window_active()));
+            }),
+        ];
+        let early = snapshots.try_recv().ok();
+        let receiver = cx.spawn(async move |this, cx| {
+            while let Ok(mut snapshot) = snapshots.recv().await {
+                // Only the last one matters, if several arrived while the window was busy.
+                while let Ok(newer) = snapshots.try_recv() {
+                    snapshot = newer;
+                }
+                if this.update(cx, |this, cx| this.show(snapshot, cx)).is_err() {
+                    break;
+                }
+            }
         });
-        let this = cx.weak_entity();
-        let visibility = window.observe_window_visibility(move |visibility, _, cx| {
-            this.update(cx, |this, cx| {
-                this.refresh = visibility.is_visible().then(|| Self::refresh_regularly(cx));
-            })
-            .ok();
-        });
-
-        Self {
+        let mut this = Self {
             table,
-            status,
-            demo,
-            refresh: Some(Self::refresh_regularly(cx)),
-            _subscriptions: [theme, visibility],
+            search,
+            snapshot: Snapshot::default(),
+            read_at: None,
+            selected: None,
+            details_open: true,
+            notice: None,
+            send,
+            _receiver: receiver,
+            _subscriptions: subscriptions,
+        };
+        // The engine started before the window, so the first frame already has something to show.
+        if let Some(snapshot) = early {
+            this.show(snapshot, cx);
         }
+        this
     }
 
     #[cfg(any(test, feature = "bench"))]
@@ -58,89 +130,443 @@ impl MainWindow {
         &self.table
     }
 
-    fn refresh_regularly(cx: &mut Context<Self>) -> Task<()> {
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(REFRESH_EVERY).await;
-                if this.update(cx, |this, cx| this.tick(cx)).is_err() {
-                    break;
-                }
-            }
-        })
+    #[cfg(feature = "bench")]
+    pub fn snapshot(&self) -> &Snapshot {
+        &self.snapshot
     }
 
-    fn tick(&mut self, cx: &mut Context<Self>) {
-        self.demo.tick();
-        let rows = self.demo.rows();
+    fn show(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
+        let is_complete = |snapshot: &Snapshot| {
+            let complete =
+                |progress: &Progress| progress.listed && !progress.reading && progress.problem.is_none();
+            complete(&snapshot.services_progress) && complete(&snapshot.tasks_progress)
+        };
+        if is_complete(&snapshot) && !is_complete(&self.snapshot) {
+            self.read_at = Some(clock::now());
+        }
+        self.snapshot = snapshot;
+        self.change_list(cx, |list, snapshot| list.update(snapshot));
+    }
+
+    pub fn change_query(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Query)) {
+        self.change_list(cx, |list, _| list.change_query(change));
+    }
+
+    fn change_list(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut EntryList, &Snapshot)) {
         self.table.update(cx, |table, cx| {
-            table.delegate_mut().update(rows);
+            change(table.delegate_mut(), &self.snapshot);
+            table.refresh(cx);
             cx.notify();
         });
+        cx.notify();
     }
+
+    fn on_table_event(
+        &mut self,
+        table: Entity<TableState<EntryList>>,
+        event: &TableEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            TableEvent::SelectRow(line) => {
+                self.selected = Some(table.read(cx).delegate().row(*line).id.clone());
+            }
+            TableEvent::DoubleClickedRow(_) => self.details_open = true,
+            TableEvent::ClearSelection => self.selected = None,
+            _ => return,
+        }
+        self.details_changed(cx);
+    }
+
+    /// The selected entry is read often only while its details can be seen.
+    fn details_changed(&mut self, cx: &mut Context<Self>) {
+        (self.send)(Request::Select(self.selected.clone().filter(|_| self.details_open)));
+        cx.notify();
+    }
+
+    fn details(&self) -> Option<Details> {
+        let selected = self.selected.as_ref().filter(|_| self.details_open)?;
+        Details::new(&self.snapshot, selected)
+    }
+
+    fn set_kind(&mut self, kind: Option<EntryKind>, cx: &mut Context<Self>) {
+        self.change_query(cx, |query| query.kind = kind);
+    }
+
+    /// Choosing the active filter again removes it.
+    fn toggle_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
+        self.change_query(cx, |query| query.filter = (query.filter != Some(filter)).then_some(filter));
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.notice = None;
+        (self.send)(Request::Refresh);
+        cx.notify();
+    }
+
+    fn focus_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, cx| {
+            table.focus_handle(cx).focus(window, cx);
+            if table.selected_row().is_none() && !table.delegate().lines().order.is_empty() {
+                table.set_selected_row(0, cx);
+            }
+        });
+    }
+
+    /// Clears the search; if there is none, closes the details.
+    fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search.read(cx).value().is_empty() {
+            self.details_open = false;
+            self.details_changed(cx);
+        } else {
+            self.search.update(cx, |search, cx| search.set_value("", window, cx));
+            self.change_query(cx, |query| query.set_search(""));
+        }
+    }
+
+    /// Typing anywhere goes to the search.
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        // AltGr, needed for some characters, arrives as Ctrl and Alt together.
+        let is_shortcut =
+            keystroke.modifiers.platform || keystroke.modifiers.control != keystroke.modifiers.alt;
+        let typed = keystroke.key_char.as_deref().filter(|typed| {
+            // The space bar presses the buttons.
+            !typed.trim().is_empty() && !typed.chars().any(char::is_control)
+        });
+        let Some(typed) = typed.filter(|_| !is_shortcut) else {
+            return;
+        };
+        if self.search.focus_handle(cx).is_focused(window) {
+            return;
+        }
+        let typed = typed.to_owned();
+        self.search.update(cx, |search, cx| {
+            search.focus(window, cx);
+            search.insert(typed, window, cx);
+        });
+        cx.stop_propagation();
+    }
+
+    fn open_console(&mut self, console: Console, cx: &mut Context<Self>) {
+        self.notice = None;
+        let (sender, result) = async_channel::bounded(1);
+        // It waits for the user to answer the permission prompt, so it gets a thread of its own.
+        std::thread::spawn(move || {
+            let _ = sender.send_blocking(console::open(console));
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Err(problem)) = result.recv().await {
+                this.update(cx, |this, cx| {
+                    this.notice = Some(text::cannot_open(&problem));
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.weak_entity();
+        h_flex()
+            .w_full()
+            .p_2()
+            .gap_2()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                div().flex_1().max_w(px(520.)).child(
+                    Input::new(&self.search)
+                        .aria_label(text::SEARCH)
+                        .cleanable(true)
+                        .prefix(component::Icon::new(IconName::Search).small()),
+                ),
+            )
+            .child(div().flex_1())
+            .child(
+                Button::new("refresh")
+                    .ghost()
+                    .icon(IconName::RefreshCw)
+                    .tooltip(text::REFRESH)
+                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+            )
+            .child(
+                Button::new("more")
+                    .ghost()
+                    .icon(IconName::Ellipsis)
+                    .tooltip(text::MORE)
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                        [(text::OPEN_SERVICES, Console::Services), (text::OPEN_TASKS, Console::TaskScheduler)]
+                            .into_iter()
+                            .fold(menu, |menu, (label, console)| {
+                                let view = view.clone();
+                                menu.item(PopupMenuItem::new(label).icon(IconName::ExternalLink).on_click(
+                                    move |_, _, cx| {
+                                        view.update(cx, |this, cx| this.open_console(console, cx)).ok();
+                                    },
+                                ))
+                            })
+                    }),
+            )
+    }
+
+    fn render_side(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let list = self.table.read(cx).delegate();
+        let (counts, query) = (*list.counts(), list.query().clone());
+        let kinds = [
+            (None, counts.services + counts.tasks),
+            (Some(EntryKind::Service), counts.services),
+            (Some(EntryKind::Task), counts.tasks),
+        ];
+        let kinds = kinds.map(|(kind, count)| {
+            choice(text::kind(kind), count, query.kind == kind)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_kind(kind, cx)))
+        });
+        let filters = std::array::from_fn::<_, 4, _>(|ix| {
+            let filter = Filter::ALL[ix];
+            choice(text::filter(filter), counts.filters[ix], query.filter == Some(filter))
+                .tooltip(text::filter_hint(filter))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_filter(filter, cx)))
+        });
+        v_flex()
+            .w(px(168.))
+            .h_full()
+            .flex_none()
+            .p_2()
+            .gap_1()
+            .border_r_1()
+            .border_color(cx.theme().border)
+            .children(kinds)
+            .child(div().h(px(1.)).my_1().bg(cx.theme().border))
+            .children(filters)
+    }
+
+    fn render_details(&self, details: Details, cx: &mut Context<Self>) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
+        let (open_label, console) = match self.selected {
+            Some(EntryId::Task(_)) => (text::OPEN_TASKS, Console::TaskScheduler),
+            _ => (text::OPEN_SERVICES, Console::Services),
+        };
+        let fields = details.fields.into_iter().map(|(name, value)| {
+            v_flex()
+                // Labels made in a loop need an id each, or a screen reader finds only the first one.
+                .child(
+                    Label::new(name)
+                        .id(SharedString::from(format!("{name} (name)")))
+                        .text_xs()
+                        .text_color(muted),
+                )
+                .child(Label::new(value).id(name).selectable(true).text_sm())
+        });
+        v_flex()
+            .w(px(300.))
+            .h_full()
+            .flex_none()
+            .border_l_1()
+            .border_color(cx.theme().border)
+            .child(
+                h_flex()
+                    .items_start()
+                    .p_3()
+                    .gap_2()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Label::new(details.title).font_weight(FontWeight::SEMIBOLD))
+                            .child(Label::new(details.summary).text_sm().text_color(muted)),
+                    )
+                    .child(
+                        Button::new("close-details")
+                            .ghost()
+                            .small()
+                            .icon(IconName::Close)
+                            .tooltip(text::CLOSE_DETAILS)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.details_open = false;
+                                this.details_changed(cx);
+                            })),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .id("fields")
+                    .flex_1()
+                    .min_h_0()
+                    .px_3()
+                    .pb_3()
+                    .gap_3()
+                    .overflow_y_scroll()
+                    .children(fields),
+            )
+            .child(
+                div().p_2().border_t_1().border_color(cx.theme().border).child(
+                    Button::new("open-console")
+                        .ghost()
+                        .small()
+                        .icon(IconName::ExternalLink)
+                        .label(open_label)
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_console(console, cx))),
+                ),
+            )
+    }
+
+    /// What the status bar says, and whether it is about something that went wrong.
+    fn status(&self, cx: &App) -> Vec<(String, bool)> {
+        let list = self.table.read(cx).delegate();
+        let (counts, lines) = (list.counts(), list.lines());
+        let total = match list.query().kind {
+            None => counts.services + counts.tasks,
+            Some(EntryKind::Service) => counts.services,
+            Some(EntryKind::Task) => counts.tasks,
+        };
+        let progress = [
+            (EntryKind::Service, &self.snapshot.services_progress),
+            (EntryKind::Task, &self.snapshot.tasks_progress),
+        ];
+        let reading = progress.iter().any(|(_, progress)| progress.reading || !progress.listed);
+        let mut parts = vec![(text::shown(lines.order.len(), total), false)];
+        if counts.unreadable > 0 {
+            parts.push((text::unreadable(counts.unreadable), false));
+        }
+        // While reading, entries are missing only for a moment.
+        if lines.undecided > 0 && !reading {
+            parts.push((text::undecided(lines.undecided), false));
+        }
+        let folders = self.snapshot.tasks_progress.unreadable_folders.len();
+        if folders > 0 {
+            parts.push((text::unreadable_folders(folders), false));
+        }
+        parts.extend(
+            progress.iter().filter_map(|(kind, progress)| Some((text::trouble(*kind, progress)?, true))),
+        );
+        parts.extend(self.notice.clone().map(|notice| (notice, true)));
+        if reading {
+            parts.push((text::READING.into(), false));
+        } else if let Some(time) = self.read_at {
+            parts.push((text::read_at(time), false));
+        }
+        parts
+    }
+}
+
+/// One line of the left column: a name and how many entries it has.
+fn choice(name: &'static str, count: usize, selected: bool) -> Button {
+    Button::new(name)
+        .ghost()
+        .small()
+        .w_full()
+        .selected(selected)
+        .toggled(selected)
+        .accessibility_label(format!("{name}, {count}"))
+        .child(h_flex().w_full().justify_between().child(name).child(count.to_string()))
 }
 
 impl Render for MainWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let list = DataTable::new(&self.table).bordered(false).accessibility_label(text::LIST_LABEL);
-        v_flex()
-            .size_full()
-            .bg(cx.theme().background)
-            .child(div().flex_1().min_h_0().child(list))
-            .child(self.status.clone())
-    }
-}
-
-struct StatusBar {
-    entries: usize,
-    /// Redraws at every refresh of the monitor. Some OLED monitors with variable refresh rate flicker when
-    /// frames are irregular: this lets the user compare.
-    constant_frames: bool,
-}
-
-impl Render for StatusBar {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.constant_frames {
-            window.request_animation_frame();
-        }
-        h_flex()
+        let details = self.details().map(|details| self.render_details(details, cx).into_any_element());
+        let theme = cx.theme();
+        let status = self.status(cx).into_iter().enumerate().map(|(ix, (part, is_trouble))| {
+            let color = if is_trouble { theme.danger } else { theme.muted_foreground };
+            Label::new(part).id(("status", ix)).text_color(color)
+        });
+        let status = h_flex()
             .w_full()
             .px_3()
             .py_1()
             .gap_4()
+            .overflow_hidden()
             .border_t_1()
             .border_color(cx.theme().border)
             .text_sm()
-            .text_color(cx.theme().muted_foreground)
-            .child(text::entries(self.entries))
-            .child(text::DEMO_NOTICE)
-            .child(text::SHARED_NOTE)
-            .child(div().flex_1())
-            .child(
-                Checkbox::new("constant-frames")
-                    .small()
-                    .label(text::CONSTANT_FRAMES)
-                    .checked(self.constant_frames)
-                    .on_click(cx.listener(|this, checked, _, cx| {
-                        this.constant_frames = *checked;
-                        cx.notify();
-                    })),
+            .children(status);
+        v_flex()
+            .size_full()
+            .bg(cx.theme().background)
+            .key_context(CONTEXT)
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                this.search.update(cx, |search, cx| search.focus(window, cx));
+            }))
+            .on_action(cx.listener(|this, _: &FocusList, window, cx| this.focus_list(window, cx)))
+            .on_action(cx.listener(|this, _: &Back, window, cx| this.go_back(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowAll, _, cx| this.set_kind(None, cx)))
+            .on_action(
+                cx.listener(|this, _: &ShowServices, _, cx| this.set_kind(Some(EntryKind::Service), cx)),
             )
+            .on_action(cx.listener(|this, _: &ShowTasks, _, cx| this.set_kind(Some(EntryKind::Task), cx)))
+            .on_action(cx.listener(|this, _: &RefreshAll, _, cx| this.refresh(cx)))
+            .on_action(cx.listener(|this, _: &ToggleDetails, _, cx| {
+                this.details_open = !this.details_open;
+                this.details_changed(cx);
+            }))
+            .on_key_down(cx.listener(Self::on_key_down))
+            .child(self.render_toolbar(cx))
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .items_stretch()
+                    .child(self.render_side(cx))
+                    .child(
+                        div()
+                            .id("list")
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .on_hover(cx.listener(|this, hovered, _, cx| {
+                                this.change_list(cx, |list, _| list.set_pointed(*hovered));
+                            }))
+                            .child(list),
+                    )
+                    .children(details),
+            )
+            .child(status)
     }
 }
 
 #[cfg(test)]
 mod tests {
     // Not `super::*`: it would bring in GPUI's own `test`, which then expands into itself without end.
-    use super::{EntryList, MainWindow, ROWS};
+    use super::{EntryId, EntryKind, EntryList, Filter, Link, MainWindow, Request, bind_keys};
     use gpui_kit::component::table::{ColumnSort, TableDelegate as _, TableState};
     use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-    use rsvc_core::row::RowId;
+    use rsvc_core::{demo::Demo, model::Snapshot};
+    use std::{cell::RefCell, rc::Rc};
 
-    const MEMORY_COLUMN: usize = 4;
+    const STATE_COLUMN: usize = 2;
+    const SERVICES: usize = 60;
+    const TASKS: usize = 40;
 
-    fn open(cx: &mut TestAppContext) -> (Entity<MainWindow>, &mut VisualTestContext) {
-        cx.update(gpui_kit::init);
-        cx.add_window_view(MainWindow::new)
+    struct Test {
+        view: Entity<MainWindow>,
+        table: Entity<TableState<EntryList>>,
+        snapshots: async_channel::Sender<Snapshot>,
+        requests: Rc<RefCell<Vec<Request>>>,
+        demo: Demo,
+    }
+
+    fn open(cx: &mut TestAppContext) -> (Test, &mut VisualTestContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            bind_keys(cx);
+        });
+        let demo = Demo::new(SERVICES, TASKS, 2026);
+        let (snapshots, receiver) = async_channel::unbounded();
+        snapshots.try_send(demo.snapshot()).unwrap();
+        let requests = Rc::new(RefCell::new(Vec::new()));
+        let send = {
+            let requests = requests.clone();
+            Rc::new(move |request| requests.borrow_mut().push(request))
+        };
+        let link = Link { snapshots: receiver, send };
+        let (view, cx) = cx.add_window_view(|window, cx| MainWindow::new(link, window, cx));
+        let table = view.read_with(cx, |view, _| view.table().clone());
+        draw(cx);
+        (Test { view, table, snapshots, requests, demo }, cx)
     }
 
     fn draw(cx: &mut VisualTestContext) {
@@ -148,57 +574,160 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
     }
 
-    fn ids(table: &Entity<TableState<EntryList>>, cx: &mut VisualTestContext) -> Vec<RowId> {
-        table.read_with(cx, |table, cx| {
-            let list = table.delegate();
-            (0..list.rows_count(cx)).map(|line| list.row(line).id).collect()
-        })
+    impl Test {
+        fn ids(&self, cx: &mut VisualTestContext) -> Vec<EntryId> {
+            self.table.read_with(cx, |table, cx| {
+                let list = table.delegate();
+                (0..list.rows_count(cx)).map(|line| list.row(line).id.clone()).collect()
+            })
+        }
+
+        fn labels(&self, cx: &mut VisualTestContext) -> Vec<String> {
+            self.table.read_with(cx, |table, cx| {
+                let list = table.delegate();
+                (0..list.rows_count(cx)).map(|line| list.row_label(line, cx).unwrap().to_string()).collect()
+            })
+        }
+
+        fn sort_by_state(&self, cx: &mut VisualTestContext) {
+            cx.update(|window, cx| {
+                self.table.update(cx, |table, cx| {
+                    table.delegate_mut().perform_sort(STATE_COLUMN, ColumnSort::Ascending, window, cx);
+                });
+            });
+            draw(cx);
+        }
+
+        fn tick(&mut self, cx: &mut VisualTestContext) {
+            self.demo.tick();
+            self.snapshots.try_send(self.demo.snapshot()).unwrap();
+            draw(cx);
+        }
+
+        fn point(&self, pointed: bool, cx: &mut VisualTestContext) {
+            self.view.update(cx, |view, cx| view.change_list(cx, |list, _| list.set_pointed(pointed)));
+            draw(cx);
+        }
+
+        fn search(&self, cx: &mut VisualTestContext) -> String {
+            self.view.read_with(cx, |view, cx| view.search.read(cx).value().to_string())
+        }
+
+        fn has_details(&self, cx: &mut VisualTestContext) -> bool {
+            self.view.read_with(cx, |view, _| view.details().is_some())
+        }
     }
 
     #[gpui_kit::test]
-    fn a_refresh_changes_values_but_moves_no_row(cx: &mut TestAppContext) {
-        let (view, cx) = open(cx);
-        draw(cx);
-        let table = view.read_with(cx, |view, _| view.table().clone());
-        let order = ids(&table, cx);
-        assert_eq!(order.len(), ROWS);
-        let labels = |cx: &mut VisualTestContext| {
-            table.read_with(cx, |table, cx| {
-                (0..ROWS).map(|line| table.delegate().row_label(line, cx)).collect::<Vec<_>>()
-            })
-        };
-        let before = labels(cx);
-        view.update(cx, |view, cx| view.tick(cx));
-        draw(cx);
-        assert_eq!(ids(&table, cx), order);
-        assert_ne!(labels(cx), before);
+    fn the_first_frame_already_shows_the_list(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        assert_eq!(test.ids(cx).len(), SERVICES + TASKS);
+        assert!(
+            test.requests
+                .borrow()
+                .iter()
+                .any(|request| matches!(request, Request::Show(ids) if !ids.is_empty()))
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_refresh_moves_no_row_under_the_pointer(cx: &mut TestAppContext) {
+        let (mut test, cx) = open(cx);
+        test.sort_by_state(cx);
+        test.point(true, cx);
+        let (order, labels) = (test.ids(cx), test.labels(cx));
+        test.tick(cx);
+        assert_eq!(test.ids(cx), order);
+        assert_ne!(test.labels(cx), labels);
+        test.point(false, cx);
+        assert_ne!(test.ids(cx), order, "once the pointer leaves, the list is in order again");
     }
 
     #[gpui_kit::test]
     fn the_selection_follows_the_entry_when_sorting(cx: &mut TestAppContext) {
-        let (view, cx) = open(cx);
+        let (test, cx) = open(cx);
+        test.table.update(cx, |table, cx| table.set_selected_row(3, cx));
         draw(cx);
-        let table = view.read_with(cx, |view, _| view.table().clone());
-        table.update(cx, |table, cx| table.set_selected_row(3, cx));
-        draw(cx);
-        let selected = ids(&table, cx)[3];
-        cx.update(|window, cx| {
-            table.update(cx, |table, cx| {
-                table.delegate_mut().perform_sort(MEMORY_COLUMN, ColumnSort::Descending, window, cx);
-            });
-        });
-        draw(cx);
-        let line = table.read_with(cx, |table, _| table.selected_row()).expect("still selected");
+        let selected = test.ids(cx)[3].clone();
+        assert!(test.requests.borrow().contains(&Request::Select(Some(selected.clone()))));
+        test.sort_by_state(cx);
+        let line = test.table.read_with(cx, |table, _| table.selected_row()).expect("still selected");
         assert_ne!(line, 3, "the sort was expected to move the entry");
-        assert_eq!(ids(&table, cx)[line], selected);
+        assert_eq!(test.ids(cx)[line], selected);
+    }
+
+    #[gpui_kit::test]
+    fn typing_in_the_list_searches_and_escape_goes_back(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        cx.simulate_keystrokes("down");
+        draw(cx);
+        assert!(test.has_details(cx));
+        cx.simulate_input("contoso up");
+        draw(cx);
+        assert_eq!(test.search(cx), "contoso up");
+        let found = test.labels(cx);
+        assert!(!found.is_empty() && found.len() < SERVICES + TASKS);
+
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert_eq!(test.search(cx), "");
+        assert_eq!(test.ids(cx).len(), SERVICES + TASKS);
+        assert!(test.has_details(cx), "the first Esc only clears the search");
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(!test.has_details(cx));
+        assert_eq!(test.requests.borrow().last(), Some(&Request::Select(None)));
+    }
+
+    #[gpui_kit::test]
+    fn from_the_search_to_the_list_with_the_keyboard(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        cx.simulate_keystrokes("ctrl-f");
+        cx.simulate_input("report");
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        assert_eq!(test.table.read_with(cx, |table, _| table.selected_row()), Some(0));
+        assert!(test.has_details(cx));
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        assert!(!test.has_details(cx), "in the list, Enter closes the details");
+        cx.simulate_keystrokes("enter escape");
+        draw(cx);
+        assert!(test.has_details(cx) && test.search(cx).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn kinds_and_filters(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        cx.simulate_keystrokes("ctrl-2");
+        draw(cx);
+        let ids = test.ids(cx);
+        assert_eq!(ids.len(), SERVICES);
+        assert!(ids.iter().all(|id| id.kind() == EntryKind::Service));
+        cx.simulate_keystrokes("ctrl-3");
+        test.view.update(cx, |view, cx| view.toggle_filter(Filter::Failed, cx));
+        draw(cx);
+        let failed = test.ids(cx).len();
+        assert!(failed > 0 && failed < TASKS);
+        let status = test.view.read_with(cx, |view, cx| view.status(cx));
+        assert_eq!(status[0].0, format!("{failed} of {TASKS} entries"));
+        test.view.update(cx, |view, cx| view.toggle_filter(Filter::Failed, cx));
+        cx.simulate_keystrokes("ctrl-1");
+        draw(cx);
+        assert_eq!(test.ids(cx).len(), SERVICES + TASKS);
+    }
+
+    #[gpui_kit::test]
+    fn f5_reads_everything_again(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        cx.simulate_keystrokes("f5");
+        assert_eq!(test.requests.borrow().last(), Some(&Request::Refresh));
     }
 
     #[gpui_kit::test]
     fn every_cell_can_be_read_by_a_screen_reader(cx: &mut TestAppContext) {
-        let (view, cx) = open(cx);
-        draw(cx);
-        view.read_with(cx, |view, cx| {
-            let table = view.table().read(cx);
+        let (test, cx) = open(cx);
+        test.table.read_with(cx, |table, cx| {
             let list = table.delegate();
             for line in 0..list.rows_count(cx) {
                 for column in 0..list.columns_count(cx) {

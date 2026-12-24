@@ -29,25 +29,29 @@ Three rules hold everywhere:
 | `rsvc-core` | Types, filters, search, commands, policy, undo rules. No Windows code | denied |
 | `rsvc-services` | Reads and changes services through the Service Control Manager | allowed |
 | `rsvc-tasks` | Reads and changes tasks through the Task Scheduler COM API | allowed |
-| `rsvc-platform` | Named pipe, elevation, file signatures, process memory and CPU | allowed |
+| `rsvc-platform` | Error messages, clock, opening the Windows consoles; later named pipe, elevation, file signatures, process memory and CPU | allowed |
 | `rsvc-engine` | Workers, refresh schedule, snapshots, change history | denied |
 | `rsvc-helper` | Elevated executable: receives, checks and executes commands | denied |
 | `rsvc-app` | GPUI interface | denied |
 | `rsvc-launcher` | M4 only: opens the app or passes the request to `mmc.exe` | denied |
 
-Dependencies point one way: everything may use `rsvc-core`, which uses none of the others. The names
+Dependencies point one way: everything may use `rsvc-core`, which uses none of the others, and
+`rsvc-services` and `rsvc-tasks` also use `rsvc-platform`. Only `rsvc-app` puts the engine and the real sources together. The names
 carry a prefix because a crate called `core` would clash with Rust's own `core` library.
 
-`rsvc-engine` sees Windows only through two traits, so it can be tested with invented data:
+`rsvc-engine` sees Windows only through two traits, defined in `rsvc-core`, so it can be tested with invented data. A source
+is created in the worker thread that uses it and never leaves it, because COM objects cannot. It connects by itself, and again if
+the connection breaks.
 
 ```rust
-pub trait ServiceSource: Send {
+pub trait ServiceSource {
     fn list(&mut self) -> Result<Vec<ServiceStatus>, SourceError>;
     fn config(&mut self, name: &ServiceName) -> Result<ServiceConfig, SourceError>;
 }
 
-pub trait TaskSource: Send {
-    fn paths(&mut self, found: &mut dyn FnMut(TaskPath)) -> Result<(), SourceError>;
+pub trait TaskSource {
+    fn paths(&mut self, found: &mut dyn FnMut(TaskPath)) -> Result<Vec<UnreadableFolder>, SourceError>;
+    fn running(&mut self) -> Result<Vec<TaskPath>, SourceError>;
     fn status(&mut self, path: &TaskPath) -> Result<TaskStatus, SourceError>;
     fn definition(&mut self, path: &TaskPath) -> Result<TaskDefinition, SourceError>;
 }
@@ -64,34 +68,35 @@ pub enum Loadable<T> {
     Pending,
     Ready(T),
     Denied,           // access denied: say so, do not guess
-    Failed(ErrorCode),
+    Failed(Problem),  // the number and Windows' own words
 }
 
 pub struct Service {
-    pub name: ServiceName,          // identity
-    pub display_name: String,
-    pub state: ServiceState,
-    pub pid: Option<u32>,
-    pub config: Loadable<ServiceConfig>,   // start type, account, command, dependencies...
-    pub origin: Loadable<Origin>,
+    pub status: ServiceStatus,             // name (identity), display name, state, PID, reason of a failure
+    pub config: Loadable<ServiceConfig>,   // start type, account, command, description...
+    pub origin: Loadable<Origin>,          // M2
 }
 
 pub struct Task {
     pub path: TaskPath,             // identity, e.g. \Microsoft\Windows\Defrag\ScheduledDefrag
     pub status: Loadable<TaskStatus>,       // state, last run, last result, next run
     pub definition: Loadable<TaskDefinition>, // parsed from XML: triggers, actions, hidden...
-    pub origin: Loadable<Origin>,
+    pub origin: Loadable<Origin>,             // M2
 }
 
 pub enum Origin { Windows, Microsoft, ThirdParty(String), Unsigned }
 
 pub struct Snapshot {
     pub revision: u64,
-    pub services: Arc<[Service]>,
-    pub tasks: Arc<[Task]>,
-    pub progress: LoadProgress,
+    pub services: Vec<Arc<Service>>,   // entries that did not change are shared with the previous snapshot
+    pub tasks: Vec<Arc<Task>>,
+    pub services_progress: Progress,   // names complete? still reading? no answer? why did it fail?
+    pub tasks_progress: Progress,
 }
 ```
+
+For the filters each `Row` holds four answers (running, automatic, failed, disabled) that can also be "not known". A filter
+shows only the entries whose answer is yes, and the status bar says how many could not be judged.
 
 `Origin` comes from the signature of the file that really runs, not from the author written in the
 entry, which anyone can set. For services hosted by `svchost.exe` that file is the service's DLL. An entry
@@ -112,7 +117,10 @@ The costs below were measured (see [windows-apis.md](windows-apis.md)). They dic
 
 Tasks can take several times longer when the PC is busy, so the window must be useful before they are complete.
 
-Within a stage, visible rows go first and the selected row goes before all others. The engine groups
+Within a stage, visible rows go first and the selected row goes before all others. To make this possible, a worker receives
+one job at a time and the engine chooses the next one when it answers. Services have one worker; tasks have three, each
+with its own connection, because reading them in parallel takes about [half the time](windows-apis.md#scheduled-tasks).
+A call that never returns blocks only its worker: after 10 s the status bar says so. The engine groups
 results and publishes at most one snapshot every 50 ms, so loading never floods the UI.
 
 ## Staying up to date
@@ -122,11 +130,12 @@ results and publishes at most one snapshot every 50 ms, so loading never floods 
 | Service list and states | Every 2 s |
 | Memory and CPU | Every 2 s, only if the columns or the details are visible |
 | Running tasks | Every 10 s |
-| Selected entry | On selection, then every 5 s |
+| Selected entry | On selection, then every 5 s, while the details are open |
 | All task states and all configurations | On F5, and when the window regains focus after more than 60 s |
 | An entry just changed | Immediately |
 
-When the window is minimized, everything stops. Reading all tasks takes from 0.4 to 6 s
+When the window is minimized or completely covered, everything stops. A task is read again when it appears in, or disappears from,
+the running ones; if the Task Scheduler was not answering, the 10 s check tries the whole list again. Reading all tasks takes from 0.4 to 6 s
 depending on the load, so it must **not** be put on a short timer. Polling was preferred to change notifications for services because
 one full read costs 2 ms and has no missed-event cases to handle.
 
@@ -180,7 +189,7 @@ An undo is a normal change: it goes through the same preview, policy and read-ba
 - A failed entry shows its error in its row and in the details. The rest of the list keeps working.
 - If the Task Scheduler does not respond, services keep working, and the other way round.
 - Error codes are shown with Windows' own message and the numeric code, which can be searched online.
-- Logs go to `%LOCALAPPDATA%\RustyServices\logs`, never include command-line arguments (they can hold
+- Logs (not written yet) go to `%LOCALAPPDATA%\RustyServices\logs`, never include command-line arguments (they can hold
   passwords) and are never sent anywhere.
 
 ## Testing

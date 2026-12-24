@@ -1,0 +1,395 @@
+//! The engine with invented sources: slow, failing, and with entries that come and go.
+
+use super::*;
+use rsvc_core::{
+    model::*,
+    source::{Problem, SourceError, UnreadableFolder},
+};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::{Condvar, Mutex, MutexGuard, mpsc},
+};
+
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// An invented PC, shared between the test and the sources.
+#[derive(Default)]
+struct World {
+    state: Mutex<State>,
+    opened: Condvar,
+}
+
+#[derive(Default)]
+struct State {
+    services: BTreeMap<&'static str, ServiceState>,
+    service_errors: HashMap<&'static str, SourceError>,
+    tasks: BTreeMap<&'static str, TaskState>,
+    task_errors: HashMap<&'static str, SourceError>,
+    unreadable_folder: Option<&'static str>,
+    scheduler_down: bool,
+    /// Every call to the tasks waits while this is set.
+    tasks_blocked: bool,
+    calls: Vec<String>,
+}
+
+impl World {
+    fn new(services: &[&'static str], tasks: &[&'static str]) -> Arc<Self> {
+        let world = Self::default();
+        {
+            let mut state = world.lock();
+            state.services = services.iter().map(|name| (*name, ServiceState::Running)).collect();
+            state.tasks = tasks.iter().map(|path| (*path, TaskState::Ready)).collect();
+        }
+        Arc::new(world)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap()
+    }
+
+    fn unblock(&self) {
+        self.lock().tasks_blocked = false;
+        self.opened.notify_all();
+    }
+
+    fn task_call(&self, call: String) -> Result<MutexGuard<'_, State>, SourceError> {
+        let mut state = self.lock();
+        state.calls.push(call);
+        let state = self.opened.wait_while(state, |state| state.tasks_blocked).unwrap();
+        if state.scheduler_down { Err(failure(1722)) } else { Ok(state) }
+    }
+}
+
+fn failure(code: u32) -> SourceError {
+    SourceError::Failed(Problem { code, message: "Invented.".into() })
+}
+
+struct Fake(Arc<World>);
+
+impl ServiceSource for Fake {
+    fn list(&mut self) -> Result<Vec<ServiceStatus>, SourceError> {
+        let mut state = self.0.lock();
+        state.calls.push("list".into());
+        let status = |(name, state): (&&str, &ServiceState)| ServiceStatus {
+            name: ServiceName((*name).into()),
+            display_name: (*name).into(),
+            state: *state,
+            pid: None,
+            failure: None,
+        };
+        Ok(state.services.iter().map(status).collect())
+    }
+
+    fn config(&mut self, name: &ServiceName) -> Result<ServiceConfig, SourceError> {
+        let mut state = self.0.lock();
+        state.calls.push(format!("config {name}"));
+        match state.service_errors.get(&*name.0) {
+            Some(error) => Err(error.clone()),
+            None => Ok(ServiceConfig {
+                start_type: StartType::Manual,
+                trigger_start: false,
+                account: String::new(),
+                command: String::new(),
+                description: Loadable::Ready(String::new()),
+            }),
+        }
+    }
+}
+
+impl TaskSource for Fake {
+    fn paths(&mut self, found: &mut dyn FnMut(TaskPath)) -> Result<Vec<UnreadableFolder>, SourceError> {
+        let state = self.0.task_call("walk".into())?;
+        let folder = state.unreadable_folder.map(|path| TaskPath(path.into()));
+        for path in state.tasks.keys().map(|path| TaskPath((*path).into())) {
+            if !folder.as_ref().is_some_and(|folder| path.is_inside(folder)) {
+                found(path);
+            }
+        }
+        Ok(folder.into_iter().map(|path| UnreadableFolder { path, error: SourceError::Denied }).collect())
+    }
+
+    fn running(&mut self) -> Result<Vec<TaskPath>, SourceError> {
+        let state = self.0.task_call("running".into())?;
+        let running = state.tasks.iter().filter(|(_, state)| **state == TaskState::Running);
+        Ok(running.map(|(path, _)| TaskPath((*path).into())).collect())
+    }
+
+    fn status(&mut self, path: &TaskPath) -> Result<TaskStatus, SourceError> {
+        let state = self.0.task_call(format!("status {path}"))?;
+        if let Some(error) = state.task_errors.get(&*path.0) {
+            return Err(error.clone());
+        }
+        let state = *state.tasks.get(&*path.0).ok_or(SourceError::NotFound)?;
+        Ok(TaskStatus { state, last_run: None, last_result: LastResult::Success, next_run: None })
+    }
+
+    fn definition(&mut self, path: &TaskPath) -> Result<TaskDefinition, SourceError> {
+        drop(self.0.task_call(format!("definition {path}"))?);
+        Ok(TaskDefinition {
+            description: String::new(),
+            author: String::new(),
+            hidden: false,
+            triggers: Vec::new(),
+        })
+    }
+}
+
+/// An engine at work on a [`World`].
+struct Test {
+    engine: Engine,
+    snapshots: mpsc::Receiver<(Instant, Snapshot)>,
+}
+
+/// Nothing repeats by itself, so each test decides what does.
+fn quiet() -> Timing {
+    let never = Duration::from_secs(3600);
+    Timing {
+        publish: Duration::from_millis(1),
+        services: never,
+        running: never,
+        selected: never,
+        stalled: never,
+        away: never,
+    }
+}
+
+fn start(world: &Arc<World>, timing: Timing, task_workers: usize) -> Test {
+    let (sender, snapshots) = channel();
+    let (a, b) = (world.clone(), world.clone());
+    let sources = Sources {
+        services: Box::new(move || Box::new(Fake(a))),
+        tasks: Arc::new(move || Box::new(Fake(b.clone()))),
+        task_workers,
+    };
+    let engine = Engine::start(sources, timing, move |snapshot| {
+        let _ = sender.send((Instant::now(), snapshot));
+    });
+    Test { engine, snapshots }
+}
+
+impl Test {
+    /// Waits for a snapshot that satisfies the condition.
+    fn wait(&self, what: &str, condition: impl Fn(&Snapshot) -> bool) -> Snapshot {
+        let end = Instant::now() + PATIENCE;
+        loop {
+            match self.snapshots.recv_timeout(end.saturating_duration_since(Instant::now())) {
+                Ok((_, snapshot)) if condition(&snapshot) => return snapshot,
+                Ok(_) => {}
+                Err(_) => panic!("it never happened: {what}"),
+            }
+        }
+    }
+
+    fn wait_loaded(&self) -> Snapshot {
+        self.wait("everything is read", |snapshot| {
+            [&snapshot.services_progress, &snapshot.tasks_progress].iter().all(|p| p.listed && !p.reading)
+        })
+    }
+}
+
+fn wait_until(what: &str, condition: impl Fn() -> bool) {
+    let end = Instant::now() + PATIENCE;
+    while !condition() {
+        assert!(Instant::now() < end, "it never happened: {what}");
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn task<'a>(snapshot: &'a Snapshot, path: &str) -> Option<&'a Task> {
+    snapshot.tasks.iter().find(|task| &*task.path.0 == path).map(|task| &**task)
+}
+
+fn task_state(snapshot: &Snapshot, path: &str) -> Option<TaskState> {
+    task(snapshot, path)?.status.ready().map(|status| status.state)
+}
+
+#[test]
+fn names_arrive_first_and_everything_is_read_in_the_end() {
+    let world = World::new(&["A", "B"], &[r"\T1", r"\F\T2"]);
+    let test = start(&world, quiet(), 3);
+    let first = test.snapshots.recv_timeout(PATIENCE).unwrap().1;
+    assert_eq!(first.revision, 1);
+    assert!(first.services.len() == 2 || !first.tasks.is_empty());
+    let done = test.wait_loaded();
+    assert!(done.services.iter().all(|service| service.config.ready().is_some()));
+    assert_eq!(done.tasks.len(), 2);
+    assert!(done.tasks.iter().all(|task| task.status.ready().is_some() && task.definition.ready().is_some()));
+}
+
+#[test]
+fn a_scheduler_that_does_not_answer_does_not_stop_the_services() {
+    let world = World::new(&["A"], &[r"\T"]);
+    world.lock().tasks_blocked = true;
+    let timing = Timing { services: Duration::from_millis(5), stalled: Duration::from_millis(50), ..quiet() };
+    let test = start(&world, timing, 2);
+    test.wait("the user is told", |snapshot| snapshot.tasks_progress.stalled);
+    world.lock().services.insert("B", ServiceState::Stopped);
+    let snapshot = test.wait("services go on", |snapshot| snapshot.services.len() == 2);
+    assert!(snapshot.tasks_progress.reading && !snapshot.services_progress.stalled);
+    world.unblock();
+    let done = test.wait_loaded();
+    assert_eq!(done.tasks.len(), 1);
+    assert!(!done.tasks_progress.stalled);
+}
+
+#[test]
+fn entries_that_cannot_be_read_stay_in_the_list_with_the_reason() {
+    let world = World::new(&["A", "B"], &[r"\T1", r"\T2"]);
+    world.lock().service_errors.insert("B", SourceError::Denied);
+    world.lock().task_errors.insert(r"\T1", failure(5000));
+    let done = start(&world, quiet(), 2).wait_loaded();
+    assert_eq!(done.services[1].config, Loadable::Denied);
+    assert!(done.services[0].config.ready().is_some());
+    assert!(
+        matches!(&task(&done, r"\T1").unwrap().status, Loadable::Failed(problem) if problem.code == 5000)
+    );
+    assert_eq!(task_state(&done, r"\T2"), Some(TaskState::Ready));
+}
+
+#[test]
+fn the_list_follows_services_that_come_and_go() {
+    let world = World::new(&["A", "B"], &[]);
+    let test = start(&world, Timing { services: Duration::from_millis(5), ..quiet() }, 1);
+    test.wait_loaded();
+    {
+        let mut state = world.lock();
+        state.services.remove("A");
+        state.services.insert("B", ServiceState::Stopped);
+        state.services.insert("C", ServiceState::Running);
+    }
+    let snapshot = test.wait("C is complete", |snapshot| {
+        snapshot.services.len() == 2 && snapshot.services[1].config.ready().is_some()
+    });
+    assert_eq!(&*snapshot.services[0].status.name.0, "B");
+    assert_eq!(snapshot.services[0].status.state, ServiceState::Stopped);
+}
+
+#[test]
+fn a_refresh_finds_new_tasks_and_forgets_the_deleted_ones() {
+    let world = World::new(&[], &[r"\F\Kept", r"\Old"]);
+    let test = start(&world, quiet(), 2);
+    test.wait_loaded();
+    {
+        let mut state = world.lock();
+        state.tasks.remove(r"\Old");
+        state.tasks.insert(r"\New", TaskState::Disabled);
+        // What is inside is not known this time, which does not mean that it was deleted.
+        state.unreadable_folder = Some(r"\F");
+    }
+    test.engine.send(Request::Refresh);
+    let snapshot = test.wait("the new list", |snapshot| {
+        task_state(snapshot, r"\New").is_some() && task(snapshot, r"\Old").is_none()
+    });
+    assert!(task(&snapshot, r"\F\Kept").is_some());
+    assert_eq!(snapshot.tasks_progress.unreadable_folders.len(), 1);
+}
+
+#[test]
+fn known_tasks_survive_a_scheduler_that_goes_down_and_comes_back() {
+    let world = World::new(&[], &[r"\T"]);
+    let test = start(&world, Timing { running: Duration::from_millis(20), ..quiet() }, 2);
+    test.wait_loaded();
+    world.lock().scheduler_down = true;
+    let snapshot = test.wait("the problem is reported", |snapshot| snapshot.tasks_progress.problem.is_some());
+    assert_eq!(snapshot.tasks.len(), 1);
+    world.lock().scheduler_down = false;
+    let snapshot = test.wait("it is back", |snapshot| snapshot.tasks_progress.problem.is_none());
+    assert_eq!(snapshot.tasks.len(), 1);
+}
+
+#[test]
+fn a_task_that_starts_or_ends_is_noticed() {
+    let world = World::new(&[], &[r"\T1", r"\T2"]);
+    let test = start(&world, Timing { running: Duration::from_millis(10), ..quiet() }, 2);
+    test.wait_loaded();
+    world.lock().tasks.insert(r"\T2", TaskState::Running);
+    test.wait("it runs", |snapshot| task_state(snapshot, r"\T2") == Some(TaskState::Running));
+    world.lock().tasks.insert(r"\T2", TaskState::Ready);
+    let snapshot = test.wait("it ended", |snapshot| task_state(snapshot, r"\T2") == Some(TaskState::Ready));
+    assert!(!snapshot.tasks_progress.reading, "keeping one task up to date is not a full read");
+    assert_eq!(world.lock().calls.iter().filter(|call| *call == r"status \T1").count(), 1);
+}
+
+#[test]
+fn the_selected_entry_and_the_visible_ones_go_first() {
+    let paths = [r"\A", r"\B", r"\C", r"\D", r"\E"];
+    let world = World::new(&[], &paths);
+    world.lock().tasks_blocked = true;
+    let test = start(&world, quiet(), 1);
+    let id = |path: &str| EntryId::Task(TaskPath(path.into()));
+    test.engine.send(Request::Show(vec![id(r"\D"), id(r"\C")]));
+    test.engine.send(Request::Select(Some(id(r"\E"))));
+    wait_until("the walk began", || world.lock().calls.iter().any(|call| call == "walk"));
+    world.unblock();
+    test.wait_loaded();
+    let calls: Vec<String> = world.lock().calls.iter().filter(|call| call.contains('\\')).cloned().collect();
+    // The first one can start before the walk is complete, when only some names are known.
+    let position = |call: &str| calls.iter().position(|other| other == call).unwrap();
+    assert!(position(r"status \E") < position(r"status \C"), "{calls:?}");
+    assert!(position(r"definition \E") < position(r"status \C"), "{calls:?}");
+    assert!(position(r"status \D") < position(r"status \C"), "{calls:?}");
+    assert!(position(r"status \C") < position(r"status \B"), "{calls:?}");
+    assert!(position(r"status \B") < position(r"definition \D"), "{calls:?}");
+}
+
+#[test]
+fn the_selected_entry_is_read_again_and_again() {
+    let world = World::new(&["A", "B"], &[]);
+    let test = start(&world, Timing { selected: Duration::from_millis(5), ..quiet() }, 1);
+    test.wait_loaded();
+    test.engine.send(Request::Select(Some(EntryId::Service(ServiceName("B".into())))));
+    let reads =
+        |name: &str| world.lock().calls.iter().filter(|call| **call == format!("config {name}")).count();
+    wait_until("B is read repeatedly", || reads("B") >= 4);
+    assert_eq!(reads("A"), 1);
+}
+
+#[test]
+fn nothing_is_read_while_the_window_cannot_be_seen() {
+    let world = World::new(&["A"], &[r"\T"]);
+    let fast = Duration::from_millis(5);
+    let timing = Timing { services: fast, running: fast, selected: fast, ..quiet() };
+    let test = start(&world, timing, 2);
+    test.wait_loaded();
+    test.engine.send(Request::Visible(false));
+    thread::sleep(Duration::from_millis(100)); // lets the reads in progress end
+    let before = world.lock().calls.len();
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(world.lock().calls.len(), before);
+    test.engine.send(Request::Visible(true));
+    wait_until("it starts again", || world.lock().calls.len() > before);
+}
+
+#[test]
+fn everything_is_read_again_only_after_a_long_absence() {
+    let walks = |away: Duration| {
+        let world = World::new(&[], &[r"\T"]);
+        let test = start(&world, Timing { away, ..quiet() }, 1);
+        test.wait_loaded();
+        test.engine.send(Request::Active(false));
+        thread::sleep(Duration::from_millis(30));
+        test.engine.send(Request::Active(true));
+        thread::sleep(Duration::from_millis(100));
+        world.lock().calls.iter().filter(|call| *call == "walk").count()
+    };
+    assert_eq!(walks(Duration::from_millis(10)), 2);
+    assert_eq!(walks(Duration::from_secs(60)), 1);
+}
+
+#[test]
+fn snapshots_are_never_too_close() {
+    let paths: Vec<&'static str> = (0..200).map(|ix| &*format!(r"\T{ix}").leak()).collect();
+    let world = World::new(&[], &paths);
+    let publish = Duration::from_millis(20);
+    let test = start(&world, Timing { publish, ..quiet() }, 3);
+    let mut times = Vec::new();
+    loop {
+        let (time, snapshot) = test.snapshots.recv_timeout(PATIENCE).unwrap();
+        times.push(time);
+        if snapshot.tasks_progress.listed && !snapshot.tasks_progress.reading {
+            break;
+        }
+    }
+    // The time is taken a little after the engine decided, so a small tolerance is needed.
+    assert!(times.windows(2).all(|pair| pair[1] - pair[0] > publish / 2), "{times:?}");
+}

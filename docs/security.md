@@ -10,6 +10,15 @@ installing it does not make the PC easier to attack.
 3. No permanently running component, and no service or scheduled task of our own.
 4. Protections that Windows puts on a service are respected, never worked around.
 
+## Reading
+
+What the app shows was written by others: any program can create a task with the name, author and description it likes.
+
+- These texts are only displayed. "Declared author" is labelled as such.
+- A description can point to a library that contains it. It is opened only as data, and never from the network: that would make the
+  PC contact a stranger's server, and identify the user to it, just by looking at the list.
+- "Open Windows Services" starts `mmc.exe` by its full path. The permission prompt that follows is that of Windows.
+
 ## The helper
 
 It starts at the first change, through the normal Windows permission prompt (UAC). It exits when the app closes

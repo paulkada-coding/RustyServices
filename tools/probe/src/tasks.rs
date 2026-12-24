@@ -1,5 +1,8 @@
 use crate::{Costs, milliseconds};
-use std::time::Instant;
+use std::{
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Instant,
+};
 use windows::{
     Win32::System::{Com::*, TaskScheduler::*, Variant::VARIANT},
     core::{BSTR, Result},
@@ -44,7 +47,60 @@ pub fn measure() -> Result<()> {
     let start = Instant::now();
     let running = unsafe { scheduler.GetRunningTasks(TASK_ENUM_HIDDEN.0)?.Count()? };
     println!("  {running} running tasks found in {:.0} ms", milliseconds(start));
+
+    let mut paths = Vec::new();
+    let (mut folders, mut tasks, mut costs) = (Vec::new(), Vec::new(), Costs::default());
+    collect_folders(unsafe { scheduler.GetFolder(&BSTR::from("\\"))? }, &mut folders, &mut costs);
+    folders.iter().for_each(|folder| collect_tasks(folder, &mut tasks, &mut costs));
+    for task in &tasks {
+        paths.push(String::from_utf16_lossy(&unsafe { task.Path()? }));
+    }
+    // Alternated, because the first reads after a pause are slower whatever the number of connections.
+    for connections in [1, 2, 4, 1, 2, 4] {
+        read_in_parallel(&paths, connections);
+    }
     Ok(())
+}
+
+/// Opens every task by path and reads its columns, sharing the work among several connections.
+fn read_in_parallel(paths: &[String], connections: usize) {
+    let start = Instant::now();
+    let next = AtomicUsize::new(0);
+    let failed = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..connections {
+            scope.spawn(|| {
+                let read = || -> Result<()> {
+                    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
+                    let none = VARIANT::default();
+                    let scheduler: ITaskService =
+                        unsafe { CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER)? };
+                    unsafe { scheduler.Connect(&none, &none, &none, &none)? };
+                    let root = unsafe { scheduler.GetFolder(&BSTR::from("\\"))? };
+                    while let Some(path) = paths.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        let task = unsafe { root.GetTask(&BSTR::from(path)) };
+                        let complete = task.is_ok_and(|task| unsafe {
+                            task.State().is_ok()
+                                && task.LastRunTime().is_ok()
+                                && task.LastTaskResult().is_ok()
+                                && task.NextRunTime().is_ok()
+                                && task.Xml().is_ok()
+                        });
+                        failed.fetch_add(usize::from(!complete), Ordering::Relaxed);
+                    }
+                    Ok(())
+                };
+                if let Err(error) = read() {
+                    println!("  a connection failed: {error}");
+                }
+            });
+        }
+    });
+    println!(
+        "  {connections} connections: every column and XML in {:.0} ms, {} incomplete",
+        milliseconds(start),
+        failed.into_inner()
+    );
 }
 
 /// Collections of the Task Scheduler start at 1.

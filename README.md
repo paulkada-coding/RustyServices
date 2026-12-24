@@ -4,8 +4,8 @@ A native Windows app, written in Rust, that shows **services and scheduled tasks
 It answers a question Windows splits across two tools (`services.msc` and `taskschd.msc`):
 *what starts by itself on this PC, and what is it costing me?*
 
-> **Status: early development (M0).** The app opens and shows a list of *invented* entries, to test speed and
-> memory use. It does not read the real services and tasks yet, and there is nothing to download.
+> **Status: early development (M1).** The app lists the real services and scheduled tasks, with search, filters and
+> basic details. It only reads: it cannot change anything yet. There is nothing to download.
 
 ## What it will do
 
@@ -26,7 +26,7 @@ It answers a question Windows splits across two tools (`services.msc` and `tasks
 | [Windows APIs](docs/windows-apis.md) | APIs used, measured costs, known pitfalls |
 | [Decisions](docs/decisions.md) | What was decided and why, open questions |
 | [Roadmap](docs/roadmap.md) | Milestones and their acceptance criteria |
-| [M0 results](docs/m0-results.md) | Measured speed, memory and CPU |
+| Results of [M0](docs/m0-results.md) and [M1](docs/m1-results.md) | Measured speed, memory, CPU and completeness |
 
 ## Building
 

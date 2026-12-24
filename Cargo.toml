@@ -12,7 +12,13 @@ publish = false
 
 [workspace.dependencies]
 rsvc-core = { path = "crates/rsvc-core" }
+rsvc-engine = { path = "crates/rsvc-engine" }
+rsvc-platform = { path = "crates/rsvc-platform" }
+rsvc-services = { path = "crates/rsvc-services" }
+rsvc-tasks = { path = "crates/rsvc-tasks" }
+async-channel = "2.5"
 gpui-kit = "1.1.0"
+unicode-normalization = "0.1"
 windows = "0.101"
 
 [workspace.lints.rust]

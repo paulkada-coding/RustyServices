@@ -2,16 +2,22 @@
 
 #[cfg(feature = "bench")]
 mod bench;
+mod details;
+mod link;
 mod table;
 mod text;
 mod window;
 
 use gpui_kit::*;
+use link::Link;
 use window::MainWindow;
 
 fn main() {
     #[cfg(feature = "bench")]
     let mut bench = bench::Options::from_args();
+
+    // Before the interface, which takes some time to start: the services are read meanwhile.
+    let link = Link::to_windows();
 
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
         #[cfg(feature = "bench")]
@@ -19,6 +25,7 @@ fn main() {
             bench.step("GPUI ready");
         }
         gpui_kit::init(cx);
+        window::bind_keys(cx);
         #[cfg(feature = "bench")]
         if let Some(bench) = &mut bench {
             bench.step("components ready");
@@ -30,19 +37,19 @@ fn main() {
         })
         .detach();
 
-        let bounds = Bounds::centered(None, size(px(980.), px(640.)), cx);
+        let bounds = Bounds::centered(None, size(px(1160.), px(700.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(560.), px(320.))),
+            window_min_size: Some(size(px(760.), px(400.))),
             titlebar: Some(TitlebarOptions { title: Some(text::APP_NAME.into()), ..Default::default() }),
             ..Default::default()
         };
         gpui_kit::open_window(options, cx, move |window, cx| {
-            let view = cx.new(|cx| MainWindow::new(window, cx));
+            let view = cx.new(|cx| MainWindow::new(link, window, cx));
             #[cfg(feature = "bench")]
             if let Some(mut options) = bench {
                 options.step("window created");
-                bench::start(options, view.read(cx).table().clone(), window);
+                bench::start(options, view.clone(), window, cx);
             }
             view
         })

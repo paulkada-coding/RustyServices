@@ -1,9 +1,12 @@
 //! Measures the Windows calls the app is built on. It only reads: it changes no service and no task.
 //!
 //! `cargo run --release -p rsvc-probe`. The results are recorded in `docs/windows-apis.md`.
+//!
+//! With `--entries` it prints instead what the app would list, for `tools/compare.ps1`.
 
 #![allow(unsafe_code)] // it exists to call Windows directly
 
+mod entries;
 mod services;
 mod tasks;
 
@@ -35,6 +38,10 @@ fn milliseconds(start: Instant) -> f64 {
 }
 
 fn main() -> windows::core::Result<()> {
+    if std::env::args().any(|argument| argument == "--entries") {
+        entries::print();
+        return Ok(());
+    }
     services::measure()?;
     tasks::measure()
 }

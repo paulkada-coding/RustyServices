@@ -1,96 +1,115 @@
-//! Invented entries, used until the app reads the real ones (M1) and by the tests afterwards.
+//! Invented entries for the tests: they do not depend on what is installed on the PC.
 
-use crate::row::{EntryKind, EntryState, Memory, Row, RowId};
+use crate::{model::*, source::Problem, time::LocalTime};
+use std::sync::Arc;
 
-const SUBJECTS: [&str; 12] = [
-    "Example",
-    "Contoso",
-    "Fabrikam",
-    "Northwind",
-    "Printer",
-    "Backup",
-    "Audio",
-    "Network",
-    "Photo",
-    "Cloud",
-    "Game",
-    "Office",
-];
-const SERVICES: [&str; 6] = ["Updater", "Sync Service", "Helper", "Host", "Monitor", "License Manager"];
-const TASKS: [&str; 6] =
-    ["Nightly Cleanup", "Update Check", "Report", "Sign-in Task", "Maintenance", "Upload"];
-const TASK_TIMES: [&str; 5] = ["At sign-in", "02:00 daily", "Mon 09:00", "When idle", "At startup"];
+const SUBJECTS: [&str; 6] = ["Example", "Contoso", "Fabrikam", "Northwind", "Printer", "Backup"];
+const SERVICES: [&str; 4] = ["Updater", "Sync Service", "Host", "Monitor"];
+const TASKS: [&str; 4] = ["Nightly Cleanup", "Update Check", "Report", "Upload"];
 
 pub struct Demo {
-    rows: Vec<Row>,
+    snapshot: Snapshot,
     random: Random,
 }
 
 impl Demo {
     /// The same `seed` always gives the same entries and the same changes.
-    pub fn new(count: usize, seed: u64) -> Self {
+    pub fn new(services: usize, tasks: usize, seed: u64) -> Self {
         let mut random = Random(seed | 1);
-        let rows = (0..count).map(|ix| invent(ix, &mut random)).collect();
-        Self { rows, random }
+        let done = Progress { listed: true, ..Default::default() };
+        let snapshot = Snapshot {
+            revision: 1,
+            services: (0..services).map(|ix| Arc::new(invent_service(ix, &mut random))).collect(),
+            tasks: (0..tasks).map(|ix| Arc::new(invent_task(ix, &mut random))).collect(),
+            services_progress: done.clone(),
+            tasks_progress: done,
+        };
+        Self { snapshot, random }
     }
 
-    pub fn rows(&self) -> &[Row] {
-        &self.rows
+    pub fn snapshot(&self) -> Snapshot {
+        self.snapshot.clone()
     }
 
-    /// Changes about one row in five, as a refresh of the real data could.
+    /// Changes the state of about one entry in five, as a refresh of the real data could.
     pub fn tick(&mut self) {
-        for row in &mut self.rows {
-            if self.random.below(5) != 0 {
-                continue;
+        self.snapshot.revision += 1;
+        for service in &mut self.snapshot.services {
+            if self.random.below(5) == 0 {
+                let status = &mut Arc::make_mut(service).status;
+                (status.state, status.pid) = invent_state(&mut self.random);
             }
-            match &mut row.memory {
-                Some(memory) if self.random.below(10) != 0 => {
-                    let step = memory.bytes / 16;
-                    memory.bytes = memory.bytes - step + self.random.below(step * 2 + 1);
-                }
-                _ => {
-                    row.state = invent_state(row.kind, &mut self.random);
-                    row.memory = invent_memory(row.kind, row.state, &mut self.random);
-                }
+        }
+        for task in &mut self.snapshot.tasks {
+            if self.random.below(5) == 0 {
+                Arc::make_mut(task).status = Loadable::Ready(invent_status(&mut self.random));
             }
         }
     }
 }
 
-fn invent(ix: usize, random: &mut Random) -> Row {
-    let kind = if random.below(5) < 3 { EntryKind::Service } else { EntryKind::Task };
-    let subject = random.pick(&SUBJECTS);
-    let state = invent_state(kind, random);
-    let (what, starts) = match kind {
-        EntryKind::Service => {
-            (random.pick(&SERVICES), random.pick(&["Automatic", "Automatic (delayed)", "Manual"]))
-        }
-        EntryKind::Task => (random.pick(&TASKS), random.pick(&TASK_TIMES)),
-    };
-    Row {
-        id: RowId(ix as u64),
-        kind,
-        name: format!("{subject} {what} {}", ix + 1),
-        state,
-        starts: starts.into(),
-        memory: invent_memory(kind, state, random),
+fn invent_service(ix: usize, random: &mut Random) -> Service {
+    let (state, pid) = invent_state(random);
+    let start_type = random.pick(&[
+        StartType::Automatic,
+        StartType::AutomaticDelayed,
+        StartType::Manual,
+        StartType::Manual,
+        StartType::Disabled,
+    ]);
+    Service {
+        status: ServiceStatus {
+            name: ServiceName(format!("DemoSvc{}", ix + 1).into()),
+            display_name: format!("{} {} {}", random.pick(&SUBJECTS), random.pick(&SERVICES), ix + 1).into(),
+            state,
+            pid,
+            failure: None,
+        },
+        config: Loadable::Ready(ServiceConfig {
+            start_type,
+            trigger_start: random.below(4) == 0,
+            account: "LocalSystem".into(),
+            command: format!(r"C:\Example\service{}.exe", ix + 1),
+            description: Loadable::Ready("An invented service".into()),
+        }),
     }
 }
 
-fn invent_state(kind: EntryKind, random: &mut Random) -> EntryState {
-    use EntryState::*;
-    match kind {
-        EntryKind::Service => random.pick(&[Running, Running, Running, Stopped, Stopped, Disabled]),
-        EntryKind::Task => random.pick(&[Ready, Ready, Ready, Ready, Running, Failed, Disabled]),
+fn invent_state(random: &mut Random) -> (ServiceState, Option<u32>) {
+    if random.below(2) == 0 {
+        (ServiceState::Running, Some(1000 + random.below(9000) as u32))
+    } else {
+        (ServiceState::Stopped, None)
     }
 }
 
-fn invent_memory(kind: EntryKind, state: EntryState, random: &mut Random) -> Option<Memory> {
-    (kind == EntryKind::Service && state == EntryState::Running).then(|| Memory {
-        bytes: 700 * 1024 + random.below(90 * 1024 * 1024),
-        shared_with: if random.below(12) == 0 { 1 + random.below(4) as u32 } else { 0 },
-    })
+fn invent_task(ix: usize, random: &mut Random) -> Task {
+    let folder = if random.below(2) == 0 { "" } else { r"\Contoso" };
+    let kind =
+        random.pick(&[TriggerKind::SignIn, TriggerKind::Daily, TriggerKind::Weekly, TriggerKind::Event]);
+    Task {
+        path: TaskPath(
+            format!(r"{folder}\{} {} {}", random.pick(&SUBJECTS), random.pick(&TASKS), ix + 1).into(),
+        ),
+        status: Loadable::Ready(invent_status(random)),
+        definition: Loadable::Ready(TaskDefinition {
+            description: "An invented task".into(),
+            author: "Contoso".into(),
+            hidden: random.below(5) == 0,
+            triggers: vec![Trigger { kind, enabled: true }],
+        }),
+    }
+}
+
+fn invent_status(random: &mut Random) -> TaskStatus {
+    let day = 1 + random.below(28) as u32;
+    let failure = LastResult::Failed(Problem { code: 1, message: "The program reported".into() });
+    TaskStatus {
+        state: random.pick(&[TaskState::Ready, TaskState::Ready, TaskState::Running, TaskState::Disabled]),
+        last_run: Some(LocalTime { year: 2026, month: 12, day, hour: 9, minute: 30 }),
+        last_result: if random.below(4) == 0 { failure } else { LastResult::Success },
+        next_run: None,
+    }
 }
 
 /// xorshift64: enough to invent data, and it needs no dependency.
@@ -115,34 +134,10 @@ mod tests {
 
     #[test]
     fn same_seed_same_data() {
-        let (mut a, mut b) = (Demo::new(500, 7), Demo::new(500, 7));
-        assert_eq!(a.rows(), b.rows());
+        let (mut a, mut b) = (Demo::new(300, 200, 7), Demo::new(300, 200, 7));
         a.tick();
         b.tick();
-        assert_eq!(a.rows(), b.rows());
-    }
-
-    #[test]
-    fn a_tick_changes_some_rows_and_keeps_their_identity() {
-        let mut demo = Demo::new(500, 7);
-        let before = demo.rows().to_vec();
-        demo.tick();
-        let changed = before.iter().zip(demo.rows()).filter(|(a, b)| a != b).count();
-        assert!((20..250).contains(&changed), "{changed} rows changed");
-        for (old, new) in before.iter().zip(demo.rows()) {
-            assert_eq!((old.id, &old.name, old.kind), (new.id, &new.name, new.kind));
-        }
-    }
-
-    #[test]
-    fn only_running_services_have_memory() {
-        let mut demo = Demo::new(500, 7);
-        for _ in 0..50 {
-            demo.tick();
-            for row in demo.rows() {
-                let expected = row.kind == EntryKind::Service && row.state == EntryState::Running;
-                assert_eq!(row.memory.is_some(), expected, "{row:?}");
-            }
-        }
+        assert_eq!(a.snapshot().services, b.snapshot().services);
+        assert_eq!(a.snapshot().tasks, b.snapshot().tasks);
     }
 }

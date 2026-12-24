@@ -11,6 +11,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+rsvc-core.workspace = true
+rsvc-services.workspace = true
+rsvc-tasks.workspace = true
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Security",

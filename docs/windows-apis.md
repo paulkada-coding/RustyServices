@@ -38,6 +38,17 @@ So 124 of 136 running services have a process of their own, and their memory can
 | `GetRunningTasks` | 3-4 tasks in 70-140 ms |
 | Disabled / hidden tasks | 29 / 39 |
 
+Several connections, each in its own thread, opening every task by path and reading its columns and XML (four
+rounds, no failed read; in each round the single connection came first, so it also paid for whatever was not yet in memory):
+
+| Connections | Time for 184 tasks |
+|---|---|
+| 1 | 180-1230 ms |
+| 2 | 116-205 ms |
+| 4 | 76-123 ms |
+
+The app uses three: one is busy with the names at first, the other two fill in the columns meanwhile.
+
 `Path` is immediate, while the other properties behave like calls to another process. Their cost depends heavily on
 what the PC is doing: the same full read took 0.4 s when idle and 4.5-6 s while other programs were being installed.
 The services, measured in the same moments, did not change. This is why tasks are loaded in stages.
@@ -60,6 +71,9 @@ this further.
 
 Pitfalls:
 
+- WMI (`Win32_Service`) reports the start type of some services as "Unknown"; `QueryServiceConfigW` reads it.
+- A stopped service keeps the error that stopped it. 1077, "never started", is not an error; with 1066 the number is in another
+  field and was chosen by the service.
 - `ControlService` fails with `ERROR_DEPENDENT_SERVICES_RUNNING` if dependents are running: stop those first.
 - `ControlService` can block for 30 seconds when the service is busy. Never call it from a thread that
   something else is waiting for.
@@ -91,13 +105,19 @@ Pitfalls:
   there. Translate the known codes.
 - Exported XML does not contain saved passwords, so a deleted task cannot always be restored. This is one
   reason why deletion is out of scope.
+- A code up to 0xFFFF is chosen by the program that ran: Windows' text for the same number would mislead.
+- Tasks with `MaintenanceSettings` are started by the automatic maintenance of Windows even without triggers: 42 have nothing else.
+- Half of the triggers (98 of 196) are of an undocumented kind, `WnfStateChangeTrigger`: a signal internal to Windows.
+- 118 descriptions are references such as `$(@%SystemRoot%\system32\a.dll,-1)`, resolved with `SHLoadIndirectString`. 8 of them
+  point to a missing text and are shown as they are. Whoever creates the task chooses the path, so one on the network is
+  [never opened](security.md#reading).
+- "Never run" arrives as a date of 1899 or 1999.
 - An action can be a COM object instead of a program: there is no path to show, only a class identifier.
 
 ## To be verified
 
 | Question | When |
 |---|---|
-| Do several COM connections in parallel shorten a slow read? | M1 |
 | Which source gives memory and CPU of all processes without elevation? | M2 |
 | Cost of checking signatures, including Windows files signed through catalogs | M2 |
 | How many more tasks does an administrator see? | M3 |

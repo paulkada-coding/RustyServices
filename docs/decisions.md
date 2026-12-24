@@ -23,6 +23,11 @@ says so.
 | 16 | 2026-12-24 | GPUI confirmed at the end of M0 | Smooth, 37 MB, no flicker seen by the user; replaces the condition in decision 5 |
 | 17 | 2026-12-24 | Name: RustyServices | The working title, WinRustServices, looked like a part of [WinRust](https://github.com/HuhDept/WinRust), an unrelated project |
 | 18 | 2026-12-24 | License: GPL-3.0-or-later, public repository | Same as OpenSCAD-Rust |
+| 19 | 2026-12-24 | Three connections to the Task Scheduler | Reading in parallel takes about half the time ([measurements](windows-apis.md#scheduled-tasks)) |
+| 20 | 2026-12-24 | "Automatic" includes services started by triggers and tasks run during maintenance | The question is "what starts by itself?", and the start type alone gives the wrong answer for them |
+| 21 | 2026-12-24 | Descriptions stored in libraries are resolved, but never from the network | 118 of 184 are stored this way; a network path would identify the user to a stranger |
+| 22 | 2026-12-24 | The Windows consoles are opened through `mmc.exe`, not through their `.msc` file | After the replacement (M4) the file would open this app again |
+| 23 | 2026-12-24 | No Memory column until M2 | An empty column would look like a failed read |
 
 ## Open questions
 

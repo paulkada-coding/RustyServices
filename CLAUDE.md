@@ -5,8 +5,9 @@ Start from [README.md](README.md); the design is in `docs/`.
 
 Repository: https://github.com/paulkada-coding/RustyServices (public, branch `main`).
 
-**Status:** M0 done ([results](docs/m0-results.md)). Next step: M1 in
-[docs/roadmap.md](docs/roadmap.md). Existing crates: `rsvc-core`, `rsvc-app`, `tools/probe`; the others are created when needed.
+**Status:** M1 done ([results](docs/m1-results.md)). Next step: M2 in
+[docs/roadmap.md](docs/roadmap.md). Existing crates: `rsvc-core`, `rsvc-services`, `rsvc-tasks`, `rsvc-platform`, `rsvc-engine`,
+`rsvc-app`, `tools/probe`; the others are created when needed.
 
 ## Way of working
 

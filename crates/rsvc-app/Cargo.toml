@@ -15,8 +15,13 @@ workspace = true
 bench = ["gpui-kit/profiler"]
 
 [dependencies]
+async-channel.workspace = true
 gpui-kit.workspace = true
 rsvc-core.workspace = true
+rsvc-engine.workspace = true
+rsvc-platform.workspace = true
+rsvc-services.workspace = true
+rsvc-tasks.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

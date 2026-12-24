@@ -15,7 +15,9 @@ were accepted.
 [targets](requirements.md#performance-targets), a screen reader reads the rows, and there is no flicker on the
 user's monitors. Otherwise decision 5 (GPUI) is reconsidered here, while changing it is cheap.
 
-## M1: Read-only list
+## M1: Read-only list (done)
+
+Results in [m1-results.md](m1-results.md).
 
 - `rsvc-services`, `rsvc-tasks` and `rsvc-engine` with staged loading.
 - Search, filters, sorting, basic details, link to the Windows consoles.
