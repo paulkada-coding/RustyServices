@@ -46,6 +46,7 @@ says so.
 | 39 | 2026-12-24 | The installer accepts only `Program Files`, and there is no portable version | The helper must not be replaceable by a normal program |
 | 40 | 2026-12-24 | The C library is inside the programs | Nothing else to install, and one library less for the helper to load |
 | 41 | 2026-12-24 | Uninstalling keeps the history | It belongs to each user, and says what was changed on the PC |
+| 42 | 2026-12-24 | The logo is a gear with a clock face, with a simpler drawing up to 24 px | Services run by themselves, tasks at a set time. Half a gear and half a clock was more original, but not readable at 16 px |
 
 ## Open questions
 
