@@ -3,7 +3,13 @@
 Changes are tested only here, never on a real PC. Until everything on this page passes, the normal version of the app shows the
 previews but does not let the user confirm them.
 
-**Status: not run yet.**
+**Status:** the automatic tests pass on Windows Server 2025. They have not been run on Windows 11, and the tests by hand have not been
+done.
+
+| Date | Where | Result |
+|---|---|---|
+| 2026-12-24 | GitHub Actions, Windows Server 2025 | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51596584817): 105 checks, all passed |
+
 
 ## Preparation
 

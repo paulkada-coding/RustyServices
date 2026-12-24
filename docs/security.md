@@ -54,7 +54,7 @@ The helper accepts only the [listed commands](architecture.md#making-a-change). 
 "write this registry value". It does not trust the names or the lists it receives: it works out on its own what the change would be on
 the PC as it is now, and executes only if the request is identical. Then it reads the result back.
 
-This has been tested on an invented PC. The tests with the real helper are in [vm-tests.md](vm-tests.md) and have not been run yet.
+This is tested on an invented PC and, with the real helper, on a virtual machine ([results](vm-tests.md)).
 
 ## Policy
 

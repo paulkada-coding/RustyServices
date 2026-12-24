@@ -39,7 +39,7 @@ test PCs.
 ## M3: Changes
 
 1. **Plans and previews (done)**: policy, effects of every change, history file, undo. The app shows the preview and cannot confirm it.
-2. **Real changes (written, to be tested)**: `rsvc-helper`, the pipe, reading the state back, the History view. The confirm button stays off
+2. **Real changes (written, automatic tests passed)**: `rsvc-helper`, the pipe, reading the state back, the History view. The confirm button stays off
    until the [tests in a virtual machine](vm-tests.md) pass.
 3. **Distribution**: installer in `Program Files`, code signing.
 

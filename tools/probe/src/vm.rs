@@ -205,36 +205,46 @@ impl Test {
         self.change(&service("rsvc-test-user"), &[Change::Start]);
         let before = self.state();
         let (from, to) = (StartType::Automatic, StartType::Disabled);
-        for (what, commands) in [
-            ("an essential service", vec![stop("RpcSs")]),
+        let set = |target: &str, from, to| Command::SetStartType { name: name(target), from, to };
+        let mut requests = vec![
+            ("an essential service", vec![stop("RpcSs")], Refusal::Essential),
+            ("the start of an essential service", vec![set("RpcSs", from, to)], Refusal::Essential),
+            ("a service that does not exist", vec![stop("rsvc-test-nobody")], Refusal::Gone),
             (
-                "the start of an essential service",
-                vec![Command::SetStartType { name: name("RpcSs"), from, to }],
+                "a dependent that was not said",
+                vec![stop("rsvc-test-base")],
+                Refusal::AlsoAffects("rsvc-test-user".into()),
             ),
-            ("a protected service", vec![stop("WinDefend")]),
-            ("a service that does not exist", vec![stop("rsvc-test-nobody")]),
-            ("a dependent that was not said", vec![stop("rsvc-test-base")]),
-            (
-                "a wrong starting point",
-                vec![Command::SetStartType { name: name("rsvc-test-base"), from, to }],
-            ),
+            ("a wrong starting point", vec![set("rsvc-test-base", from, to)], Refusal::Different),
             (
                 "a start type for drivers",
-                vec![Command::SetStartType {
-                    name: name("rsvc-test-base"),
-                    from: StartType::Manual,
-                    to: StartType::Boot,
-                }],
+                vec![set("rsvc-test-base", StartType::Manual, StartType::Boot)],
+                Refusal::NotKnown,
             ),
-            ("nothing", vec![]),
-            ("two entries at once", vec![stop("rsvc-test-user"), stop("rsvc-test-slow")]),
-            ("a task that does not exist", vec![Command::RunTask { path: TaskPath(r"\..\x".into()) }]),
-        ] {
-            let answer = self.helper.execute(&commands);
-            self.check(&format!("refused: {what}"), matches!(answer, Ok(Answer::Refused(_))), &answer);
+            ("nothing", vec![], Refusal::Invalid),
+            ("two entries at once", vec![stop("rsvc-test-user"), stop("rsvc-test-slow")], Refusal::Invalid),
+            (
+                "a task that does not exist",
+                vec![Command::RunTask { path: TaskPath(r"\..\x".into()) }],
+                Refusal::NotKnown,
+            ),
+        ];
+        // Which ones are protected depends on the version of Windows.
+        let is_protected = |service: &&Arc<Service>| {
+            service.config.ready().is_some_and(|config| config.protected == Loadable::Ready(true))
+        };
+        let snapshot = self.snapshot();
+        let protected = snapshot.services.iter().find(is_protected);
+        self.check("there is a protected service", protected.is_some(), "none");
+        if let Some(service) = protected {
+            println!("        ({})", service.status.name.0);
+            let commands = vec![stop(&service.status.name.0)];
+            requests.push(("a protected service", commands, Refusal::Protected));
         }
-        let answer = self.helper.execute(&[stop("RpcSs")]);
-        self.check("  for the right reason", answer == Ok(Answer::Refused(Refusal::Essential)), &answer);
+        for (what, commands, reason) in requests {
+            let answer = self.helper.execute(&commands);
+            self.check(&format!("refused: {what}"), answer == Ok(Answer::Refused(reason)), &answer);
+        }
         let after = self.state();
         self.check("  nothing changed", after == before, (&before, &after));
         self.change(&service("rsvc-test-base"), &[Change::Stop]);

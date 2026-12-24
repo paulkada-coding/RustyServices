@@ -174,7 +174,7 @@ one full read costs 2 ms and has no missed-event cases to handle.
 request → plan → preview → confirm → history: "pending" → helper → read back → history: result
 ```
 
-All of this is written, but the changes themselves have not been tested yet: that needs a [virtual machine](vm-tests.md). Until then the
+All of this is written, and the changes pass the automatic tests in a [virtual machine](vm-tests.md). Until the tests by hand pass too, the
 confirm button works only in a version compiled with the feature `changes`.
 
 1. **Plan** (`rsvc_core::change`): lists every effect. Stopping a service includes the running services that
