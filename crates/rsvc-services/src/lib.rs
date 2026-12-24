@@ -1,6 +1,8 @@
-//! Reads the services through the Service Control Manager.
+//! Reads and changes the services through the Service Control Manager.
 
 #![allow(unsafe_code)] // it exists to call Windows directly
+
+mod control;
 
 use rsvc_core::{
     model::{

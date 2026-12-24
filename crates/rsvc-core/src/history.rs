@@ -1,7 +1,12 @@
 //! What was changed, when, and how it went. One JSON record per line, only ever added at the end: a change is written
 //! before it is made and once more when it is over, so not even a crash in between loses it.
 
-use crate::{change::Command, model::Snapshot, source::Problem, time::LocalTime};
+use crate::{
+    change::{Command, Refusal},
+    model::Snapshot,
+    source::Problem,
+    time::LocalTime,
+};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 use std::sync::Arc;
 
@@ -14,11 +19,13 @@ pub enum Outcome {
     Done,
     /// The first `done` commands were executed, the next one was not.
     Failed { done: usize, problem: Problem },
+    /// Nothing was changed, for this reason.
+    Refused(Refusal),
     /// The service was still stopping or starting when we gave up waiting. Not an error.
     Unfinished,
-    /// The app closed before knowing, and the result left no sign. Nothing was changed.
+    /// Nothing was changed: the user refused the permission, or the app closed too early.
     NotDone,
-    /// The app closed before knowing, and there is no way to find out.
+    /// The app, or the program that makes the changes, closed before the answer, and there is no way to find out.
     Interrupted,
 }
 
@@ -40,7 +47,7 @@ impl Record {
     /// What was really executed, as far as we know, and can therefore be undone.
     pub fn executed(&self) -> &[Command] {
         match &self.outcome {
-            Outcome::Pending | Outcome::NotDone => &[],
+            Outcome::Pending | Outcome::NotDone | Outcome::Refused(_) => &[],
             Outcome::Failed { done, .. } => &self.commands[..(*done).min(self.commands.len())],
             // If it did not happen after all, the undo finds nothing to do and says so.
             Outcome::Done | Outcome::Unfinished | Outcome::Interrupted => &self.commands,

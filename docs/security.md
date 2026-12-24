@@ -28,7 +28,7 @@ What the app shows was written by others: any program can create a task with the
 ## The helper
 
 It starts at the first change, through the normal Windows permission prompt (UAC). It exits when the app closes
-or after 5 minutes without commands.
+or after 5 minutes without commands. It has no window, and its only argument is the name of the pipe.
 
 ### Channel
 
@@ -36,12 +36,13 @@ App and helper talk over a named pipe created by the app.
 
 | Threat | Measure |
 |---|---|
-| Another program creates the pipe first | Random name; creation fails if the pipe already exists |
+| Another program creates the pipe first | Random name (128 bits); creation fails if the pipe already exists |
 | Another user or computer connects | Access limited to the current user and administrators; remote clients refused |
 | A stranger talks to the helper | The helper checks the server's process ID and that its file is our app, in the same folder |
 | A stranger pretends to be the helper | The app checks that the client is the process it started |
 | The other end borrows the helper's identity | The helper connects allowing identification only |
-| Malformed or huge messages | Limited size, strict parsing, protocol version checked first |
+| Malformed or huge messages | At most 64 KB, strict parsing, protocol version checked first. At the first message that makes no sense the helper closes |
+| The helper is started by someone else, with a name of their choice | Only names in our format are accepted, never a path, another computer or a file |
 | Replaced helper file | Installed in `Program Files`, which a normal user cannot write to |
 
 Administrators must be allowed on the pipe because, on a standard account, the prompt is answered with the
@@ -50,8 +51,10 @@ credentials of a different user.
 ### Commands
 
 The helper accepts only the [listed commands](architecture.md#making-a-change). There is no "run this program" and no
-"write this registry value". For each one it validates the names, applies the policy again, compares
-the current state with what the user saw, executes, and reads the result back.
+"write this registry value". It does not trust the names or the lists it receives: it works out on its own what the change would be on
+the PC as it is now, and executes only if the request is identical. Then it reads the result back.
+
+This has been tested on an invented PC. The tests with the real helper are in [vm-tests.md](vm-tests.md) and have not been run yet.
 
 ## Policy
 

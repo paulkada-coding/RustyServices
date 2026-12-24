@@ -1,7 +1,11 @@
 use windows::{
     Win32::{
-        Foundation::{HLOCAL, LocalFree},
-        Security::{Authorization::ConvertStringSidToSidW, LookupAccountSidW, PSID, SID_NAME_USE},
+        Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree},
+        Security::{
+            Authorization::{ConvertSidToStringSidW, ConvertStringSidToSidW},
+            GetTokenInformation, LookupAccountSidW, PSID, SID_NAME_USE, TOKEN_QUERY, TOKEN_USER, TokenUser,
+        },
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
     },
     core::{HSTRING, PCWSTR, PWSTR},
 };
@@ -45,9 +49,43 @@ pub fn account_name(account: &str) -> String {
     }
 }
 
+/// The identifier (`S-1-5-21-...`) of the user of this process.
+pub fn current_user() -> std::io::Result<String> {
+    // `u64` gives the alignment needed by the structure. An identifier has at most 68 bytes.
+    let mut buffer = [0u64; 16];
+    let mut needed = 0;
+    // SAFETY: the buffer has the declared size, Windows writes in it the structure asked for, and what it allocates or
+    // opens is released after its last use.
+    unsafe {
+        let mut token = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token)?;
+        let result = GetTokenInformation(
+            token,
+            TokenUser,
+            Some(buffer.as_mut_ptr().cast()),
+            size_of_val(&buffer) as u32,
+            &mut needed,
+        );
+        let _ = CloseHandle(token);
+        result?;
+        let user = &*buffer.as_ptr().cast::<TOKEN_USER>();
+        let mut text = PWSTR::null();
+        ConvertSidToStringSidW(user.User.Sid, &mut text)?;
+        let result = String::from_utf16_lossy(text.as_wide());
+        LocalFree(Some(HLOCAL(text.0.cast())));
+        Ok(result)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::account_name;
+    use super::{account_name, current_user};
+
+    #[test]
+    fn the_current_user_has_a_name() {
+        let user = current_user().unwrap();
+        assert!(user.starts_with("S-1-") && account_name(&user) != user);
+    }
 
     #[test]
     fn known_and_unknown_accounts() {

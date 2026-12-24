@@ -3,6 +3,7 @@
 #[cfg(feature = "bench")]
 mod bench;
 mod details;
+mod history;
 mod link;
 mod preview;
 mod table;

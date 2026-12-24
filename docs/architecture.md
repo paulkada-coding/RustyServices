@@ -171,17 +171,20 @@ one full read costs 2 ms and has no missed-event cases to handle.
 ## Making a change
 
 ```text
-request → plan → preview → confirm → history: "pending" → helper → read back → history: "done"/"failed"
+request → plan → preview → confirm → history: "pending" → helper → read back → history: result
 ```
 
-This is the design of M3. Plan, preview, history and undo are written; the helper is not, so the app cannot change anything yet.
+All of this is written, but the changes themselves have not been tested yet: that needs a [virtual machine](vm-tests.md). Until then the
+confirm button works only in a version compiled with the feature `changes`.
 
 1. **Plan** (`rsvc_core::change`): lists every effect. Stopping a service includes the running services that
    depend on it, in the right order. Starting one includes those it needs. If something needed to answer is not known, there is no
    plan but a reason. The plan is worked out again at each new snapshot while the preview is open.
 2. **Preview**: the user sees the plan and any warning from the [policy](security.md#policy).
-3. **Execute** (`rsvc-helper`): commands are a closed list.
-4. **Read back**: the result shown is the state read from Windows, not the one requested.
+3. **Execute** (`rsvc-helper`): commands are a closed list. The helper reads the PC again and works out the plan again with the same
+   code: it goes on only if the commands are exactly those. This checks policy, starting point and lists of names all together
+   (`change::verify`). It also asks Windows what depends on the service, because Windows knows the drivers too.
+4. **Read back**: the result shown is the state read from Windows, not the one requested. The app then reads the entry again.
 
 ```rust
 pub enum Command {
@@ -199,10 +202,16 @@ A change can hold two commands for the same entry, such as "stop" and "set to ma
 last, because a disabled service cannot start. `then` is used only by an undo: the dependents to start again.
 
 `from` and the lists of names record what the user saw. If reality differs when the helper gets there, it
-changes nothing and the app shows a new preview.
+changes nothing and the app says why.
 
-A service can take a long time to stop: the helper waits on a separate thread, reports progress and gives
-up waiting after a limit. "Still stopping" is a valid outcome and is not reported as a failure.
+If one of several services does not stop, those already stopped are started again. A service can take a long time to stop: the helper
+gives up waiting after a minute. "Still stopping" is a valid outcome and is not reported as a failure.
+
+There is one change at a time. A worker of the engine writes it in the history, sends it to the helper and waits; if the history
+cannot be written, nothing is changed. A request that could not be sent was not executed. If the connection is lost after sending it,
+the result is not known, and the history says so.
+
+If the app closes, the helper completes the change it is making and then ends.
 
 ### History and undo
 
@@ -240,6 +249,6 @@ in the meantime: a start type that is no longer the one we set is left alone, an
 | `rsvc-core` | Unit tests: filters, plans, policy, undo |
 | `rsvc-engine` | Fake sources: slow, failing, denied, entries that appear and disappear |
 | `rsvc-services`, `rsvc-tasks` | Read-only tests on the real system, safe on any PC |
-| `rsvc-helper` | Malformed, oversized, unknown and out-of-date requests |
-| Real changes | **Only in a virtual machine**, on a service and a task made for the tests |
+| `rsvc-helper` | On an invented PC: changes, failures, slow services, out-of-date and malformed requests, a conversation over a real pipe |
+| Real changes | **[Only in a virtual machine](vm-tests.md)**, on services and a task made for the tests |
 | UI | gpui-kit headless tests, then by hand |

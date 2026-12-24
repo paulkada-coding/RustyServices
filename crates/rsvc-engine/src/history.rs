@@ -1,7 +1,10 @@
 //! The file with the history of the changes. It is written by the app, never by the program with administrator rights,
 //! which must not write in a folder that belongs to the user.
 
-use rsvc_core::history::{History, Record, line};
+use rsvc_core::{
+    history::{History, Record, line},
+    source::{HistoryStore, Problem},
+};
 use std::{
     fs::{self, OpenOptions},
     io::{self, Read as _, Seek as _, SeekFrom, Write as _},
@@ -48,6 +51,20 @@ impl HistoryFile {
         file.write_all(text.as_bytes())?;
         file.sync_data()
     }
+}
+
+impl HistoryStore for HistoryFile {
+    fn read(&mut self) -> Result<History, Problem> {
+        HistoryFile::read(self).map_err(problem)
+    }
+
+    fn add(&mut self, record: &Record) -> Result<(), Problem> {
+        HistoryFile::add(self, record).map_err(problem)
+    }
+}
+
+fn problem(error: io::Error) -> Problem {
+    Problem { code: 0, message: error.to_string().into() }
 }
 
 #[cfg(test)]

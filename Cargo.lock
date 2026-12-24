@@ -6178,6 +6178,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rsvc-helper"
+version = "0.0.1"
+dependencies = [
+ "rsvc-core",
+ "rsvc-platform",
+ "rsvc-services",
+ "rsvc-tasks",
+]
+
+[[package]]
 name = "rsvc-platform"
 version = "0.0.1"
 dependencies = [

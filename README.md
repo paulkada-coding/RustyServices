@@ -22,6 +22,7 @@ It answers a question Windows splits across two tools (`services.msc` and `tasks
 | [Requirements](docs/requirements.md) | Goals, scope, performance targets |
 | [Architecture](docs/architecture.md) | Crates, threads, data model, refresh, changes and undo |
 | [User interface](docs/ui.md) | Window layout, states, keyboard |
+| [Tests in the virtual machine](docs/vm-tests.md) | How the changes are tested, and with what result |
 | [Security](docs/security.md) | Elevation, helper process, protected services |
 | [Windows APIs](docs/windows-apis.md) | APIs used, measured costs, known pitfalls |
 | [Decisions](docs/decisions.md) | What was decided and why, open questions |

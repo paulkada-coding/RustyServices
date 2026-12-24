@@ -1,4 +1,4 @@
-//! Reads the scheduled tasks through the Task Scheduler.
+//! Reads and changes the scheduled tasks through the Task Scheduler.
 
 #![allow(unsafe_code)] // it exists to call Windows directly
 
@@ -6,7 +6,7 @@ mod definition;
 
 use rsvc_core::{
     model::{LastResult, TaskDefinition, TaskPath, TaskState, TaskStatus},
-    source::{SourceError, TaskSource, UnreadableFolder},
+    source::{SourceError, TaskControl, TaskSource, UnreadableFolder},
     time::LocalTime,
 };
 use rsvc_platform::{
@@ -183,6 +183,24 @@ impl TaskSource for WindowsTasks {
     }
 }
 
+/// Many tasks can be changed only with administrator rights.
+impl TaskControl for WindowsTasks {
+    fn set_enabled(&mut self, path: &TaskPath, enabled: bool) -> std::result::Result<(), SourceError> {
+        // SAFETY: a normal COM call.
+        self.with(|connection| unsafe { connection.task(path)?.SetEnabled(enabled.into()) })
+    }
+
+    fn run(&mut self, path: &TaskPath) -> std::result::Result<(), SourceError> {
+        // SAFETY: a normal COM call. An empty value means that there are no parameters.
+        self.with(|connection| unsafe { connection.task(path)?.Run(&VARIANT::default()).map(|_| ()) })
+    }
+
+    fn stop(&mut self, path: &TaskPath) -> std::result::Result<(), SourceError> {
+        // SAFETY: a normal COM call. The value is reserved.
+        self.with(|connection| unsafe { connection.task(path)?.Stop(0) })
+    }
+}
+
 fn is_disconnected(error: &Error) -> bool {
     const SERVER_UNAVAILABLE: HRESULT = HRESULT(0x8007_06BA_u32 as i32);
     const CALL_FAILED: HRESULT = HRESULT(0x8007_06BE_u32 as i32);
@@ -252,7 +270,12 @@ mod tests {
     #[test]
     fn a_task_that_does_not_exist() {
         let path = TaskPath("\\rsvc-no-such-task".into());
-        assert_eq!(WindowsTasks::default().status(&path), Err(SourceError::NotFound));
+        let mut source = WindowsTasks::default();
+        assert_eq!(source.status(&path), Err(SourceError::NotFound));
+        // The only path for which it is safe to call these on a real PC. The rest is tested in a virtual machine.
+        assert_eq!(source.set_enabled(&path, false), Err(SourceError::NotFound));
+        assert_eq!(source.run(&path), Err(SourceError::NotFound));
+        assert_eq!(source.stop(&path), Err(SourceError::NotFound));
     }
 
     #[test]

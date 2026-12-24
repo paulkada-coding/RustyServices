@@ -1,6 +1,7 @@
 //! What is known about each service and task. They stay two separate types: their data differ too much.
 
 use crate::{
+    history::History,
     source::{Problem, SourceError, UnreadableFolder},
     time::LocalTime,
 };
@@ -400,6 +401,20 @@ pub struct Progress {
     pub unreadable_folders: Vec<UnreadableFolder>,
 }
 
+/// The changes made from this app.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Changes {
+    pub history: Arc<History>,
+    /// The number of the change being made now. There is only one at a time.
+    pub running: Option<u64>,
+    /// The last change that ended since the app started.
+    pub last: Option<u64>,
+    /// The history could not be read, or the result of a change could not be written.
+    pub problem: Option<Problem>,
+    /// The last change was not made, because it could not be written in the history.
+    pub not_started: Option<Problem>,
+}
+
 /// Everything known at one moment. Copying it is cheap: the entries are shared.
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
@@ -410,6 +425,7 @@ pub struct Snapshot {
     pub processes: Loadable<Arc<Processes>>,
     /// Only `reading` and `stalled` are used.
     pub origins_progress: Progress,
+    pub changes: Changes,
     pub services_progress: Progress,
     pub tasks_progress: Progress,
 }

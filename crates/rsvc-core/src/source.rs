@@ -1,9 +1,14 @@
 //! How the rest of the app sees Windows. The real sources are in `rsvc-services` and `rsvc-tasks`; the tests use
 //! invented ones.
 
-use crate::model::{
-    Action, Processes, Provenance, ServiceConfig, ServiceName, ServiceStatus, TaskDefinition, TaskPath,
-    TaskStatus,
+use crate::{
+    change::Command,
+    history::Record,
+    model::{
+        Action, Processes, Provenance, ServiceConfig, ServiceName, ServiceStatus, StartType, TaskDefinition,
+        TaskPath, TaskStatus,
+    },
+    protocol::Answer,
 };
 use serde::{Deserialize, Serialize};
 use std::{fmt, sync::Arc};
@@ -17,6 +22,10 @@ pub struct Problem {
 
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.code == 0 {
+            // Our own explanation, not an error of Windows.
+            return f.write_str(&self.message);
+        }
         if !self.message.is_empty() {
             write!(f, "{} ", self.message)?;
         }
@@ -34,6 +43,16 @@ pub enum SourceError {
     /// The entry disappeared between the list and the read.
     NotFound,
     Failed(Problem),
+}
+
+impl From<SourceError> for Problem {
+    fn from(error: SourceError) -> Self {
+        match error {
+            SourceError::Denied => Self { code: 5, message: "Access denied.".into() },
+            SourceError::NotFound => Self { code: 2, message: "Not found.".into() },
+            SourceError::Failed(problem) => problem,
+        }
+    }
 }
 
 /// A folder of tasks whose content could not be listed.
@@ -81,4 +100,42 @@ mod tests {
         assert_eq!(text(2, "File not found."), "File not found. (error 2)");
         assert_eq!(text(0x8004_1326, ""), "(0x80041326)");
     }
+}
+
+/// Changes the services. Only `rsvc-helper` uses it. Each call returns as soon as Windows accepted the request.
+pub trait ServiceControl: ServiceSource {
+    /// Everything that is running and depends on it, according to Windows: drivers too.
+    fn running_dependents(&mut self, name: &ServiceName) -> Result<Vec<String>, SourceError>;
+    fn start(&mut self, name: &ServiceName) -> Result<(), SourceError>;
+    fn stop(&mut self, name: &ServiceName) -> Result<(), SourceError>;
+    fn set_start_type(&mut self, name: &ServiceName, to: StartType) -> Result<(), SourceError>;
+}
+
+/// Changes the tasks. Only `rsvc-helper` uses it.
+pub trait TaskControl: TaskSource {
+    fn set_enabled(&mut self, path: &TaskPath, enabled: bool) -> Result<(), SourceError>;
+    fn run(&mut self, path: &TaskPath) -> Result<(), SourceError>;
+    fn stop(&mut self, path: &TaskPath) -> Result<(), SourceError>;
+}
+
+/// Why there is no answer to a request for a change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChangeError {
+    /// The user refused to give administrator rights.
+    Declined,
+    /// The request was not sent, so nothing was changed.
+    NotSent(Problem),
+    /// The connection was lost after sending it: nobody knows how it went.
+    Lost,
+}
+
+/// Has the changes made by the program with administrator rights, and waits for the answer.
+pub trait ChangeSource {
+    fn execute(&mut self, commands: &[Command]) -> Result<Answer, ChangeError>;
+}
+
+/// Where the history of the changes is kept.
+pub trait HistoryStore {
+    fn read(&mut self) -> Result<crate::history::History, Problem>;
+    fn add(&mut self, record: &Record) -> Result<(), Problem>;
 }

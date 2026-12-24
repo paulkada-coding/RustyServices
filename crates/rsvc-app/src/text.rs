@@ -3,6 +3,7 @@
 
 use rsvc_core::{
     change::{Change, Refusal},
+    history::Outcome,
     model::{Loadable, Progress},
     row::{EntryKind, Load},
     source::{Problem, SourceError},
@@ -55,6 +56,14 @@ pub const FIELD_DOES: &str = "What it does";
 
 pub const START_TYPE: &str = "Start type";
 pub const CLOSE: &str = "Close";
+pub const HISTORY: &str = "History of changes";
+pub const NO_CHANGES: &str = "Nothing has been changed with this app yet.";
+pub const UNDO: &str = "Undo";
+pub const NOTHING_TO_UNDO: &str = "There is nothing to put back: it is already as it was before this change.";
+pub const UNDONE: &str = "Undone";
+pub const IS_UNDO: &str = "undo";
+pub const BUSY: &str = "Another change is being made. Wait for it to end.";
+pub const NEEDS_PERMISSION: &str = "Windows will ask for administrator permission.";
 pub const ONLY_PREVIEW: &str = "This version only shows what would happen: it cannot change anything yet.";
 
 pub const PENDING: &str = "…";
@@ -97,6 +106,43 @@ pub fn filter_hint(filter: Filter) -> &'static str {
 
 pub fn not_possible(refusal: &Refusal) -> String {
     format!("This is not possible. {refusal}")
+}
+
+pub fn undo(name: &str) -> String {
+    format!("{UNDO} the change to {name}")
+}
+
+pub fn changing(name: &str) -> String {
+    format!("Changing “{name}”… Windows may ask for permission.")
+}
+
+pub fn outcome(outcome: &Outcome) -> String {
+    match outcome {
+        Outcome::Pending => "In progress".into(),
+        Outcome::Done => "Done".into(),
+        Outcome::Failed { done: 0, problem } => format!("It did not work: {problem}"),
+        Outcome::Failed { problem, .. } => format!("Only the first part was done: {problem}"),
+        Outcome::Refused(refusal) => format!("Nothing was changed. {refusal}"),
+        Outcome::Unfinished => "Windows accepted it, but a service is still starting or stopping".into(),
+        Outcome::NotDone => "Nothing was changed: permission was not given, or the app closed first".into(),
+        Outcome::Interrupted => "The result is not known: look at the present state".into(),
+    }
+}
+
+pub fn not_started(problem: &Problem) -> String {
+    format!("Nothing was changed, because the history could not be written: {problem}")
+}
+
+pub fn history_problem(problem: &Problem) -> String {
+    format!("The history could not be read or written: {problem}")
+}
+
+pub fn older_changes(count: usize) -> String {
+    format!("Older changes, not shown: {count}")
+}
+
+pub fn unreadable_changes(count: usize) -> String {
+    format!("Lines of the history that could not be read: {count}")
 }
 
 /// The choice next to a suggested change: "Also set it to manual".

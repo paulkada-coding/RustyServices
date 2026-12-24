@@ -13,6 +13,8 @@ workspace = true
 [features]
 # Adds `--bench <file>`: scrolls by itself and writes frame times. Not for normal builds.
 bench = ["gpui-kit/profiler"]
+# Lets the user confirm a change. Off until every command is tested in a virtual machine (`docs/roadmap.md`).
+changes = []
 
 [dependencies]
 async-channel.workspace = true

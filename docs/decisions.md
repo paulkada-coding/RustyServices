@@ -36,6 +36,11 @@ says so.
 | 29 | 2026-12-24 | How an essential service starts cannot be changed at all, not even to manual | It is as dangerous as disabling it, and shows only at the next restart |
 | 30 | 2026-12-24 | If an effect is not known there is no plan. Only a service that Windows hides from us becomes a note | A preview that may be wrong is worse than none; but one unreadable service must not block every change |
 | 31 | 2026-12-24 | The app does not change how the copies of a service for a user start | Windows makes them again from a template at each sign-in |
+| 32 | 2026-12-24 | The helper works out the plan again and executes only an identical request | One check covers policy, current state and names, with the code already tested for the previews |
+| 33 | 2026-12-24 | The helper does not report progress | One question and one answer are simpler to make safe; the list already shows "stopping" |
+| 34 | 2026-12-24 | The confirm button needs the feature `changes` until the tests in a virtual machine pass | The code can be published without anybody changing a PC with something never tested |
+| 35 | 2026-12-24 | `Enter` does not confirm a change | A key pressed by mistake must not stop a service |
+| 36 | 2026-12-24 | A service that does not stop makes those already stopped start again | The user asked for the whole change, not for a part of it |
 
 ## Open questions
 

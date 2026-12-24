@@ -1,0 +1,55 @@
+# Tests in the virtual machine
+
+Changes are tested only here, never on a real PC. Until everything on this page passes, the normal version of the app shows the
+previews but does not let the user confirm them.
+
+**Status: not run yet.**
+
+## Preparation
+
+1. A virtual machine with Windows 11, for example with VirtualBox. Take a **snapshot** before the tests, to go back to it.
+2. On the PC, build the folder `target\vm-kit`:
+   ```
+   powershell -ExecutionPolicy Bypass -File tools\vm\build-kit.ps1
+   ```
+   It holds an app that can confirm changes (feature `changes`), the helper, and the tests. Copy it to `C:\vm-kit` in the virtual
+   machine.
+
+## Automatic tests
+
+In the virtual machine, in PowerShell started as administrator:
+
+```
+powershell -ExecutionPolicy Bypass -File C:\vm-kit\run.ps1
+```
+
+It takes a few minutes. It adds four services and a task made for the tests (`rsvc-test-...`), and removes them at the end. Script
+and tests refuse to run if the firmware does not say that this is a virtual machine.
+
+| Tested | How |
+|---|---|
+| Every command and its undo | State and start type are compared with those of before, also between every pair of start types |
+| Dependents | They stop with the service, and start again with the undo |
+| A service that fails to start, one that takes 75 s to stop | An error with its code; "still stopping", which is not an error |
+| Requests that the app would not make | Essential, protected or missing service, dependent not mentioned, wrong starting point, two entries together |
+| Messages that make no sense | Too long, not JSON, unknown command, another version: the helper closes without an answer |
+| Wrong ways to start the helper | Without a name, with a path instead of a name, with a pipe made by another program |
+
+## Tests by hand
+
+These need the permission prompt, so they are done with the app started normally, **not** as administrator. First add the test
+services and task with `run.ps1 -Prepare`; at the end remove them with `run.ps1 -Remove`.
+
+| # | Do | Expected |
+|---|---|---|
+| 1 | Start "RSVC test: needs base" and accept the prompt | "Done". The base service runs too |
+| 2 | Stop "RSVC test: base" | No second prompt. Both stop |
+| 3 | Press Undo, then confirm | Both run again, and the history says "Undone" |
+| 4 | Close the app, open it, make a change and **refuse** the prompt | "Nothing was changed", and it is so |
+| 5 | Start "RSVC test: slow to stop", stop it, and close the app at once. Open it after two minutes | The service is stopped. The history says that the result is not known |
+| 6 | Set "RSVC test: base" to disabled, and end `rsvc-app.exe` from Task Manager while the prompt is open. Refuse it, open the app | The history says that nothing was changed |
+| 7 | Leave the app open for 6 minutes after a change | `rsvc-helper.exe` is no longer in Task Manager. The next change asks for permission again |
+| 8 | Repeat 1 from a standard account, answering the prompt with the password of the administrator | "Done" |
+| 9 | Stop a sensitive service, such as Windows Update, and undo it | Strong warning, then as before |
+
+Test 8 matters: there the helper runs as a different user, and has to reach a pipe made by the first one.

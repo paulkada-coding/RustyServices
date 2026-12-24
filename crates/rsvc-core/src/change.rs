@@ -69,7 +69,7 @@ pub enum Command {
 }
 
 /// Why a change is not possible. The text is a complete sentence.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Refusal {
     /// The entry does not exist any more.
     Gone,
@@ -94,6 +94,12 @@ pub enum Refusal {
     NothingToDo,
     /// Undo only: somebody changed it again after us.
     ChangedSince,
+    /// The PC is no longer as the user saw it in the preview.
+    Different,
+    /// This service depends on it too, and the preview did not say it.
+    AlsoAffects(Arc<str>),
+    /// Not a request that this app can make.
+    Invalid,
 }
 
 impl fmt::Display for Refusal {
@@ -125,6 +131,13 @@ impl fmt::Display for Refusal {
             ),
             Self::NothingToDo => write!(f, "It is already so."),
             Self::ChangedSince => write!(f, "It was changed again in the meantime."),
+            Self::Different => {
+                write!(f, "The PC has changed since the preview. Try again.")
+            }
+            Self::AlsoAffects(name) => {
+                write!(f, "“{name}” depends on it too, and the preview did not say so.")
+            }
+            Self::Invalid => write!(f, "The request is not valid."),
         }
     }
 }
@@ -188,17 +201,18 @@ pub fn plan(snapshot: &Snapshot, entry: &EntryId, changes: &[Change]) -> Result<
     Planner::new(snapshot, entry)?.plan(changes)
 }
 
+/// The others leave things as they were, or cannot be taken back.
+pub fn is_undoable(command: &Command) -> bool {
+    !matches!(command, Command::RestartService { .. } | Command::RunTask { .. } | Command::StopTask { .. })
+}
+
 /// Puts things back as they were before `commands`, which were executed in this order. `Ok(None)`: they leave nothing
 /// that can be undone. The result is a normal change, with the same checks.
 pub fn undo(snapshot: &Snapshot, commands: &[Command]) -> Result<Option<Plan>, Refusal> {
-    let undoable = |command: &&Command| {
-        !matches!(
-            command,
-            Command::RestartService { .. } | Command::RunTask { .. } | Command::StopTask { .. }
-        )
-    };
     // All the commands of a change are for one entry.
-    let Some(entry) = commands.iter().find(undoable).map(Command::entry) else { return Ok(None) };
+    let Some(entry) = commands.iter().find(|command| is_undoable(command)).map(Command::entry) else {
+        return Ok(None);
+    };
     let mut changes = Vec::new();
     let mut restart = Vec::new();
     for command in commands.iter().filter(|command| command.entry() == entry) {
@@ -239,6 +253,40 @@ pub fn undo(snapshot: &Snapshot, commands: &[Command]) -> Result<Option<Plan>, R
     }
     let plan = planner.plan(&left)?;
     Ok(Some(Plan { also: None, ..plan }))
+}
+
+/// Checks a request that comes from outside: its commands must be exactly those that this same logic gives for the PC as
+/// it is now. In this way the policy, the current state and the lists of names are all checked at once.
+pub fn verify(snapshot: &Snapshot, commands: &[Command]) -> Result<(), Refusal> {
+    let Some(first) = commands.first() else { return Err(Refusal::Invalid) };
+    let entry = first.entry();
+    if commands.len() > 2 || commands.iter().any(|command| command.entry() != entry) {
+        return Err(Refusal::Invalid);
+    }
+    let mut planner = Planner::new(snapshot, &entry)?;
+    let changes = commands.iter().map(|command| match command {
+        Command::StartService { then, .. } => {
+            planner.then = then.clone();
+            Change::Start
+        }
+        Command::StopService { .. } => Change::Stop,
+        Command::RestartService { .. } => Change::Restart,
+        Command::SetStartType { to, .. } => Change::SetStartType(*to),
+        Command::SetTaskEnabled { to: true, .. } => Change::EnableTask,
+        Command::SetTaskEnabled { to: false, .. } => Change::DisableTask,
+        Command::RunTask { .. } => Change::RunTask,
+        Command::StopTask { .. } => Change::StopTask,
+    });
+    let changes: Vec<Change> = changes.collect();
+    let expected = planner.plan(&changes)?.commands;
+    for (expected, given) in expected.iter().zip(commands) {
+        if let (Some(expected), Some(given)) = (expected.dependents(), given.dependents())
+            && let Some(unseen) = expected.iter().find(|name| !given.contains(name))
+        {
+            return Err(Refusal::AlsoAffects(unseen.0.clone()));
+        }
+    }
+    if expected == commands { Ok(()) } else { Err(Refusal::Different) }
 }
 
 fn start_type(snapshot: &Snapshot, name: &ServiceName) -> Result<StartType, Refusal> {
@@ -846,6 +894,16 @@ impl Command {
             Self::SetTaskEnabled { path, .. } | Self::RunTask { path } | Self::StopTask { path } => {
                 EntryId::Task(path.clone())
             }
+        }
+    }
+
+    /// The services that stop because of it, in order.
+    pub fn dependents(&self) -> Option<&[ServiceName]> {
+        match self {
+            Self::StopService { dependents, .. } | Self::RestartService { dependents, .. } => {
+                Some(dependents)
+            }
+            _ => None,
         }
     }
 

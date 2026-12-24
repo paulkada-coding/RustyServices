@@ -75,6 +75,9 @@ measured.
 | Start, stop | `StartServiceW`, `ControlService` | `SERVICE_START`, `SERVICE_STOP` |
 | Start type | `ChangeServiceConfigW`, `ChangeServiceConfig2W` | `SERVICE_CHANGE_CONFIG` |
 
+`ChangeServiceConfigW` leaves the delayed start as it is, so the app removes it before leaving "automatic (delayed)" and sets it after
+going there. Whether every passage works is one of the [tests in the virtual machine](vm-tests.md).
+
 By default a normal local user may list services and read their configuration, but each service can restrict
 this further.
 

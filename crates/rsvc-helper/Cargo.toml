@@ -1,0 +1,17 @@
+[package]
+name = "rsvc-helper"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rsvc-core.workspace = true
+rsvc-platform.workspace = true
+rsvc-services.workspace = true
+rsvc-tasks.workspace = true

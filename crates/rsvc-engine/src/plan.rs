@@ -1,17 +1,18 @@
 //! What is known, what still has to be read, and in what order. No threads and no waiting here: the current time is
 //! always passed from outside.
 
-use crate::{Request, Timing};
+use crate::{ChangeRequest, Request, Timing};
 use rsvc_core::{
+    history::{History, Outcome, Record},
     model::{
-        Action, Loadable, Processes, Progress, Provenance, Service, ServiceConfig, ServiceName,
+        Action, Changes, Loadable, Processes, Progress, Provenance, Service, ServiceConfig, ServiceName,
         ServiceStatus, Snapshot, Task, TaskDefinition, TaskPath, TaskState, TaskStatus, Usage,
     },
     row::EntryId,
-    source::{SourceError, UnreadableFolder},
+    source::{Problem, SourceError, UnreadableFolder},
 };
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashSet, VecDeque},
     sync::Arc,
     time::Instant,
 };
@@ -49,6 +50,23 @@ pub enum OriginJob {
 }
 
 pub struct OriginReply(pub EntryId, pub Read<Provenance>);
+
+pub enum ChangeJob {
+    Read,
+    Make(ChangeRequest),
+    /// The result of a change that a crash had left without an answer.
+    Save(Record),
+}
+
+pub enum ChangeReply {
+    History(Result<History, Problem>),
+    /// Written in the history, and now being made.
+    Started(Record),
+    Ended(Record),
+    /// The history could not be written, so nothing was changed.
+    NotStarted(Problem),
+    Saved(Record, Result<(), Problem>),
+}
 
 /// Whether a value has to be read.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -93,6 +111,7 @@ pub struct Plan {
     inactive_since: Option<Instant>,
 
     list_at: Instant,
+    list_again: bool,
     running_at: Instant,
     selected_at: Instant,
     walk_due: bool,
@@ -102,6 +121,12 @@ pub struct Plan {
     service_job: Option<InFlight>,
     task_jobs: Vec<Option<InFlight>>,
     origin_job: Option<InFlight>,
+
+    changes: Changes,
+    change_jobs: VecDeque<ChangeJob>,
+    /// A change was asked and has not ended.
+    changing: bool,
+    reconciled: HashSet<u64>,
 
     origins_progress: Progress,
     services_progress: Progress,
@@ -125,6 +150,7 @@ impl Plan {
             visible: true,
             inactive_since: None,
             list_at: now,
+            list_again: false,
             running_at: now + timing.running,
             selected_at: now,
             walk_due: true,
@@ -133,6 +159,10 @@ impl Plan {
             service_job: None,
             task_jobs: (0..task_workers).map(|_| None).collect(),
             origin_job: None,
+            changes: Changes::default(),
+            change_jobs: [ChangeJob::Read].into(),
+            changing: false,
+            reconciled: HashSet::new(),
             origins_progress: reading.clone(),
             services_progress: reading.clone(),
             tasks_progress: reading,
@@ -160,6 +190,12 @@ impl Plan {
                     self.read_selected(now);
                 }
                 self.visible = visible;
+            }
+            Request::Change(request) => {
+                if !self.changing {
+                    self.changing = true;
+                    self.change_jobs.push_back(ChangeJob::Make(request));
+                }
             }
             Request::Active(false) => self.inactive_since = self.inactive_since.or(Some(now)),
             Request::Active(true) => {
@@ -245,6 +281,11 @@ impl Plan {
         Some(job)
     }
 
+    /// These do not depend on the window: a change goes on even if it is minimized.
+    pub fn next_change_job(&mut self) -> Option<ChangeJob> {
+        self.change_jobs.pop_front()
+    }
+
     fn choose_origin_job(&mut self) -> Option<(OriginJob, bool)> {
         for entry in self.selected.iter().chain(&self.shown) {
             let job = match entry {
@@ -311,7 +352,8 @@ impl Plan {
         let with_all = self.service_job.take().is_some_and(|job| job.with_all);
         match reply {
             ServiceReply::List(result, processes) => {
-                self.list_at = now + self.timing.services;
+                let again = std::mem::take(&mut self.list_again);
+                self.list_at = if again { now } else { now + self.timing.services };
                 match result {
                     Ok(list) => self.services_listed(list),
                     Err(error) => self.services_progress.problem = Some(error),
@@ -373,6 +415,76 @@ impl Plan {
                 }
             }
             EntryId::Task(path) => self.update_task(&path, |task| &mut task.provenance, provenance),
+        }
+    }
+
+    pub fn change_reply(&mut self, reply: ChangeReply, now: Instant) {
+        // The history arrives almost at once: the first thing to be shown is the names, not an empty list.
+        let is_history = matches!(reply, ChangeReply::History(_));
+        let has_names = self.services_progress.listed || self.services_progress.problem.is_some();
+        self.changed |= has_names || !is_history;
+        match reply {
+            ChangeReply::History(Ok(history)) => {
+                self.changes.history = Arc::new(history);
+                self.changes.problem = None;
+            }
+            ChangeReply::History(Err(problem)) | ChangeReply::Saved(_, Err(problem)) => {
+                self.changes.problem = Some(problem);
+            }
+            ChangeReply::Started(record) => {
+                self.changes.not_started = None;
+                self.changes.running = Some(record.id);
+                Arc::make_mut(&mut self.changes.history).put(record);
+            }
+            ChangeReply::Ended(record) => {
+                self.changing = false;
+                self.changes.running = None;
+                self.changes.last = Some(record.id);
+                self.read_touched(&record, now);
+                Arc::make_mut(&mut self.changes.history).put(record);
+            }
+            ChangeReply::NotStarted(problem) => {
+                self.changing = false;
+                self.changes.not_started = Some(problem);
+            }
+            ChangeReply::Saved(record, Ok(())) => Arc::make_mut(&mut self.changes.history).put(record),
+        }
+    }
+
+    /// What the user sees after a change is what Windows says, not what was asked.
+    fn read_touched(&mut self, record: &Record, now: Instant) {
+        self.list_at = now;
+        // A list being read now may be of before the change.
+        self.list_again = self.service_job.is_some();
+        for command in &record.commands {
+            match command.entry() {
+                EntryId::Service(name) => {
+                    if let Some(slot) = self.services.get_mut(&name) {
+                        slot.config = slot.config.or_quietly();
+                    }
+                }
+                EntryId::Task(path) => {
+                    if let Some(slot) = self.tasks.get_mut(&path) {
+                        slot.status = slot.status.or_quietly();
+                        slot.definition = slot.definition.or_quietly();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Finds out how the changes interrupted by a crash went, as soon as their entries are read.
+    fn reconcile(&mut self, snapshot: &Snapshot) {
+        let history = &self.changes.history;
+        let pending = history.records.iter().filter(|record| record.outcome == Outcome::Pending);
+        // Only those of before: the one that was asked now will have its answer.
+        for record in pending.filter(|record| self.changes.running != Some(record.id)) {
+            if !self.reconciled.contains(&record.id)
+                && let Some(outcome) = record.reconcile(snapshot)
+            {
+                self.reconciled.insert(record.id);
+                self.change_jobs.push_back(ChangeJob::Save(Record { outcome, ..record.clone() }));
+            }
         }
     }
 
@@ -510,7 +622,7 @@ impl Plan {
         self.changed = false;
         self.published = Some(now);
         self.revision += 1;
-        Some(Snapshot {
+        let snapshot = Snapshot {
             revision: self.revision,
             services: self.services.values().map(|slot| slot.entry.clone()).collect(),
             tasks: self.tasks.values().map(|slot| slot.entry.clone()).collect(),
@@ -518,7 +630,10 @@ impl Plan {
             origins_progress: self.origins_progress.clone(),
             services_progress: self.services_progress.clone(),
             tasks_progress: self.tasks_progress.clone(),
-        })
+            changes: self.changes.clone(),
+        };
+        self.reconcile(&snapshot);
+        Some(snapshot)
     }
 
     fn update_progress(&mut self, now: Instant) {

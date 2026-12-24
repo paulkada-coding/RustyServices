@@ -22,8 +22,8 @@
   * shared with 3 other services
 ```
 
-This is the complete design. The buttons open a preview, but nothing can be confirmed until the helper exists. History and settings
-are not there yet.
+This is the complete design. The buttons open a preview, but in the normal version nothing can be confirmed until the
+[tests in a virtual machine](vm-tests.md) pass. Settings are not there yet.
 A Kind column says whether a row is a service or a task, and a CPU column follows the memory.
 
 - The left column combines a kind (all, services, tasks) with one filter at a time. Choosing the active filter again removes it.
@@ -72,8 +72,11 @@ A Kind column says whether a row is a service or a task, and a CPU column follow
 Only the changes that are possible get a button. Under the buttons the app says why others are not, for example because Windows does
 not work without the service. The preview follows the PC: if the service stops by itself in the meantime, it says so.
 
-The button says what will happen, not "OK". After the change, a message offers **Undo**; the same action stays
-available in History.
+The button says what will happen, not "OK", and is the only way to confirm: `Enter` by itself does nothing. After the change, a line
+under the list says how it went and offers **Undo**; the same action stays available in History. An undo has its own preview.
+
+**History** lists the last 100 changes from the newest, with the result of each. "Undo" is there only when there is something to put
+back.
 
 ## Keyboard
 
@@ -86,7 +89,7 @@ available in History.
 | `Enter` | Open or close the details |
 | `Ctrl+1` / `2` / `3` | All / services / tasks |
 | `F5` | Refresh everything |
-| `Ctrl+Z` | Undo the last change (with preview) |
+| `Ctrl+Z` | Undo the last change (with preview). In the search it undoes the typing |
 
 No shortcut stops or disables anything without a preview.
 

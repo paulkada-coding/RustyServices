@@ -7,6 +7,7 @@ pub mod history;
 pub mod model;
 pub mod origin;
 pub mod policy;
+pub mod protocol;
 pub mod row;
 pub mod source;
 pub mod text;

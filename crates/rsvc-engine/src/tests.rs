@@ -2,8 +2,10 @@
 
 use super::*;
 use rsvc_core::{
+    history::{History, Outcome},
     model::*,
-    source::{Problem, SourceError, UnreadableFolder},
+    protocol::Answer,
+    source::{ChangeError, Problem, SourceError, UnreadableFolder},
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -33,6 +35,9 @@ struct State {
     /// The process of every service.
     usage: Option<Usage>,
     origins_blocked: bool,
+    history: History,
+    history_fails: bool,
+    answer: Option<Result<Answer, ChangeError>>,
 }
 
 impl World {
@@ -167,6 +172,32 @@ impl OriginSource for Fake {
     }
 }
 
+impl ChangeSource for Fake {
+    fn execute(&mut self, commands: &[Command]) -> Result<Answer, ChangeError> {
+        let mut state = self.0.lock();
+        let pending = state.history.records.last().is_some_and(|last| last.outcome == Outcome::Pending);
+        assert!(pending, "it has to be in the history before anything happens");
+        state.calls.push(format!("change {}", commands.len()));
+        state.services.insert("A", ServiceState::Stopped);
+        state.answer.clone().unwrap_or(Ok(Answer::Done))
+    }
+}
+
+impl HistoryStore for Fake {
+    fn read(&mut self) -> Result<History, Problem> {
+        Ok(self.0.lock().history.clone())
+    }
+
+    fn add(&mut self, record: &Record) -> Result<(), Problem> {
+        let mut state = self.0.lock();
+        if state.history_fails {
+            return Err(Problem { code: 0, message: "The disk is full.".into() });
+        }
+        state.history.put(record.clone());
+        Ok(())
+    }
+}
+
 impl Fake {
     fn origin_call(&self, call: String) {
         let mut state = self.0.lock();
@@ -196,11 +227,14 @@ fn quiet() -> Timing {
 
 fn start(world: &Arc<World>, timing: Timing, task_workers: usize) -> Test {
     let (sender, snapshots) = channel();
-    let (a, b, c, d) = (world.clone(), world.clone(), world.clone(), world.clone());
+    let [a, b, c, d, e, f] = std::array::from_fn(|_| world.clone());
     let sources = Sources {
         services: Box::new(move || Box::new(Fake(a))),
         processes: Box::new(move || Box::new(Fake(c))),
         origins: Box::new(move || Box::new(Fake(d))),
+        changes: Box::new(move || Box::new(Fake(e))),
+        history: Box::new(move || Box::new(Fake(f))),
+        clock: || LocalTime { year: 2026, month: 12, day: 24, hour: 9, minute: 5 },
         tasks: Arc::new(move || Box::new(Fake(b.clone()))),
         task_workers,
     };
@@ -505,4 +539,78 @@ fn snapshots_are_never_too_close() {
     }
     // The time is taken a little after the engine decided, so a small tolerance is needed.
     assert!(times.windows(2).all(|pair| pair[1] - pair[0] > publish / 2), "{times:?}");
+}
+
+fn stop_a() -> ChangeRequest {
+    let commands = vec![Command::StopService { name: ServiceName("A".into()), dependents: Vec::new() }];
+    ChangeRequest { name: "A".into(), commands, undoes: None }
+}
+
+fn outcome(snapshot: &Snapshot) -> Option<Outcome> {
+    snapshot.changes.history.records.last().map(|record| record.outcome.clone())
+}
+
+#[test]
+fn a_change_is_in_the_history_and_the_list_shows_the_result_at_once() {
+    let world = World::new(&["A"], &[]);
+    let test = start(&world, quiet(), 1);
+    test.wait_loaded();
+    test.engine.send(Request::Change(stop_a()));
+    let done = test.wait("the change ends", |snapshot| {
+        snapshot.changes.last == Some(1) && snapshot.services[0].status.state == ServiceState::Stopped
+    });
+    assert_eq!((done.changes.running, outcome(&done)), (None, Some(Outcome::Done)));
+    assert_eq!(world.lock().history, *done.changes.history);
+}
+
+#[test]
+fn how_a_change_can_end() {
+    use rsvc_core::change::Refusal;
+    let problem = Problem { code: 1, message: "Invented.".into() };
+    for (answer, expected) in [
+        (Err(ChangeError::Declined), Outcome::NotDone),
+        (Err(ChangeError::Lost), Outcome::Interrupted),
+        (Err(ChangeError::NotSent(problem.clone())), Outcome::Failed { done: 0, problem: problem.clone() }),
+        (Ok(Answer::Refused(Refusal::Essential)), Outcome::Refused(Refusal::Essential)),
+        (Ok(Answer::Unfinished), Outcome::Unfinished),
+    ] {
+        let world = World::new(&["A"], &[]);
+        world.lock().answer = Some(answer);
+        let test = start(&world, quiet(), 1);
+        test.engine.send(Request::Change(stop_a()));
+        let done = test.wait("the change ends", |snapshot| snapshot.changes.last == Some(1));
+        assert_eq!(outcome(&done), Some(expected));
+    }
+}
+
+#[test]
+fn without_a_history_nothing_is_changed() {
+    let world = World::new(&["A"], &[]);
+    world.lock().history_fails = true;
+    let test = start(&world, quiet(), 1);
+    test.engine.send(Request::Change(stop_a()));
+    let snapshot = test.wait("the user is told", |snapshot| snapshot.changes.not_started.is_some());
+    assert_eq!((snapshot.changes.running, snapshot.changes.last), (None, None));
+    assert!(!world.lock().calls.iter().any(|call| call.starts_with("change")));
+}
+
+#[test]
+fn a_change_interrupted_by_a_crash_is_resolved_at_the_next_start() {
+    let world = World::new(&["A"], &[]);
+    let set = |to| Command::SetStartType { name: ServiceName("A".into()), from: StartType::Automatic, to };
+    let time = LocalTime { year: 2026, month: 12, day: 24, hour: 9, minute: 5 };
+    for (id, to) in [(1, StartType::Manual), (2, StartType::Disabled)] {
+        let commands = vec![set(to)];
+        let record = Record { id, time, name: "A".into(), commands, outcome: Outcome::Pending, undoes: None };
+        world.lock().history.put(record);
+    }
+    let test = start(&world, quiet(), 1);
+    // The service is manual.
+    test.wait("both are resolved", |snapshot| {
+        let outcomes: Vec<&Outcome> =
+            snapshot.changes.history.records.iter().map(|record| &record.outcome).collect();
+        outcomes == [&Outcome::Done, &Outcome::NotDone]
+    });
+    assert!(world.lock().history.records.iter().all(|record| record.outcome != Outcome::Pending));
+    assert!(!world.lock().calls.iter().any(|call| call.starts_with("change")), "nothing is repeated");
 }

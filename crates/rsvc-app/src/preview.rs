@@ -1,4 +1,4 @@
-//! What a change would do, shown before making it. This version stops here: nothing can be changed yet.
+//! What a change would do, shown before making it. Nothing is ever changed without passing from here.
 
 use crate::text;
 use gpui_kit::component::{
@@ -13,13 +13,27 @@ use gpui_kit::component::{
 use gpui_kit::*;
 use rsvc_core::{
     change::{self, Change, Plan, Refusal},
+    history::Record,
     model::Snapshot,
     row::EntryId,
 };
+use rsvc_engine::ChangeRequest;
+use std::rc::Rc;
+
+/// What the user asked for.
+#[derive(Clone, Debug)]
+pub enum Goal {
+    Change(EntryId, Change),
+    Undo(Record),
+}
+
+/// Has the change made. `None` in the versions that can only show it.
+pub type Confirm = Option<Rc<dyn Fn(ChangeRequest)>>;
 
 pub struct Preview {
-    entry: EntryId,
-    change: Change,
+    goal: Goal,
+    /// Another change is being made.
+    busy: bool,
     /// The user also wants the change that the plan suggests.
     with_also: bool,
     also: Option<Change>,
@@ -27,24 +41,50 @@ pub struct Preview {
 }
 
 impl Preview {
-    fn new(snapshot: &Snapshot, entry: EntryId, change: Change) -> Self {
+    fn new(snapshot: &Snapshot, goal: Goal) -> Self {
         let plan = Err(Refusal::StillReading);
-        let mut preview = Self { entry, change, with_also: false, also: None, plan };
+        let mut preview = Self { goal, busy: false, with_also: false, also: None, plan };
         preview.update(snapshot);
         preview
     }
 
     /// The services can change while the preview is open: it always shows what would happen now.
     pub fn update(&mut self, snapshot: &Snapshot) {
-        self.plan = change::plan(snapshot, &self.entry, &[self.change]);
-        self.also = self.plan.as_ref().ok().and_then(|plan| plan.also);
-        if let Some(also) = self.also.filter(|_| self.with_also) {
-            self.plan = change::plan(snapshot, &self.entry, &[self.change, also]);
+        self.busy = snapshot.changes.running.is_some();
+        match &self.goal {
+            Goal::Change(entry, change) => {
+                self.plan = change::plan(snapshot, entry, &[*change]);
+                self.also = self.plan.as_ref().ok().and_then(|plan| plan.also);
+                if let Some(also) = self.also.filter(|_| self.with_also) {
+                    self.plan = change::plan(snapshot, entry, &[*change, also]);
+                }
+            }
+            Goal::Undo(record) => {
+                let plan = change::undo(snapshot, record.executed());
+                self.plan = plan.and_then(|plan| plan.ok_or(Refusal::NothingToDo));
+            }
         }
     }
 
     fn title(&self) -> String {
-        self.plan.as_ref().map_or_else(|_| self.change.label().into(), Plan::title)
+        self.plan.as_ref().map_or_else(|_| self.label().into(), Plan::title)
+    }
+
+    fn label(&self) -> &'static str {
+        match &self.goal {
+            Goal::Change(_, change) => change.label(),
+            Goal::Undo(_) => text::UNDO,
+        }
+    }
+
+    /// What to ask, if it is possible now.
+    fn request(&self) -> Option<ChangeRequest> {
+        let plan = self.plan.as_ref().ok().filter(|_| !self.busy)?;
+        let undoes = match &self.goal {
+            Goal::Change(..) => None,
+            Goal::Undo(record) => Some(record.id),
+        };
+        Some(ChangeRequest { name: plan.name.clone(), commands: plan.commands.clone(), undoes })
     }
 
     #[cfg(test)]
@@ -62,18 +102,27 @@ impl Preview {
 /// `snapshot` gives the last known state each time it is called.
 pub fn open(
     snapshot: impl Fn(&App) -> Option<Snapshot> + 'static,
-    entry: EntryId,
-    change: Change,
+    goal: Goal,
+    confirm: Confirm,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<Entity<Preview>> {
     let first = snapshot(cx)?;
-    let preview = cx.new(|_| Preview::new(&first, entry, change));
-    let snapshot = std::rc::Rc::new(snapshot);
+    let preview = cx.new(|_| Preview::new(&first, goal));
+    let snapshot = Rc::new(snapshot);
     let shown = preview.clone();
     window.open_dialog(cx, move |dialog, _, cx| {
         let preview = shown.read(cx);
-        let confirm = preview.plan.as_ref().map_or(change.label().into(), Plan::confirm);
+        let label = preview.plan.as_ref().map_or(preview.label().into(), Plan::confirm);
+        // It closes the dialog, unless there is nothing to confirm.
+        let on_confirm = {
+            let (preview, confirm) = (shown.clone(), confirm.clone());
+            move |cx: &App| {
+                let request = confirm.as_ref().zip(preview.read(cx).request());
+                request.map(|(confirm, request)| confirm(request)).is_some()
+            }
+        };
+        let is_possible = confirm.is_some() && preview.request().is_some();
         let on_also = {
             let (preview, snapshot) = (shown.clone(), snapshot.clone());
             move |checked: &bool, _: &mut Window, cx: &mut App| {
@@ -92,23 +141,42 @@ pub fn open(
                     .label(text::CLOSE)
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
-            .child(Button::new("confirm").primary().label(confirm).disabled(true));
+            .child(
+                // The tests press it by this name.
+                div().debug_selector(|| "confirm".into()).child(
+                    Button::new("confirm").primary().label(label).disabled(!is_possible).on_click(
+                        move |_, window, cx| {
+                            if on_confirm(cx) {
+                                window.close_dialog(cx);
+                            }
+                        },
+                    ),
+                ),
+            );
         dialog
             .title(preview.title())
             .w(px(500.))
-            // Enter confirms, and there is nothing to confirm yet.
+            // A key pressed by mistake changes nothing: only the button does.
             .on_ok(|_, _, _| false)
-            .child(content(preview, on_also, cx))
+            .child(content(preview, confirm.is_some(), on_also, cx))
             .footer(footer)
     });
     Some(preview)
 }
 
-fn content(preview: &Preview, on_also: impl Fn(&bool, &mut Window, &mut App) + 'static, cx: &App) -> Div {
+fn content(
+    preview: &Preview,
+    can_change: bool,
+    on_also: impl Fn(&bool, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Div {
     let muted = cx.theme().muted_foreground;
     let body = v_flex().gap_3().text_sm();
     let plan = match &preview.plan {
         Ok(plan) => plan,
+        Err(Refusal::NothingToDo) if matches!(preview.goal, Goal::Undo(_)) => {
+            return body.child(Alert::info("nothing-to-undo", text::NOTHING_TO_UNDO));
+        }
         Err(refusal) => return body.child(Alert::warning("refusal", text::not_possible(refusal))),
     };
     let effects = plan.effects.iter().enumerate().map(|(ix, effect)| {
@@ -128,9 +196,11 @@ fn content(preview: &Preview, on_also: impl Fn(&bool, &mut Window, &mut App) + '
     let also = preview.also.map(|also| {
         Checkbox::new("also").label(text::also(also)).checked(preview.with_also).on_change(on_also)
     });
-    body.children(effects)
-        .children(warnings)
-        .children(notes)
-        .children(also)
-        .child(Alert::info("only-preview", text::ONLY_PREVIEW))
+    body.children(effects).children(warnings).children(notes).children(also).child(if !can_change {
+        Alert::info("only-preview", text::ONLY_PREVIEW)
+    } else if preview.busy {
+        Alert::warning("busy", text::BUSY)
+    } else {
+        Alert::info("permission", text::NEEDS_PERMISSION)
+    })
 }

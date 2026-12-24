@@ -6,6 +6,8 @@ pub mod account;
 pub mod clock;
 pub mod console;
 pub mod error;
+pub mod helper;
 pub mod origin;
+pub mod pipe;
 pub mod process;
 pub mod signature;

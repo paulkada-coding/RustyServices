@@ -2,8 +2,9 @@
 
 use crate::{
     details::Details,
+    history,
     link::Link,
-    preview::{self, Preview},
+    preview::{self, Goal, Preview},
     table::EntryList,
     text,
 };
@@ -20,7 +21,7 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use rsvc_core::{
     change::{Change, Offers},
-    model::{Progress, Snapshot},
+    model::{Changes, Progress, Snapshot},
     row::{EntryId, EntryKind},
     time::LocalTime,
     view::{Filter, Query},
@@ -45,7 +46,8 @@ actions!(
         ShowTasks,
         ToggleHideWindows,
         ToggleDetails,
-        RefreshAll
+        RefreshAll,
+        UndoLast
     ]
 );
 
@@ -59,6 +61,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-h", ToggleHideWindows, Some(CONTEXT)),
         KeyBinding::new("ctrl-h", ToggleHideWindows, Some(IN_SEARCH)),
         KeyBinding::new("f5", RefreshAll, Some(CONTEXT)),
+        // In the search box these keys undo the typing.
+        KeyBinding::new("ctrl-z", UndoLast, Some(CONTEXT)),
         KeyBinding::new("escape", Back, Some(CONTEXT)),
         KeyBinding::new("escape", Back, Some(IN_LIST)),
         KeyBinding::new("escape", Back, Some(IN_SEARCH)),
@@ -82,6 +86,10 @@ pub struct MainWindow {
     /// Alive while its dialog is open.
     preview: Option<WeakEntity<Preview>>,
     send: Rc<dyn Fn(Request)>,
+    /// Otherwise the changes can only be previewed.
+    can_change: bool,
+    /// The last change whose result the user has closed.
+    closed_change: Option<u64>,
     _receiver: Task<()>,
     _subscriptions: [Subscription; 5],
 }
@@ -89,7 +97,7 @@ pub struct MainWindow {
 impl MainWindow {
     pub fn new(link: Link, window: &mut Window, cx: &mut Context<Self>) -> Self {
         Theme::sync_system_appearance(Some(window), cx);
-        let Link { snapshots, send } = link;
+        let Link { snapshots, send, can_change } = link;
         let list = EntryList::new(send.clone());
         let table =
             cx.new(|cx| TableState::new(list, window, cx).col_selectable(false).loop_selection(false));
@@ -137,6 +145,8 @@ impl MainWindow {
             notice: None,
             preview: None,
             send,
+            can_change,
+            closed_change: None,
             _receiver: receiver,
             _subscriptions: subscriptions,
         };
@@ -282,15 +292,52 @@ impl MainWindow {
 
     /// Shows what the change would do to the selected entry.
     fn open_preview(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(entry) = self.selected.clone() else { return };
+        if let Some(entry) = self.selected.clone() {
+            self.open_goal(Goal::Change(entry, change), window, cx);
+        }
+    }
+
+    /// Shows what undoing a change of the history would do.
+    pub fn open_undo(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let record = self.changes().history.records.iter().find(|record| record.id == id);
+        if let Some(record) = record.cloned() {
+            self.open_goal(Goal::Undo(record), window, cx);
+        }
+    }
+
+    fn undo_last(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = history::last_undoable(&self.changes().history).map(|record| record.id) {
+            self.open_undo(id, window, cx);
+        }
+    }
+
+    pub fn changes(&self) -> &Changes {
+        &self.snapshot.changes
+    }
+
+    pub fn close_last(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.closed_change = Some(id);
+        cx.notify();
+    }
+
+    fn open_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let view = cx.weak_entity();
+        // The dialog reads this window, which is busy until the end of the click.
+        window.defer(cx, move |window, cx| history::open(view, window, cx));
+    }
+
+    fn open_goal(&mut self, goal: Goal, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.weak_entity();
+        let send = self.send.clone();
+        let confirm: preview::Confirm =
+            self.can_change.then(|| Rc::new(move |request| send(Request::Change(request))) as _);
         // The dialog reads this window, which is busy until the end of the click.
         window.defer(cx, move |window, cx| {
             let snapshot = {
                 let view = view.clone();
                 move |cx: &App| Some(view.upgrade()?.read(cx).snapshot.clone())
             };
-            let preview = preview::open(snapshot, entry, change, window, cx);
+            let preview = preview::open(snapshot, goal, confirm, window, cx);
             view.update(cx, |this, _| this.preview = preview.map(|preview| preview.downgrade())).ok();
         });
     }
@@ -448,6 +495,17 @@ impl MainWindow {
             .children(kinds)
             .child(div().h(px(1.)).my_1().bg(cx.theme().border))
             .children(filters)
+            .child(div().h(px(1.)).my_1().bg(cx.theme().border))
+            .child(
+                Button::new("history")
+                    .ghost()
+                    .small()
+                    .w_full()
+                    .tooltip(text::HISTORY)
+                    .accessibility_label(text::HISTORY)
+                    .child(h_flex().w_full().child("History"))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_history(window, cx))),
+            )
     }
 
     fn render_details(&self, details: Details, cx: &mut Context<Self>) -> impl IntoElement {
@@ -553,6 +611,9 @@ impl MainWindow {
         parts.extend(
             progress.iter().filter_map(|(kind, progress)| Some((text::trouble(*kind, progress)?, true))),
         );
+        let changes = self.changes();
+        parts.extend(changes.not_started.as_ref().map(|problem| (text::not_started(problem), true)));
+        parts.extend(changes.problem.as_ref().map(|problem| (text::history_problem(problem), true)));
         parts.extend(self.notice.clone().map(|notice| (notice, true)));
         let origins = &self.snapshot.origins_progress;
         if origins.stalled {
@@ -585,6 +646,7 @@ impl Render for MainWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let list = DataTable::new(&self.table).bordered(false).accessibility_label(text::LIST_LABEL);
         let details = self.details(cx).map(|details| self.render_details(details, cx).into_any_element());
+        let last_change = history::render_last(&self.snapshot.changes, self.closed_change, cx);
         let theme = cx.theme();
         let status = self.status(cx).into_iter().enumerate().map(|(ix, (part, is_trouble))| {
             let color = if is_trouble { theme.danger } else { theme.muted_foreground };
@@ -615,6 +677,7 @@ impl Render for MainWindow {
             )
             .on_action(cx.listener(|this, _: &ShowTasks, _, cx| this.set_kind(Some(EntryKind::Task), cx)))
             .on_action(cx.listener(|this, _: &ToggleHideWindows, _, cx| this.toggle_hide_windows(cx)))
+            .on_action(cx.listener(|this, _: &UndoLast, window, cx| this.undo_last(window, cx)))
             .on_action(cx.listener(|this, _: &RefreshAll, _, cx| this.refresh(cx)))
             .on_action(cx.listener(|this, _: &ToggleDetails, _, cx| {
                 this.details_open = !this.details_open;
@@ -642,6 +705,7 @@ impl Render for MainWindow {
                     )
                     .children(details),
             )
+            .children(last_change)
             .child(status)
     }
 }
@@ -654,12 +718,15 @@ mod tests {
         WindowExt as _,
         table::{ColumnSort, TableDelegate as _, TableState},
     };
-    use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext, base::Root};
+    use gpui_kit::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, base::Root};
     use rsvc_core::{
-        change::{Change, Refusal},
+        change::{Change, Command, Refusal},
         demo::Demo,
+        history::{Outcome, Record},
         model::{Service, ServiceState, Snapshot, StartType},
+        time::LocalTime,
     };
+    use rsvc_engine::ChangeRequest;
     use std::{cell::RefCell, rc::Rc};
 
     const STATE_COLUMN: usize = 2;
@@ -675,6 +742,10 @@ mod tests {
     }
 
     fn open(cx: &mut TestAppContext) -> (Test, &mut VisualTestContext) {
+        open_with(true, cx)
+    }
+
+    fn open_with(can_change: bool, cx: &mut TestAppContext) -> (Test, &mut VisualTestContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
             bind_keys(cx);
@@ -687,7 +758,7 @@ mod tests {
             let requests = requests.clone();
             Rc::new(move |request| requests.borrow_mut().push(request))
         };
-        let link = Link { snapshots: receiver, send };
+        let link = Link { snapshots: receiver, send, can_change };
         // As in the real app: the dialogs live in the root of the window.
         let mut view = None;
         let (_, cx) = cx.add_window_view(|window, cx| {
@@ -946,6 +1017,112 @@ mod tests {
         draw(cx);
         assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
         assert!(test.has_details(cx), "Esc closes only the preview");
+    }
+
+    /// A service that is running and starts with Windows.
+    fn select_running(test: &Test, cx: &mut VisualTestContext) -> std::sync::Arc<Service> {
+        let snapshot = test.demo.snapshot();
+        let service = snapshot.services.iter().find(|service| {
+            let start_type = service.config.ready().unwrap().start_type;
+            service.status.state == ServiceState::Running && start_type == StartType::Automatic
+        });
+        let service = service.unwrap().clone();
+        let id = EntryId::Service(service.status.name.clone());
+        let line = test.ids(cx).iter().position(|other| *other == id).unwrap();
+        test.table.update(cx, |table, cx| table.set_selected_row(line, cx));
+        draw(cx);
+        service
+    }
+
+    fn asked(test: &Test) -> Vec<ChangeRequest> {
+        let requests = test.requests.borrow();
+        let changes = requests.iter().filter_map(|request| match request {
+            Request::Change(request) => Some(request.clone()),
+            _ => None,
+        });
+        changes.collect()
+    }
+
+    fn press_confirm(cx: &mut VisualTestContext) {
+        // The dialog slides in: the button is where it was drawn last.
+        draw(cx);
+        let button = cx.debug_bounds("confirm").expect("the preview is open").center();
+        cx.simulate_click(button, Modifiers::default());
+        draw(cx);
+    }
+
+    #[gpui_kit::test]
+    fn a_version_that_only_shows_previews_never_asks_for_a_change(cx: &mut TestAppContext) {
+        let (test, cx) = open_with(false, cx);
+        select_running(&test, cx);
+        test.view.update_in(cx, |view, window, cx| view.open_preview(Change::Stop, window, cx));
+        draw(cx);
+        press_confirm(cx);
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+        assert_eq!(asked(&test), []);
+    }
+
+    #[gpui_kit::test]
+    fn a_change_from_the_preview_to_its_undo(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        let service = select_running(&test, cx);
+        test.view.update_in(cx, |view, window, cx| view.open_preview(Change::Stop, window, cx));
+        draw(cx);
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        assert_eq!(asked(&test), [], "only the button confirms");
+        press_confirm(cx);
+        assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
+        let [request] = &asked(&test)[..] else { panic!("exactly one") };
+        assert!(matches!(&request.commands[..],
+            [Command::StopService { name, .. }] if *name == service.status.name));
+        assert_eq!(request.undoes, None);
+
+        // It is being made: nothing else can be confirmed.
+        let mut snapshot = test.demo.snapshot();
+        let mut record = Record {
+            id: 7,
+            time: LocalTime { year: 2026, month: 12, day: 24, hour: 9, minute: 5 },
+            name: request.name.clone(),
+            commands: request.commands.clone(),
+            outcome: Outcome::Pending,
+            undoes: None,
+        };
+        std::sync::Arc::make_mut(&mut snapshot.changes.history).put(record.clone());
+        snapshot.changes.running = Some(7);
+        test.snapshots.try_send(snapshot.clone()).unwrap();
+        test.view.update_in(cx, |view, window, cx| view.open_preview(Change::Restart, window, cx));
+        draw(cx);
+        press_confirm(cx);
+        assert_eq!(asked(&test).len(), 1);
+        cx.simulate_keystrokes("escape");
+
+        // Done: the undo is a change like the others, with its preview.
+        record.outcome = Outcome::Done;
+        let changes = &mut snapshot.changes;
+        std::sync::Arc::make_mut(&mut changes.history).put(record);
+        (changes.running, changes.last) = (None, Some(7));
+        let stopped: Vec<_> =
+            request.commands[0].dependents().unwrap().iter().chain([&service.status.name]).collect();
+        for service in &mut snapshot.services {
+            if stopped.contains(&&service.status.name) {
+                std::sync::Arc::make_mut(service).status.state = ServiceState::Stopped;
+            }
+        }
+        test.snapshots.try_send(snapshot).unwrap();
+        draw(cx);
+        cx.simulate_keystrokes("ctrl-z");
+        draw(cx);
+        assert_eq!(asked(&test).len(), 1, "Ctrl+Z only opens the preview");
+        press_confirm(cx);
+        let undo = asked(&test).pop().unwrap();
+        assert_eq!(undo.undoes, Some(7));
+        assert!(matches!(&undo.commands[..],
+            [Command::StartService { name, .. }] if *name == service.status.name));
+
+        test.view.update_in(cx, |view, window, cx| view.open_history(window, cx));
+        draw(cx);
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
     }
 
     #[gpui_kit::test]

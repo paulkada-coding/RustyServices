@@ -1,0 +1,186 @@
+//! What was changed from this app: the list of all the changes, and the result of the last one.
+
+use crate::{text, window::MainWindow};
+use gpui_kit::component::{
+    ActiveTheme as _, IconName, Sizable as _, WindowExt as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    label::Label,
+    v_flex,
+};
+use gpui_kit::*;
+use rsvc_core::{
+    change::{Command, is_undoable},
+    history::{History, Outcome, Record},
+    model::Changes,
+};
+
+/// Older changes stay in the file.
+const SHOWN: usize = 100;
+
+pub fn can_undo(history: &History, record: &Record) -> bool {
+    record.executed().iter().any(is_undoable) && !history.is_undone(record.id)
+}
+
+/// What Ctrl+Z undoes: the last change of the user that is still in place. An undo is not undone in turn, or the same
+/// keys would go back and forth.
+pub fn last_undoable(history: &History) -> Option<&Record> {
+    history.records.iter().rev().find(|record| record.undoes.is_none() && can_undo(history, record))
+}
+
+/// "Stopped, with another service · Start type from Automatic to Manual"
+fn what(record: &Record) -> String {
+    let what: Vec<String> = record.commands.iter().map(Command::describe).collect();
+    match record.undoes {
+        Some(_) => format!("{} ({})", what.join(" · "), text::IS_UNDO),
+        None => what.join(" · "),
+    }
+}
+
+/// How it went, and whether it is something that went wrong.
+fn how(history: &History, record: &Record) -> (String, bool) {
+    let is_trouble = matches!(
+        record.outcome,
+        Outcome::Failed { .. } | Outcome::Refused(_) | Outcome::Unfinished | Outcome::Interrupted
+    );
+    let is_undone = history.is_undone(record.id);
+    (if is_undone { text::UNDONE.into() } else { text::outcome(&record.outcome) }, is_trouble && !is_undone)
+}
+
+fn undo_button(id: impl Into<ElementId>, record: &Record, view: &WeakEntity<MainWindow>) -> Button {
+    let (id_of_record, view) = (record.id, view.clone());
+    Button::new(id)
+        .outline()
+        .small()
+        .label(text::UNDO)
+        .accessibility_label(text::undo(&record.name))
+        .on_click(move |_, window, cx| {
+            view.update(cx, |this, cx| this.open_undo(id_of_record, window, cx)).ok();
+        })
+}
+
+/// Under the list: the change being made, or how the last one ended until the user closes this line.
+pub fn render_last(changes: &Changes, closed: Option<u64>, cx: &mut Context<MainWindow>) -> Option<Div> {
+    let history = &changes.history;
+    let find = |id: Option<u64>| history.records.iter().rev().find(|record| Some(record.id) == id);
+    let line = h_flex().w_full().px_3().py_2().gap_3().border_t_1().border_color(cx.theme().border).text_sm();
+    if let Some(record) = find(changes.running) {
+        return Some(line.child(Label::new(text::changing(&record.name)).id("last change")));
+    }
+    let record = find(changes.last).filter(|record| closed != Some(record.id))?;
+    let (outcome, is_trouble) = how(history, record);
+    let id = record.id;
+    let color = if is_trouble { cx.theme().danger } else { cx.theme().foreground };
+    let undo = can_undo(history, record).then(|| undo_button("undo-last", record, &cx.weak_entity()));
+    Some(
+        line.child(
+            div().flex_1().min_w_0().child(
+                Label::new(format!("“{}”: {}. {outcome}", record.name, what(record)))
+                    .id("last change")
+                    .text_color(color),
+            ),
+        )
+        .children(undo)
+        .child(
+            Button::new("close-last")
+                .ghost()
+                .small()
+                .icon(IconName::Close)
+                .tooltip(text::CLOSE)
+                .on_click(cx.listener(move |this, _, _, cx| this.close_last(id, cx))),
+        ),
+    )
+}
+
+pub fn open(view: WeakEntity<MainWindow>, window: &mut Window, cx: &mut App) {
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let changes = view.upgrade().map(|view| view.read(cx).changes().clone()).unwrap_or_default();
+        dialog.title(text::HISTORY).w(px(640.)).child(content(&changes, &view, cx))
+    });
+}
+
+fn content(changes: &Changes, view: &WeakEntity<MainWindow>, cx: &App) -> Div {
+    let (muted, danger, border) = (cx.theme().muted_foreground, cx.theme().danger, cx.theme().border);
+    let history = &changes.history;
+    let problem = changes.problem.as_ref().map(text::history_problem);
+    let mut notes: Vec<String> = Vec::new();
+    // Without having read it, it is not possible to say that it is empty.
+    if history.records.is_empty() && problem.is_none() {
+        notes.push(text::NO_CHANGES.into());
+    }
+    if history.records.len() > SHOWN {
+        notes.push(text::older_changes(history.records.len() - SHOWN));
+    }
+    if history.unreadable > 0 {
+        notes.push(text::unreadable_changes(history.unreadable));
+    }
+    let records =
+        history.records.iter().rev().take(SHOWN).map(|record| {
+            let id = record.id;
+            let (outcome, is_trouble) = how(history, record);
+            // Labels made in a loop need an id each, or a screen reader finds only the first one.
+            let label =
+                |text: String, part: &str| Label::new(text).id(SharedString::from(format!("{part} {id}")));
+            let undo = can_undo(history, record)
+                .then(|| undo_button(SharedString::from(format!("undo {id}")), record, view));
+            h_flex()
+                .py_2()
+                .gap_3()
+                .border_b_1()
+                .border_color(border)
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(label(record.name.to_string(), "name").font_weight(FontWeight::SEMIBOLD))
+                        .child(label(what(record), "what"))
+                        .child(
+                            label(format!("{} · {outcome}", record.time), "outcome")
+                                .text_color(if is_trouble { danger } else { muted }),
+                        ),
+                )
+                .children(undo)
+        });
+    let notes =
+        notes.into_iter().enumerate().map(|(ix, note)| Label::new(note).id(("note", ix)).text_color(muted));
+    v_flex()
+        .gap_2()
+        .text_sm()
+        .children(problem.map(|problem| Label::new(problem).id("problem").text_color(danger)))
+        .child(v_flex().id("changes").max_h(px(420.)).overflow_y_scroll().children(records))
+        .children(notes)
+}
+
+#[cfg(test)]
+mod tests {
+    // Not `super::*`: it would bring in GPUI's own `test`, which then expands into itself without end.
+    use super::{Command, History, Outcome, Record, last_undoable};
+    use rsvc_core::{
+        model::{ServiceName, StartType, TaskPath},
+        time::LocalTime,
+    };
+
+    #[test]
+    fn what_ctrl_z_undoes() {
+        let set = Command::SetStartType {
+            name: ServiceName("A".into()),
+            from: StartType::Automatic,
+            to: StartType::Manual,
+        };
+        let run = Command::RunTask { path: TaskPath(r"\T".into()) };
+        let time = LocalTime { year: 2026, month: 12, day: 24, hour: 9, minute: 5 };
+        let mut history = History::default();
+        let mut add = |id, command: &Command, outcome, undoes| {
+            let commands = vec![command.clone()];
+            history.put(Record { id, time, name: "A".into(), commands, outcome, undoes });
+            last_undoable(&history).map(|record| record.id)
+        };
+        assert_eq!(add(1, &set, Outcome::Done, None), Some(1));
+        assert_eq!(add(2, &set, Outcome::NotDone, None), Some(1));
+        assert_eq!(add(3, &run, Outcome::Done, None), Some(1), "a run cannot be undone");
+        assert_eq!(add(4, &set, Outcome::Interrupted, None), Some(4), "it may have happened");
+        assert_eq!(add(5, &set, Outcome::NotDone, Some(4)), Some(4), "the undo was not made");
+        assert_eq!(add(6, &set, Outcome::Done, Some(4)), Some(1));
+        assert_eq!(add(7, &set, Outcome::Done, Some(1)), None);
+    }
+}

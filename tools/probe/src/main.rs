@@ -2,6 +2,9 @@
 //!
 //! `cargo run --release -p rsvc-probe`. The results are recorded in `docs/windows-apis.md`.
 //!
+//! The rest is for `tools/vm`: a service made for the tests, and the tests that change it, which refuse to run outside a
+//! virtual machine.
+//!
 //! With `--entries`, `--plans`, `--processes` or `--origins` it prints instead what the app would show, for `tools/compare.ps1`.
 
 #![allow(unsafe_code)] // it exists to call Windows directly
@@ -10,6 +13,8 @@ mod entries;
 mod origins;
 mod services;
 mod tasks;
+mod testbed;
+mod vm;
 
 use std::{collections::BTreeMap, time::Instant};
 
@@ -39,6 +44,17 @@ fn milliseconds(start: Instant) -> f64 {
 }
 
 fn main() -> windows::core::Result<()> {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["--service", behavior] => return testbed::run(behavior.into()),
+        ["--vm-test"] => std::process::exit(vm::run() as i32),
+        ["--vm-impostor", helper] => std::process::exit(vm::impostor(helper) as i32),
+        ["--is-vm"] => {
+            println!("{}", vm::is_virtual_machine());
+            return Ok(());
+        }
+        _ => {}
+    }
     if std::env::args().any(|argument| argument == "--entries") {
         entries::print();
         return Ok(());

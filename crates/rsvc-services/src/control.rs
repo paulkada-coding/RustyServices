@@ -1,0 +1,155 @@
+//! The only calls that change a service. They work only with administrator rights, so only for `rsvc-helper`: for
+//! everybody else Windows denies the access.
+
+use crate::{Handle, WindowsServices, slice, text};
+use rsvc_core::{
+    model::{ServiceName, StartType},
+    source::{ServiceControl, SourceError},
+};
+use rsvc_platform::error::source_error;
+use windows::{
+    Win32::{
+        Foundation::{
+            ERROR_INVALID_PARAMETER, ERROR_MORE_DATA, ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_NOT_ACTIVE,
+        },
+        System::Services::*,
+    },
+    core::{Error, HSTRING, PCWSTR},
+};
+
+impl WindowsServices {
+    fn open(&mut self, name: &ServiceName, access: u32) -> Result<Handle, Error> {
+        let manager = self.manager()?;
+        // SAFETY: the name lives until the end of the call.
+        unsafe { OpenServiceW(manager, &HSTRING::from(&*name.0), access).map(Handle) }
+    }
+
+    fn read_running_dependents(&mut self, name: &ServiceName) -> Result<Vec<String>, Error> {
+        let service = self.open(name, SERVICE_ENUMERATE_DEPENDENTS)?;
+        let (mut needed, mut count) = (0, 0);
+        loop {
+            let size = (self.buffer.len() * 8) as u32;
+            let entries = self.buffer.as_mut_ptr().cast::<ENUM_SERVICE_STATUSW>();
+            // SAFETY: the buffer has the declared size.
+            let result = unsafe {
+                EnumDependentServicesW(
+                    service.0,
+                    SERVICE_ACTIVE,
+                    Some(entries),
+                    size,
+                    &mut needed,
+                    &mut count,
+                )
+            };
+            match result {
+                // SAFETY: Windows wrote `count` structures, whose strings are in the same buffer.
+                Ok(()) => unsafe {
+                    return Ok(slice(entries, count).iter().map(|entry| text(entry.lpServiceName)).collect());
+                },
+                Err(error) if error.code() == ERROR_MORE_DATA.to_hresult() => {
+                    self.buffer.resize(self.buffer.len() + needed as usize / 8 + 256, 0);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    fn write_start_type(&mut self, name: &ServiceName, to: StartType) -> Result<(), Error> {
+        let (start_type, delayed) = match to {
+            StartType::Automatic => (SERVICE_AUTO_START, false),
+            StartType::AutomaticDelayed => (SERVICE_AUTO_START, true),
+            StartType::Manual => (SERVICE_DEMAND_START, false),
+            StartType::Disabled => (SERVICE_DISABLED, false),
+            StartType::Boot | StartType::System | StartType::Unknown => {
+                return Err(ERROR_INVALID_PARAMETER.into());
+            }
+        };
+        let was_delayed = self.read_config(name)?.start_type == StartType::AutomaticDelayed;
+        let service = self.open(name, SERVICE_CHANGE_CONFIG)?;
+        let set_delayed = |delayed: bool| {
+            let info = SERVICE_DELAYED_AUTO_START_INFO { fDelayedAutostart: delayed.into() };
+            let info: *const SERVICE_DELAYED_AUTO_START_INFO = &info;
+            // SAFETY: the structure lives until the end of the call, and is the one documented for this level.
+            unsafe {
+                ChangeServiceConfig2W(service.0, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, Some(info.cast()))
+            }
+        };
+        // The delay belongs to automatic services: it is removed before leaving that type.
+        if was_delayed && !delayed {
+            set_delayed(false)?;
+        }
+        let same = PCWSTR::null();
+        // SAFETY: null values mean "leave it as it is".
+        unsafe {
+            ChangeServiceConfigW(
+                service.0,
+                ENUM_SERVICE_TYPE(SERVICE_NO_CHANGE),
+                start_type,
+                SERVICE_ERROR(SERVICE_NO_CHANGE),
+                same,
+                same,
+                None,
+                same,
+                same,
+                same,
+                same,
+            )?;
+        }
+        if delayed { set_delayed(true) } else { Ok(()) }
+    }
+}
+
+impl ServiceControl for WindowsServices {
+    fn running_dependents(&mut self, name: &ServiceName) -> Result<Vec<String>, SourceError> {
+        self.read_running_dependents(name).map_err(source_error)
+    }
+
+    fn start(&mut self, name: &ServiceName) -> Result<(), SourceError> {
+        let service = self.open(name, SERVICE_START).map_err(source_error)?;
+        // SAFETY: the handle is open.
+        match unsafe { StartServiceW(service.0, None) } {
+            Err(error) if error.code() != ERROR_SERVICE_ALREADY_RUNNING.to_hresult() => {
+                Err(source_error(error))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn stop(&mut self, name: &ServiceName) -> Result<(), SourceError> {
+        let service = self.open(name, SERVICE_STOP).map_err(source_error)?;
+        let mut status = SERVICE_STATUS::default();
+        // SAFETY: the handle is open and the structure is valid.
+        match unsafe { ControlService(service.0, SERVICE_CONTROL_STOP, &mut status) } {
+            Err(error) if error.code() != ERROR_SERVICE_NOT_ACTIVE.to_hresult() => Err(source_error(error)),
+            _ => Ok(()),
+        }
+    }
+
+    fn set_start_type(&mut self, name: &ServiceName, to: StartType) -> Result<(), SourceError> {
+        self.write_start_type(name, to).map_err(source_error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The only name for which it is safe to call these on a real PC. The rest is tested in a virtual machine.
+    #[test]
+    fn a_service_that_does_not_exist() {
+        let name = ServiceName("rsvc-no-such-service".into());
+        let mut source = WindowsServices::default();
+        assert_eq!(source.start(&name), Err(SourceError::NotFound));
+        assert_eq!(source.stop(&name), Err(SourceError::NotFound));
+        assert_eq!(source.set_start_type(&name, StartType::Manual), Err(SourceError::NotFound));
+        assert_eq!(source.running_dependents(&name), Err(SourceError::NotFound));
+    }
+
+    /// It only reads.
+    #[test]
+    fn running_dependents_of_a_real_service() {
+        let name = ServiceName("CryptSvc".into());
+        let mut source = WindowsServices::default();
+        source.running_dependents(&name).unwrap();
+    }
+}

@@ -5,23 +5,29 @@
 //!                 │      ▲
 //!            one job    replies
 //!                 ▼      │
-//!               workers (1 for the services, some for the tasks, 1 for the origins)
+//!               workers (1 for the services, some for the tasks, 1 for the origins, 1 for the changes)
 //! ```
 //!
 //! A worker receives one job at a time, so what matters to the user (the selected entry, then the visible ones) can
 //! always overtake the rest. The engine thread never calls Windows: a source that does not answer blocks only its
 //! own worker.
 
+mod changes;
 pub mod history;
 mod plan;
 #[cfg(test)]
 mod tests;
 
-use plan::{OriginJob, OriginReply, Plan, ServiceJob, ServiceReply, TaskJob, TaskReply};
+use plan::{
+    ChangeJob, ChangeReply, OriginJob, OriginReply, Plan, ServiceJob, ServiceReply, TaskJob, TaskReply,
+};
 use rsvc_core::{
+    change::Command,
+    history::Record,
     model::{Snapshot, TaskPath},
     row::EntryId,
-    source::{OriginSource, ProcessSource, ServiceSource, TaskSource},
+    source::{ChangeSource, HistoryStore, OriginSource, ProcessSource, ServiceSource, TaskSource},
+    time::LocalTime,
 };
 use std::{
     sync::{
@@ -38,6 +44,11 @@ pub struct Sources {
     /// Used by the same thread as the services.
     pub processes: Box<dyn FnOnce() -> Box<dyn ProcessSource> + Send>,
     pub origins: Box<dyn FnOnce() -> Box<dyn OriginSource> + Send>,
+    pub changes: Box<dyn FnOnce() -> Box<dyn ChangeSource> + Send>,
+    /// Used by the same thread as the changes.
+    pub history: Box<dyn FnOnce() -> Box<dyn HistoryStore> + Send>,
+    /// The local time, written in the history.
+    pub clock: fn() -> LocalTime,
     pub tasks: Arc<dyn Fn() -> Box<dyn TaskSource> + Send + Sync>,
     /// How many tasks can be read at the same time.
     pub task_workers: usize,
@@ -83,6 +94,17 @@ pub enum Request {
     Visible(bool),
     /// The window has the focus.
     Active(bool),
+    /// Makes a change that the user has confirmed. Ignored while another one is being made.
+    Change(ChangeRequest),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangeRequest {
+    /// Of the entry, as the user sees it.
+    pub name: Arc<str>,
+    pub commands: Vec<Command>,
+    /// The number of the change that this one undoes.
+    pub undoes: Option<u64>,
 }
 
 enum Event {
@@ -92,6 +114,7 @@ enum Event {
     TaskFound(TaskPath),
     Task(usize, TaskReply),
     Origin(OriginReply),
+    Change(ChangeReply),
     Stop,
 }
 
@@ -134,6 +157,7 @@ fn run(
 ) {
     let service_worker = start_service_worker(sources.services, sources.processes, events.clone());
     let origin_worker = start_origin_worker(sources.origins, events.clone());
+    let change_worker = start_change_worker(sources.changes, sources.history, sources.clock, events.clone());
     let task_workers: Vec<Sender<TaskJob>> = (0..sources.task_workers)
         .map(|ix| start_task_worker(ix, sources.tasks.clone(), events.clone()))
         .collect();
@@ -152,6 +176,10 @@ fn run(
         if let Some(snapshot) = plan.snapshot(now) {
             publish(snapshot);
         }
+        // The snapshot can say how an old change went.
+        while let Some(job) = plan.next_change_job() {
+            let _ = change_worker.send(job);
+        }
         let first = match plan.wake_up(now) {
             None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
             Some(time) => inbox.recv_timeout(time.saturating_duration_since(now)),
@@ -169,6 +197,7 @@ fn run(
                 Event::TaskFound(path) => plan.task_found(path),
                 Event::Task(worker, reply) => plan.task_reply(worker, reply, now),
                 Event::Origin(reply) => plan.origin_reply(reply),
+                Event::Change(reply) => plan.change_reply(reply, now),
                 Event::Stop => return,
             }
             next = inbox.try_recv().ok();
@@ -224,6 +253,42 @@ fn start_origin_worker(
                 }
             };
             if events.send(Event::Origin(reply)).is_err() {
+                return;
+            }
+        }
+    });
+    jobs
+}
+
+fn start_change_worker(
+    source: Box<dyn FnOnce() -> Box<dyn ChangeSource> + Send>,
+    store: Box<dyn FnOnce() -> Box<dyn HistoryStore> + Send>,
+    clock: fn() -> LocalTime,
+    events: Sender<Event>,
+) -> Sender<ChangeJob> {
+    let (jobs, inbox) = channel();
+    spawn("changes", move || {
+        let mut source = source();
+        let mut store = store();
+        let send = |reply| events.send(Event::Change(reply)).is_ok();
+        for job in inbox {
+            let go_on = match job {
+                ChangeJob::Read => send(ChangeReply::History(store.read())),
+                ChangeJob::Save(record) => {
+                    let result = store.add(&record);
+                    send(ChangeReply::Saved(record, result))
+                }
+                ChangeJob::Make(request) => {
+                    let pending = |record: &Record| {
+                        let _ = events.send(Event::Change(ChangeReply::Started(record.clone())));
+                    };
+                    match changes::make(&mut *source, &mut *store, request, clock(), pending) {
+                        Ok(record) => send(ChangeReply::Ended(record)),
+                        Err(problem) => send(ChangeReply::NotStarted(problem)),
+                    }
+                }
+            };
+            if !go_on {
                 return;
             }
         }

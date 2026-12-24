@@ -315,6 +315,36 @@ fn copies_made_for_a_user_and_triggers() {
 }
 
 #[test]
+fn a_request_is_accepted_only_if_it_says_what_would_happen_now() {
+    let stop = |dependents: &[&str]| Command::StopService {
+        name: ServiceName("A".into()),
+        dependents: list(dependents),
+    };
+    let pc = chain();
+    assert_eq!(verify(&pc, &[stop(&["D", "C", "B"])]), Ok(()));
+    assert_eq!(verify(&pc, &[stop(&["D", "C"])]), Err(Refusal::AlsoAffects("B".into())));
+    assert_eq!(verify(&pc, &[stop(&["D", "C", "B", "E"])]), Err(Refusal::Different));
+    assert_eq!(verify(&pc, &[stop(&["B", "C", "D"])]), Err(Refusal::Different), "the order matters");
+    let set = |name: &str, from, to| Command::SetStartType { name: ServiceName(name.into()), from, to };
+    assert_eq!(verify(&pc, &[set("A", Automatic, Manual)]), Ok(()));
+    assert_eq!(verify(&pc, &[set("A", Manual, Disabled)]), Err(Refusal::Different));
+    assert_eq!(verify(&pc, &[set("A", Automatic, StartType::Boot)]), Err(Refusal::NotKnown));
+    assert_eq!(verify(&pc, &[]), Err(Refusal::Invalid));
+    assert_eq!(verify(&pc, &[stop(&["D", "C", "B"]), set("B", Manual, Disabled)]), Err(Refusal::Invalid));
+    let twice = [set("A", Automatic, Manual), set("A", Automatic, Manual)];
+    assert!(verify(&pc, &twice).is_err());
+    let essential = Command::StopService { name: ServiceName("RpcSs".into()), dependents: vec![] };
+    let with_rpc = super::tests::pc(vec![service("RpcSs", true, Automatic, &[])]);
+    assert_eq!(verify(&with_rpc, &[essential]), Err(Refusal::Essential));
+
+    // An undo, which also starts the dependents again.
+    let mut stopped = chain();
+    execute(&mut stopped, &[stop(&["D", "C", "B"])]);
+    let undo = undo(&stopped, &[stop(&["D", "C", "B"])]).unwrap().unwrap();
+    assert_eq!(verify(&stopped, &undo.commands), Ok(()));
+}
+
+#[test]
 fn an_undo_does_not_overwrite_later_changes() {
     let mut pc = chain();
     let commands = ask(&pc, "A", &[Change::Stop, Change::SetStartType(Manual)]).unwrap().commands;

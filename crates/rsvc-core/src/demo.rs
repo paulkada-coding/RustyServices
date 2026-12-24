@@ -25,6 +25,7 @@ impl Demo {
             origins_progress: Progress::default(),
             services_progress: done.clone(),
             tasks_progress: done,
+            changes: Changes::default(),
         };
         Self { snapshot, random }
     }
