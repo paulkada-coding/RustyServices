@@ -1,0 +1,57 @@
+# Requirements
+
+## Users
+
+1. **Curious or annoyed PC owner**: wants to know what runs in the background and switch off what
+   is not needed, without breaking Windows.
+2. **Developer or administrator**: restarts services often, looks for the task that failed last night.
+
+## Goals
+
+| ID | Requirement | Milestone |
+|---|---|---|
+| R1 | One list with services and tasks; each kind can also be shown alone | M1 |
+| R2 | Search as you type on name, display name, path and description | M1 |
+| R3 | Filters: running, starts automatically, failed last run, disabled | M1 |
+| R4 | Entries that could not be read are shown as such, never silently dropped | M1 |
+| R5 | Filter that hides Windows components, based on file signatures | M2 |
+| R6 | Details: dependencies, triggers, actions, account, recovery options | M2 |
+| R7 | Memory and CPU per service; shared processes are labelled as shared | M2 |
+| R8 | Start, stop, restart a service; change its start type | M3 |
+| R9 | Enable, disable, run and stop a task | M3 |
+| R10 | Preview before every change, history and undo after it | M3 |
+| R11 | Optional replacement of `services.msc` and `taskschd.msc`, reversible with one switch | M4 |
+| R12 | "Open the Windows version" is always available | M1 |
+
+## Out of scope for the first release
+
+- Creating or deleting services, and changing their executable or account.
+- Creating, editing or deleting tasks. Their XML can be viewed and exported.
+- Kernel and file-system drivers.
+- Remote computers.
+- "Optimize my PC" buttons or automatic advice to disable things.
+
+The first two are left out because a mistake there is hard or impossible to undo.
+
+## Performance targets
+
+Targets to be verified, not results. The reference PC is the one measured in
+[windows-apis.md](windows-apis.md): 289 services and 184 visible tasks.
+
+| What | Target |
+|---|---|
+| Launch to a readable list of services | under 300 ms |
+| Launch to all task names | under 1 s |
+| Launch to every column filled in | under 4 s |
+| Search keystroke to updated list | under 16 ms |
+| Longest block of the UI thread | under 16 ms |
+| CPU with the window open and idle | under 0.5% |
+| CPU when minimized | about 0: no polling |
+| Private memory | under 100 MB |
+
+## Platform
+
+- Windows 11, x64. ARM64 later, if there is demand.
+- Works without administrator rights for everything that only reads.
+- No service of its own and nothing left running after the window is closed.
+- No telemetry and no network access, except an optional update check.

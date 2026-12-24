@@ -1,0 +1,79 @@
+# Security
+
+An app that changes services with administrator rights is an attractive target. The aim is that
+installing it does not make the PC easier to attack.
+
+## Principles
+
+1. The app runs as a normal user. Reading never asks for elevation.
+2. Only `rsvc-helper` runs elevated: small, no interface, no network, no plugins.
+3. No permanently running component, and no service or scheduled task of our own.
+4. Protections that Windows puts on a service are respected, never worked around.
+
+## The helper
+
+It starts at the first change, through the normal Windows permission prompt (UAC). It exits when the app closes
+or after 5 minutes without commands.
+
+### Channel
+
+App and helper talk over a named pipe created by the app.
+
+| Threat | Measure |
+|---|---|
+| Another program creates the pipe first | Random name; creation fails if the pipe already exists |
+| Another user or computer connects | Access limited to the current user and administrators; remote clients refused |
+| A stranger talks to the helper | The helper checks the server's process ID and that its file is our app, in the same folder |
+| A stranger pretends to be the helper | The app checks that the client is the process it started |
+| The other end borrows the helper's identity | The helper connects allowing identification only |
+| Malformed or huge messages | Limited size, strict parsing, protocol version checked first |
+| Replaced helper file | Installed in `Program Files`, which a normal user cannot write to |
+
+Administrators must be allowed on the pipe because, on a standard account, the prompt is answered with the
+credentials of a different user.
+
+### Commands
+
+The helper accepts only the [listed commands](architecture.md#making-a-change). There is no "run this program" and no
+"write this registry value". For each one it validates the names, applies the policy again, compares
+the current state with what the user saw, executes, and reads the result back.
+
+## Policy
+
+The rules live in `rsvc-core` and are applied twice: by the app, to explain them, and by the helper, to enforce
+them.
+
+| Class | Examples | Behavior |
+|---|---|---|
+| Protected by Windows | Launch-protected services, such as antivirus ones | No change offered; the reason is shown |
+| Essential | RPC, DCOM, security accounts, sign-in sessions, power, Plug and Play | Stopping and disabling are blocked |
+| Sensitive | Firewall, Windows Update, event log, network, audio | Strong warning that names the consequence |
+| Other | Everything else | Normal preview |
+
+The exact lists will be written and tested in a virtual machine during M3. They are part of the code, not
+an editable file: otherwise any program could weaken them.
+
+## Remaining risks
+
+- **Malware already running as the same user** could manipulate our app while the helper is active. Microsoft does not
+  consider UAC a complete security boundary, and neither do we. The short life of the helper and the closed list
+  of commands limit the damage.
+- **Portable copy**: in a folder the user can write to, the helper file can be replaced. If a portable version is
+  published, it will be read-only.
+- **Unsigned releases**: SmartScreen and antivirus programs may warn. Code signing should be in place before M3 is
+  distributed, and is a requirement for M4.
+
+## Replacing the Windows consoles (M4)
+
+`.msc` files are opened by `mmc.exe` through the `MSCFile` association. The replacement changes that association
+to `rsvc-launcher`.
+
+- Opt-in, done by the helper with a command of its own, for the whole PC (`HKLM`). **Never through `HKCU`**: a normal program can write there,
+  and malware has used exactly that association to gain administrator rights.
+- The previous value is saved, and restored when the option is turned off or the app is uninstalled.
+- The launcher reacts only to the full paths of `services.msc` and `taskschd.msc` in `System32`. Everything else goes to
+  the real `mmc.exe`, by full path, with the arguments unchanged.
+- If anything goes wrong in the launcher, it opens `mmc.exe`. A bug of ours must not block other consoles.
+- No system file is modified, and `mmc.exe` is not redirected with "Image File Execution Options".
+
+Not covered: programs that start `mmc.exe services.msc` directly, and Services inside Computer Management.

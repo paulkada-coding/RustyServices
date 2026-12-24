@@ -1,0 +1,54 @@
+# Roadmap
+
+Each milestone ends with something the user can try. The next one starts when the criteria are met.
+
+## M0: Foundations (done)
+
+Results in [m0-results.md](m0-results.md). Launch time and CPU when minimized missed their targets; both depend on GPUI and
+were accepted.
+
+- Cargo workspace, lints, formatting, automatic checks.
+- Window with a table of 500 invented rows that change twice a second.
+- The API measurement program, kept in `tools/probe`.
+
+**Done when** the table scrolls smoothly, memory and idle CPU are within the
+[targets](requirements.md#performance-targets), a screen reader reads the rows, and there is no flicker on the
+user's monitors. Otherwise decision 5 (GPUI) is reconsidered here, while changing it is cheap.
+
+## M1: Read-only list
+
+- `rsvc-services`, `rsvc-tasks` and `rsvc-engine` with staged loading.
+- Search, filters, sorting, basic details, link to the Windows consoles.
+
+**Done when** every service and task that the Windows consoles show to the same user is in the list, unreadable entries
+are reported, the speed targets are met, and the window stays responsive while the sources are slow.
+
+## M2: Understanding
+
+- Full details: dependencies in both directions, triggers in words, actions, recovery options.
+- Origin of each entry and the "Hide Windows" filter.
+- Memory and CPU, with shared processes labelled.
+
+**Done when** the memory shown matches Task Manager on a sample, and no third-party entry is hidden by the filter on the
+test PCs.
+
+## M3: Changes
+
+- `rsvc-helper`, policy, preview, history and undo.
+- Installer in `Program Files`, code signing.
+
+**Done when**, in a virtual machine, every command and its undo work on the test service and task, all hostile requests to
+the helper are refused, and closing the app halfway through a change leaves a correct history.
+
+## M4: Replacement of the consoles
+
+- `rsvc-launcher` and the switch in settings.
+
+**Done when**, in a virtual machine, `services.msc` and `taskschd.msc` open the app from Start and from `Win+R`, every other
+console in `System32` still opens as before, and turning the option off or uninstalling restores the original association
+exactly.
+
+## Later, if useful
+
+Creating and deleting tasks, comparison between two moments ("what was added since yesterday?"), startup programs from the
+registry and the Startup folder, translations, ARM64.

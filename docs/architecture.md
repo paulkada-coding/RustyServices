@@ -1,0 +1,195 @@
+# Architecture
+
+## Overview
+
+```text
+ rsvc-app.exe (normal user)                             rsvc-helper.exe (administrator)
+┌────────────────────────────────────────────────┐     ┌──────────────────────────────┐
+│  UI thread          engine thread              │     │  check the request           │
+│ ┌──────────┐ snapshot ┌───────────┐            │pipe │  check the policy again      │
+│ │   app    │◄─────────┤  engine   ├────────────┼────►│  execute                     │
+│ │          ├─────────►│           │  commands  │     │  read the state back         │
+│ └──────────┘ requests └─┬───────┬─┘            │     └──────────────────────────────┘
+│                  ┌──────┘       └──────┐       │      started on the first change,
+│           services worker        tasks worker  │      exits when no longer needed
+│           (SCM functions)        (COM, MTA)    │
+└────────────────────────────────────────────────┘
+```
+
+Three rules hold everywhere:
+
+1. **The UI thread never calls Windows services or COM.** It draws the last snapshot it received.
+2. **The app never runs elevated.** Only the helper does, and only for changes.
+3. **What we do not know is shown as unknown.** A failed read is never displayed as zero or empty.
+
+## Crates
+
+| Crate | Responsibility | `unsafe` |
+|---|---|---|
+| `rsvc-core` | Types, filters, search, commands, policy, undo rules. No Windows code | denied |
+| `rsvc-services` | Reads and changes services through the Service Control Manager | allowed |
+| `rsvc-tasks` | Reads and changes tasks through the Task Scheduler COM API | allowed |
+| `rsvc-platform` | Named pipe, elevation, file signatures, process memory and CPU | allowed |
+| `rsvc-engine` | Workers, refresh schedule, snapshots, change history | denied |
+| `rsvc-helper` | Elevated executable: receives, checks and executes commands | denied |
+| `rsvc-app` | GPUI interface | denied |
+| `rsvc-launcher` | M4 only: opens the app or passes the request to `mmc.exe` | denied |
+
+Dependencies point one way: everything may use `rsvc-core`, which uses none of the others. The names
+carry a prefix because a crate called `core` would clash with Rust's own `core` library.
+
+`rsvc-engine` sees Windows only through two traits, so it can be tested with invented data:
+
+```rust
+pub trait ServiceSource: Send {
+    fn list(&mut self) -> Result<Vec<ServiceStatus>, SourceError>;
+    fn config(&mut self, name: &ServiceName) -> Result<ServiceConfig, SourceError>;
+}
+
+pub trait TaskSource: Send {
+    fn paths(&mut self, found: &mut dyn FnMut(TaskPath)) -> Result<(), SourceError>;
+    fn status(&mut self, path: &TaskPath) -> Result<TaskStatus, SourceError>;
+    fn definition(&mut self, path: &TaskPath) -> Result<TaskDefinition, SourceError>;
+}
+```
+
+## Data model
+
+Services and tasks stay two separate types. Forcing them into one would fill it with fields that make
+sense for only half of the entries. The list uses a small common projection, `Row`.
+
+```rust
+/// Used for every value that arrives after the name.
+pub enum Loadable<T> {
+    Pending,
+    Ready(T),
+    Denied,           // access denied: say so, do not guess
+    Failed(ErrorCode),
+}
+
+pub struct Service {
+    pub name: ServiceName,          // identity
+    pub display_name: String,
+    pub state: ServiceState,
+    pub pid: Option<u32>,
+    pub config: Loadable<ServiceConfig>,   // start type, account, command, dependencies...
+    pub origin: Loadable<Origin>,
+}
+
+pub struct Task {
+    pub path: TaskPath,             // identity, e.g. \Microsoft\Windows\Defrag\ScheduledDefrag
+    pub status: Loadable<TaskStatus>,       // state, last run, last result, next run
+    pub definition: Loadable<TaskDefinition>, // parsed from XML: triggers, actions, hidden...
+    pub origin: Loadable<Origin>,
+}
+
+pub enum Origin { Windows, Microsoft, ThirdParty(String), Unsigned }
+
+pub struct Snapshot {
+    pub revision: u64,
+    pub services: Arc<[Service]>,
+    pub tasks: Arc<[Task]>,
+    pub progress: LoadProgress,
+}
+```
+
+`Origin` comes from the signature of the file that really runs, not from the author written in the
+entry, which anyone can set. For services hosted by `svchost.exe` that file is the service's DLL. An entry
+whose origin is `Pending`, `Denied` or `Failed` is **never hidden** by the "hide Windows" filter.
+
+About 500 entries fit in memory many times over: no database, no search index and no async runtime.
+Threads and channels are enough, and filtering is a plain scan on the UI thread.
+
+## Loading in stages
+
+The costs below were measured (see [windows-apis.md](windows-apis.md)). They dictate the order.
+
+| Stage | Services | Tasks |
+|---|---|---|
+| 1. Names | Name, state and PID of all: ~2 ms | Paths, folder by folder: 0.1-0.6 s, shown as they arrive |
+| 2. Columns | Configuration: 0.4-0.9 s | State, run times, result: 0.2-1.5 s |
+| 3. The rest | Origin, resources | XML definition: 0.1-0.4 s; origin |
+
+Tasks can take several times longer when the PC is busy, so the window must be useful before they are complete.
+
+Within a stage, visible rows go first and the selected row goes before all others. The engine groups
+results and publishes at most one snapshot every 50 ms, so loading never floods the UI.
+
+## Staying up to date
+
+| Data | When it is read again |
+|---|---|
+| Service list and states | Every 2 s |
+| Memory and CPU | Every 2 s, only if the columns or the details are visible |
+| Running tasks | Every 10 s |
+| Selected entry | On selection, then every 5 s |
+| All task states and all configurations | On F5, and when the window regains focus after more than 60 s |
+| An entry just changed | Immediately |
+
+When the window is minimized, everything stops. Reading all tasks takes from 0.4 to 6 s
+depending on the load, so it must **not** be put on a short timer. Polling was preferred to change notifications for services because
+one full read costs 2 ms and has no missed-event cases to handle.
+
+## Making a change
+
+```text
+request → plan → preview → confirm → history: "pending" → helper → read back → history: "done"/"failed"
+```
+
+1. **Plan** (`rsvc-core`): lists every effect. Stopping a service includes the running services that
+   depend on it, in the right order.
+2. **Preview**: the user sees the plan and any warning from the [policy](security.md#policy).
+3. **Execute** (`rsvc-helper`): commands are a closed list.
+4. **Read back**: the result shown is the state read from Windows, not the one requested.
+
+```rust
+pub enum Command {
+    StartService   { name: ServiceName },
+    StopService    { name: ServiceName, dependents: Vec<ServiceName> },
+    RestartService { name: ServiceName, dependents: Vec<ServiceName> },
+    SetStartType   { name: ServiceName, from: StartType, to: StartType },
+    SetTaskEnabled { path: TaskPath, from: bool, to: bool },
+    RunTask        { path: TaskPath },
+    StopTask       { path: TaskPath },
+}
+```
+
+`from` and `dependents` record what the user saw. If reality differs when the helper gets there, it
+changes nothing and the app shows a new preview.
+
+A service can take a long time to stop: the helper waits on a separate thread, reports progress and gives
+up waiting after a limit. "Still stopping" is a valid outcome and is not reported as a failure.
+
+### History and undo
+
+The history is a file with one JSON record per line, in `%LOCALAPPDATA%\RustyServices\history.jsonl`.
+The app writes it, not the helper: an elevated process should not write to a folder the user controls.
+A record left "pending" by a crash is checked against the real state at the next start.
+
+| Change | Undo |
+|---|---|
+| Start type, including delayed start | Restores the previous value |
+| Task enabled or disabled | Restores the previous value |
+| Service started or stopped | Does the opposite, including dependents that were running |
+| Task run | Not possible: what it did stays done. The preview says so |
+
+An undo is a normal change: it goes through the same preview, policy and read-back.
+
+## Errors
+
+- A failed entry shows its error in its row and in the details. The rest of the list keeps working.
+- If the Task Scheduler does not respond, services keep working, and the other way round.
+- Error codes are shown with Windows' own message and the numeric code, which can be searched online.
+- Logs go to `%LOCALAPPDATA%\RustyServices\logs`, never include command-line arguments (they can hold
+  passwords) and are never sent anywhere.
+
+## Testing
+
+| Level | How |
+|---|---|
+| `rsvc-core` | Unit tests: filters, plans, policy, undo |
+| `rsvc-engine` | Fake sources: slow, failing, denied, entries that appear and disappear |
+| `rsvc-services`, `rsvc-tasks` | Read-only tests on the real system, safe on any PC |
+| `rsvc-helper` | Malformed, oversized, unknown and out-of-date requests |
+| Real changes | **Only in a virtual machine**, on a service and a task made for the tests |
+| UI | gpui-kit headless tests, then by hand |

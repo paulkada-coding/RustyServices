@@ -1,0 +1,43 @@
+# RustyServices
+
+A native Windows app, written in Rust, that shows **services and scheduled tasks in one window**.
+It answers a question Windows splits across two tools (`services.msc` and `taskschd.msc`):
+*what starts by itself on this PC, and what is it costing me?*
+
+> **Status: early development (M0).** The app opens and shows a list of *invented* entries, to test speed and
+> memory use. It does not read the real services and tasks yet, and there is nothing to download.
+
+## What it will do
+
+- List services and scheduled tasks together, with instant search and filters.
+- Hide what belongs to Windows, so third-party entries stand out.
+- Show the memory and CPU used by each service, and say so when a process is shared.
+- Preview the effects of a change before making it, and undo it afterwards.
+- Optionally open in place of the Windows consoles, without touching any system file.
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [Requirements](docs/requirements.md) | Goals, scope, performance targets |
+| [Architecture](docs/architecture.md) | Crates, threads, data model, refresh, changes and undo |
+| [User interface](docs/ui.md) | Window layout, states, keyboard |
+| [Security](docs/security.md) | Elevation, helper process, protected services |
+| [Windows APIs](docs/windows-apis.md) | APIs used, measured costs, known pitfalls |
+| [Decisions](docs/decisions.md) | What was decided and why, open questions |
+| [Roadmap](docs/roadmap.md) | Milestones and their acceptance criteria |
+| [M0 results](docs/m0-results.md) | Measured speed, memory and CPU |
+
+## Building
+
+You need [Rust](https://rustup.rs) (the right version is installed automatically) and the Visual Studio Build Tools with the
+C++ workload. The first build takes about ten minutes.
+
+```
+cargo run --release -p rsvc-app
+cargo test --workspace
+```
+
+## License
+
+[GPL-3.0-or-later](LICENSE). This is an independent project, not affiliated with Microsoft.

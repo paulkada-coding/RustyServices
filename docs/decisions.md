@@ -1,0 +1,32 @@
+# Decisions
+
+New decisions are added at the bottom. A decision that changes is not rewritten: a new one replaces it and
+says so.
+
+| # | Date | Decision | Reason |
+|---|---|---|---|
+| 1 | 2026-12-23 | Services and scheduled tasks in one app | Both answer "what runs by itself?"; no established Rust app was found that covers both |
+| 2 | 2026-12-23 | Separate app first, replacement of the Windows consoles later and optional | A mistake in the replacement could block other consoles too |
+| 3 | 2026-12-24 | Read-only milestones before any change | The app is useful early and cannot do damage while it is young |
+| 4 | 2026-12-24 | App not elevated, plus an elevated helper started on demand | The large, complex part (the interface) never holds administrator rights |
+| 5 | 2026-12-24 | Interface with GPUI through `gpui-kit` | Native and GPU-drawn; provides fast tables, accessibility and headless UI tests. To be confirmed in M0; the fallback is `egui`, already used in OpenSCAD-Rust |
+| 6 | 2026-12-24 | Threads and channels, no async runtime, no database | About 500 entries, and Windows calls that block anyway |
+| 7 | 2026-12-24 | Periodic reads instead of change notifications for services | A full read costs about 2 ms and cannot miss events |
+| 8 | 2026-12-24 | Tasks loaded in stages and never fully re-read on a short timer | A full read takes from 0.4 to 6 s, depending on what the PC is doing |
+| 9 | 2026-12-24 | Two separate types for services and tasks, one common row | Their data differ too much for a single type |
+| 10 | 2026-12-24 | Windows components recognized by file signature, not by declared author | The author text can be set by anyone |
+| 11 | 2026-12-24 | No creation or deletion in the first release | Hard or impossible to undo |
+| 12 | 2026-12-24 | Installation in `Program Files` | A helper that gets elevated must not be replaceable by a normal program |
+| 13 | 2026-12-24 | Documentation, code and app text in English | Same convention as OpenSCAD-Rust |
+| 14 | 2026-12-24 | Rust 1.100, pinned | GPUI 0.3 does not compile with 1.99 |
+| 15 | 2026-12-24 | GPUI is not modified to lower its cost when minimized | 0.2-0.4% of CPU does not justify maintaining a copy of the library ([measurements](m0-results.md)) |
+| 16 | 2026-12-24 | GPUI confirmed at the end of M0 | Smooth, 37 MB, no flicker seen by the user; replaces the condition in decision 5 |
+| 17 | 2026-12-24 | Name: RustyServices | The working title, WinRustServices, looked like a part of [WinRust](https://github.com/HuhDept/WinRust), an unrelated project |
+| 18 | 2026-12-24 | License: GPL-3.0-or-later, public repository | Same as OpenSCAD-Rust |
+
+## Open questions
+
+| Question | Proposal | Needed by |
+|---|---|---|
+| **Code signing**: which certificate, and at what cost | Look for programs for open-source projects | M3 |
+| **Virtual machine** for testing changes. Windows Home does not include Hyper-V | VirtualBox or VMware | M3 |
