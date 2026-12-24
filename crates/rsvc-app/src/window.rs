@@ -4,12 +4,13 @@ use crate::{
     details::Details,
     history,
     link::Link,
+    look,
     preview::{self, Goal, Preview},
     table::EntryList,
     text,
 };
 use gpui_kit::component::{
-    ActiveTheme as _, IconName, Selectable as _, Sizable as _, Theme,
+    ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, TitleBar,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -29,6 +30,9 @@ use rsvc_core::{
 use rsvc_engine::Request;
 use rsvc_platform::{clock, console, console::Console};
 use std::rc::Rc;
+
+/// Above the dialogs, which have less than this: the window can be moved and closed while one is open.
+const TITLE_BAR_PRIORITY: usize = 1_000_000;
 
 const CONTEXT: &str = "MainWindow";
 /// The context names are those of the widgets of `gpui-component`.
@@ -96,7 +100,7 @@ pub struct MainWindow {
 
 impl MainWindow {
     pub fn new(link: Link, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Theme::sync_system_appearance(Some(window), cx);
+        look::apply(window, cx);
         let Link { snapshots, send, can_change } = link;
         let list = EntryList::new(send.clone());
         let table =
@@ -114,7 +118,7 @@ impl MainWindow {
                 }
             }),
             cx.observe_window_appearance(window, |_, window, cx| {
-                Theme::sync_system_appearance(Some(window), cx);
+                look::apply(window, cx);
             }),
             cx.observe_window_visibility(window, |this, visibility, _, _| {
                 (this.send)(Request::Visible(visibility.is_visible()));
@@ -382,8 +386,8 @@ impl MainWindow {
         let has_buttons = !buttons.is_empty() || menu.is_some();
         Some(
             v_flex()
-                .px_3()
-                .pb_3()
+                .px_4()
+                .pb_4()
                 .gap_2()
                 .when(has_buttons, |this| {
                     this.child(h_flex().flex_wrap().gap_2().children(buttons).children(menu))
@@ -417,23 +421,27 @@ impl MainWindow {
         let hide_windows = self.table.read(cx).delegate().query().hide_windows;
         h_flex()
             .w_full()
-            .p_2()
+            .px_3()
+            .pt_1()
+            .pb_3()
             .gap_2()
+            // One surface with the title bar.
+            .bg(cx.theme().title_bar)
             .border_b_1()
-            .border_color(cx.theme().border)
+            .border_color(cx.theme().title_bar_border)
             .child(
                 div().flex_1().max_w(px(520.)).child(
                     Input::new(&self.search)
                         .aria_label(text::SEARCH)
                         .cleanable(true)
-                        .prefix(component::Icon::new(IconName::Search).small()),
+                        .prefix(Icon::new(IconName::Search).small().text_color(cx.theme().muted_foreground)),
                 ),
             )
             .child(div().flex_1())
             .child(
                 Button::new("hide-windows")
                     // Entries are missing from the list: it has to be evident.
-                    .map(|button| if hide_windows { button.primary() } else { button.outline() })
+                    .map(|button| if hide_windows { look::evident(button, cx) } else { button.outline() })
                     .label(text::HIDE_WINDOWS)
                     .toggled(hide_windows)
                     .tooltip(text::HIDE_WINDOWS_HINT)
@@ -474,36 +482,52 @@ impl MainWindow {
             (Some(EntryKind::Service), counts.services),
             (Some(EntryKind::Task), counts.tasks),
         ];
+        let marked = |button: Button, selected: bool, cx: &App| {
+            div().relative().child(button).children(selected.then(|| look::mark(cx)))
+        };
         let kinds = kinds.map(|(kind, count)| {
-            choice(text::kind(kind), count, query.kind == kind)
-                .on_click(cx.listener(move |this, _, _, cx| this.set_kind(kind, cx)))
+            let selected = query.kind == kind;
+            let button = choice(text::kind(kind), count, selected, cx)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_kind(kind, cx)));
+            marked(button, selected, cx)
         });
         let filters = std::array::from_fn::<_, 4, _>(|ix| {
             let filter = Filter::ALL[ix];
-            choice(text::filter(filter), counts.filters[ix], query.filter == Some(filter))
+            let selected = query.filter == Some(filter);
+            let button = choice(text::filter(filter), counts.filters[ix], selected, cx)
                 .tooltip(text::filter_hint(filter))
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle_filter(filter, cx)))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_filter(filter, cx)));
+            marked(button, selected, cx)
         });
         v_flex()
-            .w(px(168.))
+            .w(px(176.))
             .h_full()
             .flex_none()
             .p_2()
-            .gap_1()
+            .gap(px(2.))
+            .bg(cx.theme().sidebar)
             .border_r_1()
-            .border_color(cx.theme().border)
+            .border_color(cx.theme().sidebar_border)
+            .child(look::caption("KIND", cx).pt_1())
             .children(kinds)
-            .child(div().h(px(1.)).my_1().bg(cx.theme().border))
+            .child(look::caption("ONLY", cx).pt_4())
             .children(filters)
-            .child(div().h(px(1.)).my_1().bg(cx.theme().border))
+            .child(div().flex_1())
             .child(
                 Button::new("history")
                     .ghost()
                     .small()
                     .w_full()
+                    .h(SIDE_LINE)
                     .tooltip(text::HISTORY)
                     .accessibility_label(text::HISTORY)
-                    .child(h_flex().w_full().child("History"))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .gap_2()
+                            .child(Icon::new(IconName::Undo2).small().text_color(cx.theme().muted_foreground))
+                            .child("History"),
+                    )
                     .on_click(cx.listener(|this, _, window, cx| this.open_history(window, cx))),
             )
     }
@@ -529,18 +553,21 @@ impl MainWindow {
             .w(px(300.))
             .h_full()
             .flex_none()
+            .bg(cx.theme().background)
             .border_l_1()
             .border_color(cx.theme().border)
             .child(
                 h_flex()
                     .items_start()
-                    .p_3()
+                    .p_4()
+                    .pb_3()
                     .gap_2()
                     .child(
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(Label::new(details.title).font_weight(FontWeight::SEMIBOLD))
+                            .gap_0p5()
+                            .child(Label::new(details.title).text_base().font_weight(FontWeight::SEMIBOLD))
                             .child(Label::new(details.summary).text_sm().text_color(muted)),
                     )
                     .child(
@@ -561,14 +588,16 @@ impl MainWindow {
                     .id("fields")
                     .flex_1()
                     .min_h_0()
-                    .px_3()
-                    .pb_3()
+                    .px_4()
+                    .py_3()
                     .gap_3()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
                     .overflow_y_scroll()
                     .children(fields),
             )
             .child(
-                div().p_2().border_t_1().border_color(cx.theme().border).child(
+                h_flex().p_2().border_t_1().border_color(cx.theme().border).child(
                     Button::new("open-console")
                         .ghost()
                         .small()
@@ -630,38 +659,65 @@ impl MainWindow {
     }
 }
 
+/// The height of a line of the left column.
+const SIDE_LINE: Pixels = px(28.);
+
 /// One line of the left column: a name and how many entries it has.
-fn choice(name: &'static str, count: usize, selected: bool) -> Button {
+fn choice(name: &'static str, count: usize, selected: bool, cx: &App) -> Button {
+    let theme = cx.theme();
+    let color = if selected { theme.foreground } else { theme.muted_foreground };
     Button::new(name)
         .ghost()
         .small()
         .w_full()
+        .h(SIDE_LINE)
         .selected(selected)
         .toggled(selected)
         .accessibility_label(format!("{name}, {count}"))
-        .child(h_flex().w_full().justify_between().child(name).child(count.to_string()))
+        .child(
+            h_flex()
+                .w_full()
+                .justify_between()
+                .child(name)
+                .child(div().text_xs().text_color(color).child(count.to_string())),
+        )
 }
 
 impl Render for MainWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let list = DataTable::new(&self.table).bordered(false).accessibility_label(text::LIST_LABEL);
+        let list =
+            DataTable::new(&self.table).bordered(false).stripe(true).accessibility_label(text::LIST_LABEL);
         let details = self.details(cx).map(|details| self.render_details(details, cx).into_any_element());
         let last_change = history::render_last(&self.snapshot.changes, self.closed_change, cx);
         let theme = cx.theme();
         let status = self.status(cx).into_iter().enumerate().map(|(ix, (part, is_trouble))| {
             let color = if is_trouble { theme.danger } else { theme.muted_foreground };
-            Label::new(part).id(("status", ix)).text_color(color)
+            h_flex()
+                .flex_none()
+                .gap_1()
+                .text_color(color)
+                .children(is_trouble.then(|| Icon::new(IconName::TriangleAlert).xsmall()))
+                .child(Label::new(part).id(("status", ix)).text_color(color))
         });
         let status = h_flex()
             .w_full()
             .px_3()
-            .py_1()
+            .h(px(26.))
+            .flex_none()
             .gap_4()
             .overflow_hidden()
+            .bg(theme.status_bar)
             .border_t_1()
-            .border_color(cx.theme().border)
-            .text_sm()
+            .border_color(theme.status_bar_border)
+            .text_xs()
             .children(status);
+        let title_bar = TitleBar::new().bg(theme.title_bar).border_b_0().child(
+            h_flex()
+                .gap_2()
+                // The place of the logo.
+                .child(div().size_4().flex_none())
+                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(text::APP_NAME)),
+        );
         v_flex()
             .size_full()
             .bg(cx.theme().background)
@@ -684,6 +740,8 @@ impl Render for MainWindow {
                 this.details_changed(cx);
             }))
             .on_key_down(cx.listener(Self::on_key_down))
+            // Without `occlude` Windows would find the dialog under the buttons.
+            .child(deferred(div().occlude().child(title_bar)).with_priority(TITLE_BAR_PRIORITY))
             .child(self.render_toolbar(cx))
             .child(
                 h_flex()

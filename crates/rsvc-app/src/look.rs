@@ -1,0 +1,366 @@
+//! The colours of the app, in the light and in the dark theme of Windows, and the few pieces that several parts share.
+//!
+//! The look follows HyperTask (<https://github.com/gelenmedya/hypertask>): neutral surfaces, translucent lines, a quiet
+//! selection with a small accent bar. Several values come from its `src/look/palette.rs` and `src/look/kit.rs`,
+//! Copyright (c) 2026 denfry, MIT: see `docs/third-party.md`. Here every surface is opaque.
+
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, IconName, Sizable as _, Theme, ThemeMode,
+    alert::Alert,
+    button::{Button, ButtonCustomVariant, ButtonVariants as _},
+    theme::{ThemeColor, ThemeToken, ThemeTokens},
+};
+use gpui_kit::*;
+
+/// The width of the small bar that marks what is selected.
+const MARK: Pixels = px(3.);
+
+#[derive(Clone, Copy)]
+pub struct Palette {
+    /// Title bar, toolbar, side column and status bar.
+    pub frame: Hsla,
+    /// The list and the details.
+    pub content: Hsla,
+    /// What floats above: dialogs, menus, hints.
+    pub raised: Hsla,
+    pub line: Hsla,
+    /// The border of buttons and boxes.
+    pub edge: Hsla,
+    pub text: Hsla,
+    pub secondary_text: Hsla,
+    pub accent: Hsla,
+    pub accent_hover: Hsla,
+    pub accent_pressed: Hsla,
+    /// Over the accent.
+    pub accent_text: Hsla,
+    pub violet: Hsla,
+    pub success: Hsla,
+    pub warning: Hsla,
+    pub danger: Hsla,
+    /// Over danger, success and warning.
+    pub strong_text: Hsla,
+    pub hover: Hsla,
+    pub pressed: Hsla,
+    pub selection: Hsla,
+    /// Every other row.
+    pub stripe: Hsla,
+    /// What a dialog covers.
+    pub veil: Hsla,
+}
+
+fn hex(color: u32) -> Hsla {
+    rgb(color).into()
+}
+
+impl Palette {
+    pub fn light() -> Self {
+        let black = |alpha| hex(0x000000).opacity(alpha);
+        Self {
+            frame: hex(0xF3F3F3),
+            content: hex(0xFCFCFC),
+            raised: hex(0xFFFFFF),
+            line: black(0.08),
+            edge: black(0.16),
+            text: black(0.9),
+            secondary_text: black(0.62),
+            accent: hex(0x2F6FE8),
+            accent_hover: hex(0x2A65D6),
+            accent_pressed: hex(0x2459BF),
+            accent_text: hex(0xFFFFFF),
+            violet: hex(0x7B4FE0),
+            success: hex(0x0E700E),
+            warning: hex(0x8F5200),
+            danger: hex(0xB3261A),
+            strong_text: hex(0xFFFFFF),
+            hover: black(0.04),
+            pressed: black(0.07),
+            selection: black(0.065),
+            stripe: black(0.02),
+            veil: black(0.25),
+        }
+    }
+
+    pub fn dark() -> Self {
+        let white = |alpha| hex(0xFFFFFF).opacity(alpha);
+        Self {
+            frame: hex(0x202020),
+            content: hex(0x191919),
+            raised: hex(0x2A2A2A),
+            line: white(0.08),
+            edge: white(0.14),
+            text: white(0.94),
+            secondary_text: white(0.7),
+            accent: hex(0x4F8CFF),
+            accent_hover: hex(0x6A9DFF),
+            accent_pressed: hex(0x4580EE),
+            accent_text: hex(0x101010),
+            violet: hex(0xA46BFF),
+            success: hex(0x6CCB5F),
+            warning: hex(0xFFB454),
+            danger: hex(0xFF99A4),
+            strong_text: hex(0x101010),
+            hover: white(0.06),
+            pressed: white(0.1),
+            selection: white(0.09),
+            stripe: white(0.025),
+            veil: hex(0x000000).opacity(0.45),
+        }
+    }
+
+    /// For the widgets of `gpui-component`: every colour that this app can show.
+    fn paint(&self, colors: &mut ThemeColor) {
+        let clear = transparent_black();
+        colors.background = self.content;
+        colors.foreground = self.text;
+        colors.muted = self.hover;
+        colors.muted_foreground = self.secondary_text;
+        colors.border = self.line;
+        colors.input = self.edge;
+        colors.ring = self.accent;
+        colors.caret = self.text;
+        // Selected text.
+        colors.selection = self.accent.opacity(0.35);
+        colors.overlay = self.veil;
+        colors.window_border = self.line;
+        colors.drag_border = self.accent;
+        (colors.popover, colors.popover_foreground) = (self.raised, self.text);
+
+        // "Accent" is here what lies under the pointer.
+        (colors.accent, colors.accent_foreground) = (self.hover, self.text);
+        (colors.link, colors.link_hover, colors.link_active) = (self.accent, self.accent, self.accent);
+
+        let accent = [self.accent, self.accent_hover, self.accent_pressed, self.accent_text];
+        [colors.primary, colors.primary_hover, colors.primary_active, colors.primary_foreground] = accent;
+        [
+            colors.button_primary,
+            colors.button_primary_hover,
+            colors.button_primary_active,
+            colors.button_primary_foreground,
+        ] = accent;
+        let quiet = [self.hover, self.pressed, self.selection, self.text];
+        [colors.secondary, colors.secondary_hover, colors.secondary_active, colors.secondary_foreground] =
+            quiet;
+        [
+            colors.button_secondary,
+            colors.button_secondary_hover,
+            colors.button_secondary_active,
+            colors.button_secondary_foreground,
+        ] = quiet;
+        [colors.button, colors.button_hover, colors.button_active, colors.button_foreground] =
+            [clear, self.hover, self.pressed, self.text];
+
+        let strong = |color: Hsla| [color, color.opacity(0.9), color.opacity(0.8), self.strong_text];
+        [colors.danger, colors.danger_hover, colors.danger_active, colors.danger_foreground] =
+            strong(self.danger);
+        [colors.warning, colors.warning_hover, colors.warning_active, colors.warning_foreground] =
+            strong(self.warning);
+        [colors.success, colors.success_hover, colors.success_active, colors.success_foreground] =
+            strong(self.success);
+        [colors.info, colors.info_hover, colors.info_active, colors.info_foreground] = accent;
+        colors.magenta = self.violet;
+
+        (colors.table, colors.table_head, colors.table_foot) = (clear, self.content, self.content);
+        (colors.table_head_foreground, colors.table_foot_foreground) = (self.secondary_text, self.text);
+        (colors.table_hover, colors.table_even) = (self.hover, self.stripe);
+        (colors.table_active, colors.table_active_border) = (self.selection, self.accent);
+        // The shaded rows are enough to follow a line.
+        colors.table_row_border = clear;
+        (colors.list, colors.list_head, colors.list_even) = (clear, self.content, self.stripe);
+        (colors.list_hover, colors.list_active, colors.list_active_border) =
+            (self.hover, self.selection, self.accent);
+
+        (colors.tab, colors.tab_bar, colors.tab_bar_segmented) = (clear, self.frame, self.hover);
+        (colors.tab_active, colors.tab_foreground, colors.tab_active_foreground) =
+            (self.pressed, self.secondary_text, self.text);
+        (colors.title_bar, colors.title_bar_border) = (self.frame, self.line);
+        (colors.status_bar, colors.status_bar_border) = (self.frame, self.line);
+        (colors.sidebar, colors.sidebar_foreground, colors.sidebar_border) =
+            (self.frame, self.text, self.line);
+        (colors.sidebar_accent, colors.sidebar_accent_foreground) = (self.selection, self.text);
+        (colors.scrollbar, colors.scrollbar_thumb, colors.scrollbar_thumb_hover) =
+            (clear, self.text.opacity(0.3), self.text.opacity(0.5));
+    }
+
+    /// The accent bar of the selected row is a part of its background, because the table has no other place for it. It
+    /// is a share of the width of the row: 3 px in a window of normal size.
+    fn mark_row(&self, tokens: &mut ThemeTokens) {
+        const SHARE: f32 = 0.0035;
+        let (bar, row) =
+            (linear_color_stop(self.accent, SHARE), linear_color_stop(self.selection, SHARE + 0.0001));
+        tokens.table_active = ThemeToken::new(self.selection, linear_gradient(90., bar, row));
+    }
+}
+
+/// Takes the light or dark theme of Windows. To be called at the start and whenever it changes.
+pub fn apply(window: &Window, cx: &mut App) {
+    load(window.appearance().into(), cx);
+}
+
+fn load(mode: ThemeMode, cx: &mut App) {
+    // It loads the colours of the library, so ours go on afterwards.
+    Theme::change(mode, None, cx);
+    Theme::update(cx, |theme| {
+        let palette = if mode.is_dark() { Palette::dark() } else { Palette::light() };
+        palette.paint(&mut theme.colors);
+        palette.mark_row(&mut theme.tokens);
+        (theme.radius, theme.radius_lg) = (px(6.), px(8.));
+        theme.shadow = false;
+    });
+}
+
+/// The bar on the left of the selected line of the side column.
+pub fn mark(cx: &App) -> Div {
+    div().absolute().left_0().top(px(7.)).bottom(px(7.)).w(MARK).rounded_full().bg(cx.theme().primary)
+}
+
+/// A title above a group of lines. A screen reader does not need it: each line says what it is.
+pub fn caption(text: &'static str, cx: &App) -> Div {
+    div().px_2().pt_2().pb_1().text_xs().text_color(cx.theme().muted_foreground).child(text)
+}
+
+/// Makes a button evident without filling it with colour: what it does is important, not urged.
+pub fn evident(button: Button, cx: &App) -> Button {
+    let (accent, text) = (cx.theme().primary, cx.theme().foreground);
+    let style = ButtonCustomVariant::new(cx).color(accent).foreground(text);
+    button.outline().custom(style.hover(accent.opacity(0.3)).active(accent.opacity(0.4)))
+}
+
+/// Something to know, in a box: calm, or evident if it is a warning.
+pub fn notice(id: impl Into<ElementId>, message: impl Into<SharedString>, warns: bool, cx: &App) -> Alert {
+    let theme = cx.theme();
+    let (icon, color, ground, edge) = if warns {
+        let color = theme.warning;
+        (IconName::TriangleAlert, color, color.opacity(0.14), color.opacity(0.55))
+    } else {
+        (IconName::Info, theme.muted_foreground, theme.muted, theme.border)
+    };
+    Alert::new(id, message.into())
+        .icon(Icon::new(icon).text_color(color))
+        .small()
+        .text_color(if warns { theme.foreground } else { theme.muted_foreground })
+        .bg(ground)
+        .border_color(edge)
+}
+
+/// What is seen of a translucent colour over an opaque one.
+#[cfg(test)]
+pub fn over(color: Hsla, ground: Hsla) -> Hsla {
+    let (top, ground) = (color.to_rgb(), ground.to_rgb());
+    let mix = |top_part: f32, ground_part: f32| top_part * top.a + ground_part * (1. - top.a);
+    Rgba { r: mix(top.r, ground.r), g: mix(top.g, ground.g), b: mix(top.b, ground.b), a: 1. }.into()
+}
+
+/// As defined by WCAG 2: from 1 to 21. Normal text needs at least 4.5.
+#[cfg(test)]
+pub fn contrast(text: Hsla, ground: Hsla) -> f32 {
+    let luminance = |color: Hsla| {
+        let color = color.to_rgb();
+        let linear =
+            |part: f32| if part <= 0.04045 { part / 12.92 } else { ((part + 0.055) / 1.055).powf(2.4) };
+        0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+    };
+    let (text, ground) = (luminance(over(text, ground)), luminance(ground));
+    (text.max(ground) + 0.05) / (text.min(ground) + 0.05)
+}
+
+#[cfg(test)]
+mod tests {
+    // Not `super::*`: it would bring in GPUI's own `test`, which then expands into itself without end.
+    use super::{Hsla, Palette, contrast, hex, over};
+    use gpui_kit::component::{Theme, ThemeMode};
+    use gpui_kit::{TestAppContext, WindowAppearance};
+
+    const NORMAL_TEXT: f32 = 4.5;
+
+    #[test]
+    fn contrast_is_measured_as_in_the_standard() {
+        assert!((contrast(hex(0x000000), hex(0xFFFFFF)) - 21.).abs() < 0.01);
+        assert!((contrast(hex(0x777777), hex(0xFFFFFF)) - 4.48).abs() < 0.01);
+        assert!((contrast(hex(0x000000).opacity(0.5), hex(0xFFFFFF)) - 3.95).abs() < 0.05);
+    }
+
+    #[test]
+    fn every_text_can_be_read() {
+        for (theme, palette) in [("light", Palette::light()), ("dark", Palette::dark())] {
+            let mut grounds: Vec<(String, Hsla)> = Vec::new();
+            let surfaces =
+                [("frame", palette.frame), ("content", palette.content), ("raised", palette.raised)];
+            let layers = [
+                ("hover", palette.hover),
+                ("pressed", palette.pressed),
+                ("selection", palette.selection),
+                ("stripe", palette.stripe),
+                ("warning", palette.warning.opacity(0.14)),
+            ];
+            for (name, surface) in surfaces {
+                grounds.push((name.into(), surface));
+                grounds.extend(
+                    layers.map(|(layer, color)| (format!("{layer} on {name}"), over(color, surface))),
+                );
+            }
+            let texts = [
+                ("text", palette.text),
+                ("secondary", palette.secondary_text),
+                ("success", palette.success),
+                ("warning", palette.warning),
+                ("danger", palette.danger),
+            ];
+            for (ground_name, ground) in &grounds {
+                for (name, text) in texts {
+                    let contrast = contrast(text, *ground);
+                    assert!(contrast >= NORMAL_TEXT, "{theme}: {name} on {ground_name} is {contrast}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_text_over_a_colour_can_be_read() {
+        for palette in [Palette::light(), Palette::dark()] {
+            for accent in [palette.accent, palette.accent_hover, palette.accent_pressed] {
+                assert!(contrast(palette.accent_text, accent) >= NORMAL_TEXT);
+            }
+            for color in [palette.danger, palette.success, palette.warning] {
+                assert!(contrast(palette.strong_text, color) >= NORMAL_TEXT);
+            }
+            // The evident buttons, at rest, under the pointer and pressed.
+            for surface in [palette.frame, palette.raised] {
+                for alpha in [0.2, 0.3, 0.4] {
+                    let ground = over(palette.accent.opacity(alpha), surface);
+                    assert!(contrast(palette.text, ground) >= NORMAL_TEXT);
+                }
+            }
+        }
+    }
+
+    /// A border or a mark needs less than a text, but has to be seen.
+    #[test]
+    fn the_accent_stands_out_from_every_surface() {
+        for palette in [Palette::light(), Palette::dark()] {
+            for surface in [palette.frame, palette.content, palette.raised] {
+                assert!(contrast(palette.accent, over(palette.selection, surface)) >= 3.);
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_widgets_get_the_colours_of_each_theme(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.add_empty_window();
+        for (mode, palette) in [(ThemeMode::Dark, Palette::dark()), (ThemeMode::Light, Palette::light())] {
+            window.update(|_, cx| {
+                super::load(mode, cx);
+                let theme = Theme::global(cx);
+                assert_eq!(theme.mode, mode);
+                assert_eq!((theme.background, theme.primary), (palette.content, palette.accent));
+                // The widgets paint with the tokens, which have to follow.
+                assert_eq!(theme.tokens.button_primary.color, palette.accent);
+                assert_eq!(theme.tokens.table_even.color, palette.stripe);
+                let row = theme.tokens.table_active;
+                assert_eq!(row.color, palette.selection);
+                assert_ne!(row.background, palette.selection.into(), "the accent bar is a part of it");
+            });
+        }
+        assert_eq!(ThemeMode::from(WindowAppearance::Dark), ThemeMode::Dark);
+    }
+}
