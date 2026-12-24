@@ -109,6 +109,9 @@ pub trait ServiceControl: ServiceSource {
     fn start(&mut self, name: &ServiceName) -> Result<(), SourceError>;
     fn stop(&mut self, name: &ServiceName) -> Result<(), SourceError>;
     fn set_start_type(&mut self, name: &ServiceName, to: StartType) -> Result<(), SourceError>;
+    /// It asks the user to confirm, or for the password, in a window that other programs cannot touch. `false`: the user
+    /// did not, and nothing was changed.
+    fn set_account(&mut self, name: &ServiceName, to: &str) -> Result<bool, SourceError>;
     fn set_on_failure(&mut self, name: &ServiceName, to: &OnFailure) -> Result<(), SourceError>;
 }
 

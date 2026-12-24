@@ -26,6 +26,7 @@ fn service(name: &str, running: bool, start_type: StartType, needs: &[&str]) -> 
             depends_on: needs.collect(),
             recovery: Loadable::Ready(Recovery::default()),
             protected: Loadable::Ready(false),
+            shares_process: false,
             description: Loadable::Pending,
         }),
         provenance: Loadable::Pending,
@@ -111,6 +112,10 @@ fn execute(pc: &mut Snapshot, commands: &[Command]) {
                 let Loadable::Ready(recovery) = &mut config(service).recovery else { panic!() };
                 assert_eq!(recovery.on_failure, *from);
                 recovery.on_failure = to.clone();
+            }),
+            Command::SetAccount { name, from, to } => change(pc, &name.0, |service| {
+                assert_eq!(config(service).account, *from);
+                config(service).account = to.clone();
             }),
             _ => panic!("not for services"),
         }
@@ -516,4 +521,70 @@ fn when_what_happens_if_it_fails_cannot_be_changed() {
     assert_eq!(plan.effects[0].names[1], "Then always: run a.exe".into());
     change(&mut pc, "X", |service| service.status.is_user_copy = true);
     assert_eq!(ask(&pc, "X"), Err(Refusal::UserCopy));
+}
+
+#[test]
+fn another_account() {
+    let mut pc = chain();
+    let to = |account: &str| [Change::SetAccount(account.into())];
+    let plan = ask(&pc, "E", &to(r".\Ann")).unwrap();
+    assert_eq!(plan.title(), "Change the account of “The E”?");
+    assert_eq!(plan.effects[0].names, [r"from Local System to .\Ann".into()]);
+    assert!(plan.notes[1].contains(r"the password of .\Ann"), "{:?}", plan.notes);
+    assert_eq!((plan.also, plan.warnings), (None, vec![]), "it is stopped");
+    let plan = ask(&pc, "A", &to(r"NT AUTHORITY\LocalService")).unwrap();
+    assert!(plan.notes[1].contains("confirm it again"));
+    assert_eq!(plan.also, Some(Change::Restart));
+    let with_restart = [&to(r"NT AUTHORITY\LocalService")[..], &[Change::Restart]].concat();
+    let plan = ask(&pc, "A", &with_restart).unwrap();
+    assert!(matches!(plan.commands[..], [Command::SetAccount { .. }, Command::RestartService { .. }]));
+    assert_eq!(verify(&pc, &plan.commands), Ok(()));
+
+    // All the properties together, and back.
+    let failure = on_failure(&[(RecoveryAction::Restart, 0)], None);
+    let all = [Change::SetStartType(Disabled), Change::SetOnFailure(failure), to(r".\Ann")[0].clone()];
+    let before = pc.clone();
+    let plan = ask(&pc, "A", &all).unwrap();
+    assert!(
+        matches!(plan.commands[0], Command::SetAccount { .. }),
+        "the one that can be refused is the first"
+    );
+    assert_eq!(
+        plan.title(),
+        "Change the account of “The A”, disable it and change what happens if it fails?"
+    );
+    assert_eq!(verify(&pc, &plan.commands), Ok(()));
+    let mut again = plan.commands.clone();
+    again[1] = again[0].clone();
+    assert!(verify(&pc, &again).is_err());
+    execute(&mut pc, &plan.commands);
+    assert_eq!(is_in_place(&pc, &plan.commands[0]), Some(true));
+    let back = undo(&pc, &plan.commands).unwrap().unwrap();
+    assert!(back.warnings[0].contains("anything on this PC"), "{:?}", back.warnings);
+    assert!(back.notes.iter().any(|note| note.contains(r"the password of .\Ann will be needed")));
+    let mut undone = pc.clone();
+    execute(&mut undone, &back.commands);
+    assert_eq!(undone.services, before.services);
+    change(&mut pc, "A", |service| config(service).account = r".\Bob".into());
+    assert_eq!(undo(&pc, &plan.commands[..1]), Err(Refusal::ChangedSince));
+}
+
+#[test]
+fn accounts_that_cannot_be_changed() {
+    let ask = |pc: &Snapshot, name: &str, to: &str| {
+        plan(pc, &id(name), &[Change::SetAccount(to.into())]).map(|_| ()).unwrap_err()
+    };
+    let mut pc = pc(vec![service("RpcSs", true, Automatic, &[]), service("X", true, Manual, &[])]);
+    assert_eq!(ask(&pc, "RpcSs", r".\Ann"), Refusal::Essential);
+    assert_eq!(ask(&pc, "X", "localsystem"), Refusal::NothingToDo);
+    for wrong in ["Ann", r"NT SERVICE\Other", r"NT AUTHORITY\Other", ".\\a\nb"] {
+        assert_eq!(ask(&pc, "X", wrong), Refusal::Invalid, "{wrong:?}");
+    }
+    change(&mut pc, "X", |service| config(service).account = r"NT SERVICE\Other".into());
+    assert_eq!(ask(&pc, "X", r".\Ann"), Refusal::NotKnown, "it could not be put back");
+    change(&mut pc, "X", |service| config(service).shares_process = true);
+    assert_eq!(ask(&pc, "X", r".\Ann"), Refusal::SharesProcess);
+    assert_eq!(can_set_account(&pc, &id("X")), Err(Refusal::SharesProcess));
+    change(&mut pc, "X", |service| service.status.is_user_copy = true);
+    assert_eq!(ask(&pc, "X", r".\Ann"), Refusal::UserCopy);
 }

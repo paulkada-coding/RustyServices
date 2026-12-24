@@ -9,17 +9,25 @@ use rsvc_core::{
     source::{ChangeSource, ServiceSource, TaskSource},
 };
 use rsvc_platform::{
+    approval,
     helper::{self, HELPER_FILE, Helper},
     pipe::Listener,
 };
 use std::{
     io::{Read as _, Write as _},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
 use windows::{
-    Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW},
+    Win32::{
+        Foundation::WPARAM,
+        System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW},
+        UI::WindowsAndMessaging::{FindWindowW, IDNO, IDYES, IsWindow, PostMessageW, WM_COMMAND},
+    },
     core::{HSTRING, w},
 };
 
@@ -48,6 +56,33 @@ pub fn is_virtual_machine() -> bool {
     })
 }
 
+/// What the user answers to the questions of the helper, and how many there were.
+static SAYS_YES: AtomicBool = AtomicBool::new(true);
+static QUESTIONS: AtomicUsize = AtomicUsize::new(0);
+
+/// These tests have administrator rights too, or Windows would not let them press the button.
+fn answer_questions() {
+    loop {
+        thread::sleep(Duration::from_millis(50));
+        // SAFETY: the texts live until the end of the call. A window that has gone away in the meantime is an error.
+        unsafe {
+            // The class of the simplest windows with a question.
+            let Ok(question) = FindWindowW(w!("#32770"), &HSTRING::from(approval::TITLE)) else { continue };
+            // It appears a little before it can answer.
+            thread::sleep(Duration::from_millis(300));
+            let button = if SAYS_YES.load(Ordering::SeqCst) { IDYES } else { IDNO };
+            if PostMessageW(Some(question), WM_COMMAND, WPARAM(button.0 as usize), Default::default()).is_ok()
+            {
+                QUESTIONS.fetch_add(1, Ordering::SeqCst);
+            }
+            let end = Instant::now() + Duration::from_secs(5);
+            while IsWindow(Some(question)).as_bool() && Instant::now() < end {
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+}
+
 struct Test {
     helper: Helper,
     services: rsvc_services::WindowsServices,
@@ -68,6 +103,7 @@ pub fn run() -> usize {
         tasks: Default::default(),
         failed: 0,
     };
+    thread::spawn(answer_questions);
     test.commands();
     test.hostile_requests();
     test.hostile_messages();
@@ -107,7 +143,8 @@ impl Test {
         let snapshot = self.snapshot();
         let ours = snapshot.services.iter().filter(|service| service.status.name.0.starts_with("rsvc-test-"));
         let state = |service: &Arc<Service>| {
-            let config = service.config.ready().map(|config| (config.start_type, &config.recovery));
+            let config =
+                service.config.ready().map(|config| (config.start_type, &config.account, &config.recovery));
             format!("{} {:?} {config:?}", service.status.name.0, service.status.state)
         };
         let task = snapshot.tasks[0].status.ready().map(|status| status.state != TaskState::Disabled);
@@ -181,6 +218,7 @@ impl Test {
         }
         self.change(&base, &[Change::Stop]);
         self.recovery(&base);
+        self.accounts(&base);
 
         let (_, answer) = self.execute(&service("rsvc-test-fails"), &[Change::Start]);
         let failed = matches!(&answer, Answer::Failed { done: 0, problem } if problem.code != 0);
@@ -228,6 +266,60 @@ impl Test {
         self.there_and_back(entry, &[choices[0].clone(), Change::SetStartType(StartType::Disabled)]);
     }
 
+    /// The users with a password are tested from the window: only Windows can ask for it. The service has to be stopped.
+    fn accounts(&mut self, entry: &EntryId) {
+        let to = |account: &str| Change::SetAccount(account.into());
+        let accounts = [
+            to("LocalSystem"),
+            to(r"NT AUTHORITY\LocalService"),
+            to(r"NT AUTHORITY\NetworkService"),
+            to(r"NT SERVICE\rsvc-test-base"),
+        ];
+        let before = self.state();
+        SAYS_YES.store(false, Ordering::SeqCst);
+        let (_, answer) = self.execute(entry, &accounts[1..2]);
+        self.check("the user says no", answer == Answer::Refused(Refusal::Declined), &answer);
+        let after = self.state();
+        self.check("  nothing changed", after == before, (&before, &after));
+        SAYS_YES.store(true, Ordering::SeqCst);
+
+        let asked = QUESTIONS.load(Ordering::SeqCst);
+        let mut changes = 0;
+        for (ix, from) in accounts.iter().enumerate() {
+            if ix > 0 {
+                self.change(entry, std::slice::from_ref(from));
+                changes += 1;
+            }
+            // Windows has to accept it also when it starts.
+            self.change(entry, &[Change::Start]);
+            self.change(entry, &[Change::Stop]);
+            for to in accounts.iter().filter(|to| *to != from) {
+                self.there_and_back(entry, std::slice::from_ref(to));
+                changes += 2;
+            }
+        }
+        self.change(entry, &accounts[..1]);
+        let failure = OnFailure {
+            actions: vec![(RecoveryAction::Restart, 1000)],
+            forget_after: Some(60),
+            on_errors: false,
+        };
+        let all =
+            [accounts[1].clone(), Change::SetStartType(StartType::Disabled), Change::SetOnFailure(failure)];
+        self.there_and_back(entry, &all);
+        changes += 3;
+        let asked = QUESTIONS.load(Ordering::SeqCst) - asked;
+        self.check("the user was asked every time", asked == changes, (asked, changes));
+
+        let nobody = [to(r".\rsvc-test-nobody")];
+        let before = self.state();
+        let (_, answer) = self.execute(entry, &nobody);
+        let failed = matches!(&answer, Answer::Failed { done: 0, problem } if problem.code != 0);
+        self.check("a user that does not exist", failed, &answer);
+        let after = self.state();
+        self.check("  nothing changed", after == before, (&before, &after));
+    }
+
     /// Well written, but not something that the app would ask.
     fn hostile_requests(&mut self) {
         let name = |name: &str| ServiceName(name.into());
@@ -241,6 +333,12 @@ impl Test {
             from: OnFailure::default(),
             to: OnFailure { actions: vec![(action, 0)], ..Default::default() },
         };
+        let run_as = |target: &str, to: &str| Command::SetAccount {
+            name: name(target),
+            from: "LocalSystem".into(),
+            to: to.into(),
+        };
+        let asked = QUESTIONS.load(Ordering::SeqCst);
         let mut requests = vec![
             ("an essential service", vec![stop("RpcSs")], Refusal::Essential),
             ("the start of an essential service", vec![set("RpcSs", from, to)], Refusal::Essential),
@@ -264,6 +362,17 @@ impl Test {
             (
                 "a command that it does not have",
                 vec![fail("rsvc-test-base", RecoveryAction::RunCommand)],
+                Refusal::Invalid,
+            ),
+            ("the account of an essential service", vec![run_as("RpcSs", "LocalSystem")], Refusal::Essential),
+            (
+                "the account of a service that shares its process",
+                vec![run_as("Dhcp", "LocalSystem")],
+                Refusal::SharesProcess,
+            ),
+            (
+                "the account of another service",
+                vec![run_as("rsvc-test-base", r"NT SERVICE\TrustedInstaller")],
                 Refusal::Invalid,
             ),
             ("nothing", vec![], Refusal::Invalid),
@@ -292,6 +401,8 @@ impl Test {
         }
         let after = self.state();
         self.check("  nothing changed", after == before, (&before, &after));
+        let questions = QUESTIONS.load(Ordering::SeqCst) - asked;
+        self.check("  nobody was asked anything", questions == 0, questions);
         self.change(&service("rsvc-test-base"), &[Change::Stop]);
     }
 

@@ -1,4 +1,5 @@
 use rsvc_core::{
+    account,
     change::{self, Command, Refusal},
     model::{Loadable, Service, ServiceName, ServiceState, Snapshot, StartType, Task, TaskPath, TaskState},
     protocol::Answer,
@@ -25,6 +26,8 @@ enum Halt {
     Problem(Problem),
     /// Still starting or stopping when we gave up waiting.
     Slow,
+    /// The user did not confirm.
+    Declined,
 }
 
 impl From<SourceError> for Halt {
@@ -49,6 +52,11 @@ impl<S: ServiceControl, T: TaskControl> Executor<S, T> {
             match self.run(command) {
                 Ok(()) => {}
                 Err(Halt::Slow) => return Answer::Unfinished,
+                Err(Halt::Declined) if done == 0 => return Answer::Refused(Refusal::Declined),
+                Err(Halt::Declined) => {
+                    let problem = Problem { code: 0, message: Refusal::Declined.to_string().into() };
+                    return Answer::Failed { done, problem };
+                }
                 Err(Halt::Problem(problem)) => return Answer::Failed { done, problem },
             }
         }
@@ -107,6 +115,17 @@ impl<S: ServiceControl, T: TaskControl> Executor<S, T> {
                 [name].into_iter().chain(dependents.iter().rev()).try_for_each(|name| self.start(name))
             }
             Command::SetStartType { name, to, .. } => self.set_start_type(name, *to),
+            Command::SetAccount { name, to, .. } => {
+                if !self.services.set_account(name, to)? {
+                    return Err(Halt::Declined);
+                }
+                let now = self.services.config(name)?.account;
+                if account::is_same(&now, to, name) {
+                    Ok(())
+                } else {
+                    Err(explain("Windows did not keep the change."))
+                }
+            }
             Command::SetOnFailure { name, to, .. } => {
                 self.services.set_on_failure(name, to)?;
                 let now = self.services.config(name)?.recovery;

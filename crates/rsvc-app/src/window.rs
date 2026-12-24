@@ -909,6 +909,7 @@ mod tests {
         point, px,
     };
     use rsvc_core::{
+        account::AccountKind,
         change::{Change, Command, Refusal},
         demo::Demo,
         history::{Outcome, Record},
@@ -1426,6 +1427,36 @@ mod tests {
         assert!(matches!(&request.commands[..],
             [Command::SetStartType { name, to: StartType::Manual, .. }, Command::SetOnFailure { to, .. }]
                 if *name == service.status.name && to.actions[0] == (RecoveryAction::Restart, 60_000)));
+    }
+
+    #[gpui_kit::test]
+    fn a_user_is_written_by_name(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        select_running(&test, cx);
+        cx.simulate_keystrokes("alt-enter");
+        draw(cx);
+        let form = test.view.read_with(cx, |view, _| view.properties.clone().unwrap().upgrade().unwrap());
+        let changes = |cx: &mut VisualTestContext| form.read_with(cx, |form, _| form.changes());
+        form.update(cx, |form, cx| {
+            form.choose_account(AccountKind::User, "");
+            cx.notify();
+        });
+        draw(cx);
+        assert_eq!(changes(cx), [], "there is no name yet");
+        click("user".into(), cx);
+        cx.simulate_input("Ann");
+        assert_eq!(changes(cx), [Change::SetAccount(r".\Ann".into())]);
+        form.update(cx, |form, _| form.choose_account(AccountKind::User, "a|b"));
+        assert_eq!(changes(cx), [], "Windows has no such names");
+        form.update(cx, |form, _| form.choose_account(AccountKind::System, ""));
+        assert_eq!(changes(cx), [], "it is the present one");
+        form.update(cx, |form, _| form.choose_account(AccountKind::LocalService, ""));
+        draw(cx);
+        click("continue".into(), cx);
+        press_confirm(cx);
+        let [request] = &asked(&test)[..] else { panic!("exactly one") };
+        assert!(matches!(&request.commands[..], [Command::SetAccount { to, .. }]
+            if to == r"NT AUTHORITY\LocalService"));
     }
 
     #[gpui_kit::test]

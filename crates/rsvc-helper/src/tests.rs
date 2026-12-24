@@ -25,6 +25,8 @@ struct World {
     /// Drivers that need a service.
     drivers: HashMap<&'static str, &'static str>,
     on_failure: HashMap<String, OnFailure>,
+    accounts: HashMap<String, String>,
+    declines: bool,
     fails: HashSet<String>,
     never_ends: HashSet<&'static str>,
     ignores_changes: bool,
@@ -112,7 +114,7 @@ impl ServiceSource for Pc {
         Ok(ServiceConfig {
             start_type: *start_type,
             triggers: Vec::new(),
-            account: String::new(),
+            account: world.accounts.get(&*name.0).cloned().unwrap_or_default(),
             command: String::new(),
             depends_on: needs.iter().map(|n| Dependency::Service(ServiceName((*n).into()))).collect(),
             recovery: Loadable::Ready(Recovery {
@@ -120,6 +122,7 @@ impl ServiceSource for Pc {
                 command: String::new(),
             }),
             protected: Loadable::Ready(false),
+            shares_process: false,
             description: Loadable::Pending,
         })
     }
@@ -149,6 +152,15 @@ impl ServiceControl for Pc {
             world.services.iter_mut().find(|service| service.0 == &*name.0).unwrap().2 = to;
         }
         Ok(())
+    }
+
+    fn set_account(&mut self, name: &ServiceName, to: &str) -> Result<bool, SourceError> {
+        self.act("account", &name.0)?;
+        let mut world = self.0.borrow_mut();
+        if !world.declines && !world.ignores_changes {
+            world.accounts.insert(name.0.to_string(), to.into());
+        }
+        Ok(!world.declines)
     }
 
     fn set_on_failure(&mut self, name: &ServiceName, to: &OnFailure) -> Result<(), SourceError> {
@@ -381,4 +393,23 @@ fn what_happens_if_a_service_fails() {
     let essential = Command::SetOnFailure { name, from, to };
     assert_eq!(pc.execute(&[essential]), Answer::Refused(Refusal::Essential));
     assert!(pc.done().is_empty());
+}
+
+#[test]
+fn an_account_changes_only_if_the_user_confirms() {
+    let pc = pc();
+    let account = Change::SetAccount(r".\Ann".into());
+    let commands = pc.plan("User", &[Change::SetStartType(StartType::Disabled), account.clone()]);
+    pc.0.borrow_mut().declines = true;
+    assert_eq!(pc.execute(&commands), Answer::Refused(Refusal::Declined));
+    assert_eq!(pc.done(), ["account User"], "nothing else was done");
+    let stop_first = pc.plan("User", &[Change::Stop, account]);
+    assert!(matches!(pc.execute(&stop_first), Answer::Failed { done: 1, .. }));
+    pc.0.borrow_mut().declines = false;
+    let commands = pc.plan("User", &[Change::SetAccount(r".\Ann".into())]);
+    pc.0.borrow_mut().ignores_changes = true;
+    assert!(matches!(pc.execute(&commands), Answer::Failed { done: 0, .. }));
+    pc.0.borrow_mut().ignores_changes = false;
+    assert_eq!(pc.execute(&commands), Answer::Done);
+    assert_eq!(pc.0.borrow().accounts["User"], r".\Ann");
 }

@@ -2,6 +2,7 @@
 //! user, and its commands will be executed by a separate program, which checks them again.
 
 use crate::{
+    account::{self, AccountKind},
     model::{
         Dependency, Loadable, OnFailure, Origin, RecoveryAction, Service, ServiceConfig, ServiceName,
         ServiceState, Snapshot, StartType, Task, TaskPath, TaskState,
@@ -25,6 +26,7 @@ pub enum Change {
     Restart,
     SetStartType(StartType),
     SetOnFailure(OnFailure),
+    SetAccount(String),
     EnableTask,
     DisableTask,
     RunTask,
@@ -61,6 +63,12 @@ pub enum Command {
         from: OnFailure,
         to: OnFailure,
     },
+    /// There is no password here: if it is needed, the program with administrator rights asks for it.
+    SetAccount {
+        name: ServiceName,
+        from: String,
+        to: String,
+    },
     SetTaskEnabled {
         path: TaskPath,
         from: bool,
@@ -96,6 +104,10 @@ pub enum Refusal {
     /// It cannot start because this service is disabled: itself, or one that it needs.
     Disabled(Arc<str>),
     UserCopy,
+    /// The account only: services in the same process must have the same.
+    SharesProcess,
+    /// The user did not confirm it, or did not give the password.
+    Declined,
     /// It is already as asked, or the question makes no sense in this state.
     NothingToDo,
     /// Undo only: somebody changed it again after us.
@@ -135,6 +147,13 @@ impl fmt::Display for Refusal {
                 f,
                 "Windows makes this service again at each sign-in, so its properties cannot be changed here."
             ),
+            Self::SharesProcess => {
+                write!(
+                    f,
+                    "It can run in the same process as other services, which all have the same account."
+                )
+            }
+            Self::Declined => write!(f, "It was not confirmed."),
             Self::NothingToDo => write!(f, "It is already so."),
             Self::ChangedSince => write!(f, "It was changed again in the meantime."),
             Self::Different => {
@@ -181,6 +200,9 @@ pub struct Offers {
     pub refused: Vec<Refusal>,
 }
 
+/// All the properties of a service together. A stop or a restart is suggested only next to a single change.
+const MAX_COMMANDS: usize = 3;
+
 /// Much more than any service has.
 const MAX_ACTIONS: usize = 32;
 
@@ -207,6 +229,11 @@ pub fn offers(snapshot: &Snapshot, entry: &EntryId) -> Offers {
         }
     }
     offers
+}
+
+/// Why the account of a service cannot be changed.
+pub fn can_set_account(snapshot: &Snapshot, entry: &EntryId) -> Result<(), Refusal> {
+    Planner::new(snapshot, entry)?.account().map(|_| ())
 }
 
 /// `changes` are for the same entry, and are put in an order that works.
@@ -253,6 +280,15 @@ pub fn undo(snapshot: &Snapshot, commands: &[Command]) -> Result<Option<Plan>, R
                 }
                 Change::SetOnFailure(from.clone())
             }
+            Command::SetAccount { name, from, to } => {
+                let now = Planner::new(snapshot, &EntryId::Service(name.clone()))?.account()?;
+                if account::is_same(&now, from, name) {
+                    continue;
+                } else if !account::is_same(&now, to, name) {
+                    return Err(Refusal::ChangedSince);
+                }
+                Change::SetAccount(from.clone())
+            }
             Command::SetTaskEnabled { from: true, .. } => Change::EnableTask,
             Command::SetTaskEnabled { from: false, .. } => Change::DisableTask,
             Command::RestartService { .. } | Command::RunTask { .. } | Command::StopTask { .. } => continue,
@@ -282,7 +318,7 @@ pub fn undo(snapshot: &Snapshot, commands: &[Command]) -> Result<Option<Plan>, R
 pub fn verify(snapshot: &Snapshot, commands: &[Command]) -> Result<(), Refusal> {
     let Some(first) = commands.first() else { return Err(Refusal::Invalid) };
     let entry = first.entry();
-    if commands.len() > 2 || commands.iter().any(|command| command.entry() != entry) {
+    if commands.len() > MAX_COMMANDS || commands.iter().any(|command| command.entry() != entry) {
         return Err(Refusal::Invalid);
     }
     let mut planner = Planner::new(snapshot, &entry)?;
@@ -295,6 +331,7 @@ pub fn verify(snapshot: &Snapshot, commands: &[Command]) -> Result<(), Refusal> 
         Command::RestartService { .. } => Change::Restart,
         Command::SetStartType { to, .. } => Change::SetStartType(*to),
         Command::SetOnFailure { to, .. } => Change::SetOnFailure(to.clone()),
+        Command::SetAccount { to, .. } => Change::SetAccount(to.clone()),
         Command::SetTaskEnabled { to: true, .. } => Change::EnableTask,
         Command::SetTaskEnabled { to: false, .. } => Change::DisableTask,
         Command::RunTask { .. } => Change::RunTask,
@@ -333,6 +370,10 @@ pub fn is_in_place(snapshot: &Snapshot, command: &Command) -> Option<bool> {
         Command::SetStartType { name, to, .. } => {
             let service = snapshot.services.iter().find(|service| service.status.name == *name)?;
             Some(service.config.ready()?.start_type == *to)
+        }
+        Command::SetAccount { name, to, .. } => {
+            let service = snapshot.services.iter().find(|service| service.status.name == *name)?;
+            Some(account::is_same(&service.config.ready()?.account, to, name))
         }
         Command::SetOnFailure { name, to, .. } => {
             let service = snapshot.services.iter().find(|service| service.status.name == *name)?;
@@ -461,6 +502,7 @@ struct Planner<'a> {
     new_start_type: Option<StartType>,
     /// What happens if it fails, after the changes already planned.
     new_on_failure: Option<OnFailure>,
+    new_account: Option<String>,
     plan: Plan,
 }
 
@@ -507,7 +549,14 @@ impl<'a> Planner<'a> {
             notes: Vec::new(),
             also: None,
         };
-        Ok(Self { target, then: Vec::new(), new_start_type: None, new_on_failure: None, plan })
+        Ok(Self {
+            target,
+            then: Vec::new(),
+            new_start_type: None,
+            new_on_failure: None,
+            new_account: None,
+            plan,
+        })
     }
 
     /// What to offer: the changes that would not change anything are left out.
@@ -535,8 +584,10 @@ impl<'a> Planner<'a> {
         let mut changes = changes.to_vec();
         changes.sort_by_key(|change| match change {
             Change::Stop => 0,
-            Change::Start | Change::Restart => 2,
-            _ => 1,
+            // The only one that the user can still refuse: before the others, so that nothing is left half done.
+            Change::SetAccount(_) => 1,
+            Change::Start | Change::Restart => 3,
+            _ => 2,
         });
         planner.new_start_type = changes.iter().find_map(|change| match change {
             Change::SetStartType(to) => Some(*to),
@@ -560,6 +611,7 @@ impl<'a> Planner<'a> {
             (Target::Service { .. }, Change::Restart) => self.stop(true),
             (Target::Service { .. }, Change::SetStartType(to)) => self.set_start_type(*to),
             (Target::Service { .. }, Change::SetOnFailure(to)) => self.set_on_failure(to),
+            (Target::Service { .. }, Change::SetAccount(to)) => self.set_account(to),
             (Target::Task { task, state }, change) => self.change_task(task, state, change),
             (Target::Service { .. }, _) => Err(Refusal::NothingToDo),
         }
@@ -864,6 +916,70 @@ impl<'a> Planner<'a> {
         Ok(())
     }
 
+    /// The present account. An error if it cannot be changed, or if it could not be put back.
+    fn account(&self) -> Result<String, Refusal> {
+        let Target::Service { service, config, .. } = &self.target else {
+            return Err(Refusal::NothingToDo);
+        };
+        if service.status.is_user_copy {
+            return Err(Refusal::UserCopy);
+        }
+        Self::check(&[service])?;
+        if config.shares_process {
+            return Err(Refusal::SharesProcess);
+        } else if AccountKind::of(&config.account, &service.status.name).is_none() {
+            return Err(Refusal::NotKnown);
+        }
+        Ok(self.new_account.as_ref().unwrap_or(&config.account).clone())
+    }
+
+    fn set_account(&mut self, to: &str) -> Result<(), Refusal> {
+        let from = self.account()?;
+        let Target::Service { service, state, .. } = &self.target else {
+            return Err(Refusal::NothingToDo);
+        };
+        let (service, state) = (*service, *state);
+        let name = &service.status.name;
+        let kind = AccountKind::of(to, name).ok_or(Refusal::Invalid)?;
+        if account::is_same(&from, to, name) {
+            return Err(Refusal::NothingToDo);
+        }
+        let (old, new) = (words::account(&from, name), words::account(to, name));
+        self.plan.effects.push(Effect {
+            text: "It will run with another account:",
+            names: vec![format!("from {old} to {new}").into()],
+        });
+        if kind == AccountKind::System {
+            self.warn(
+                "Local System can do anything on this PC: choose it only for a program you trust.".into(),
+            );
+        }
+        if service.provenance.ready().is_some_and(|found| found.origin == Origin::Windows) {
+            self.warn(format!("It is part of Windows, which expects it to run as {old}."));
+        }
+        self.warn_about(&[service]);
+        let notes = &mut self.plan.notes;
+        notes
+            .push("It may not start any more, if the new account cannot open the files that it uses.".into());
+        if account::needs_password(to, name) {
+            notes.push(format!(
+                "Windows will ask for the password of {new}: not the PIN. It goes to Windows and is not kept by this app. The account will also be allowed to run services."
+            ));
+        } else {
+            notes.push("You will be asked to confirm it again, in a separate window.".into());
+        }
+        if account::needs_password(&from, name) {
+            notes.push(format!("To go back, the password of {old} will be needed."));
+        }
+        if state != ServiceState::Stopped {
+            notes.push("It keeps the present account until it is restarted.".into());
+            self.plan.also = Some(Change::Restart);
+        }
+        self.new_account = Some(to.into());
+        self.plan.commands.push(Command::SetAccount { name: name.clone(), from, to: to.into() });
+        Ok(())
+    }
+
     fn change_task(&mut self, task: &Task, state: TaskState, change: &Change) -> Result<(), Refusal> {
         let is_active = matches!(state, TaskState::Running | TaskState::Queued);
         let path = task.path.clone();
@@ -948,6 +1064,7 @@ impl Change {
             Self::SetStartType(StartType::AutomaticDelayed) => "Set to automatic (delayed)",
             Self::SetStartType(_) => "Set to manual",
             Self::SetOnFailure(_) => "Change recovery",
+            Self::SetAccount(_) => "Change account",
             Self::EnableTask => "Enable",
             Self::RunTask => "Run now",
         }
@@ -962,6 +1079,7 @@ impl Plan {
             match change.label().strip_prefix("Set to ") {
                 Some(start_type) => format!("Set {what} to {start_type}"),
                 None if *change == Change::RunTask => format!("Run {what} now"),
+                None if matches!(change, Change::SetAccount(_)) => format!("Change the account of {what}"),
                 None if matches!(change, Change::SetOnFailure(_)) => {
                     format!("Change what happens if {what} fails")
                 }
@@ -990,7 +1108,7 @@ impl Plan {
     }
 }
 
-/// Joins the parts, with a capital letter only at the beginning.
+/// Joins the parts ("a, b and c"), with a capital letter only at the beginning.
 fn sentence(parts: impl Iterator<Item = String>) -> String {
     let lower = |(ix, mut part): (usize, String)| {
         if ix > 0 {
@@ -998,7 +1116,9 @@ fn sentence(parts: impl Iterator<Item = String>) -> String {
         }
         part
     };
-    parts.enumerate().map(lower).collect::<Vec<_>>().join(" and ")
+    let mut parts: Vec<String> = parts.enumerate().map(lower).collect();
+    let last = parts.pop().unwrap_or_default();
+    if parts.is_empty() { last } else { format!("{} and {last}", parts.join(", ")) }
 }
 
 impl Command {
@@ -1008,7 +1128,8 @@ impl Command {
             | Self::StopService { name, .. }
             | Self::RestartService { name, .. }
             | Self::SetStartType { name, .. }
-            | Self::SetOnFailure { name, .. } => EntryId::Service(name.clone()),
+            | Self::SetOnFailure { name, .. }
+            | Self::SetAccount { name, .. } => EntryId::Service(name.clone()),
             Self::SetTaskEnabled { path, .. } | Self::RunTask { path } | Self::StopTask { path } => {
                 EntryId::Task(path.clone())
             }
@@ -1044,6 +1165,9 @@ impl Command {
                     "If it fails: {}",
                     words::on_failure(to, "").join(", ").to_lowercase().replace("pc", "PC")
                 )
+            }
+            Self::SetAccount { name, from, to } => {
+                format!("Account from {} to {}", words::account(from, name), words::account(to, name))
             }
             Self::SetTaskEnabled { to: true, .. } => "Enabled".into(),
             Self::SetTaskEnabled { to: false, .. } => "Disabled".into(),

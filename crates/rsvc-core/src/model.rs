@@ -193,6 +193,8 @@ pub struct ServiceConfig {
     pub start_type: StartType,
     pub triggers: Vec<ServiceTrigger>,
     pub account: String,
+    /// It can live in the same process as others, which then have the same account.
+    pub shares_process: bool,
     pub command: String,
     pub depends_on: Vec<Dependency>,
     pub recovery: Loadable<Recovery>,

@@ -31,7 +31,7 @@ Three rules hold everywhere:
 | `rsvc-core` | Types, filters, search, commands, policy, undo rules. No Windows code | denied |
 | `rsvc-services` | Reads and changes services through the Service Control Manager | allowed |
 | `rsvc-tasks` | Reads and changes tasks through the Task Scheduler COM API | allowed |
-| `rsvc-platform` | Error messages, clock, account names, opening the Windows consoles, memory and CPU of the processes, file signatures; later named pipe and elevation | allowed |
+| `rsvc-platform` | Error messages, clock, account names, opening the Windows consoles, memory and CPU of the processes, file signatures, named pipe, elevation, the questions of the helper to the user | allowed |
 | `rsvc-engine` | Workers, refresh schedule, snapshots, change history | denied |
 | `rsvc-helper` | Elevated executable: receives, checks and executes commands | denied |
 | `rsvc-app` | GPUI interface | denied |
@@ -193,20 +193,24 @@ pub enum Command {
     RestartService { name: ServiceName, dependents: Vec<ServiceName> },
     SetStartType   { name: ServiceName, from: StartType, to: StartType },
     SetOnFailure   { name: ServiceName, from: OnFailure, to: OnFailure }, // without the command to run
+    SetAccount     { name: ServiceName, from: String, to: String }, // the password is asked by the helper
     SetTaskEnabled { path: TaskPath, from: bool, to: bool },
     RunTask        { path: TaskPath },
     StopTask       { path: TaskPath },
 }
 ```
 
-A change can hold two commands for the same entry, such as "stop" and "set to manual". Stopping always comes first and starting
-last, because a disabled service cannot start. `then` is used only by an undo: the dependents to start again.
+A change can hold up to three commands for the same entry, such as "stop" and "set to manual". Stopping always comes first and starting
+last, because a disabled service cannot start. The account comes before the other properties: it is the only one that the user can
+still refuse, and nothing has to be left half done. `then` is used only by an undo: the dependents to start again.
 
 `from` and the lists of names record what the user saw. If reality differs when the helper gets there, it
 changes nothing and the app says why.
 
 If one of several services does not stop, those already stopped are started again. A service can take a long time to stop: the helper
 gives up waiting after a minute. "Still stopping" is a valid outcome and is not reported as a failure.
+
+`SetAccount` waits for the user, without a limit: the app shows the change as in progress in the meantime.
 
 There is one change at a time. A worker of the engine writes it in the history, sends it to the helper and waits; if the history
 cannot be written, nothing is changed. A request that could not be sent was not executed. If the connection is lost after sending it,

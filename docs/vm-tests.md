@@ -10,8 +10,12 @@ hand have not been done, and nothing has been tried on Windows 11 for ordinary (
 |---|---|---|
 | 2026-12-24 | GitHub Actions, Windows Server 2025 | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51596584817): 105 checks, all passed |
 | 2026-12-24 | GitHub Actions, Windows Server 2025 and Windows 11 Enterprise for ARM | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51611183176): 105 checks, and 10 steps from the window, all passed on both |
+| 2026-12-24 | The same two | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51628655409), with what happens if a service fails: 200 checks and 12 steps from the window, all passed on both |
 
-The changes to what happens if a service fails were added after these runs, and have not been tested yet.
+In the last run the window test for ARM had to be repeated: the first time the app opened, but its list was not read in 4 minutes. The
+reason is not known. If it happens again, the test now saves what was on the screen.
+
+The changes to the account of a service were added after these runs, and have not been tested yet.
 
 ## Preparation
 
@@ -38,18 +42,21 @@ powershell -ExecutionPolicy Bypass -File C:\vm-kit\window.ps1
 `run.ps1` talks directly to the helper. `window.ps1` uses the app as a user would: it selects entries, opens previews, presses
 buttons, and compares the result with what Windows says.
 
-It takes a few minutes. It adds four services and a task made for the tests (`rsvc-test-...`), and removes them at the end. Script
+It takes a few minutes. It adds four services and a task made for the tests (`rsvc-test-...`), a user with a random password
+(`rsvctestann`) and the folder `C:\ProgramData\rsvc-test`, and removes them at the end. Script
 and tests refuse to run if the firmware does not say that this is a virtual machine.
 
 | Tested | How |
 |---|---|
-| Every command and its undo | State, start type and what happens if it fails are compared with those of before, also between every pair of choices |
+| Every command and its undo | State, start type, account and what happens if it fails are compared with those of before, also between every pair of choices |
 | Dependents | They stop with the service, and start again with the undo |
 | A service that fails to start, one that takes 75 s to stop | An error with its code; "still stopping", which is not an error |
 | Requests that the app would not make | Essential, protected or missing service, dependent not mentioned, wrong starting point, two entries together |
+| Another account | Between every pair of those without a password, starting the service with each; answering no; a user that does not exist |
 | Messages that make no sense | Too long, not JSON, unknown command, another version: the helper closes without an answer |
 | Wrong ways to start the helper | Without a name, with a path instead of a name, with a pipe made by another program |
 | From the window | Start, disable, properties and their undo, for services and a task; a preview without confirming; the history |
+| A user as the account, from the window | Password not given, wrong, then right; the service really runs as that user; the password is not in the history |
 | Closing the app while a service is stopping | The app closes at once, the helper completes the change and ends, and the next start says that the result is not known |
 
 ## Tests by hand
@@ -68,8 +75,10 @@ services and task with `run.ps1 -Prepare`; at the end remove them with `run.ps1 
 | 7 | Leave the app open for 6 minutes after a change | `rsvc-helper.exe` is no longer in Task Manager. The next change asks for permission again |
 | 8 | Repeat 1 from a standard account, answering the prompt with the password of the administrator | "Done" |
 | 9 | Stop a sensitive service, such as Windows Update, and undo it | Strong warning, then as before |
+| 10 | Change the account of "RSVC test: base" to Local Service, then to a user, and undo both | The question and the request for the password come in front of the app |
 
 The automatic tests already cover what 2, 3 and 5 do after the prompt. Still never tried are the prompt itself,
-accepted (1), refused (4, 6) and answered by another user (8), the helper that closes by itself (7), and a sensitive service (9).
+accepted (1), refused (4, 6) and answered by another user (8), the helper that closes by itself (7), a sensitive service (9) and the
+windows of a helper started through the prompt (10).
 
 Test 8 matters: there the helper runs as a different user, and has to reach a pipe made by the first one.

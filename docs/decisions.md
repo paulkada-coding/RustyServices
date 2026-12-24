@@ -52,6 +52,9 @@ says so.
 | 45 | 2026-12-24 | Services and tasks are in two tabs instead of one list | Asked by the user. Each kind can have the columns that make sense for it; during a search the tabs say what is found in each |
 | 46 | 2026-12-24 | The properties of a service that can be changed are the start type and what happens if it fails | They are those of the Windows console, without the account, and can be undone. No password and no command line reach the program with administrator rights |
 | 47 | 2026-12-24 | The choices of the properties become one change, with its preview | The same checks, history and undo as the others |
+| 48 | 2026-12-24 | The account of a service can be changed too. It replaces that part of decision 46 | Asked by the user. It can be undone, but going back to a user needs the password again |
+| 49 | 2026-12-24 | The helper asks for the password through the window of Windows, and for a yes when there is no password | The password never passes through the app, the pipe or the history, and a program that controls the app cannot give a service more rights by itself |
+| 50 | 2026-12-24 | The account of services that can share a process cannot be changed | They must all have the same one: changing one could stop the others |
 
 ## Open questions
 

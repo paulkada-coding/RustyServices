@@ -1,9 +1,10 @@
 //! Triggers, actions and recovery options in words.
 
 use crate::{
+    account::AccountKind,
     model::{
-        Action, OnFailure, Origin, Recovery, RecoveryAction, ServiceTriggerKind, TaskDefinition, Trigger,
-        TriggerKind,
+        Action, OnFailure, Origin, Recovery, RecoveryAction, ServiceName, ServiceTriggerKind, TaskDefinition,
+        Trigger, TriggerKind,
     },
     time::LocalTime,
 };
@@ -200,6 +201,17 @@ pub fn on_failure(on_failure: &OnFailure, command: &str) -> Vec<String> {
         }
     };
     actions.iter().enumerate().map(line).collect()
+}
+
+/// Short names for those of Windows, and the name itself for the others.
+pub fn account(account: &str, service: &ServiceName) -> String {
+    match AccountKind::of(account, service) {
+        Some(AccountKind::System) => "Local System".into(),
+        Some(AccountKind::LocalService) => "Local Service".into(),
+        Some(AccountKind::NetworkService) => "Network Service".into(),
+        Some(AccountKind::Own) => "its own account".into(),
+        Some(AccountKind::User) | None => account.into(),
+    }
 }
 
 /// For a choice.

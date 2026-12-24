@@ -17,7 +17,7 @@
 | R5 | Filter that hides Windows components, based on file signatures | M2 |
 | R6 | Details: dependencies, triggers, actions, account, recovery options | M2 |
 | R7 | Memory and CPU per service; shared processes are labelled as shared | M2 |
-| R8 | Start, stop, restart a service; change its start type and what happens if it fails | M3 |
+| R8 | Start, stop, restart a service; change its start type, its account and what happens if it fails | M3 |
 | R9 | Enable, disable, run and stop a task | M3 |
 | R10 | Preview before every change, history and undo after it | M3 |
 | R11 | Optional replacement of `services.msc` and `taskschd.msc`, reversible with one switch | M4 |
@@ -25,7 +25,7 @@
 
 ## Out of scope for the first release
 
-- Creating or deleting services, and changing their executable or account.
+- Creating or deleting services, and changing their executable.
 - Creating, editing or deleting tasks. Their XML can be viewed and exported.
 - Kernel and file-system drivers.
 - Remote computers.

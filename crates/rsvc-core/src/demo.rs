@@ -81,6 +81,7 @@ fn invent_service(ix: usize, random: &mut Random) -> Service {
             depends_on: Vec::new(),
             recovery: Loadable::Ready(Recovery::default()),
             protected: Loadable::Ready(false),
+            shares_process: false,
             account: "LocalSystem".into(),
             command: format!(r"C:\Example\service{}.exe", ix + 1),
             description: Loadable::Ready("An invented service".into()),

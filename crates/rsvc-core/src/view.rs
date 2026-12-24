@@ -245,6 +245,7 @@ mod tests {
                     depends_on: Vec::new(),
                     recovery: Loadable::Pending,
                     protected: Loadable::Ready(false),
+                    shares_process: false,
                     account: String::new(),
                     command: String::new(),
                     description: Loadable::Ready("Keeps the clock right".into()),

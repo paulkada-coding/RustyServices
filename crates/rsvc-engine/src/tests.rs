@@ -102,6 +102,7 @@ impl ServiceSource for Fake {
                 depends_on: Vec::new(),
                 recovery: Loadable::Ready(Recovery::default()),
                 protected: Loadable::Ready(false),
+                shares_process: false,
                 account: String::new(),
                 command: format!("{name}.exe"),
                 description: Loadable::Ready(String::new()),

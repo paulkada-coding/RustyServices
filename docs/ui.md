@@ -88,12 +88,15 @@ In all of them:
 "Properties…" in the details, or `Alt+Enter`, opens what can be chosen about a service:
 
 - **Start type.**
+- **The account it runs as**: Local System, Local Service, Network Service, its own account made by Windows, or a user, whose name is
+  written here. After the preview is confirmed, a separate window asks for a yes, or Windows asks for the password
+  ([why](security.md#account-of-a-service)). If the account cannot be changed, the reason is under it.
 - **What Windows does if it fails**: the first time, the second and after that. Nothing, restart it or restart the PC, and after how
   long; when to count again from one; whether it counts also when the service stops by itself and reports an error.
 
 "Continue…" opens the preview of all the choices together. Closing the preview goes back to the choices. If the service already runs a
-command when it fails, that can be kept or removed, but the command itself is only shown. Account, password and command stay in
-Windows Services ([why](security.md#commands)).
+command when it fails, that can be kept or removed, but the command itself is only shown ([why](security.md#commands)). While the name
+of the user is not complete, "Continue…" is off.
 
 ## Preview of a change
 

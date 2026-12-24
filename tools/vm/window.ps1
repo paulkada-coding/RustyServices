@@ -38,12 +38,43 @@ function Confirm-Preview([string]$Title, [string]$Button) {
     Push-Button "^$Button$"
 }
 function Wait-Result([string]$Name, [string]$Result) { Wait-Element "$([regex]::Escape($Name)).*$Result" 90 }
+function Get-Account([string]$Name) { (Get-CimInstance Win32_Service -Filter "Name='$Name'").StartName }
+# From the properties of the selected service to the preview. $User is written after choosing "A user...".
+function Choose-Account([string]$From, [string]$To, [string]$User) {
+    Push-Button '^Properties'
+    [void](Wait-Element '^Properties of ')
+    Start-Sleep -Milliseconds 700
+    Push-Button "^Runs as: $From"
+    Push-Button "^$To"
+    [void](Wait-Element "^Runs as: $To")
+    if ($User) {
+        Push-Mouse (Wait-For 'the name of the user can be written' { Find-All '^Name of the user$' | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'Edit' } | Select-Object -First 1 })
+        Start-Sleep -Milliseconds 300
+        foreach ($letter in $User.ToUpper().ToCharArray()) { Send-Key ([int]$letter) }
+        Start-Sleep -Milliseconds 500
+    }
+    Push-Button '^Continue'
+    Confirm-Preview '^Change the account of ' 'Change account'
+}
 function Undo-Change([string]$Name) { Push-Button "^Undo the change to $([regex]::Escape($Name))$" }
 
 if (Test-Path $historyFile) { throw "There is already a history in ${historyFile}: these tests need a new user." }
 & "$PSScriptRoot\run.ps1" -Prepare
-Start-App $program
+# Made for these tests, on a computer that is thrown away. Letters and digits, which the keyboard of the test can write.
+$person = 'rsvctestann'
+$password = 'Aa1' + [guid]::NewGuid().ToString('N')
+New-LocalUser $person -Password (ConvertTo-SecureString $password -AsPlainText -Force) | Out-Null
 try {
+    try { Start-App $program }
+    catch {
+        # What was there instead of the list.
+        $problem = $_
+        try {
+            "The app has ended: $($app.HasExited). In the window: $((Find-All '.' | ForEach-Object { $_.Current.Name } | Select-Object -First 60) -join ' | ')"
+            Save-Screen "$Pictures\start-screen.png"; Save-Picture "$Pictures\start.png"
+        } catch { "(nothing more is known: $_)" }
+        throw $problem
+    }
     Step 'start a service, with the one it needs' {
         Select-Entry 'rsvc' $user
         Push-Button '^Start$'
@@ -91,6 +122,49 @@ try {
         Wait-Result $base 'undo.*Done$'
         $says = (sc.exe qfailure 'rsvc-test-base') -join ' '
         if ($says -match '60000') { throw $says }
+    }
+    Step 'another account, but answering no' {
+        Choose-Account 'Local System' 'Local Service'
+        Answer-Question $false "$Pictures\question.png"
+        Wait-Result $base 'It was not confirmed'
+        if ((Get-Account 'rsvc-test-base') -ne 'LocalSystem') { throw (Get-Account 'rsvc-test-base') }
+    }
+    Step 'another account' {
+        Choose-Account 'Local System' 'Local Service'
+        Answer-Question $true
+        Wait-Result $base 'to Local Service.*Done$'
+        if ((Get-Account 'rsvc-test-base') -notmatch 'Local ?Service$') { throw (Get-Account 'rsvc-test-base') }
+    }
+    Step 'undo it' {
+        Undo-Change $base
+        Confirm-Preview '^Change the account of ' 'Change account'
+        Answer-Question $true
+        Wait-Result $base 'undo.*Done$'
+        if ((Get-Account 'rsvc-test-base') -ne 'LocalSystem') { throw (Get-Account 'rsvc-test-base') }
+    }
+    Step 'a user, without giving the password' {
+        Choose-Account 'Local System' 'A user' $person
+        Answer-Password '' "$Pictures\password.png"
+        Wait-Result $base 'It was not confirmed'
+        if ((Get-Account 'rsvc-test-base') -ne 'LocalSystem') { throw (Get-Account 'rsvc-test-base') }
+    }
+    Step 'a user, with a wrong password and then the right one' {
+        Choose-Account 'Local System' 'A user' $person
+        Answer-Password 'wrong1'
+        Answer-Password $password "$Pictures\password-again.png"
+        Wait-Result $base 'Done$'
+        if ((Get-Account 'rsvc-test-base') -ne ".\$person") { throw (Get-Account 'rsvc-test-base') }
+    }
+    Step 'the service runs as that user' {
+        Push-Button '^Restart$'
+        Confirm-Preview '^Restart .*base.*\?$' 'Restart'
+        Wait-Result $base 'Restart.*Done$'
+        $process = Get-CimInstance Win32_Service -Filter "Name='rsvc-test-base'"
+        $owner = (Get-CimInstance Win32_Process -Filter "ProcessId=$($process.ProcessId)" | Invoke-CimMethod -MethodName GetOwner).User
+        if ($owner -ne $person) { throw $owner }
+    }
+    Step 'the password is not in the history' {
+        if (Select-String -Path $historyFile -SimpleMatch $password -Quiet) { throw 'it is there' }
     }
     Step 'disable a task' {
         Open-Tab 'Scheduled tasks'
@@ -142,15 +216,18 @@ try {
         Wait-Element 'The result is not known'
     }
     Step 'the history is complete' {
-        $outcomes = (Get-History | ForEach-Object { $_.outcome }) -join ' '
-        if ($outcomes -ne 'done done done done done done done done done interrupted') { throw $outcomes }
-        if (@(Get-History | Where-Object { $_.PSObject.Properties['undoes'] }).Count -ne 4) { throw 'the undos are not four' }
+        # Those with a reason are not simple texts.
+        $outcomes = (Get-History | ForEach-Object { if ($_.outcome -is [string]) { $_.outcome } else { $_.outcome.PSObject.Properties.Name } }) -join ' '
+        $expected = @('done') * 6 + 'refused', 'done', 'done', 'refused' + @('done') * 5 + 'interrupted'
+        if ($outcomes -ne ($expected -join ' ')) { throw $outcomes }
+        if (@(Get-History | Where-Object { $_.PSObject.Properties['undoes'] }).Count -ne 5) { throw 'the undos are not five' }
     }
 } catch {
     $script:failed++; "FAILED  $_"
 } finally {
     if (-not $app.HasExited) { Stop-Process $app }
     & "$PSScriptRoot\run.ps1" -Remove
+    Remove-LocalUser $person
 }
 if ($script:failed) {
     if (Test-Path $historyFile) { Get-Content $historyFile -Encoding UTF8 }

@@ -1,11 +1,14 @@
 # Functions to use the app through what a screen reader sees, plus the keyboard and the mouse. By itself it does nothing.
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
 Add-Type -Namespace Rsvc -Name Window -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool PrintWindow(System.IntPtr window, System.IntPtr target, uint flags);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr window, out Rect rect);
 [DllImport("user32.dll")] public static extern bool ScreenToClient(System.IntPtr window, ref Point point);
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr window, uint message, System.IntPtr w, System.IntPtr l);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern System.IntPtr FindWindow(string kind, string title);
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr window);
+[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
 public struct Point { public int X, Y; }
 public struct Rect { public int Left, Top, Right, Bottom; }
 '@
@@ -84,6 +87,36 @@ function Select-Entry([string]$Words, [string]$Name) {
     $row = Wait-For "'$Name' is in the list" { Find-All "^$([regex]::Escape($Name))$" | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'DataItem' } | Select-Object -First 1 }
     Push-Mouse $row
     Start-Sleep -Milliseconds 500
+}
+
+# Answers the question that the helper asks in its own window. $Picture: where to save how it looks.
+function Answer-Question([bool]$Yes, [string]$Picture) {
+    $question = Wait-For 'the question of the helper' { $found = [Rsvc.Window]::FindWindow('#32770', 'RustyServices'); if ($found -ne 0) { $found } } 30
+    Start-Sleep -Milliseconds 500
+    if ($Picture) { Save-Screen $Picture }
+    [void][Rsvc.Window]::PostMessage($question, 0x111, [IntPtr]$(if ($Yes) { 6 } else { 7 }), [IntPtr]0)
+}
+
+# Writes in the window where Windows asks for a password, which opens with the cursor in the right place. Its content
+# cannot be read by other programs. An empty text cancels.
+function Answer-Password([string]$Password, [string]$Picture) {
+    $request = Wait-For 'Windows asks for the password' { $found = [Rsvc.Window]::FindWindow('Credential Dialog Xaml Host', $null); if ($found -ne 0) { $found } } 30
+    Start-Sleep 2 # it slides in
+    if ($Picture) { Save-Screen $Picture }
+    [void][Rsvc.Window]::SetForegroundWindow($request)
+    Wait-For 'the request is in front' { [Rsvc.Window]::GetForegroundWindow() -eq $request } | Out-Null
+    [Windows.Forms.SendKeys]::SendWait($(if ($Password) { "$Password{ENTER}" } else { '{ESC}' }))
+    Wait-For 'the request closes' { [Rsvc.Window]::FindWindow('Credential Dialog Xaml Host', $null) -ne $request } | Out-Null
+}
+
+# What the user sees, with every window.
+function Save-Screen([string]$File) {
+    $box = [Windows.Forms.SystemInformation]::VirtualScreen
+    $image = New-Object Drawing.Bitmap $box.Width, $box.Height
+    $canvas = [Drawing.Graphics]::FromImage($image)
+    try { $canvas.CopyFromScreen($box.Location, [Drawing.Point]::Empty, $box.Size); $image.Save($File) }
+    catch { "        (no picture of the screen: $_)" }
+    $canvas.Dispose(); $image.Dispose()
 }
 
 function Save-Picture([string]$File) {

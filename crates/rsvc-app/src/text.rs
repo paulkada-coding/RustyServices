@@ -2,6 +2,7 @@
 //! `rsvc_core::row`.
 
 use rsvc_core::{
+    account::AccountKind,
     change::{Change, Refusal},
     history::Outcome,
     model::{Loadable, Progress},
@@ -66,7 +67,12 @@ pub const FAILURE_DELAYS: [&str; 3] = ["Wait the first time", "Wait the second t
 pub const START_OVER: &str = "Count again from one";
 pub const ON_ERRORS: &str = "Also when it stops by itself and reports an error";
 pub const FAILURE_NOT_KNOWN: &str = "This cannot be changed for this service.";
-pub const OTHER_PROPERTIES: &str = "Account and password can be changed only in Windows Services.";
+pub const RUNS_AS: &str = "Runs as";
+pub const USER_NAME: &str = "Name of the user";
+pub const USER_EXAMPLE: &str = r".\name";
+pub const USER_HINT: &str = r"Write .\name for a user of this PC, or domain\name.";
+pub const PASSWORD_HINT: &str =
+    "Windows will ask for the password after the confirmation. This app does not keep it.";
 pub const CLOSE: &str = "Close";
 pub const HISTORY: &str = "History of changes";
 pub const NO_CHANGES: &str = "Nothing has been changed with this app yet.";
@@ -180,6 +186,16 @@ pub fn not_possible(refusal: &Refusal) -> String {
 
 pub fn undo(name: &str) -> String {
     format!("{UNDO} the change to {name}")
+}
+
+pub fn account_kind(kind: AccountKind) -> &'static str {
+    match kind {
+        AccountKind::System => "Local System (full control)",
+        AccountKind::LocalService => "Local Service (few rights)",
+        AccountKind::NetworkService => "Network Service (few rights, uses the network)",
+        AccountKind::Own => "Its own account, made by Windows",
+        AccountKind::User => "A user…",
+    }
 }
 
 pub fn properties_of(name: &str) -> String {

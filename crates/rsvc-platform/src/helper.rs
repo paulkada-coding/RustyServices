@@ -1,6 +1,6 @@
 //! Starts the program that makes the changes, through the permission prompt of Windows, and talks to it.
 
-use crate::{error::problem, pipe::Listener};
+use crate::{approval::let_others_come_forward, error::problem, pipe::Listener};
 use rsvc_core::{
     change::Command,
     protocol::{self, Answer, Order},
@@ -42,6 +42,10 @@ pub struct Helper {
 impl ChangeSource for Helper {
     fn execute(&mut self, commands: &[Command]) -> Result<Answer, ChangeError> {
         let order = Order { commands: commands.to_vec() };
+        let asks_user = commands.iter().any(|command| matches!(command, Command::SetAccount { .. }));
+        if asks_user && self.channel.is_some() {
+            let_others_come_forward();
+        }
         // It may have closed in the meantime. A message that cannot be written was not received, so it can be repeated.
         if let Some(mut channel) = self.channel.take()
             && protocol::send(&mut channel, &order).is_ok()
@@ -50,6 +54,9 @@ impl ChangeSource for Helper {
         }
         let mut channel = start()?;
         protocol::greet(&mut channel).map_err(not_sent)?;
+        if asks_user {
+            let_others_come_forward();
+        }
         protocol::send(&mut channel, &order).map_err(not_sent)?;
         self.answer(channel)
     }

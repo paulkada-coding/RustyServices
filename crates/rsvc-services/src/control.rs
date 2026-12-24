@@ -3,10 +3,16 @@
 
 use crate::{Handle, WindowsServices, slice, text};
 use rsvc_core::{
+    account::{self, AccountKind},
     model::{OnFailure, RecoveryAction, ServiceName, StartType},
     source::{ServiceControl, SourceError},
+    words,
 };
-use rsvc_platform::{error::source_error, privilege};
+use rsvc_platform::{
+    approval::{self, ServiceUser},
+    error::source_error,
+    privilege,
+};
 use windows::{
     Win32::{
         Foundation::{
@@ -140,6 +146,64 @@ impl WindowsServices {
     }
 }
 
+impl WindowsServices {
+    fn write_account(&mut self, name: &ServiceName, to: &str) -> Result<bool, Error> {
+        let kind = AccountKind::of(to, name).ok_or(ERROR_INVALID_PARAMETER)?;
+        let command = self.read_config(name)?.command;
+        // Before asking anything: there may be no right to do it.
+        let service = self.open(name, SERVICE_CHANGE_CONFIG)?;
+        let what =
+            format!("Service: {}\nProgram: {command}\nNew account: {}", name.0, words::account(to, name));
+        let has_password = account::needs_password(to, name);
+        let user = if kind == AccountKind::User {
+            let message = if has_password {
+                format!("{what}\n\nWrite the password of this account, not the PIN.")
+            } else {
+                format!("{what}\n\nChange the account?")
+            };
+            let Some(user) = approval::service_user(to, has_password, &message)? else { return Ok(false) };
+            user
+        } else {
+            let power = match kind {
+                AccountKind::System => "\n\nThis program will be able to do anything on this PC.",
+                _ => "",
+            };
+            if !approval::confirm(&format!("{what}{power}\n\nChange the account?")) {
+                return Ok(false);
+            }
+            ServiceUser::default()
+        };
+        let empty = HSTRING::new();
+        let password = match (&user.password, kind) {
+            (Some(password), _) => password.as_ptr(),
+            // Without a password, or managed by a domain or by Windows.
+            (None, AccountKind::User | AccountKind::Own) => PCWSTR::null(),
+            (None, _) => PCWSTR(empty.as_ptr()),
+        };
+        let same = PCWSTR::null();
+        // SAFETY: null values mean "leave it as it is"; the texts live until the end of the call.
+        let result = unsafe {
+            ChangeServiceConfigW(
+                service.0,
+                ENUM_SERVICE_TYPE(SERVICE_NO_CHANGE),
+                SERVICE_START_TYPE(SERVICE_NO_CHANGE),
+                SERVICE_ERROR(SERVICE_NO_CHANGE),
+                same,
+                same,
+                None,
+                same,
+                &HSTRING::from(to),
+                password,
+                same,
+            )
+        };
+        if result.is_err() {
+            user.take_back();
+        }
+        result.map(|()| true)
+    }
+}
+
 impl ServiceControl for WindowsServices {
     fn running_dependents(&mut self, name: &ServiceName) -> Result<Vec<String>, SourceError> {
         self.read_running_dependents(name).map_err(source_error)
@@ -170,6 +234,10 @@ impl ServiceControl for WindowsServices {
         self.write_start_type(name, to).map_err(source_error)
     }
 
+    fn set_account(&mut self, name: &ServiceName, to: &str) -> Result<bool, SourceError> {
+        self.write_account(name, to).map_err(source_error)
+    }
+
     fn set_on_failure(&mut self, name: &ServiceName, to: &OnFailure) -> Result<(), SourceError> {
         self.write_on_failure(name, to).map_err(source_error)
     }
@@ -188,6 +256,7 @@ mod tests {
         assert_eq!(source.stop(&name), Err(SourceError::NotFound));
         assert_eq!(source.set_start_type(&name, StartType::Manual), Err(SourceError::NotFound));
         assert_eq!(source.set_on_failure(&name, &OnFailure::default()), Err(SourceError::NotFound));
+        assert_eq!(source.set_account(&name, "LocalSystem"), Err(SourceError::NotFound));
         assert_eq!(source.running_dependents(&name), Err(SourceError::NotFound));
     }
 

@@ -18,6 +18,9 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 
 $names = 'rsvc-test-user', 'rsvc-test-base', 'rsvc-test-slow', 'rsvc-test-fails'
 
+# Where every account can read it.
+$folder = "$env:ProgramData\rsvc-test"
+
 function Remove-TestEntries {
     Unregister-ScheduledTask -TaskPath '\rsvc-test\' -TaskName 'task' -Confirm:$false -ErrorAction SilentlyContinue
     foreach ($name in $names) {
@@ -28,10 +31,18 @@ function Remove-TestEntries {
         while ((Get-Service $name).Status -ne 'Stopped' -and (Get-Date) -lt $end) { Start-Sleep 1 }
         sc.exe delete $name | Out-Null
     }
+    # The process of a service that has just stopped may still hold the file.
+    foreach ($attempt in 1..20) {
+        if (-not (Test-Path $folder)) { break }
+        Remove-Item $folder -Recurse -Force -ErrorAction SilentlyContinue
+        if (Test-Path $folder) { Start-Sleep -Milliseconds 500 }
+    }
 }
 
 function Add-TestEntries {
-    $program = '"' + (Join-Path $PSScriptRoot 'rsvc-probe.exe') + '" --service'
+    New-Item -ItemType Directory -Force $folder | Out-Null
+    Copy-Item "$PSScriptRoot\rsvc-probe.exe" $folder
+    $program = '"' + (Join-Path $folder 'rsvc-probe.exe') + '" --service'
     New-Service 'rsvc-test-base' "$program normal" -StartupType Manual -DisplayName 'RSVC test: base' | Out-Null
     New-Service 'rsvc-test-user' "$program normal" -StartupType Manual -DisplayName 'RSVC test: needs base' -DependsOn 'rsvc-test-base' | Out-Null
     New-Service 'rsvc-test-slow' "$program slow" -StartupType Manual -DisplayName 'RSVC test: slow to stop' | Out-Null

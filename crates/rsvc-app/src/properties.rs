@@ -1,4 +1,4 @@
-//! What can be chosen about a service: how it starts, and what Windows does if it fails. Nothing is changed from here: the
+//! What can be chosen about a service: how it starts, the account it runs as, and what Windows does if it fails. Nothing is changed from here: the
 //! choices become a change like the others, with its preview.
 
 use crate::{look, text};
@@ -8,13 +8,15 @@ use gpui_kit::component::{
     checkbox::Checkbox,
     dialog::DialogFooter,
     h_flex,
+    input::{Input, InputEvent, InputState},
     label::Label,
     menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use rsvc_core::{
-    change::{self, Change, START_TYPES},
+    account::{self, AccountKind},
+    change::{self, Change, Refusal, START_TYPES},
     model::{Loadable, OnFailure, RecoveryAction, ServiceName, Snapshot, StartType},
     row::{EntryId, start_text},
     words,
@@ -31,6 +33,10 @@ const FORGET_AFTER: [Option<u32>; 6] = [Some(0), Some(3600), Some(DAY), Some(7 *
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Choices {
     start_type: StartType,
+    /// `None`: one that cannot be changed.
+    account: Option<AccountKind>,
+    /// What is written as the name of the user.
+    user: String,
     steps: [(RecoveryAction, u32); STEPS],
     forget_after: Option<u32>,
     on_errors: bool,
@@ -42,6 +48,8 @@ impl Choices {
         let last = actions.last().copied().unwrap_or((RecoveryAction::Nothing, 0));
         Self {
             start_type,
+            account: None,
+            user: String::new(),
             steps: std::array::from_fn(|ix| actions.get(ix).copied().unwrap_or(last)),
             // Without actions there is no time to show: this is what is usually wanted with them.
             forget_after: if actions.is_empty() { Some(DAY) } else { on_failure.forget_after },
@@ -59,22 +67,30 @@ impl Choices {
         OnFailure { actions, forget_after, on_errors: self.on_errors }
     }
 
-    /// What is different from `before`.
+    /// What is different from `before`, except the account, which depends on the service.
     fn changes(&self, before: &Self) -> Vec<Change> {
         let start_type =
             (self.start_type != before.start_type).then_some(Change::SetStartType(self.start_type));
-        let before = Self { start_type: self.start_type, ..before.clone() };
+        let before = Self {
+            start_type: self.start_type,
+            account: self.account,
+            user: self.user.clone(),
+            ..before.clone()
+        };
         let on_failure = (*self != before).then(|| Change::SetOnFailure(self.on_failure()));
         start_type.into_iter().chain(on_failure).collect()
     }
 }
 
 pub struct Properties {
-    entry: EntryId,
+    service: ServiceName,
     name: Arc<str>,
     /// Has to be told apart from "nothing can be chosen", which has its reasons in the details.
     can_set_start: bool,
     can_set_failure: bool,
+    can_set_account: Result<(), Refusal>,
+    /// The present one.
+    account: String,
     /// It has a command to run if it fails. This app does not change it.
     command: String,
     before: Choices,
@@ -93,9 +109,15 @@ impl Properties {
             Loadable::Ready(recovery) => recovery.clone(),
             _ => Default::default(),
         };
-        let choices = Choices::new(config.start_type, &recovery.on_failure);
+        let mut choices = Choices::new(config.start_type, &recovery.on_failure);
+        choices.account = AccountKind::of(&config.account, name);
+        if choices.account == Some(AccountKind::User) {
+            choices.user = config.account.clone();
+        }
         Some(Self {
-            entry,
+            service: name.clone(),
+            can_set_account: change::can_set_account(snapshot, &entry),
+            account: config.account.clone(),
             name: service.status.display_name.clone(),
             can_set_start,
             can_set_failure: offers.on_failure,
@@ -105,8 +127,26 @@ impl Properties {
         })
     }
 
+    /// Empty also when the name of the user is not complete.
     pub fn changes(&self) -> Vec<Change> {
-        self.choices.changes(&self.before)
+        let mut changes = self.choices.changes(&self.before);
+        if let (Ok(()), Some(kind)) = (&self.can_set_account, self.choices.account) {
+            let pc = std::env::var("COMPUTERNAME").unwrap_or_default();
+            let wanted = kind.account(&self.service);
+            let wanted = wanted.unwrap_or_else(|| account::from_text(&self.choices.user, &pc));
+            if AccountKind::of(&wanted, &self.service) != Some(kind) {
+                return Vec::new();
+            } else if !account::is_same(&wanted, &self.account, &self.service) {
+                changes.push(Change::SetAccount(wanted));
+            }
+        }
+        changes
+    }
+
+    #[cfg(test)]
+    pub fn choose_account(&mut self, kind: AccountKind, user: &str) {
+        self.choices.account = Some(kind);
+        self.choices.user = user.into();
     }
 
     #[cfg(test)]
@@ -131,11 +171,29 @@ pub fn open(
     cx: &mut App,
 ) -> Entity<Properties> {
     let form = cx.new(|_| properties);
+    let user = cx.new(|cx| {
+        let present = form.read(cx).choices.user.clone();
+        InputState::new(window, cx).placeholder(text::USER_EXAMPLE).default_value(present)
+    });
+    let written = form.downgrade();
+    let typing = cx.subscribe(&user, move |user, event, cx| {
+        if matches!(event, InputEvent::Change) {
+            let name = user.read(cx).value().to_string();
+            written
+                .update(cx, |form, cx| {
+                    form.choices.user = name;
+                    cx.notify();
+                })
+                .ok();
+        }
+    });
     let (shown, preview) = (form.clone(), Rc::new(preview));
     window.open_dialog(cx, move |dialog, _, cx| {
+        // It lasts as long as the dialog.
+        let _ = &typing;
         let properties = shown.read(cx);
         let changes = properties.changes();
-        let (entry, preview) = (properties.entry.clone(), preview.clone());
+        let (entry, preview) = (EntryId::Service(properties.service.clone()), preview.clone());
         let is_changed = !changes.is_empty();
         let footer = DialogFooter::new()
             .child(
@@ -157,13 +215,50 @@ pub fn open(
             .w(px(540.))
             .bg(cx.theme().popover)
             .on_ok(|_, _, _| false)
-            .child(content(properties, &shown, cx))
+            .child(content(properties, &shown, &user, cx))
             .footer(footer)
     });
     form
 }
 
-fn content(properties: &Properties, form: &Entity<Properties>, cx: &App) -> Div {
+/// The account, with the name and the hints that it needs.
+fn account_lines(
+    properties: &Properties,
+    form: &Entity<Properties>,
+    user: &Entity<InputState>,
+    cx: &App,
+) -> Vec<Div> {
+    // Screen readers tell the texts apart by their identifier.
+    let hint = |id: &'static str, text: String| {
+        Label::new(text).id(id).text_xs().text_color(cx.theme().muted_foreground)
+    };
+    let kind = match (&properties.can_set_account, properties.choices.account) {
+        (Ok(()), Some(kind)) => kind,
+        (reason, _) => {
+            let present = words::account(&properties.account, &properties.service);
+            let reason = reason.as_ref().err().map(|reason| hint("account-reason", reason.to_string()));
+            return vec![line(text::RUNS_AS, v_flex().min_w_0().child(Label::new(present)).children(reason))];
+        }
+    };
+    let options = AccountKind::ALL.map(|kind| (kind, text::account_kind(kind).to_owned()));
+    let choice =
+        menu(text::RUNS_AS, options.into(), kind, form, |choices, kind| choices.account = Some(kind));
+    let mut lines = vec![line(text::RUNS_AS, choice)];
+    if kind == AccountKind::User {
+        let name = v_flex().flex_1().min_w_0().gap_1();
+        let name = name.child(
+            div()
+                .debug_selector(|| "user".into())
+                .child(Input::new(user).small().aria_label(text::USER_NAME)),
+        );
+        let hints = [("user-hint", text::USER_HINT), ("password-hint", text::PASSWORD_HINT)];
+        let hints = hints.map(|(id, text)| hint(id, text.into()));
+        lines.push(line(text::USER_NAME, name.children(hints)).items_start());
+    }
+    lines
+}
+
+fn content(properties: &Properties, form: &Entity<Properties>, user: &Entity<InputState>, cx: &App) -> Div {
     let muted = cx.theme().muted_foreground;
     let choices = &properties.choices;
     let start_type = if properties.can_set_start {
@@ -176,6 +271,7 @@ fn content(properties: &Properties, form: &Entity<Properties>, cx: &App) -> Div 
         Label::new(start_text(choices.start_type, false)).into_any_element()
     };
     let body = v_flex().gap_2().text_sm().child(line(text::START_TYPE, start_type));
+    let body = body.children(account_lines(properties, form, user, cx));
     let body = body.child(look::caption(text::IF_IT_FAILS, cx).px_0().pt_3());
     if !properties.can_set_failure {
         return body.child(Label::new(text::FAILURE_NOT_KNOWN).text_color(muted));
@@ -225,7 +321,6 @@ fn content(properties: &Properties, form: &Entity<Properties>, cx: &App) -> Div 
             body.child(line(text::START_OVER, forget_after)).child(div().pt_1().child(on_errors))
         })
         .children(command)
-        .child(Label::new(text::OTHER_PROPERTIES).id("others").text_color(muted).pt_2())
 }
 
 /// The usual choices, with the present one even if it is not among them.

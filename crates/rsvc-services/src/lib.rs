@@ -109,11 +109,12 @@ impl WindowsServices {
         }
         let mut needed = 0;
         // SAFETY: the buffer has the declared size; the strings point inside it and are copied before it is reused.
-        let (start_type, account, command, mut depends_on): (_, _, _, Vec<_>) = unsafe {
+        let (kind, start_type, account, command, mut depends_on): (_, _, _, _, Vec<_>) = unsafe {
             let config = self.buffer.as_mut_ptr().cast::<QUERY_SERVICE_CONFIGW>();
             QueryServiceConfigW(service.0, Some(config), (CONFIG_SIZE * 8) as u32, &mut needed)?;
             let config = &*config;
             (
+                config.dwServiceType.0,
                 config.dwStartType,
                 text(config.lpServiceStartName),
                 text(config.lpBinaryPathName),
@@ -175,6 +176,7 @@ impl WindowsServices {
             depends_on,
             recovery: Loadable::from(recovery),
             protected: Loadable::from(protected),
+            shares_process: kind & SERVICE_WIN32_SHARE_PROCESS.0 != 0,
             description: Loadable::from(description),
         })
     }
@@ -391,7 +393,7 @@ mod tests {
         let config = source.config(&ServiceName("RpcSs".into())).unwrap();
         assert_eq!(config.start_type, StartType::Automatic);
         assert!(config.command.to_lowercase().contains("svchost.exe"), "{}", config.command);
-        assert!(!config.account.is_empty());
+        assert!(!config.account.is_empty() && config.shares_process);
         assert!(config.description.ready().is_some_and(|text| !text.is_empty()));
 
         let system = |name: &str| Dependency::Service(ServiceName(name.into()));

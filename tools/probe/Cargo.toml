@@ -24,4 +24,5 @@ windows = { workspace = true, features = [
     "Win32_System_Services",
     "Win32_System_TaskScheduler",
     "Win32_System_Variant",
+    "Win32_UI_WindowsAndMessaging",
 ] }

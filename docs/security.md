@@ -55,8 +55,27 @@ The helper accepts only the [listed commands](architecture.md#making-a-change). 
 the PC as it is now, and executes only if the request is identical. Then it reads the result back.
 
 For the same reason some properties of a service cannot be changed from here. A command to run when it fails would be a way to run any
-program with full rights: an existing one can be kept or removed, never written. The account would need its password to pass through
-the app.
+program with full rights: an existing one can be kept or removed, never written.
+
+### Account of a service
+
+Another account can give a service full control of the PC, so a request from the app is not enough. The helper opens its own window,
+which programs without administrator rights cannot press (on a PC with the permission prompt switched on), and names the service, its
+program and the new account. Without a yes, nothing changes.
+
+| Account | What the helper asks |
+|---|---|
+| Local System, Local Service, Network Service, the service's own account | A yes; "No" is the usual answer |
+| A user | The password, in the window that Windows has for this |
+| A user managed by a domain (the name ends with `$`) | A yes: Windows looks after the password |
+
+- The password never reaches the app, the pipe or the history. The helper receives it from Windows, checks it by signing in as a
+  service would, gives it to Windows and wipes it from its memory. A wrong one can be corrected twice.
+- If another name is written in that window, nothing is changed: the preview was about the first one.
+- A user gets the right "Log on as a service" if it is missing, as in the console of Windows. If the change then fails, the right is
+  taken back. After an undo it stays: it is not known who else counts on it.
+- Refused: services that can share a process, which must all have the same account; essential and protected ones; those whose
+  present account could not be written back; and accounts made for another service.
 
 This is tested on an invented PC and, with the real helper, on a virtual machine ([results](vm-tests.md)).
 
@@ -83,6 +102,8 @@ applies to an undo as to any other change, and the user has to confirm it.
 
 ## Remaining risks
 
+- **The window for the password** is the usual one of Windows, not on the protected screen of the permission prompt: a program of the
+  same user could show an identical one, as for any other password.
 - **Malware already running as the same user** could manipulate our app while the helper is active. Microsoft does not
   consider UAC a complete security boundary, and neither do we. The short life of the helper and the closed list
   of commands limit the damage.

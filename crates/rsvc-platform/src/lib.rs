@@ -3,6 +3,7 @@
 #![allow(unsafe_code)] // it exists to call Windows directly
 
 pub mod account;
+pub mod approval;
 pub mod clock;
 pub mod console;
 pub mod error;
