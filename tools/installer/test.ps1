@@ -18,18 +18,17 @@ function Invoke-Setup([string]$Program, [string[]]$More) {
 $folder = "$env:ProgramFiles\RustyServices"
 $shortcut = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\RustyServices.lnk"
 $entries = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
-function Get-Entry { @(Get-ItemProperty $entries | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'RustyServices' }) }
+function Get-EntryCount { @(Get-ItemProperty $entries | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'RustyServices' }).Count }
 
 $other = Join-Path $env:TEMP 'rsvc-elsewhere'
 $code = Invoke-Setup $Setup "/DIR=`"$other`""
-Check 'it refuses any other folder' ($code -ne 0 -and -not (Test-Path "$other\rsvc-app.exe") -and (Get-Entry).Count -eq 0) $code
+Check 'it refuses any other folder' ($code -ne 0 -and -not (Test-Path "$other\rsvc-app.exe") -and (Get-EntryCount) -eq 0) $code
 $code = Invoke-Setup $Setup @()
 Check 'it installs' ($code -eq 0) $code
 $files = (Get-ChildItem $folder -File | Sort-Object Name).Name -join ' '
 Check '  only the expected files' ($files -eq 'LICENSE.txt rsvc-app.exe rsvc-helper.exe THIRD-PARTY.txt unins000.dat unins000.exe') $files
 Check '  in the Start menu' (Test-Path $shortcut) $shortcut
-$entry = Get-Entry
-Check '  among the installed apps, once' ($entry.Count -eq 1) $entry.Count
+Check '  among the installed apps, once' ((Get-EntryCount) -eq 1) (Get-EntryCount)
 
 # Nobody but Windows and the administrators can replace the files.
 $trusted = 'S-1-5-18', 'S-1-5-32-544', 'S-1-3-0', 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
@@ -52,7 +51,9 @@ $window = if ($app.HasExited) { "ended with $($app.ExitCode)" } else { "'$($app.
 
 $code = Invoke-Setup $Setup @()
 Check 'it installs again over itself, with the app open' ($code -eq 0) $code
-Check '  still once among the installed apps' ((Get-Entry).Count -eq 1) (Get-Entry).Count
+Check '  still once among the installed apps' ((Get-EntryCount) -eq 1) (Get-EntryCount)
+$app.Refresh()
+Check '  the open app was closed, or its file could not be replaced' $app.HasExited 'still open'
 if (-not $app.HasExited) { Stop-Process $app -Force; $app.WaitForExit() }
 
 $code = Invoke-Setup "$folder\unins000.exe" @()
@@ -60,7 +61,7 @@ $end = (Get-Date).AddSeconds(20)
 # The uninstaller goes on for a moment in a copy of itself.
 while ((Test-Path $folder) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 300 }
 Check 'it is removed' ($code -eq 0) $code
-Check '  with nothing left' (-not (Test-Path $folder) -and -not (Test-Path $shortcut) -and (Get-Entry).Count -eq 0) "$(Test-Path $folder) $(Test-Path $shortcut) $((Get-Entry).Count)"
+Check '  with nothing left' (-not (Test-Path $folder) -and -not (Test-Path $shortcut) -and (Get-EntryCount) -eq 0) "$(Test-Path $folder) $(Test-Path $shortcut) $((Get-EntryCount))"
 if ($script:failed) { "`nTOTAL: $script:failed FAILED"; exit 1 }
 "`nTOTAL: everything passed"
 exit 0
