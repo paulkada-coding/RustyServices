@@ -34,5 +34,7 @@ foreach ($name in $used | ForEach-Object { ($_ -split ' ')[0..1] -join ' ' } | W
 }
 $parts = @("RustyServices contains these libraries.`n`n" + ($list -join "`n"))
 foreach ($text in $texts.Keys) { $parts += (($texts[$text] | Sort-Object -Unique) -join ', ') + "`n`n" + $text }
+# Not a library: a few parts of another project are in our own code.
+$parts += [IO.File]::ReadAllText("$PSScriptRoot\..\..\docs\third-party.md").Replace("`r", '').Trim()
 [IO.File]::WriteAllText($Out, ($parts -join ("`n`n" + '=' * 80 + "`n`n")).Replace("`n", "`r`n"), (New-Object Text.UTF8Encoding $true))
 "Licenses: $($list.Count) libraries, $($texts.Count) texts; $($without.Count) libraries come without a text of their own"

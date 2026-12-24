@@ -3,7 +3,6 @@
 #[cfg(feature = "bench")]
 mod bench;
 mod details;
-#[cfg_attr(not(test), expect(dead_code, reason = "the list does not use it yet"))]
 mod heat;
 mod history;
 mod link;

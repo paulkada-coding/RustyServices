@@ -11,6 +11,7 @@ use gpui_kit::component::{
     theme::{ThemeColor, ThemeToken, ThemeTokens},
 };
 use gpui_kit::*;
+use std::sync::{Arc, LazyLock};
 
 /// The width of the small bar that marks what is selected.
 const MARK: Pixels = px(3.);
@@ -206,6 +207,15 @@ fn load(mode: ThemeMode, cx: &mut App) {
         (theme.radius, theme.radius_lg) = (px(6.), px(8.));
         theme.shadow = false;
     });
+}
+
+/// The logo, as small as a line of text.
+pub fn logo() -> Img {
+    static LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
+        let drawing = include_bytes!("../../../assets/rustyservices-small.svg");
+        Arc::new(Image::from_bytes(ImageFormat::Svg, drawing.to_vec()))
+    });
+    img(LOGO.clone()).size_4().flex_none()
 }
 
 /// The bar on the left of the selected line of the side column.

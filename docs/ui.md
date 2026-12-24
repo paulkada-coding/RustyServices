@@ -68,7 +68,8 @@ In all of them:
 
 - **Rows do not jump.** A refresh updates values in place. If the list is sorted by a value that changes, the
   order is updated only when the user is not pointing at the list. The same goes for a row that no longer matches the filter,
-  and for one that now belongs in another section or under another service.
+  and for one that now belongs in another section or under another service. One exception: just after the start, when the app has
+  learned which entries are part of Windows, it puts them in their sections at once.
 - **Selection follows the entry**, not its position.
 - **Loading** values show a faint placeholder. `—` means "does not apply"; "Access denied" is written out.
 - **State is never shown by color alone**: there is always a symbol and a word.

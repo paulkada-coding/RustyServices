@@ -776,8 +776,7 @@ impl Render for MainWindow {
         let title_bar = TitleBar::new().bg(theme.title_bar).border_b_0().child(
             h_flex()
                 .gap_2()
-                // The place of the logo.
-                .child(div().size_4().flex_none())
+                .child(look::logo())
                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(text::APP_NAME)),
         );
         v_flex()
@@ -837,7 +836,7 @@ mod tests {
         WindowExt as _,
         table::{ColumnSort, TableDelegate as _, TableState},
     };
-    use gpui_kit::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, base::Root};
+    use gpui_kit::{App, AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, base::Root};
     use rsvc_core::{
         change::{Change, Command, Refusal},
         demo::Demo,
@@ -1355,6 +1354,36 @@ mod tests {
         assert_eq!(test.ids(cx).len(), left);
         click("line-0".into(), cx);
         assert_eq!(test.ids(cx).len(), all);
+    }
+
+    #[gpui_kit::test]
+    fn the_sections_are_right_even_if_the_window_opens_under_the_pointer(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        let known = test.demo.snapshot();
+        let mut unknown = known.clone();
+        unknown.origins_progress.reading = true;
+        for service in &mut unknown.services {
+            std::sync::Arc::make_mut(service).provenance = Loadable::Pending;
+        }
+        for task in &mut unknown.tasks {
+            std::sync::Arc::make_mut(task).provenance = Loadable::Pending;
+        }
+        // As if the app had just started.
+        let mut list = EntryList::new(std::rc::Rc::new(|_| {}));
+        let headings = |list: &EntryList, cx: &App| {
+            (0..list.rows_count(cx)).filter(|&line| list.row(line).is_none()).count()
+        };
+        list.update(&unknown);
+        list.set_pointed(true);
+        list.update(&unknown);
+        cx.update(|_, cx| assert_eq!(headings(&list, cx), 2));
+        list.update(&known);
+        cx.update(|_, cx| assert_eq!(headings(&list, cx), 4));
+        // From now on nothing moves under the pointer.
+        list.update(&unknown);
+        list.update(&known);
+        list.update(&unknown);
+        cx.update(|_, cx| assert_eq!(headings(&list, cx), 4));
     }
 
     #[gpui_kit::test]

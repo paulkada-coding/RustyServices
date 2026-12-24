@@ -1,6 +1,6 @@
 //! The list: tells the table widget what to draw for each cell.
 
-use crate::text;
+use crate::{heat, text};
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, SelectionKey, Sizable as _, h_flex,
     table::{Column, ColumnSort, TableDelegate, TableState},
@@ -27,6 +27,9 @@ const COLUMNS: [(SortKey, &str, f32); 6] = [
 /// How much further in the lines are for each level; also the room of the arrow that opens and closes.
 const LEVEL: f32 = 20.;
 
+/// As that of the table, for the cells that have it inside.
+const CELL_MARGIN: Pixels = px(8.);
+
 pub struct EntryList {
     rows: Rows,
     lines: Lines,
@@ -40,6 +43,8 @@ pub struct EntryList {
     pointed: bool,
     /// Some names are still missing.
     incomplete: bool,
+    /// Who made each entry has been read once: until then those of Windows are among the others.
+    sorted_out: bool,
     visible: Range<usize>,
     send: Rc<dyn Fn(Request)>,
 }
@@ -56,6 +61,7 @@ impl EntryList {
             sort: Sort::default(),
             pointed: false,
             incomplete: true,
+            sorted_out: false,
             visible: 0..0,
             send,
         }
@@ -66,7 +72,11 @@ impl EntryList {
         self.rows.update(snapshot);
         self.incomplete = !snapshot.services_progress.listed || !snapshot.tasks_progress.listed;
         self.counts = Counts::new(self.rows.list(), &self.query);
-        if self.pointed {
+        let sorted_out = !self.incomplete && !snapshot.origins_progress.reading;
+        // Only once, and even under the pointer: the window often opens there, and the sections would stay wrong.
+        let first_time = sorted_out && !self.sorted_out;
+        self.sorted_out |= sorted_out;
+        if self.pointed && !first_time {
             self.lines = arrange_in_place(self.rows.list(), &self.query, self.sort, &shown);
             self.update_outline(true);
         } else {
@@ -263,7 +273,8 @@ impl TableDelegate for EntryList {
             Sort { descending: true, .. } => column.descending(),
             _ => column.ascending(),
         };
-        if is_number(key) { column.text_right() } else { column }
+        // A colour fills the whole cell, which therefore keeps its margins inside.
+        if is_number(key) { column.text_right().p_0() } else { column }
     }
 
     fn perform_sort(
@@ -294,7 +305,7 @@ impl TableDelegate for EntryList {
         div()
             .id(("title", column))
             .flex_1()
-            .when(is_number(key), |title| title.text_right())
+            .when(is_number(key), |title| title.pl(CELL_MARGIN).text_right())
             .child(name)
             .on_click(cx.listener(move |table, _, window, cx| {
                 table.delegate_mut().perform_sort(column, ColumnSort::Default, window, cx);
@@ -405,6 +416,22 @@ impl TableDelegate for EntryList {
                 row.load.ready().is_some_and(|load| load.is_some_and(|load| load.cpu >= Some(0.05)))
             }
         };
+        let load = row.load.ready().copied().flatten();
+        let heat = load.map_or(0., |load| match COLUMNS[column].0 {
+            SortKey::Memory => heat::memory(load.memory),
+            SortKey::Cpu => load.cpu.map_or(0., heat::cpu),
+            _ => 0.,
+        });
+        if is_number(COLUMNS[column].0) {
+            return h_flex()
+                .size_full()
+                .justify_end()
+                .px(CELL_MARGIN)
+                .when_some(heat::fill(heat, theme.mode.is_dark()), |cell, color| cell.bg(color))
+                .when(!known, |cell| cell.text_color(theme.muted_foreground))
+                .child(label)
+                .into_any_element();
+        }
         if !known {
             return div().truncate().text_color(theme.muted_foreground).child(label).into_any_element();
         }
