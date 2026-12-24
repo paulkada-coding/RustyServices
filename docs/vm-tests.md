@@ -3,12 +3,13 @@
 Changes are tested only here, never on a real PC. Until everything on this page passes, the normal version of the app shows the
 previews but does not let the user confirm them.
 
-**Status:** the automatic tests pass on Windows Server 2025. They have not been run on Windows 11, and the tests by hand have not been
-done.
+**Status:** the automatic tests pass on Windows Server 2025 and on Windows 11 for ARM, where the programs run emulated. The tests by
+hand have not been done, and nothing has been tried on Windows 11 for ordinary (x64) PCs.
 
 | Date | Where | Result |
 |---|---|---|
 | 2026-12-24 | GitHub Actions, Windows Server 2025 | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51596584817): 105 checks, all passed |
+| 2026-12-24 | GitHub Actions, Windows Server 2025 and Windows 11 Enterprise for ARM | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51611183176): 105 checks, and 10 steps from the window, all passed on both |
 
 
 ## Preparation
@@ -66,5 +67,8 @@ services and task with `run.ps1 -Prepare`; at the end remove them with `run.ps1 
 | 7 | Leave the app open for 6 minutes after a change | `rsvc-helper.exe` is no longer in Task Manager. The next change asks for permission again |
 | 8 | Repeat 1 from a standard account, answering the prompt with the password of the administrator | "Done" |
 | 9 | Stop a sensitive service, such as Windows Update, and undo it | Strong warning, then as before |
+
+The automatic tests already cover what 2, 3 and 5 do after the prompt. Still never tried are the prompt itself,
+accepted (1), refused (4, 6) and answered by another user (8), the helper that closes by itself (7), and a sensitive service (9).
 
 Test 8 matters: there the helper runs as a different user, and has to reach a pipe made by the first one.

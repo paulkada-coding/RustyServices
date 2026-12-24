@@ -41,7 +41,7 @@ says so.
 | 34 | 2026-12-24 | The confirm button needs the feature `changes` until the tests in a virtual machine pass | The code can be published without anybody changing a PC with something never tested |
 | 35 | 2026-12-24 | `Enter` does not confirm a change | A key pressed by mistake must not stop a service |
 | 36 | 2026-12-24 | A service that does not stop makes those already stopped start again | The user asked for the whole change, not for a part of it |
-| 37 | 2026-12-24 | The automatic tests of the changes run also on GitHub Actions, started by hand | Its computers are disposable virtual machines with administrator rights. The permission prompt and the window still need a Windows 11 |
+| 37 | 2026-12-24 | The automatic tests of the changes run also on GitHub Actions, started by hand | Its computers are disposable virtual machines with administrator rights. The permission prompt has to be tested by hand |
 | 38 | 2026-12-24 | Installer made with Inno Setup | One readable file, Italian included, already on the computers of GitHub. An `.msi` would serve companies, which are not the first users |
 | 39 | 2026-12-24 | The installer accepts only `Program Files`, and there is no portable version | The helper must not be replaceable by a normal program |
 | 40 | 2026-12-24 | The C library is inside the programs | Nothing else to install, and one library less for the helper to load |
