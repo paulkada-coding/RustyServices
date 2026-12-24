@@ -2,12 +2,13 @@
 
 use crate::text;
 use gpui_kit::component::{
-    ActiveTheme as _, SelectionKey, h_flex,
+    ActiveTheme as _, Icon, IconName, SelectionKey, Sizable as _, h_flex,
     table::{Column, ColumnSort, TableDelegate, TableState},
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use rsvc_core::{
     model::{Loadable, Snapshot},
+    outline::{Branch, Layout, Line, Outline, View},
     row::{EntryId, EntryState, Row, Rows},
     view::{Counts, Lines, Query, Sort, SortKey, arrange, arrange_in_place},
 };
@@ -23,9 +24,15 @@ const COLUMNS: [(SortKey, &str, f32); 6] = [
     (SortKey::Cpu, text::COLUMN_CPU, 65.),
 ];
 
+/// How much further in the lines are for each level; also the room of the arrow that opens and closes.
+const LEVEL: f32 = 20.;
+
 pub struct EntryList {
     rows: Rows,
     lines: Lines,
+    /// What is really shown: `lines` with their headings and folders, without what is closed.
+    outline: Outline,
+    layout: Layout,
     counts: Counts,
     query: Query,
     sort: Sort,
@@ -42,6 +49,8 @@ impl EntryList {
         Self {
             rows: Rows::default(),
             lines: Lines::default(),
+            outline: Outline::default(),
+            layout: Layout::default(),
             counts: Counts::default(),
             query: Query::default(),
             sort: Sort::default(),
@@ -59,7 +68,7 @@ impl EntryList {
         self.counts = Counts::new(self.rows.list(), &self.query);
         if self.pointed {
             self.lines = arrange_in_place(self.rows.list(), &self.query, self.sort, &shown);
-            self.tell_visible();
+            self.update_outline(true);
         } else {
             self.arrange();
         }
@@ -71,6 +80,7 @@ impl EntryList {
 
     pub fn change_query(&mut self, change: impl FnOnce(&mut Query)) {
         change(&mut self.query);
+        self.layout.all_open = self.query.is_search();
         self.counts = Counts::new(self.rows.list(), &self.query);
         self.arrange();
     }
@@ -90,8 +100,66 @@ impl EntryList {
         &self.lines
     }
 
-    pub fn row(&self, line: usize) -> &Row {
-        &self.rows.list()[self.lines.order[line]]
+    /// `None` if the line is a heading or a folder, which are not entries.
+    pub fn row(&self, line: usize) -> Option<&Row> {
+        Some(&self.rows.list()[self.outline.lines.get(line)?.entry?])
+    }
+
+    pub fn first_entry(&self) -> Option<usize> {
+        self.outline.lines.iter().position(|line| line.entry.is_some())
+    }
+
+    pub fn view(&self) -> View {
+        self.layout.view
+    }
+
+    pub fn set_view(&mut self, view: View) {
+        self.layout.view = view;
+        self.arrange();
+    }
+
+    /// Where the selection goes with Right, if it has to move: a closed line opens instead.
+    pub fn go_in(&mut self, line: usize) -> Option<usize> {
+        let (branch, open) = self.branch(line)?;
+        if open {
+            return Some(line + 1);
+        }
+        self.set_open(&branch, true);
+        None
+    }
+
+    /// Where the selection goes with Left, if it has to move: an open line closes instead.
+    pub fn go_out(&mut self, line: usize) -> Option<usize> {
+        match self.branch(line) {
+            Some((branch, true)) if !self.layout.all_open => {
+                self.set_open(&branch, false);
+                None
+            }
+            _ => self.outline.parent(line),
+        }
+    }
+
+    pub fn toggle(&mut self, branch: &Branch) {
+        self.set_open(branch, self.layout.closed.contains(branch));
+    }
+
+    /// What closes with this line, and whether it is open.
+    pub fn branch(&self, line: usize) -> Option<(Branch, bool)> {
+        let line = self.outline.lines.get(line)?;
+        Some((line.branch.clone()?, line.open))
+    }
+
+    /// During a search everything is open, and stays so.
+    fn set_open(&mut self, branch: &Branch, open: bool) {
+        if self.layout.all_open {
+            return;
+        }
+        if open {
+            self.layout.closed.remove(branch);
+        } else {
+            self.layout.closed.insert(branch.clone());
+        }
+        self.update_outline(true);
     }
 
     pub fn find(&self, id: &EntryId) -> Option<&Row> {
@@ -100,18 +168,23 @@ impl EntryList {
 
     fn arrange(&mut self) {
         self.lines = arrange(self.rows.list(), &self.query, self.sort);
+        self.update_outline(false);
+    }
+
+    /// `in_place`: the entries already shown stay in their section and under their parent.
+    fn update_outline(&mut self, in_place: bool) {
+        let before = in_place.then_some(&self.outline);
+        self.outline = Outline::new(self.rows.list(), &self.lines.order, self.sort, &self.layout, before);
         self.tell_visible();
     }
 
     /// The engine reads first what the user is looking at.
     fn tell_visible(&self) {
-        let lines = self.lines.order.iter().skip(self.visible.start).take(self.visible.len());
-        let entries: Vec<EntryId> = lines.map(|&ix| self.rows.list()[ix].id.clone()).collect();
-        (self.send)(Request::Show(entries));
+        let entries = self.visible.clone().filter_map(|line| Some(self.row(line)?.id.clone()));
+        (self.send)(Request::Show(entries.collect()));
     }
 
-    fn cell(&self, line: usize, column: usize) -> SharedString {
-        let row = self.row(line);
+    fn cell(row: &Row, column: usize) -> SharedString {
         match COLUMNS[column].0 {
             SortKey::Name => row.name.clone().into(),
             SortKey::Kind => row.id.kind().label().into(),
@@ -126,8 +199,45 @@ impl EntryList {
     }
 }
 
+/// Moves the text in by its level, with an arrow if there is something under it. `leaf_gap`: without an arrow, its place
+/// stays empty.
+fn indent(line: &Line, leaf_gap: bool) -> Div {
+    let icon = if line.open { IconName::ChevronDown } else { IconName::ChevronRight };
+    let arrow = div().w(px(LEVEL)).h_full().flex().flex_none().items_center();
+    h_flex()
+        .size_full()
+        .pl(px(line.depth as f32 * LEVEL))
+        .when(line.branch.is_some(), |this| this.child(arrow.child(Icon::new(icon).xsmall())))
+        .when(line.branch.is_none() && leaf_gap, |this| this.child(div().w(px(LEVEL)).flex_none()))
+}
+
 fn is_number(key: SortKey) -> bool {
     matches!(key, SortKey::Memory | SortKey::Cpu)
+}
+
+fn toggle(table: &mut TableState<EntryList>, branch: &Branch, cx: &mut Context<TableState<EntryList>>) {
+    table.delegate_mut().toggle(branch);
+    // The selection has to find its entry again.
+    table.refresh(cx);
+    cx.notify();
+}
+
+fn render_heading(line: &Line, column: usize, cx: &App) -> AnyElement {
+    let Some(branch) = line.branch.as_ref().filter(|_| column == 0) else {
+        return div().into_any_element();
+    };
+    let muted = cx.theme().muted_foreground;
+    let is_folder = matches!(branch, Branch::Folder(_));
+    indent(line, false)
+        .when(is_folder, |this| this.child(Icon::new(IconName::Folder).xsmall().mr_1().text_color(muted)))
+        .child(
+            div()
+                .truncate()
+                .when(!is_folder, |this| this.font_weight(FontWeight::SEMIBOLD))
+                .child(SharedString::from(text::branch(branch).to_owned())),
+        )
+        .child(div().flex_none().ml_1().text_color(muted).child(line.count.to_string()))
+        .into_any_element()
 }
 
 /// The same column again reverses the order. Numbers start from the largest, which is what one looks for.
@@ -141,7 +251,7 @@ impl TableDelegate for EntryList {
     }
 
     fn rows_count(&self, _: &App) -> usize {
-        self.lines.order.len()
+        self.outline.lines.len()
     }
 
     fn column(&self, ix: usize, _: &App) -> Column {
@@ -203,17 +313,44 @@ impl TableDelegate for EntryList {
 
     /// What a screen reader says for the cell.
     fn cell_label(&self, line: usize, column: usize, _: &App) -> Option<SharedString> {
-        let load = &self.row(line).load;
+        let shown = self.outline.lines.get(line)?;
+        let Some(row) = self.row(line) else {
+            let branch = shown.branch.as_ref().filter(|_| column == 0)?;
+            return Some(text::heading_in_words(branch, shown.count, shown.open).into());
+        };
+        let load = &row.load;
         Some(match COLUMNS[column].0 {
+            SortKey::Name if shown.branch.is_some() => text::parent_in_words(&row.name, shown.open).into(),
             SortKey::Memory => text::load_in_words(load, |load| text::memory(load.memory)).into(),
             SortKey::Cpu => text::load_in_words(load, |load| text::cpu(load.cpu)).into(),
-            _ => self.cell(line, column),
+            _ => Self::cell(row, column),
         })
     }
 
     /// Lets the selection follow the entry instead of its position.
     fn row_key(&self, line: usize, _: &App) -> Option<SelectionKey> {
-        Some(self.row(line).key.into())
+        if let Some(row) = self.row(line) {
+            return Some(row.key.into());
+        }
+        Some(match self.outline.lines.get(line)?.branch.as_ref()? {
+            // Its path starts with a slash, unlike the names of the others.
+            Branch::Folder(path) => SharedString::from(path.clone()).into(),
+            branch => SharedString::from(text::branch(branch).to_owned()).into(),
+        })
+    }
+
+    /// A heading or a folder opens and closes with a click anywhere on it: there is nothing else to do with it.
+    fn render_tr(
+        &mut self,
+        line: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Stateful<Div> {
+        let shown = self.outline.lines.get(line).filter(|shown| shown.entry.is_none());
+        let branch = shown.and_then(|shown| shown.branch.clone());
+        div().id(("row", line)).debug_selector(|| format!("line-{line}")).when_some(branch, |row, branch| {
+            row.on_click(cx.listener(move |table, _, _, cx| toggle(table, &branch, cx)))
+        })
     }
 
     fn render_empty(&mut self, _: &mut Window, cx: &mut Context<TableState<Self>>) -> impl IntoElement {
@@ -228,8 +365,35 @@ impl TableDelegate for EntryList {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        let label = self.cell(line, column);
-        let row = self.row(line);
+        let Some(shown) = self.outline.lines.get(line) else {
+            return div().into_any_element();
+        };
+        let Some(row) = self.row(line) else {
+            return render_heading(shown, column, cx);
+        };
+        let label = Self::cell(row, column);
+        if COLUMNS[column].0 == SortKey::Name && self.layout.view != View::List {
+            let arrow = shown.branch.clone().map(|branch| {
+                // Over the arrow drawn by `indent`, as tall as the line to be easy to click.
+                div()
+                    .id(("arrow", line))
+                    .debug_selector(|| format!("arrow-{line}"))
+                    .absolute()
+                    .left(px(shown.depth as f32 * LEVEL))
+                    .w(px(LEVEL))
+                    .h_full()
+                    .on_click(cx.listener(move |table, _, _, cx| {
+                        // It does not select the entry.
+                        cx.stop_propagation();
+                        toggle(table, &branch, cx);
+                    }))
+            });
+            return indent(shown, self.layout.view == View::Tree)
+                .relative()
+                .child(div().flex_1().min_w_0().truncate().child(label))
+                .children(arrow)
+                .into_any_element();
+        }
         let theme = cx.theme();
         let known = match COLUMNS[column].0 {
             SortKey::Name | SortKey::Kind => true,

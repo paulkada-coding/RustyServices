@@ -4,7 +4,7 @@
 
 ```text
 ┌───────────────────────────────────────────────────────────────────────────────────┐
-│  [ Search services and tasks...            ]      [Hide Windows]   [↻]   [⋯]      │
+│  [ Search services and tasks...     ] [By type|List|Tree] [Hide Windows] [↻] [⋯]  │
 ├──────────────┬────────────────────────────────────────────────┬───────────────────┤
 │ All      473 │ Name              State     Starts     Memory  │ Example Updater   │
 │ Services 289 │ ● Example Updater Running   Automatic   48 MB  │ Service, running  │
@@ -41,10 +41,34 @@ A Kind column says whether a row is a service or a task, and a CPU column follow
 - **Clicking a column** sorts by it; again, reverses the order. Numbers start from the largest.
 - `⋯` holds "Open Windows Services", "Open Windows Task Scheduler", settings and about.
 
+## Three views
+
+A control next to the search chooses how the list is laid out. The choice is not kept when the app closes.
+
+- **By type**, the first one: up to four sections, `Services`, `Scheduled tasks`, `Windows services` and `Windows tasks`, each with
+  how many entries it has. The Windows sections hold only what is [certainly part of Windows](architecture.md#origin); what is not
+  known stays in the first two. An empty section is not shown.
+- **List**: no groups. This is the list of the drawing above.
+- **Tree**: tasks in the folders of their path, services under the service they depend on. Each service appears only once, under the
+  first of its dependencies that exists. It is at the top if there is none, or if its configuration could not be read. When services
+  depend on each other in a circle, one of them is put at the top.
+
+In all of them:
+
+- The chosen order applies inside each section, folder and parent. Folders come before tasks, by name.
+- Headings and folders open and close with a click anywhere on them, a service with others under it with a click on its arrow.
+  All are open at first. What is closed stays closed after a refresh and when the view changes.
+- During a search everything is open, so a match is never hidden. What was closed is closed again when the search ends.
+- In the tree, if the search or a filter leaves out a service but not those under it, they go under the nearest one still shown
+  above it. So every entry in the list is one that was asked for.
+- Headings and folders are not entries. They can be selected, to use them from the keyboard, but have no details and no actions, and the
+  status bar does not count them. It does count the entries of what is closed.
+
 ## Behavior
 
 - **Rows do not jump.** A refresh updates values in place. If the list is sorted by a value that changes, the
-  order is updated only when the user is not pointing at the list. The same goes for a row that no longer matches the filter.
+  order is updated only when the user is not pointing at the list. The same goes for a row that no longer matches the filter,
+  and for one that now belongs in another section or under another service.
 - **Selection follows the entry**, not its position.
 - **Loading** values show a faint placeholder. `—` means "does not apply"; "Access denied" is written out.
 - **State is never shown by color alone**: there is always a symbol and a word.
@@ -86,7 +110,8 @@ back.
 | `Enter` or `↓` in the search | Move to the list |
 | `Esc` | Clear the search, then close the details |
 | `↑` `↓` | Move in the list |
-| `Enter` | Open or close the details |
+| `←` `→` | Close or open a heading, a folder or a service with others under it. Otherwise move to what holds it, or to the first inside |
+| `Enter` | Open or close the details. On a heading or a folder, close or open it |
 | `Ctrl+1` / `2` / `3` | All / services / tasks |
 | `F5` | Refresh everything |
 | `Ctrl+Z` | Undo the last change (with preview). In the search it undoes the typing |

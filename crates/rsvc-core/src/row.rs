@@ -2,8 +2,8 @@
 
 use crate::{
     model::{
-        LastResult, Loadable, Origin, Processes, Provenance, Service, ServiceName, ServiceState, Snapshot,
-        StartType, Task, TaskPath, TaskState, TaskStatus,
+        Dependency, LastResult, Loadable, Origin, Processes, Provenance, Service, ServiceConfig, ServiceName,
+        ServiceState, Snapshot, StartType, Task, TaskPath, TaskState, TaskStatus,
     },
     text::fold,
     words,
@@ -26,7 +26,7 @@ impl EntryId {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum EntryKind {
     Service,
     Task,
@@ -120,6 +120,8 @@ pub struct Row {
     /// Certainly part of Windows. While the origin is not known, this is false.
     pub is_windows: bool,
     pid: Option<u32>,
+    /// The services it depends on, in lower case. Empty also when they are not known.
+    pub(crate) needs: Vec<String>,
     /// Something about this entry could not be read.
     pub unreadable: bool,
     pub(crate) folded_name: String,
@@ -157,6 +159,7 @@ impl Row {
             load: Loadable::Pending,
             is_windows: is_windows(&service.provenance),
             pid: status.pid,
+            needs: config.map_or_else(Vec::new, needs),
             unreadable: service.config.is_unreadable(),
             folded_name: fold(&status.display_name),
             searchable: searchable([
@@ -192,11 +195,20 @@ impl Row {
             load: Loadable::Ready(None),
             is_windows: is_windows(&task.provenance),
             pid: None,
+            needs: Vec::new(),
             unreadable: task.status.is_unreadable() || task.definition.is_unreadable(),
             folded_name: fold(task.path.name()),
             searchable: searchable([&task.path.0, description, ""]),
         }
     }
+}
+
+fn needs(config: &ServiceConfig) -> Vec<String> {
+    let names = config.depends_on.iter().filter_map(|dependency| match dependency {
+        Dependency::Service(name) => Some(name.0.to_lowercase()),
+        Dependency::Group(_) => None,
+    });
+    names.collect()
 }
 
 fn is_windows(provenance: &Loadable<Provenance>) -> bool {

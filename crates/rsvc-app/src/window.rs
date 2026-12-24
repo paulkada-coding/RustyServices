@@ -10,7 +10,7 @@ use crate::{
 };
 use gpui_kit::component::{
     ActiveTheme as _, IconName, Selectable as _, Sizable as _, Theme,
-    button::{Button, ButtonVariants as _},
+    button::{Button, ButtonGroup, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
     label::Label,
@@ -22,6 +22,7 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use rsvc_core::{
     change::{Change, Offers},
     model::{Changes, Progress, Snapshot},
+    outline::View,
     row::{EntryId, EntryKind},
     time::LocalTime,
     view::{Filter, Query},
@@ -46,6 +47,8 @@ actions!(
         ShowTasks,
         ToggleHideWindows,
         ToggleDetails,
+        GoIn,
+        GoOut,
         RefreshAll,
         UndoLast
     ]
@@ -67,6 +70,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Back, Some(IN_LIST)),
         KeyBinding::new("escape", Back, Some(IN_SEARCH)),
         KeyBinding::new("enter", ToggleDetails, Some(IN_LIST)),
+        KeyBinding::new("right", GoIn, Some(IN_LIST)),
+        KeyBinding::new("left", GoOut, Some(IN_LIST)),
         KeyBinding::new("enter", FocusList, Some(IN_SEARCH)),
         KeyBinding::new("down", FocusList, Some(IN_SEARCH)),
     ]);
@@ -207,9 +212,12 @@ impl MainWindow {
     ) {
         match event {
             TableEvent::SelectRow(line) => {
-                self.selected = Some(table.read(cx).delegate().row(*line).id.clone());
+                // Headings and folders can be selected, for the keyboard, but there is nothing to say or do about them.
+                self.selected = table.read(cx).delegate().row(*line).map(|row| row.id.clone());
             }
-            TableEvent::DoubleClickedRow(_) => self.details_open = true,
+            TableEvent::DoubleClickedRow(line) if table.read(cx).delegate().row(*line).is_some() => {
+                self.details_open = true;
+            }
             TableEvent::ClearSelection => self.selected = None,
             _ => return,
         }
@@ -249,10 +257,49 @@ impl MainWindow {
     fn focus_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.table.update(cx, |table, cx| {
             table.focus_handle(cx).focus(window, cx);
-            if table.selected_row().is_none() && !table.delegate().lines().order.is_empty() {
-                table.set_selected_row(0, cx);
+            if table.selected_row().is_none()
+                && let Some(line) = table.delegate().first_entry()
+            {
+                table.set_selected_row(line, cx);
+                table.scroll_to_row(line, cx);
             }
         });
+    }
+
+    fn set_view(&mut self, view: View, cx: &mut Context<Self>) {
+        self.change_list(cx, |list, _| list.set_view(view));
+        self.table.update(cx, |table, cx| {
+            if let Some(line) = table.selected_row() {
+                table.scroll_to_row(line, cx);
+            }
+        });
+    }
+
+    /// Opens or closes the selected line, or moves to the one that `go` says.
+    fn go(&mut self, cx: &mut Context<Self>, go: impl FnOnce(&mut EntryList, usize) -> Option<usize>) {
+        self.table.update(cx, |table, cx| {
+            let Some(selected) = table.selected_row() else {
+                return;
+            };
+            if let Some(line) = go(table.delegate_mut(), selected) {
+                table.set_selected_row(line, cx);
+                table.scroll_to_row(line, cx);
+            }
+            table.refresh(cx);
+            cx.notify();
+        });
+    }
+
+    /// On a heading or a folder, opens or closes it.
+    fn toggle_details(&mut self, cx: &mut Context<Self>) {
+        let list = self.table.read(cx);
+        let heading = list.selected_row().filter(|line| list.delegate().row(*line).is_none());
+        if let Some((branch, _)) = heading.and_then(|line| list.delegate().branch(line)) {
+            self.change_list(cx, |list, _| list.toggle(&branch));
+            return;
+        }
+        self.details_open = !self.details_open;
+        self.details_changed(cx);
     }
 
     /// Clears the search; if there is none, closes the details.
@@ -429,6 +476,7 @@ impl MainWindow {
                         .prefix(component::Icon::new(IconName::Search).small()),
                 ),
             )
+            .child(self.render_views(cx))
             .child(div().flex_1())
             .child(
                 Button::new("hide-windows")
@@ -464,6 +512,20 @@ impl MainWindow {
                             })
                     }),
             )
+    }
+
+    /// One choice among three, not three actions.
+    fn render_views(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let chosen = self.table.read(cx).delegate().view();
+        let buttons = View::ALL.map(|view| {
+            Button::new(text::view(view))
+                .debug_selector(move || format!("view-{view:?}"))
+                .label(text::view(view))
+                .selected(view == chosen)
+                .tooltip(text::view_hint(view))
+                .on_click(cx.listener(move |this, _, _, cx| this.set_view(view, cx)))
+        });
+        ButtonGroup::new("views").flex_none().outline().children(buttons)
     }
 
     fn render_side(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -679,10 +741,9 @@ impl Render for MainWindow {
             .on_action(cx.listener(|this, _: &ToggleHideWindows, _, cx| this.toggle_hide_windows(cx)))
             .on_action(cx.listener(|this, _: &UndoLast, window, cx| this.undo_last(window, cx)))
             .on_action(cx.listener(|this, _: &RefreshAll, _, cx| this.refresh(cx)))
-            .on_action(cx.listener(|this, _: &ToggleDetails, _, cx| {
-                this.details_open = !this.details_open;
-                this.details_changed(cx);
-            }))
+            .on_action(cx.listener(|this, _: &ToggleDetails, _, cx| this.toggle_details(cx)))
+            .on_action(cx.listener(|this, _: &GoIn, _, cx| this.go(cx, EntryList::go_in)))
+            .on_action(cx.listener(|this, _: &GoOut, _, cx| this.go(cx, EntryList::go_out)))
             .on_key_down(cx.listener(Self::on_key_down))
             .child(self.render_toolbar(cx))
             .child(
@@ -723,7 +784,8 @@ mod tests {
         change::{Change, Command, Refusal},
         demo::Demo,
         history::{Outcome, Record},
-        model::{Service, ServiceState, Snapshot, StartType},
+        model::{Dependency, Loadable, Service, ServiceState, Snapshot, StartType},
+        outline::View,
         time::LocalTime,
     };
     use rsvc_engine::ChangeRequest;
@@ -778,11 +840,46 @@ mod tests {
     }
 
     impl Test {
+        /// Without headings and folders.
         fn ids(&self, cx: &mut VisualTestContext) -> Vec<EntryId> {
+            self.lines(cx).into_iter().flatten().collect()
+        }
+
+        /// `None` for a heading or a folder.
+        fn lines(&self, cx: &mut VisualTestContext) -> Vec<Option<EntryId>> {
             self.table.read_with(cx, |table, cx| {
                 let list = table.delegate();
-                (0..list.rows_count(cx)).map(|line| list.row(line).id.clone()).collect()
+                (0..list.rows_count(cx)).map(|line| list.row(line).map(|row| row.id.clone())).collect()
             })
+        }
+
+        fn select(&self, id: &EntryId, cx: &mut VisualTestContext) {
+            let line = self.lines(cx).iter().position(|other| other.as_ref() == Some(id)).unwrap();
+            self.table.update(cx, |table, cx| table.set_selected_row(line, cx));
+            draw(cx);
+        }
+
+        /// What a screen reader says for the selected line.
+        fn selected(&self, cx: &mut VisualTestContext) -> Option<String> {
+            self.table.read_with(cx, |table, cx| {
+                Some(table.delegate().cell_label(table.selected_row()?, 0, cx).unwrap().to_string())
+            })
+        }
+
+        fn set_view(&self, view: View, cx: &mut VisualTestContext) {
+            self.view.update(cx, |this, cx| this.set_view(view, cx));
+            draw(cx);
+        }
+
+        /// The names of the lines that are not entries.
+        fn headings(&self, cx: &mut VisualTestContext) -> Vec<String> {
+            let labels = self.labels(cx);
+            let lines = self.lines(cx);
+            labels.into_iter().zip(lines).filter(|(_, id)| id.is_none()).map(|(label, _)| label).collect()
+        }
+
+        fn status(&self, cx: &mut VisualTestContext) -> String {
+            self.view.read_with(cx, |view, cx| view.status(cx)[0].0.clone())
         }
 
         fn labels(&self, cx: &mut VisualTestContext) -> Vec<String> {
@@ -849,19 +946,20 @@ mod tests {
     #[gpui_kit::test]
     fn the_selection_follows_the_entry_when_sorting(cx: &mut TestAppContext) {
         let (test, cx) = open(cx);
-        test.table.update(cx, |table, cx| table.set_selected_row(3, cx));
-        draw(cx);
         let selected = test.ids(cx)[3].clone();
+        test.select(&selected, cx);
+        let before = test.table.read_with(cx, |table, _| table.selected_row()).unwrap();
         assert!(test.requests.borrow().contains(&Request::Select(Some(selected.clone()))));
         test.sort_by_state(cx);
         let line = test.table.read_with(cx, |table, _| table.selected_row()).expect("still selected");
-        assert_ne!(line, 3, "the sort was expected to move the entry");
-        assert_eq!(test.ids(cx)[line], selected);
+        assert_ne!(line, before, "the sort was expected to move the entry");
+        assert_eq!(test.lines(cx)[line], Some(selected));
     }
 
     #[gpui_kit::test]
     fn the_same_column_again_reverses_the_order(cx: &mut TestAppContext) {
         let (mut test, cx) = open(cx);
+        test.set_view(View::List, cx);
         let by_name = test.ids(cx);
         test.sort_by_state(cx);
         let icons = |test: &Test, cx: &mut VisualTestContext| {
@@ -892,7 +990,8 @@ mod tests {
     #[gpui_kit::test]
     fn typing_in_the_list_searches_and_escape_goes_back(cx: &mut TestAppContext) {
         let (test, cx) = open(cx);
-        cx.simulate_keystrokes("down");
+        // The first line is a heading.
+        cx.simulate_keystrokes("down down");
         draw(cx);
         assert!(test.has_details(cx));
         cx.simulate_input("contoso up");
@@ -919,7 +1018,7 @@ mod tests {
         cx.simulate_input("report");
         cx.simulate_keystrokes("enter");
         draw(cx);
-        assert_eq!(test.table.read_with(cx, |table, _| table.selected_row()), Some(0));
+        assert_eq!(test.table.read_with(cx, |table, _| table.selected_row()), Some(1));
         assert!(test.has_details(cx));
         cx.simulate_keystrokes("enter");
         draw(cx);
@@ -956,7 +1055,9 @@ mod tests {
         let windows = |cx: &mut VisualTestContext| {
             test.table.read_with(cx, |table, cx| {
                 let list = table.delegate();
-                (0..list.rows_count(cx)).filter(|line| list.row(*line).is_windows).count()
+                (0..list.rows_count(cx))
+                    .filter(|&line| list.row(line).is_some_and(|row| row.is_windows))
+                    .count()
             })
         };
         let count = windows(cx);
@@ -983,9 +1084,7 @@ mod tests {
         };
         let name = snapshot.services.iter().find(running).unwrap().status.name.clone();
         let id = EntryId::Service(name.clone());
-        let line = test.ids(cx).iter().position(|other| *other == id).unwrap();
-        test.table.update(cx, |table, cx| table.set_selected_row(line, cx));
-        draw(cx);
+        test.select(&id, cx);
         let offers = test.view.read_with(cx, |view, cx| view.details(cx).unwrap().offers);
         assert_eq!(offers.possible[..2], [Change::Stop, Change::Restart]);
 
@@ -1028,9 +1127,7 @@ mod tests {
         });
         let service = service.unwrap().clone();
         let id = EntryId::Service(service.status.name.clone());
-        let line = test.ids(cx).iter().position(|other| *other == id).unwrap();
-        test.table.update(cx, |table, cx| table.set_selected_row(line, cx));
-        draw(cx);
+        test.select(&id, cx);
         service
     }
 
@@ -1134,14 +1231,221 @@ mod tests {
 
     #[gpui_kit::test]
     fn every_cell_can_be_read_by_a_screen_reader(cx: &mut TestAppContext) {
-        let (test, cx) = open(cx);
-        test.table.read_with(cx, |table, cx| {
-            let list = table.delegate();
-            for line in 0..list.rows_count(cx) {
-                for column in 0..list.columns_count(cx) {
-                    assert!(list.cell_label(line, column, cx).is_some_and(|text| !text.is_empty()));
+        let (test, cx) = open_tree(cx);
+        for view in View::ALL {
+            test.set_view(view, cx);
+            test.table.read_with(cx, |table, cx| {
+                let list = table.delegate();
+                for line in 0..list.rows_count(cx) {
+                    // A heading has only its name.
+                    let columns = if list.row(line).is_some() { list.columns_count(cx) } else { 1 };
+                    for column in 0..columns {
+                        assert!(list.cell_label(line, column, cx).is_some_and(|text| !text.is_empty()));
+                    }
                 }
-            }
-        });
+            });
+        }
+    }
+
+    /// The second and the third service need the first, whose name is returned by [`parent`].
+    fn open_tree(cx: &mut TestAppContext) -> (Test, &mut VisualTestContext) {
+        let (test, cx) = open(cx);
+        let mut snapshot = test.demo.snapshot();
+        let name = snapshot.services[0].status.name.clone();
+        for service in &mut snapshot.services[1..3] {
+            let service = std::sync::Arc::make_mut(service);
+            let Loadable::Ready(config) = &mut service.config else { panic!() };
+            config.depends_on = vec![Dependency::Service(name.clone())];
+        }
+        test.snapshots.try_send(snapshot).unwrap();
+        test.set_view(View::Tree, cx);
+        (test, cx)
+    }
+
+    fn parent(test: &Test) -> (EntryId, String) {
+        let status = test.demo.snapshot().services[0].status.clone();
+        (EntryId::Service(status.name), status.display_name.to_string())
+    }
+
+    fn click(selector: String, cx: &mut VisualTestContext) {
+        let selector: &'static str = selector.leak();
+        let at = cx.debug_bounds(selector).expect("it is on the screen").center();
+        cx.simulate_click(at, Modifiers::default());
+        draw(cx);
+    }
+
+    #[gpui_kit::test]
+    fn sections_close_with_a_click_and_stay_closed(cx: &mut TestAppContext) {
+        let (mut test, cx) = open(cx);
+        let headings = test.headings(cx);
+        let names = ["Services, ", "Scheduled tasks, ", "Windows services, ", "Windows tasks, "];
+        assert_eq!(headings.len(), 4);
+        assert!(headings.iter().zip(names).all(|(it, name)| it.starts_with(name) && it.ends_with("open")));
+        let all = test.ids(cx).len();
+        assert_eq!(all, SERVICES + TASKS);
+
+        click("line-0".into(), cx);
+        let left = test.ids(cx).len();
+        assert!(left < all);
+        assert!(test.headings(cx)[0].ends_with("closed"));
+        assert_eq!(test.status(cx), format!("{all} entries"), "what is closed is still in the list");
+        assert!(!test.has_details(cx));
+        test.tick(cx);
+        test.set_view(View::List, cx);
+        assert_eq!((test.ids(cx).len(), test.headings(cx).len()), (all, 0));
+        test.set_view(View::ByType, cx);
+        assert_eq!(test.ids(cx).len(), left);
+        click("line-0".into(), cx);
+        assert_eq!(test.ids(cx).len(), all);
+    }
+
+    #[gpui_kit::test]
+    fn a_search_finds_what_is_closed(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        cx.simulate_input("contoso");
+        draw(cx);
+        let found = test.ids(cx);
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        for _ in 0..4 {
+            let line = test.headings(cx).iter().position(|heading| heading.ends_with("open")).unwrap();
+            // Those before it are closed: each one takes one line.
+            click(format!("line-{line}"), cx);
+        }
+        assert_eq!((test.ids(cx).len(), test.headings(cx).len()), (0, 4));
+        cx.simulate_input("contoso");
+        draw(cx);
+        assert_eq!(test.ids(cx), found);
+        click("line-0".into(), cx);
+        assert_eq!(test.ids(cx), found, "during a search nothing closes");
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert_eq!(test.ids(cx), []);
+    }
+
+    #[gpui_kit::test]
+    fn the_keyboard_opens_closes_and_goes_past_headings(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        cx.simulate_keystrokes("down");
+        draw(cx);
+        assert!(test.selected(cx).unwrap().starts_with("Services, "));
+        assert!(!test.has_details(cx), "a heading has no details");
+        assert_eq!(test.requests.borrow().last(), Some(&Request::Select(None)));
+        cx.simulate_keystrokes("left");
+        draw(cx);
+        assert!(test.selected(cx).unwrap().ends_with("closed"));
+        cx.simulate_keystrokes("enter enter left down");
+        draw(cx);
+        assert!(test.selected(cx).unwrap().starts_with("Scheduled tasks, "));
+        cx.simulate_keystrokes("right");
+        draw(cx);
+        assert!(!test.selected(cx).unwrap().starts_with("Scheduled tasks, "), "already open: it goes in");
+        assert!(test.has_details(cx));
+    }
+
+    #[gpui_kit::test]
+    fn arrows_reach_every_line(cx: &mut TestAppContext) {
+        let (test, cx) = open_tree(cx);
+        let count = test.lines(cx).len();
+        let line = |cx: &mut VisualTestContext| test.table.read_with(cx, |table, _| table.selected_row());
+        for expected in 0..count {
+            cx.simulate_keystrokes("down");
+            assert_eq!(line(cx), Some(expected));
+        }
+        for expected in (0..count - 1).rev() {
+            cx.simulate_keystrokes("up");
+            assert_eq!(line(cx), Some(expected));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn services_in_the_tree_open_and_close(cx: &mut TestAppContext) {
+        let (test, cx) = open_tree(cx);
+        let all = test.ids(cx).len();
+        assert_eq!(all, SERVICES + TASKS);
+        assert!(test.headings(cx).iter().any(|heading| heading.starts_with("Contoso, folder, ")));
+        let (id, name) = parent(&test);
+        test.select(&id, cx);
+        assert_eq!(test.selected(cx), Some(format!("{name}, open")));
+        assert!(test.has_details(cx), "a parent is an entry like the others");
+
+        cx.simulate_keystrokes("right");
+        draw(cx);
+        let child = test.view.read_with(cx, |view, _| view.selected.clone()).unwrap();
+        assert_ne!(child, id);
+        cx.simulate_keystrokes("left");
+        draw(cx);
+        assert_eq!(test.selected(cx), Some(format!("{name}, open")), "from a child to its parent");
+        cx.simulate_keystrokes("left");
+        draw(cx);
+        assert_eq!(test.selected(cx), Some(format!("{name}, closed")));
+        assert_eq!(test.ids(cx).len(), all - 2);
+        cx.simulate_keystrokes("left");
+        draw(cx);
+        assert!(test.selected(cx).unwrap().starts_with("Services, "));
+
+        // The arrow does not touch the selection.
+        let line = test.lines(cx).iter().position(|other| other.as_ref() == Some(&id)).unwrap();
+        test.table.update(cx, |table, cx| table.scroll_to_row(line, cx));
+        draw(cx);
+        click(format!("arrow-{line}"), cx);
+        assert_eq!(test.ids(cx).len(), all);
+        assert!(test.selected(cx).unwrap().starts_with("Services, "));
+        assert!(!test.has_details(cx));
+    }
+
+    #[gpui_kit::test]
+    fn the_selection_follows_the_entry_from_view_to_view(cx: &mut TestAppContext) {
+        let (test, cx) = open_tree(cx);
+        let (id, _) = parent(&test);
+        test.select(&id, cx);
+        for view in View::ALL {
+            test.set_view(view, cx);
+            let line = test.table.read_with(cx, |table, _| table.selected_row()).unwrap();
+            assert_eq!(test.lines(cx)[line], Some(id.clone()));
+            assert!(test.has_details(cx));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn no_row_moves_under_the_pointer_in_any_view(cx: &mut TestAppContext) {
+        let (mut test, cx) = open_tree(cx);
+        test.sort_by_state(cx);
+        for view in View::ALL {
+            test.set_view(view, cx);
+            test.point(true, cx);
+            let lines = test.lines(cx);
+            // `demo` does not have the dependencies: the parents change too.
+            test.tick(cx);
+            assert_eq!(test.lines(cx), lines, "{view:?}");
+            test.point(false, cx);
+            assert_ne!(test.lines(cx), lines, "{view:?}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn only_entries_are_asked_to_the_engine(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        let shown = |test: &Test| {
+            let requests = test.requests.borrow();
+            let last = requests.iter().rev().find_map(|request| match request {
+                Request::Show(ids) => Some(ids.clone()),
+                _ => None,
+            });
+            last.unwrap()
+        };
+        let first = shown(&test);
+        assert_eq!(first[..], test.ids(cx)[..first.len()]);
+        click("line-0".into(), cx);
+        assert_eq!(shown(&test)[0], test.ids(cx)[0], "what is closed is not read first");
+    }
+
+    #[gpui_kit::test]
+    fn the_buttons_choose_the_view(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        for view in [View::Tree, View::List, View::ByType] {
+            click(format!("view-{view:?}"), cx);
+            assert_eq!(test.table.read_with(cx, |table, _| table.delegate().view()), view);
+        }
     }
 }

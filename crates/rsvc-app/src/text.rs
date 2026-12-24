@@ -5,6 +5,7 @@ use rsvc_core::{
     change::{Change, Refusal},
     history::Outcome,
     model::{Loadable, Progress},
+    outline::{Branch, Section, View},
     row::{EntryKind, Load},
     source::{Problem, SourceError},
     time::LocalTime,
@@ -84,6 +85,50 @@ pub fn kind(kind: Option<EntryKind>) -> &'static str {
         Some(EntryKind::Service) => "Services",
         Some(EntryKind::Task) => "Tasks",
     }
+}
+
+pub fn view(view: View) -> &'static str {
+    match view {
+        View::ByType => "By type",
+        View::List => "List",
+        View::Tree => "Tree",
+    }
+}
+
+pub fn view_hint(view: View) -> &'static str {
+    match view {
+        View::ByType => "Services and tasks apart, those of Windows at the end",
+        View::List => "One list, without groups",
+        View::Tree => "Tasks in their folders, services under the one they depend on",
+    }
+}
+
+/// The name of a heading or of a folder.
+pub fn branch(branch: &Branch) -> &str {
+    match branch {
+        Branch::Section(Section::Services) | Branch::Kind(EntryKind::Service) => "Services",
+        Branch::Section(Section::Tasks) | Branch::Kind(EntryKind::Task) => "Scheduled tasks",
+        Branch::Section(Section::WindowsServices) => "Windows services",
+        Branch::Section(Section::WindowsTasks) => "Windows tasks",
+        Branch::Folder(path) => path.rsplit('\\').next().unwrap_or(path),
+        // It has the name of its entry.
+        Branch::Entry(_) => "",
+    }
+}
+
+fn open_or_closed(open: bool) -> &'static str {
+    if open { "open" } else { "closed" }
+}
+
+/// For a screen reader: "Services, 289 entries, open".
+pub fn heading_in_words(branch: &Branch, count: usize, open: bool) -> String {
+    let folder = if matches!(branch, Branch::Folder(_)) { "folder, " } else { "" };
+    format!("{}, {folder}{}, {}", self::branch(branch), entries(count), open_or_closed(open))
+}
+
+/// For a screen reader: a service with others under it.
+pub fn parent_in_words(name: &str, open: bool) -> String {
+    format!("{name}, {}", open_or_closed(open))
 }
 
 pub fn filter(filter: Filter) -> &'static str {
@@ -279,6 +324,14 @@ mod tests {
         use rsvc_core::model::StartType;
         assert_eq!(also(Change::SetStartType(StartType::Manual)), "Also set it to manual");
         assert_eq!(also(Change::Stop), "Also stop it");
+    }
+
+    #[test]
+    fn headings_in_words() {
+        let tasks = Branch::Section(Section::Tasks);
+        assert_eq!(heading_in_words(&tasks, 184, true), "Scheduled tasks, 184 entries, open");
+        let folder = Branch::Folder(r"\Microsoft\Windows".into());
+        assert_eq!(heading_in_words(&folder, 1, false), "Windows, folder, 1 entry, closed");
     }
 
     #[test]
