@@ -94,6 +94,21 @@ Pitfalls:
 - Per-user services have an instance name with a suffix that can change at each sign-in. History must refer to
   the template name. *To be verified in M3.*
 
+### Services for each user
+
+Windows makes a copy of some services for each user who signs in, such as `AarSvc_ac749f` from `AarSvc`.
+
+- The copy says that it needs nothing. Its needs are only in the template, which is not in the list but can be opened by name.
+- If the template needs another template, the copy needs the copy for the same user.
+
+### Dependents
+
+`EnumDependentServices` gives a normal user no answer for 14 services of Windows, such as `BFE` (access denied), and also names
+templates and drivers. The app works out the dependents from the configurations instead. `tools/compare.ps1` finds the same ones as
+Windows for all the others, except `McmSvc`, whose configuration cannot be read.
+
+A driver can need a service too (`applockerfltr` needs `AppIDSvc`). The app does not see it: the helper will have to ask Windows again.
+
 ## Scheduled tasks
 
 | Purpose | Method |

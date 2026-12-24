@@ -38,8 +38,9 @@ test PCs.
 
 ## M3: Changes
 
-- `rsvc-helper`, policy, preview, history and undo.
-- Installer in `Program Files`, code signing.
+1. **Plans and previews (done)**: policy, effects of every change, history file, undo. The app shows the preview and cannot confirm it.
+2. **Real changes**: `rsvc-helper`, the pipe, reading the state back, the History view. Needs a virtual machine.
+3. **Distribution**: installer in `Program Files`, code signing.
 
 **Done when**, in a virtual machine, every command and its undo work on the test service and task, all hostile requests to
 the helper are refused, and closing the app halfway through a change leaves a correct history.

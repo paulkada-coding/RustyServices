@@ -218,6 +218,8 @@ mod tests {
                 state,
                 pid: None,
                 failure: None,
+                accepts_stop: true,
+                is_user_copy: false,
             },
             provenance: Loadable::Pending,
             config: config.map_or(Loadable::Denied, |start_type| {
@@ -226,6 +228,7 @@ mod tests {
                     triggers: Vec::new(),
                     depends_on: Vec::new(),
                     recovery: Loadable::Pending,
+                    protected: Loadable::Ready(false),
                     account: String::new(),
                     command: String::new(),
                     description: Loadable::Ready("Keeps the clock right".into()),

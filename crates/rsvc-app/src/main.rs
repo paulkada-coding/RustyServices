@@ -4,6 +4,7 @@
 mod bench;
 mod details;
 mod link;
+mod preview;
 mod table;
 mod text;
 mod window;

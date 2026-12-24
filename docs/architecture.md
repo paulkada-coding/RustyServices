@@ -174,15 +174,18 @@ one full read costs 2 ms and has no missed-event cases to handle.
 request → plan → preview → confirm → history: "pending" → helper → read back → history: "done"/"failed"
 ```
 
-1. **Plan** (`rsvc-core`): lists every effect. Stopping a service includes the running services that
-   depend on it, in the right order.
+This is the design of M3. Plan, preview, history and undo are written; the helper is not, so the app cannot change anything yet.
+
+1. **Plan** (`rsvc_core::change`): lists every effect. Stopping a service includes the running services that
+   depend on it, in the right order. Starting one includes those it needs. If something needed to answer is not known, there is no
+   plan but a reason. The plan is worked out again at each new snapshot while the preview is open.
 2. **Preview**: the user sees the plan and any warning from the [policy](security.md#policy).
 3. **Execute** (`rsvc-helper`): commands are a closed list.
 4. **Read back**: the result shown is the state read from Windows, not the one requested.
 
 ```rust
 pub enum Command {
-    StartService   { name: ServiceName },
+    StartService   { name: ServiceName, needs: Vec<ServiceName>, then: Vec<ServiceName> },
     StopService    { name: ServiceName, dependents: Vec<ServiceName> },
     RestartService { name: ServiceName, dependents: Vec<ServiceName> },
     SetStartType   { name: ServiceName, from: StartType, to: StartType },
@@ -192,7 +195,10 @@ pub enum Command {
 }
 ```
 
-`from` and `dependents` record what the user saw. If reality differs when the helper gets there, it
+A change can hold two commands for the same entry, such as "stop" and "set to manual". Stopping always comes first and starting
+last, because a disabled service cannot start. `then` is used only by an undo: the dependents to start again.
+
+`from` and the lists of names record what the user saw. If reality differs when the helper gets there, it
 changes nothing and the app shows a new preview.
 
 A service can take a long time to stop: the helper waits on a separate thread, reports progress and gives
@@ -200,18 +206,24 @@ up waiting after a limit. "Still stopping" is a valid outcome and is not reporte
 
 ### History and undo
 
-The history is a file with one JSON record per line, in `%LOCALAPPDATA%\RustyServices\history.jsonl`.
+The history is a file with one JSON record per line, in `%LOCALAPPDATA%\RustyServices\history.jsonl`. Lines are only added: a
+change is written before it is made, and again with its result. The last line with the same number counts, and a damaged line does
+not hide the others.
 The app writes it, not the helper: an elevated process should not write to a folder the user controls.
-A record left "pending" by a crash is checked against the real state at the next start.
+A record left "pending" by a crash is checked against the real state at the next start. A start type, or a task that is enabled,
+proves what happened. A service that runs or not proves nothing, and the record says that the result is not known.
 
 | Change | Undo |
 |---|---|
 | Start type, including delayed start | Restores the previous value |
 | Task enabled or disabled | Restores the previous value |
-| Service started or stopped | Does the opposite, including dependents that were running |
+| Service started | Stops it. The services started because it needed them stay as they are |
+| Service stopped | Starts it, and the dependents that were running |
+| Service restarted, task stopped | Nothing to put back |
 | Task run | Not possible: what it did stays done. The preview says so |
 
-An undo is a normal change: it goes through the same preview, policy and read-back.
+An undo is a normal change: it goes through the same preview, policy and read-back. It does not overwrite what somebody changed
+in the meantime: a start type that is no longer the one we set is left alone, and the app says so.
 
 ## Errors
 

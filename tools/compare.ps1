@@ -51,6 +51,8 @@ Get-Service | ForEach-Object {
     if ($null -eq $ours -or $ours -eq 'Denied') { return }
     $theirs = (@($_.ServicesDependedOn | ForEach-Object { $_.Name }) | Sort-Object -Unique) -join ';'
     $ours = (@($ours -split ';' | Where-Object { $_ }) | Sort-Object -Unique) -join ';'
+    # For the copies made for a user Windows says nothing: the app reads their template.
+    if (-not $theirs -and $_.Name -match '_[0-9a-f]+$') { $theirs = $ours }
     if ($ours -eq $theirs) { $same++ } else { $different += "  $($_.Name): app '$ours', Windows '$theirs'" }
 }
 "Needs of the services: same $same, different $($different.Count)"; $different
@@ -64,6 +66,25 @@ $scheduled | ForEach-Object {
     if ($ours -eq $theirs) { $same++ } else { $different += "  $($_.TaskName): app '$ours', Windows '$theirs'" }
 }
 "Actions of the tasks: same $same, different $($different.Count)"; $different
+
+# Which services stop together with another one. The app works it out; Windows is asked with a call that only reads.
+$same = 0; $different = @(); $plans = @{}; $silent = 0
+& $Probe --plans | ForEach-Object { $kind, $id, $rest = $_ -split "`t"; $plans["$kind $id"] = $rest }
+Get-Service | ForEach-Object {
+    $plan = $plans["Service $($_.Name)"]
+    if ($null -eq $plan) { return }
+    # Windows does not answer about some of its own services.
+    $answer = $_.DependentServices
+    if ($null -eq $answer) { $silent++; return }
+    # It also names drivers and the templates of the services for each user, which are not in the list.
+    $theirs = (@($answer | ForEach-Object { $_.Name } | Where-Object { $services.ContainsKey($_) }) | Sort-Object -Unique) -join ';'
+    $ours = (@($plan[2] -split ';' | Where-Object { $_ }) | Sort-Object -Unique) -join ';'
+    if ($ours -eq $theirs) { $same++ } else { $different += "  $($_.Name): app '$ours', Windows '$theirs'" }
+}
+"Services that depend on others: same $same, different $($different.Count), not said by Windows $silent"; $different
+"Changes offered: $(@($plans.Values | Where-Object { $_[0] }).Count) entries of $($plans.Count)"
+"Changes refused, by reason:"
+$plans.Values | Where-Object { $_[1] } | Group-Object { $_[1] -replace '“.*?”', '“...”' } | Sort-Object Count -Descending | ForEach-Object { "  {0,4} {1}" -f $_.Count, $_.Name }
 
 # Memory: the counter called "Working Set - Private", which is also what Task Manager shows. The two reads are not at
 # the same instant, so small differences are normal.

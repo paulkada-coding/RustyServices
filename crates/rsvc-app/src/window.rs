@@ -1,6 +1,12 @@
 //! The main window: search, kinds and filters, the list, the details and a status bar.
 
-use crate::{details::Details, link::Link, table::EntryList, text};
+use crate::{
+    details::Details,
+    link::Link,
+    preview::{self, Preview},
+    table::EntryList,
+    text,
+};
 use gpui_kit::component::{
     ActiveTheme as _, IconName, Selectable as _, Sizable as _, Theme,
     button::{Button, ButtonVariants as _},
@@ -13,6 +19,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use rsvc_core::{
+    change::{Change, Offers},
     model::{Progress, Snapshot},
     row::{EntryId, EntryKind},
     time::LocalTime,
@@ -72,6 +79,8 @@ pub struct MainWindow {
     details_open: bool,
     /// Something the user asked for that did not work.
     notice: Option<String>,
+    /// Alive while its dialog is open.
+    preview: Option<WeakEntity<Preview>>,
     send: Rc<dyn Fn(Request)>,
     _receiver: Task<()>,
     _subscriptions: [Subscription; 5],
@@ -126,6 +135,7 @@ impl MainWindow {
             selected: None,
             details_open: true,
             notice: None,
+            preview: None,
             send,
             _receiver: receiver,
             _subscriptions: subscriptions,
@@ -158,6 +168,12 @@ impl MainWindow {
         }
         self.snapshot = snapshot;
         self.change_list(cx, |list, snapshot| list.update(snapshot));
+        if let Some(preview) = self.preview.as_ref().and_then(WeakEntity::upgrade) {
+            preview.update(cx, |preview, cx| {
+                preview.update(&self.snapshot);
+                cx.notify();
+            });
+        }
     }
 
     pub fn change_query(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Query)) {
@@ -262,6 +278,71 @@ impl MainWindow {
             search.insert(typed, window, cx);
         });
         cx.stop_propagation();
+    }
+
+    /// Shows what the change would do to the selected entry.
+    fn open_preview(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(entry) = self.selected.clone() else { return };
+        let view = cx.weak_entity();
+        // The dialog reads this window, which is busy until the end of the click.
+        window.defer(cx, move |window, cx| {
+            let snapshot = {
+                let view = view.clone();
+                move |cx: &App| Some(view.upgrade()?.read(cx).snapshot.clone())
+            };
+            let preview = preview::open(snapshot, entry, change, window, cx);
+            view.update(cx, |this, _| this.preview = preview.map(|preview| preview.downgrade())).ok();
+        });
+    }
+
+    /// What can be done with the selected entry, and why the rest cannot.
+    fn render_offers(&self, offers: Offers, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        if offers == Offers::default() {
+            return None;
+        }
+        let (start_types, others): (Vec<Change>, Vec<Change>) =
+            offers.possible.into_iter().partition(|change| matches!(change, Change::SetStartType(_)));
+        let buttons = others.into_iter().map(|change| {
+            Button::new(change.label())
+                .outline()
+                .small()
+                .label(change.label())
+                .on_click(cx.listener(move |this, _, window, cx| this.open_preview(change, window, cx)))
+        });
+        let buttons: Vec<Button> = buttons.collect();
+        let view = cx.weak_entity();
+        let menu = (!start_types.is_empty()).then(|| {
+            Button::new("start-type")
+                .outline()
+                .small()
+                .label(text::START_TYPE)
+                .dropdown_caret(true)
+                .dropdown_menu(move |menu, _, _| {
+                    start_types.iter().copied().fold(menu, |menu, change| {
+                        let view = view.clone();
+                        menu.item(PopupMenuItem::new(change.label()).on_click(move |_, window, cx| {
+                            view.update(cx, |this, cx| this.open_preview(change, window, cx)).ok();
+                        }))
+                    })
+                })
+        });
+        let reasons = offers.refused.iter().enumerate().map(|(ix, refusal)| {
+            Label::new(refusal.to_string())
+                .id(("refusal", ix))
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+        });
+        let has_buttons = !buttons.is_empty() || menu.is_some();
+        Some(
+            v_flex()
+                .px_3()
+                .pb_3()
+                .gap_2()
+                .when(has_buttons, |this| {
+                    this.child(h_flex().flex_wrap().gap_2().children(buttons).children(menu))
+                })
+                .children(reasons),
+        )
     }
 
     fn open_console(&mut self, console: Console, cx: &mut Context<Self>) {
@@ -416,6 +497,7 @@ impl MainWindow {
                             })),
                     ),
             )
+            .children(self.render_offers(details.offers, cx))
             .child(
                 v_flex()
                     .id("fields")
@@ -568,9 +650,16 @@ impl Render for MainWindow {
 mod tests {
     // Not `super::*`: it would bring in GPUI's own `test`, which then expands into itself without end.
     use super::{EntryId, EntryKind, EntryList, Filter, Link, MainWindow, Request, bind_keys};
-    use gpui_kit::component::table::{ColumnSort, TableDelegate as _, TableState};
-    use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-    use rsvc_core::{demo::Demo, model::Snapshot};
+    use gpui_kit::component::{
+        WindowExt as _,
+        table::{ColumnSort, TableDelegate as _, TableState},
+    };
+    use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext, base::Root};
+    use rsvc_core::{
+        change::{Change, Refusal},
+        demo::Demo,
+        model::{Service, ServiceState, Snapshot, StartType},
+    };
     use std::{cell::RefCell, rc::Rc};
 
     const STATE_COLUMN: usize = 2;
@@ -599,7 +688,14 @@ mod tests {
             Rc::new(move |request| requests.borrow_mut().push(request))
         };
         let link = Link { snapshots: receiver, send };
-        let (view, cx) = cx.add_window_view(|window, cx| MainWindow::new(link, window, cx));
+        // As in the real app: the dialogs live in the root of the window.
+        let mut view = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let main = cx.new(|cx| MainWindow::new(link, window, cx));
+            view = Some(main.clone());
+            Root::new(main, window, cx)
+        });
+        let view = view.unwrap();
         let table = view.read_with(cx, |view, _| view.table().clone());
         draw(cx);
         (Test { view, table, snapshots, requests, demo }, cx)
@@ -804,6 +900,52 @@ mod tests {
         cx.simulate_keystrokes("ctrl-h");
         draw(cx);
         assert_eq!(windows(cx), count);
+    }
+
+    #[gpui_kit::test]
+    fn a_preview_follows_the_state_of_the_pc(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        let mut snapshot = test.demo.snapshot();
+        let running = |service: &&std::sync::Arc<Service>| {
+            let start_type = service.config.ready().unwrap().start_type;
+            service.status.state == ServiceState::Running && start_type == StartType::Automatic
+        };
+        let name = snapshot.services.iter().find(running).unwrap().status.name.clone();
+        let id = EntryId::Service(name.clone());
+        let line = test.ids(cx).iter().position(|other| *other == id).unwrap();
+        test.table.update(cx, |table, cx| table.set_selected_row(line, cx));
+        draw(cx);
+        let offers = test.view.read_with(cx, |view, cx| view.details(cx).unwrap().offers);
+        assert_eq!(offers.possible[..2], [Change::Stop, Change::Restart]);
+
+        let requests = test.requests.borrow().len();
+        test.view.update_in(cx, |view, window, cx| view.open_preview(Change::Stop, window, cx));
+        draw(cx);
+        assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+        let preview = test.view.read_with(cx, |view, _| view.preview.clone().unwrap().upgrade().unwrap());
+        let changes = |cx: &mut VisualTestContext| {
+            preview.read_with(cx, |it, _| it.plan().clone().map(|it| it.changes))
+        };
+        assert_eq!(changes(cx), Ok(vec![Change::Stop]));
+        preview.update(cx, |preview, _| preview.set_also(true, &snapshot));
+        assert_eq!(changes(cx), Ok(vec![Change::Stop, Change::SetStartType(StartType::Manual)]));
+
+        // Somebody else stops it while the preview is open.
+        let service = snapshot.services.iter_mut().find(|service| service.status.name == name).unwrap();
+        std::sync::Arc::make_mut(service).status.state = ServiceState::Stopped;
+        test.snapshots.try_send(snapshot).unwrap();
+        draw(cx);
+        assert_eq!(changes(cx), Err(Refusal::NothingToDo));
+
+        cx.simulate_keystrokes("enter");
+        let asked = test.requests.borrow()[requests..].to_vec();
+        // The list says which rows can be seen, as always.
+        let only_reads = asked.iter().all(|request| matches!(request, Request::Show(_)));
+        assert!(only_reads, "a preview asks for nothing: {asked:?}");
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
+        assert!(test.has_details(cx), "Esc closes only the preview");
     }
 
     #[gpui_kit::test]

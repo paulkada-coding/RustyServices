@@ -22,7 +22,8 @@
   * shared with 3 other services
 ```
 
-This is the complete design. Buttons and History arrive with M3; settings are not there yet.
+This is the complete design. The buttons open a preview, but nothing can be confirmed until the helper exists. History and settings
+are not there yet.
 A Kind column says whether a row is a service or a task, and a CPU column follows the memory.
 
 - The left column combines a kind (all, services, tasks) with one filter at a time. Choosing the active filter again removes it.
@@ -67,6 +68,9 @@ A Kind column says whether a row is a service or a task, and a CPU column follow
 │                          [Cancel]   [Stop 2 services]│
 └──────────────────────────────────────────────────────┘
 ```
+
+Only the changes that are possible get a button. Under the buttons the app says why others are not, for example because Windows does
+not work without the service. The preview follows the PC: if the service stops by itself in the meantime, it says so.
 
 The button says what will happen, not "OK". After the change, a message offers **Undo**; the same action stays
 available in History.

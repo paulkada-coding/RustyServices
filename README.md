@@ -5,7 +5,7 @@ It answers a question Windows splits across two tools (`services.msc` and `tasks
 *what starts by itself on this PC, and what is it costing me?*
 
 > **Status: early development (M2).** The app lists the real services and scheduled tasks with their memory, CPU, origin and
-> details, and can hide what belongs to Windows. It only reads: it cannot change anything yet. There is nothing to download.
+> details, and can hide what belongs to Windows. It can preview a change, but cannot change anything yet. There is nothing to download.
 
 ## What it will do
 

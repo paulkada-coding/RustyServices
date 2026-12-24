@@ -12,6 +12,7 @@
 //! always overtake the rest. The engine thread never calls Windows: a source that does not answer blocks only its
 //! own worker.
 
+pub mod history;
 mod plan;
 #[cfg(test)]
 mod tests;

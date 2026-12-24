@@ -18,6 +18,8 @@ rsvc-services = { path = "crates/rsvc-services" }
 rsvc-tasks = { path = "crates/rsvc-tasks" }
 async-channel = "2.5"
 gpui-kit = "1.1.0"
+serde = { version = "1.0", features = ["derive", "rc"] }
+serde_json = "1.0"
 unicode-normalization = "0.1"
 windows = "0.101"
 

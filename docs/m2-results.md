@@ -45,8 +45,8 @@ Three runs, times from the start of `main`.
 | Launch to every origin known | None | 2.4-2.5 s; 13.6 s in the first run, with the files not yet in memory | |
 | Search keystroke to updated list | Under 16 ms | At most 0.3 ms, plus one frame | Met |
 | Scrolling | Smooth | 580-600 frames in 10 s at 60 Hz; one pause of 0.3 s, in the first run while files were being checked | Met |
-| CPU with the window open and idle | Under 0.5% | 0.13% | Met |
-| CPU when minimized | About 0 | 0.03% in one reading; it was 0.29% in M1, and nothing was done about it | Met this time |
+| CPU with the window open and idle | Under 0.5% | 0.13-0.26%, after the first seconds | Met |
+| CPU when minimized | About 0 | 0.03% and 0.26% in two readings; it was 0.29% in M1 | **Not met** always; the reason is not known |
 | Private memory | Under 100 MB | 50 MB | Met |
 
 Until its origin is known an entry stays in the list, so with "Hide Windows" on the list gets shorter during the first seconds.

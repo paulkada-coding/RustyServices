@@ -2,7 +2,7 @@
 //!
 //! `cargo run --release -p rsvc-probe`. The results are recorded in `docs/windows-apis.md`.
 //!
-//! With `--entries`, `--processes` or `--origins` it prints instead what the app would show, for `tools/compare.ps1`.
+//! With `--entries`, `--plans`, `--processes` or `--origins` it prints instead what the app would show, for `tools/compare.ps1`.
 
 #![allow(unsafe_code)] // it exists to call Windows directly
 
@@ -41,6 +41,10 @@ fn milliseconds(start: Instant) -> f64 {
 fn main() -> windows::core::Result<()> {
     if std::env::args().any(|argument| argument == "--entries") {
         entries::print();
+        return Ok(());
+    }
+    if std::env::args().any(|argument| argument == "--plans") {
+        entries::print_plans();
         return Ok(());
     }
     if std::env::args().any(|argument| argument == "--processes") {

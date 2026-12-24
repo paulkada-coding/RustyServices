@@ -4,14 +4,15 @@ use crate::{
     source::{Problem, SourceError, UnreadableFolder},
     time::LocalTime,
 };
+use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, fmt, sync::Arc};
 
 /// The internal name, such as `wuauserv`.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ServiceName(pub Arc<str>);
 
 /// The full path, such as `\Microsoft\Windows\Defrag\ScheduledDefrag`.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct TaskPath(pub Arc<str>);
 
 impl TaskPath {
@@ -105,9 +106,13 @@ pub struct ServiceStatus {
     pub pid: Option<u32>,
     /// Why it stopped, when it was because of an error.
     pub failure: Option<Problem>,
+    /// It is running and says that it can be stopped.
+    pub accepts_stop: bool,
+    /// Windows made it from a template for a user who is signed in, and will delete it when they sign out.
+    pub is_user_copy: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StartType {
     Boot,
     System,
@@ -174,6 +179,8 @@ pub struct ServiceConfig {
     pub command: String,
     pub depends_on: Vec<Dependency>,
     pub recovery: Loadable<Recovery>,
+    /// Windows refuses to let anybody change it, administrators included.
+    pub protected: Loadable<bool>,
     /// Read on its own: a few services point to a text that is missing.
     pub description: Loadable<String>,
 }

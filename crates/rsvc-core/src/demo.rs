@@ -40,6 +40,7 @@ impl Demo {
             if self.random.below(5) == 0 {
                 let status = &mut Arc::make_mut(service).status;
                 (status.state, status.pid) = invent_state(&mut self.random);
+                status.accepts_stop = status.state == ServiceState::Running;
             }
         }
         for task in &mut self.snapshot.tasks {
@@ -66,6 +67,8 @@ fn invent_service(ix: usize, random: &mut Random) -> Service {
             state,
             pid,
             failure: None,
+            accepts_stop: state == ServiceState::Running,
+            is_user_copy: false,
         },
         config: Loadable::Ready(ServiceConfig {
             start_type,
@@ -76,6 +79,7 @@ fn invent_service(ix: usize, random: &mut Random) -> Service {
             },
             depends_on: Vec::new(),
             recovery: Loadable::Ready(Recovery::default()),
+            protected: Loadable::Ready(false),
             account: "LocalSystem".into(),
             command: format!(r"C:\Example\service{}.exe", ix + 1),
             description: Loadable::Ready("An invented service".into()),

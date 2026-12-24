@@ -2,6 +2,7 @@
 
 use crate::text;
 use rsvc_core::{
+    change::{self, Offers},
     model::{
         Dependency, LastResult, Loadable, Provenance, Service, ServiceConfig, ServiceName, Snapshot, Task,
         TaskDefinition,
@@ -17,12 +18,13 @@ pub struct Details {
     pub summary: String,
     /// Name and value of each field.
     pub fields: Vec<(&'static str, String)>,
+    pub offers: Offers,
 }
 
 impl Details {
     /// `None` if the entry does not exist any more. `row` is its row in the list.
     pub fn new(snapshot: &Snapshot, id: &EntryId, row: Option<&Row>) -> Option<Self> {
-        match id {
+        let details = match id {
             EntryId::Service(name) => snapshot
                 .services
                 .iter()
@@ -31,7 +33,8 @@ impl Details {
             EntryId::Task(path) => {
                 snapshot.tasks.iter().find(|task| task.path == *path).map(|task| Self::task(task))
             }
-        }
+        };
+        details.map(|details| Self { offers: change::offers(snapshot, id), ..details })
     }
 
     fn service(service: &Service, snapshot: &Snapshot, row: Option<&Row>) -> Self {
@@ -83,6 +86,7 @@ impl Details {
             title: status.display_name.to_string(),
             summary: summary(EntryKind::Service, state.label()),
             fields,
+            offers: Offers::default(),
         }
     }
 
@@ -114,7 +118,12 @@ impl Details {
             fields.push((text::FIELD_DESCRIPTION, or_nothing(&definition.description)));
         }
         let state = text::loadable(&task.status, |status| task_state(status).label().into());
-        Self { title: task.path.name().into(), summary: summary(EntryKind::Task, &state), fields }
+        Self {
+            title: task.path.name().into(),
+            summary: summary(EntryKind::Task, &state),
+            fields,
+            offers: Offers::default(),
+        }
     }
 }
 
@@ -237,6 +246,8 @@ mod tests {
         assert_eq!(value(&details, text::FIELD_FAILURE), Some("Too slow. (error 1053)"));
         assert_eq!(value(&details, text::FIELD_STARTS), Some(text::DENIED));
         assert_eq!(value(&details, text::FIELD_COMMAND), None);
+        assert_eq!(details.offers.possible, []);
+        assert_eq!(details.offers.refused, [change::Refusal::NotKnown]);
     }
 
     #[test]

@@ -1,0 +1,386 @@
+use super::*;
+use crate::model::{
+    Action, LastResult, Provenance, Recovery, ServiceStatus, ServiceTrigger, ServiceTriggerKind,
+    TaskDefinition, TaskStatus, Trigger, TriggerKind,
+};
+use StartType::{Automatic, Disabled, Manual};
+
+/// An invented PC. `needs` is written with a different case on purpose.
+fn service(name: &str, running: bool, start_type: StartType, needs: &[&str]) -> Service {
+    let needs = needs.iter().map(|name| Dependency::Service(ServiceName(name.to_uppercase().into())));
+    Service {
+        status: ServiceStatus {
+            name: ServiceName(name.into()),
+            display_name: format!("The {name}").into(),
+            state: if running { ServiceState::Running } else { ServiceState::Stopped },
+            pid: None,
+            failure: None,
+            accepts_stop: running,
+            is_user_copy: false,
+        },
+        config: Loadable::Ready(ServiceConfig {
+            start_type,
+            triggers: Vec::new(),
+            account: String::new(),
+            command: String::new(),
+            depends_on: needs.collect(),
+            recovery: Loadable::Ready(Recovery::default()),
+            protected: Loadable::Ready(false),
+            description: Loadable::Pending,
+        }),
+        provenance: Loadable::Pending,
+    }
+}
+
+fn pc(services: Vec<Service>) -> Snapshot {
+    Snapshot { services: services.into_iter().map(Arc::new).collect(), ..Default::default() }
+}
+
+fn change(pc: &mut Snapshot, name: &str, change: impl FnOnce(&mut Service)) {
+    let service = pc.services.iter_mut().find(|service| &*service.status.name.0 == name).unwrap();
+    change(Arc::make_mut(service));
+}
+
+fn config(service: &mut Service) -> &mut ServiceConfig {
+    let Loadable::Ready(config) = &mut service.config else { panic!("no configuration") };
+    config
+}
+
+fn id(name: &str) -> EntryId {
+    EntryId::Service(ServiceName(name.into()))
+}
+
+fn list(names: &[&str]) -> Vec<ServiceName> {
+    names.iter().map(|name| ServiceName((*name).into())).collect()
+}
+
+fn ask(pc: &Snapshot, name: &str, changes: &[Change]) -> Result<Plan, Refusal> {
+    plan(pc, &id(name), changes)
+}
+
+/// D needs C, which needs B and A; B needs A. E needs A and is stopped.
+fn chain() -> Snapshot {
+    pc(vec![
+        service("A", true, Automatic, &[]),
+        service("B", true, Manual, &["A"]),
+        service("C", true, Manual, &["A", "B"]),
+        service("D", true, Manual, &["C"]),
+        service("E", false, Manual, &["A"]),
+    ])
+}
+
+/// Does what the commands say, as the program with administrator rights will do, and checks that Windows would accept
+/// each step.
+fn execute(pc: &mut Snapshot, commands: &[Command]) {
+    let running = |pc: &Snapshot, name: &ServiceName| {
+        let found = pc.services.iter().find(|service| key(&service.status.name) == key(name));
+        // What is not a service is a driver, already running.
+        found.is_none_or(|service| service.status.state == ServiceState::Running)
+    };
+    let start = |pc: &mut Snapshot, name: &ServiceName| {
+        let found = pc.services.iter().find(|service| service.status.name == *name).unwrap().clone();
+        assert!(!is_disabled(&found), "{name} is disabled");
+        assert!(needs(found.config.ready().unwrap()).all(|needed| running(pc, needed)), "{name}");
+        change(pc, &name.0, |service| service.status.state = ServiceState::Running);
+        change(pc, &name.0, |service| service.status.accepts_stop = true);
+    };
+    let stop = |pc: &mut Snapshot, name: &ServiceName| {
+        for other in pc.services.iter().filter(|other| running(pc, &other.status.name)) {
+            let mut needs = needs(other.config.ready().unwrap());
+            assert!(!needs.any(|needed| key(needed) == key(name)), "{name} is used by {}", other.status.name);
+        }
+        change(pc, &name.0, |service| service.status.state = ServiceState::Stopped);
+    };
+    for command in commands {
+        match command {
+            Command::StartService { name, needs, then } => {
+                needs.iter().chain([name]).chain(then).for_each(|name| start(pc, name));
+            }
+            Command::StopService { name, dependents } => {
+                dependents.iter().chain([name]).for_each(|name| stop(pc, name));
+            }
+            Command::RestartService { name, dependents } => {
+                dependents.iter().chain([name]).for_each(|name| stop(pc, name));
+                [name].into_iter().chain(dependents.iter().rev()).for_each(|name| start(pc, name));
+            }
+            Command::SetStartType { name, from, to } => change(pc, &name.0, |service| {
+                assert_eq!(config(service).start_type, *from);
+                config(service).start_type = *to;
+            }),
+            _ => panic!("not for services"),
+        }
+    }
+}
+
+#[test]
+fn stopping_reaches_everything_that_depends_on_it() {
+    let mut pc = chain();
+    let plan = ask(&pc, "A", &[Change::Stop]).unwrap();
+    assert_eq!(
+        plan.commands,
+        [Command::StopService { name: ServiceName("A".into()), dependents: list(&["D", "C", "B"]) }],
+        "E is already stopped"
+    );
+    assert_eq!(plan.effects[0].names, ["The D".into(), "The C".into(), "The B".into()]);
+    assert_eq!(plan.title(), "Stop “The A”?");
+    assert_eq!(plan.confirm(), "Stop 4 services");
+    assert!(plan.notes[0].contains("starts automatically"), "{:?}", plan.notes);
+    assert_eq!(plan.also, Some(Change::SetStartType(Manual)));
+    assert!(plan.warnings.is_empty());
+    execute(&mut pc, &plan.commands);
+    assert!(pc.services.iter().all(|service| service.status.state == ServiceState::Stopped));
+
+    let plan = ask(&chain(), "D", &[Change::Stop]).unwrap();
+    assert_eq!((plan.confirm().as_str(), plan.effects.len(), plan.also), ("Stop", 0, None));
+}
+
+#[test]
+fn every_change_can_be_executed_and_undone() {
+    let all: Vec<Vec<Change>> = vec![
+        vec![Change::Stop],
+        vec![Change::Restart],
+        vec![Change::SetStartType(Manual)],
+        vec![Change::SetStartType(Disabled)],
+        vec![Change::SetStartType(Manual), Change::Stop],
+        vec![Change::Stop, Change::SetStartType(Disabled)],
+    ];
+    for changes in all {
+        for name in ["A", "B", "C", "D"] {
+            let mut pc = chain();
+            let Ok(plan) = ask(&pc, name, &changes) else { continue };
+            execute(&mut pc, &plan.commands);
+            let undo = undo(&pc, &plan.commands).unwrap();
+            assert_eq!(undo.is_none(), changes == [Change::Restart], "{changes:?} {name}");
+            if let Some(undo) = undo {
+                assert_eq!(undo.also, None);
+                execute(&mut pc, &undo.commands);
+            }
+            let before = chain();
+            assert_eq!(pc.services, before.services, "{changes:?} {name}");
+        }
+    }
+}
+
+#[test]
+fn two_changes_together() {
+    let pc = chain();
+    let both = ask(&pc, "D", &[Change::SetStartType(Disabled), Change::Stop]).unwrap();
+    assert_eq!(both.title(), "Stop “The D” and disable it?");
+    assert_eq!(both.confirm(), "Stop and disable");
+    assert_eq!(both.also, None);
+    let both = ask(&pc, "A", &[Change::Stop, Change::SetStartType(Manual)]).unwrap();
+    assert_eq!(both.title(), "Stop “The A” and set it to manual?");
+    assert_eq!(both.confirm(), "Stop 4 services and set to manual");
+    assert!(!both.notes.iter().any(|note| note.contains("automatically")), "{:?}", both.notes);
+
+    let mut pc = chain();
+    change(&mut pc, "E", |service| config(service).start_type = Disabled);
+    assert_eq!(ask(&pc, "E", &[Change::Start]), Err(Refusal::Disabled("The E".into())));
+    let enable = ask(&pc, "E", &[Change::SetStartType(Automatic)]).unwrap();
+    assert_eq!(enable.also, Some(Change::Start));
+    let both = ask(&pc, "E", &[Change::Start, Change::SetStartType(Automatic)]).unwrap();
+    assert_eq!(both.title(), "Set “The E” to automatic and start it?");
+    execute(&mut pc, &both.commands);
+}
+
+#[test]
+fn starting_brings_what_it_needs() {
+    let mut pc = chain();
+    for name in ["D", "C", "B", "A"] {
+        change(&mut pc, name, |service| service.status.state = ServiceState::Stopped);
+    }
+    change(&mut pc, "A", |service| {
+        config(service).depends_on =
+            vec![Dependency::Service(ServiceName("Tcpip".into())), Dependency::Group("Net".into())];
+    });
+    let plan = ask(&pc, "C", &[Change::Start]).unwrap();
+    assert_eq!(
+        plan.commands,
+        [Command::StartService { name: ServiceName("C".into()), needs: list(&["A", "B"]), then: Vec::new() }]
+    );
+    assert_eq!(plan.confirm(), "Start 3 services");
+    execute(&mut pc.clone(), &plan.commands);
+    change(&mut pc, "A", |service| config(service).start_type = Disabled);
+    assert_eq!(ask(&pc, "C", &[Change::Start]), Err(Refusal::Disabled("The A".into())));
+}
+
+#[test]
+fn services_that_windows_needs_are_not_touched() {
+    let mut pc = pc(vec![
+        service("RpcSs", true, Automatic, &[]),
+        service("Base", true, Automatic, &[]),
+        service("Power", true, Automatic, &["base"]),
+    ]);
+    for change in [Change::Stop, Change::Restart, Change::SetStartType(Manual)] {
+        assert_eq!(ask(&pc, "RpcSs", &[change]), Err(Refusal::Essential));
+    }
+    assert_eq!(offers(&pc, &id("RpcSs")), Offers { possible: vec![], refused: vec![Refusal::Essential] });
+    let reaches = Refusal::Reaches { name: "The Power".into(), essential: true };
+    for refused in [Change::Stop, Change::Restart, Change::SetStartType(Disabled)] {
+        assert_eq!(ask(&pc, "Base", &[refused]), Err(reaches.clone()));
+    }
+    assert!(ask(&pc, "Base", &[Change::SetStartType(Manual)]).is_ok());
+
+    change(&mut pc, "Power", |service| service.status.name = ServiceName("Antivirus".into()));
+    change(&mut pc, "Antivirus", |service| config(service).protected = Loadable::Ready(true));
+    assert_eq!(ask(&pc, "Antivirus", &[Change::Stop]), Err(Refusal::Protected));
+    let reaches = Refusal::Reaches { name: "The Power".into(), essential: false };
+    assert_eq!(ask(&pc, "Base", &[Change::Stop]), Err(reaches));
+}
+
+#[test]
+fn a_stopped_essential_service_can_be_started() {
+    let pc = pc(vec![service("Schedule", false, Automatic, &[])]);
+    assert_eq!(offers(&pc, &id("Schedule")).possible, [Change::Start]);
+}
+
+#[test]
+fn warnings_name_the_consequence_even_for_the_others() {
+    let mut pc = pc(vec![
+        service("Base", true, Manual, &[]),
+        service("Dhcp", true, Automatic, &["Base"]),
+        service("Secret", true, Manual, &[]),
+    ]);
+    let dhcp = "Without “The Dhcp”, the PC can lose its network connection.";
+    assert_eq!(ask(&pc, "Base", &[Change::Stop]).unwrap().warnings, [dhcp]);
+    assert_eq!(ask(&pc, "Dhcp", &[Change::SetStartType(Manual)]).unwrap().warnings, [dhcp]);
+    let delayed = Change::SetStartType(StartType::AutomaticDelayed);
+    assert!(ask(&pc, "Dhcp", &[delayed]).unwrap().warnings.is_empty(), "it still starts");
+
+    change(&mut pc, "Secret", |service| service.config = Loadable::Denied);
+    let notes = ask(&pc, "Base", &[Change::SetStartType(Disabled)]).unwrap().notes;
+    assert!(notes[0].starts_with("1 service could not be read"), "{notes:?}");
+    assert_eq!(ask(&pc, "Secret", &[Change::Stop]), Err(Refusal::NotKnown));
+
+    change(&mut pc, "Dhcp", |service| {
+        let provenance = Provenance { origin: Origin::Windows, file: "".into() };
+        service.provenance = Loadable::Ready(provenance);
+        service.status.name = ServiceName("Small".into());
+    });
+    let warnings = ask(&pc, "Small", &[Change::SetStartType(Disabled)]).unwrap().warnings;
+    assert!(warnings[0].starts_with("It is part of Windows"), "{warnings:?}");
+}
+
+#[test]
+fn what_is_not_known_is_not_guessed() {
+    let mut pc = chain();
+    change(&mut pc, "E", |service| service.config = Loadable::Pending);
+    assert_eq!(ask(&pc, "D", &[Change::Stop]), Err(Refusal::StillReading), "E could need it");
+    assert_eq!(ask(&pc, "D", &[Change::SetStartType(Disabled)]), Err(Refusal::StillReading));
+    assert_eq!(ask(&pc, "E", &[Change::Start]), Err(Refusal::StillReading));
+    assert_eq!(ask(&pc, "Nobody", &[Change::Start]), Err(Refusal::Gone));
+
+    let mut pc = chain();
+    change(&mut pc, "D", |service| service.status.accepts_stop = false);
+    assert_eq!(ask(&pc, "A", &[Change::Stop]), Err(Refusal::CannotBeStopped("The D".into())));
+    change(&mut pc, "D", |service| service.status.state = ServiceState::Stopping);
+    assert_eq!(ask(&pc, "A", &[Change::Stop]), Err(Refusal::Busy("The D".into())));
+    change(&mut pc, "D", |service| service.status.state = ServiceState::Unknown);
+    assert_eq!(ask(&pc, "A", &[Change::Stop]), Err(Refusal::NotKnown));
+    change(&mut pc, "D", |service| config(service).start_type = StartType::Unknown);
+    assert_eq!(ask(&pc, "D", &[Change::SetStartType(Manual)]), Err(Refusal::NotKnown));
+}
+
+#[test]
+fn a_restart_must_be_able_to_start_everything_again() {
+    let mut pc = chain();
+    change(&mut pc, "C", |service| config(service).start_type = Disabled);
+    assert_eq!(ask(&pc, "A", &[Change::Restart]), Err(Refusal::Disabled("The C".into())));
+    assert_eq!(ask(&pc, "C", &[Change::Restart]), Err(Refusal::Disabled("The C".into())));
+    assert!(ask(&pc, "A", &[Change::Stop]).is_ok());
+}
+
+#[test]
+fn services_that_need_each_other_in_a_circle() {
+    let pc = pc(vec![service("A", true, Manual, &["B", "A"]), service("B", true, Manual, &["A"])]);
+    let plan = ask(&pc, "A", &[Change::Stop]).unwrap();
+    assert_eq!(plan.effects[0].names, ["The B".into()]);
+}
+
+#[test]
+fn copies_made_for_a_user_and_triggers() {
+    let mut pc = chain();
+    change(&mut pc, "D", |service| {
+        service.status.is_user_copy = true;
+        config(service).start_type = Automatic;
+        let trigger = ServiceTrigger { kind: ServiceTriggerKind::Device, starts: true };
+        config(service).triggers = vec![trigger, trigger];
+    });
+    let offers = offers(&pc, &id("D"));
+    assert_eq!(offers.possible, [Change::Stop, Change::Restart]);
+    assert_eq!(offers.refused, [Refusal::UserCopy]);
+    let plan = ask(&pc, "D", &[Change::Stop]).unwrap();
+    assert_eq!(plan.also, None, "its start type cannot be changed");
+    assert_eq!(plan.notes[1], "Windows starts it again when a device is connected.");
+}
+
+#[test]
+fn an_undo_does_not_overwrite_later_changes() {
+    let mut pc = chain();
+    let commands = ask(&pc, "A", &[Change::Stop, Change::SetStartType(Manual)]).unwrap().commands;
+    assert_eq!(undo(&pc, &commands), Err(Refusal::NothingToDo), "it was never executed");
+    execute(&mut pc, &commands);
+    change(&mut pc, "C", |service| config(service).start_type = Disabled);
+    let plan = undo(&pc, &commands).unwrap().unwrap();
+    let Command::StartService { then, .. } = &plan.commands[1] else { panic!("{:?}", plan.commands) };
+    assert_eq!(then, &list(&["B"]), "C was disabled in the meantime, and D needs it");
+    execute(&mut pc.clone(), &plan.commands);
+    change(&mut pc, "A", |service| config(service).start_type = Disabled);
+    assert_eq!(undo(&pc, &commands), Err(Refusal::ChangedSince));
+    pc.services.clear();
+    assert_eq!(undo(&pc, &commands), Err(Refusal::Gone));
+}
+
+fn task(state: TaskState) -> (Snapshot, EntryId) {
+    let path = TaskPath(r"\Contoso\Report".into());
+    let task = Task {
+        path: path.clone(),
+        status: Loadable::Ready(TaskStatus {
+            state,
+            last_run: None,
+            last_result: LastResult::Success,
+            next_run: None,
+        }),
+        definition: Loadable::Ready(TaskDefinition {
+            description: String::new(),
+            author: String::new(),
+            hidden: false,
+            account: "SYSTEM".into(),
+            elevated: true,
+            triggers: vec![Trigger::new(TriggerKind::SignIn)],
+            actions: vec![Action::Program { command: "report.exe".into(), arguments: "/all".into() }],
+        }),
+        provenance: Loadable::Ready(Provenance { origin: Origin::Windows, file: "".into() }),
+    };
+    (Snapshot { tasks: vec![Arc::new(task)], ..Default::default() }, EntryId::Task(path))
+}
+
+#[test]
+fn tasks() {
+    let possible = |state| {
+        let (pc, id) = task(state);
+        offers(&pc, &id).possible
+    };
+    assert_eq!(possible(TaskState::Ready), [Change::RunTask, Change::DisableTask]);
+    assert_eq!(possible(TaskState::Running), [Change::StopTask, Change::DisableTask]);
+    assert_eq!(possible(TaskState::Disabled), [Change::EnableTask]);
+    assert_eq!(possible(TaskState::Unknown), []);
+
+    let (ready, id) = task(TaskState::Ready);
+    let run = plan(&ready, &id, &[Change::RunTask]).unwrap();
+    assert_eq!(run.title(), "Run “Report” now?");
+    assert_eq!(run.effects[0].names, ["report.exe /all".into()]);
+    assert_eq!(undo(&ready, &run.commands), Ok(None));
+
+    let disable = plan(&ready, &id, &[Change::DisableTask]).unwrap();
+    assert!(disable.warnings[0].starts_with("It is part of Windows"));
+    assert_eq!(undo(&ready, &disable.commands), Err(Refusal::NothingToDo));
+    let (disabled, _) = task(TaskState::Disabled);
+    assert_eq!(is_in_place(&disabled, &disable.commands[0]), Some(true));
+    assert_eq!(is_in_place(&ready, &disable.commands[0]), Some(false));
+    assert_eq!(undo(&disabled, &disable.commands).unwrap().unwrap().changes, [Change::EnableTask]);
+    let mut unread = ready.clone();
+    Arc::make_mut(&mut unread.tasks[0]).status = Loadable::Denied;
+    assert_eq!(plan(&unread, &id, &[Change::RunTask]), Err(Refusal::NotKnown));
+    assert_eq!(plan(&ready, &id, &[Change::Stop]), Err(Refusal::NothingToDo));
+}

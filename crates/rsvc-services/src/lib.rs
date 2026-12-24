@@ -12,7 +12,10 @@ use rsvc_core::{
 use rsvc_platform::error::{problem, source_error};
 use windows::{
     Win32::{
-        Foundation::{ERROR_MORE_DATA, ERROR_SERVICE_NEVER_STARTED, ERROR_SERVICE_SPECIFIC_ERROR},
+        Foundation::{
+            ERROR_MORE_DATA, ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SERVICE_NEVER_STARTED,
+            ERROR_SERVICE_SPECIFIC_ERROR,
+        },
         System::Services::*,
     },
     core::{Error, HSTRING, PCWSTR, PWSTR},
@@ -20,6 +23,12 @@ use windows::{
 
 /// The documented maximum size of a configuration, in units of 8 bytes.
 const CONFIG_SIZE: usize = 8192 / 8;
+
+/// `SERVICE_USERSERVICE_INSTANCE`, which the `windows` crate does not have.
+const USER_COPY: u32 = 0x80;
+
+/// `SERVICE_USER_SERVICE`: Windows makes a copy of it for each user who signs in.
+const USER_TEMPLATE: u32 = 0x40;
 
 /// The services of this PC. Drivers are left out.
 #[derive(Default)]
@@ -98,7 +107,7 @@ impl WindowsServices {
         }
         let mut needed = 0;
         // SAFETY: the buffer has the declared size; the strings point inside it and are copied before it is reused.
-        let (start_type, account, command, depends_on) = unsafe {
+        let (start_type, account, command, mut depends_on): (_, _, _, Vec<_>) = unsafe {
             let config = self.buffer.as_mut_ptr().cast::<QUERY_SERVICE_CONFIGW>();
             QueryServiceConfigW(service.0, Some(config), (CONFIG_SIZE * 8) as u32, &mut needed)?;
             let config = &*config;
@@ -109,6 +118,9 @@ impl WindowsServices {
                 texts(config.lpDependencies).into_iter().map(dependency).collect(),
             )
         };
+        if depends_on.is_empty() {
+            depends_on = self.needs_of_template(manager, name)?;
+        }
         // SAFETY: as above; the structure is the one documented for each level.
         let delayed = unsafe {
             self.query(&service, SERVICE_CONFIG_DELAYED_AUTO_START_INFO)?
@@ -126,6 +138,12 @@ impl WindowsServices {
             .query(&service, SERVICE_CONFIG_FAILURE_ACTIONS)
             // SAFETY: as above.
             .map(|info| unsafe { recovery(&*info.cast::<SERVICE_FAILURE_ACTIONSW>()) })
+            .map_err(source_error);
+        let protected = self
+            .query(&service, SERVICE_CONFIG_LAUNCH_PROTECTED)
+            // SAFETY: as above.
+            .map(|info| unsafe { (*info.cast::<SERVICE_LAUNCH_PROTECTED_INFO>()).dwLaunchProtected })
+            .map(|level| level != SERVICE_LAUNCH_PROTECTED_NONE)
             .map_err(source_error);
         let description = self
             .query(&service, SERVICE_CONFIG_DESCRIPTION)
@@ -147,8 +165,44 @@ impl WindowsServices {
             command,
             depends_on,
             recovery: Loadable::from(recovery),
+            protected: Loadable::from(protected),
             description: Loadable::from(description),
         })
+    }
+
+    /// Windows does not say what the copies made for a user need: only their template has it. Among the services it names,
+    /// those that have a copy for the same user stand for that copy. Empty if `name` is not such a copy.
+    fn needs_of_template(
+        &mut self,
+        manager: SC_HANDLE,
+        name: &ServiceName,
+    ) -> Result<Vec<Dependency>, Error> {
+        let Some((template, user)) = user_copy(&name.0) else { return Ok(Vec::new()) };
+        // SAFETY: the name lives until the end of the call.
+        let open = |name: &str| unsafe {
+            OpenServiceW(manager, &HSTRING::from(name), SERVICE_QUERY_CONFIG).map(Handle)
+        };
+        let service = match open(template) {
+            Ok(service) => service,
+            // The name only looks like that of a copy.
+            Err(error) if error.code() == ERROR_SERVICE_DOES_NOT_EXIST.to_hresult() => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let mut needed = 0;
+        // SAFETY: `read_config` gave the buffer the declared size; the strings point inside it.
+        let (kind, needs) = unsafe {
+            let config = self.buffer.as_mut_ptr().cast::<QUERY_SERVICE_CONFIGW>();
+            QueryServiceConfigW(service.0, Some(config), (CONFIG_SIZE * 8) as u32, &mut needed)?;
+            ((*config).dwServiceType.0, texts((*config).lpDependencies))
+        };
+        if kind & USER_TEMPLATE == 0 {
+            return Ok(Vec::new());
+        }
+        let needs = needs.into_iter().map(|needed| {
+            let copy = format!("{needed}_{user}");
+            dependency(if open(&copy).is_ok() { copy } else { needed })
+        });
+        Ok(needs.collect())
     }
 
     /// The result points into the buffer, and is valid until the next call.
@@ -197,6 +251,8 @@ fn status(entry: &ENUM_SERVICE_STATUS_PROCESSW) -> ServiceStatus {
         failure: (state == ServiceState::Stopped)
             .then(|| failure(process.dwWin32ExitCode, process.dwServiceSpecificExitCode))
             .flatten(),
+        accepts_stop: process.dwControlsAccepted & SERVICE_ACCEPT_STOP != 0,
+        is_user_copy: process.dwServiceType.0 & USER_COPY != 0,
     }
 }
 
@@ -240,6 +296,13 @@ unsafe fn texts(list: PWSTR) -> Vec<String> {
 /// `first` must be null or point to `count` values, which must live as long as the result is used.
 unsafe fn slice<'a, T>(first: *const T, count: u32) -> &'a [T] {
     if first.is_null() { &[] } else { unsafe { std::slice::from_raw_parts(first, count as usize) } }
+}
+
+/// "AarSvc_ac749f" is the copy of "AarSvc" for the user "ac749f".
+fn user_copy(name: &str) -> Option<(&str, &str)> {
+    let (template, user) = name.rsplit_once('_')?;
+    let is_number = !user.is_empty() && user.chars().all(|c| c.is_ascii_hexdigit());
+    (is_number && !template.is_empty()).then_some((template, user))
 }
 
 fn dependency(name: String) -> Dependency {
@@ -319,6 +382,7 @@ mod tests {
         let system = |name: &str| Dependency::Service(ServiceName(name.into()));
         assert!(config.depends_on.contains(&system("RpcEptMapper")), "{:?}", config.depends_on);
         assert!(config.recovery.ready().is_some());
+        assert!(!rpc_accepts_stop(&mut source), "Windows cannot work without it");
 
         let services = source.list().unwrap();
         let configs: Vec<_> =
@@ -330,13 +394,41 @@ mod tests {
             })
         );
         let read = services.iter().filter(|service| source.config(&service.name).is_ok()).count();
+        let known = configs.iter().filter(|config| config.protected.ready().is_some()).count();
+        assert_eq!(known, configs.len(), "whether Windows protects them");
+        assert!(services.iter().any(|service| service.accepts_stop));
         assert!(read * 10 > services.len() * 9, "only {read} of {} could be read", services.len());
+    }
+
+    fn rpc_accepts_stop(source: &mut WindowsServices) -> bool {
+        source.list().unwrap().iter().any(|service| &*service.name.0 == "RpcSs" && service.accepts_stop)
     }
 
     #[test]
     fn a_service_that_does_not_exist() {
         let name = ServiceName("rsvc-no-such-service".into());
         assert_eq!(WindowsServices::default().config(&name), Err(SourceError::NotFound));
+    }
+
+    #[test]
+    fn names_of_the_copies_for_a_user() {
+        assert_eq!(user_copy("AarSvc_ac749f"), Some(("AarSvc", "ac749f")));
+        for name in ["AarSvc", "AarSvc_", "_12", "Example_Updater", "brave-é_x"] {
+            assert_eq!(user_copy(name), None, "{name}");
+        }
+    }
+
+    /// Where nobody is signed in, there are no copies and nothing to check.
+    #[test]
+    fn copies_for_a_user_need_what_their_template_needs() {
+        let mut source = WindowsServices::default();
+        for service in source.list().unwrap() {
+            if service.is_user_copy && service.name.0.starts_with("PimIndexMaintenanceSvc_") {
+                let (_, user) = user_copy(&service.name.0).unwrap();
+                let needed = Dependency::Service(ServiceName(format!("UnistoreSvc_{user}").into()));
+                assert_eq!(source.config(&service.name).unwrap().depends_on, [needed]);
+            }
+        }
     }
 
     #[test]

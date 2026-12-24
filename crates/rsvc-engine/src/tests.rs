@@ -80,6 +80,8 @@ impl ServiceSource for Fake {
             state: *state,
             pid: Some(4),
             failure: None,
+            accepts_stop: true,
+            is_user_copy: false,
         };
         Ok(state.services.iter().map(status).collect())
     }
@@ -94,6 +96,7 @@ impl ServiceSource for Fake {
                 triggers: Vec::new(),
                 depends_on: Vec::new(),
                 recovery: Loadable::Ready(Recovery::default()),
+                protected: Loadable::Ready(false),
                 account: String::new(),
                 command: format!("{name}.exe"),
                 description: Loadable::Ready(String::new()),

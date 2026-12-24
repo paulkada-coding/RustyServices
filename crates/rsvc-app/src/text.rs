@@ -2,6 +2,7 @@
 //! `rsvc_core::row`.
 
 use rsvc_core::{
+    change::{Change, Refusal},
     model::{Loadable, Progress},
     row::{EntryKind, Load},
     source::{Problem, SourceError},
@@ -52,6 +53,10 @@ pub const FIELD_USED_BY: &str = "Used by";
 pub const FIELD_RECOVERY: &str = "If it fails";
 pub const FIELD_DOES: &str = "What it does";
 
+pub const START_TYPE: &str = "Start type";
+pub const CLOSE: &str = "Close";
+pub const ONLY_PREVIEW: &str = "This version only shows what would happen: it cannot change anything yet.";
+
 pub const PENDING: &str = "…";
 pub const DENIED: &str = "Access denied";
 /// "Does not apply", or "Windows says that there is none".
@@ -87,6 +92,19 @@ pub fn filter_hint(filter: Filter) -> &'static str {
         Filter::Automatic => "Starts by itself: with Windows, at a set time or when something happens",
         Filter::Failed => "The last run ended with an error",
         Filter::Disabled => "Cannot start until it is enabled",
+    }
+}
+
+pub fn not_possible(refusal: &Refusal) -> String {
+    format!("This is not possible. {refusal}")
+}
+
+/// The choice next to a suggested change: "Also set it to manual".
+pub fn also(change: Change) -> String {
+    let label = change.label().to_lowercase();
+    match label.strip_prefix("set to ") {
+        Some(start_type) => format!("Also set it to {start_type}"),
+        None => format!("Also {label} it"),
     }
 }
 
@@ -209,6 +227,13 @@ pub fn cannot_open(problem: &Problem) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suggested_changes() {
+        use rsvc_core::model::StartType;
+        assert_eq!(also(Change::SetStartType(StartType::Manual)), "Also set it to manual");
+        assert_eq!(also(Change::Stop), "Also stop it");
+    }
 
     #[test]
     fn counts() {

@@ -1,0 +1,218 @@
+//! What was changed, when, and how it went. One JSON record per line, only ever added at the end: a change is written
+//! before it is made and once more when it is over, so not even a crash in between loses it.
+
+use crate::{change::Command, model::Snapshot, source::Problem, time::LocalTime};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
+use std::sync::Arc;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    /// Asked, with no answer yet.
+    Pending,
+    /// Confirmed by reading the state back.
+    Done,
+    /// The first `done` commands were executed, the next one was not.
+    Failed { done: usize, problem: Problem },
+    /// The service was still stopping or starting when we gave up waiting. Not an error.
+    Unfinished,
+    /// The app closed before knowing, and the result left no sign. Nothing was changed.
+    NotDone,
+    /// The app closed before knowing, and there is no way to find out.
+    Interrupted,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Record {
+    pub id: u64,
+    #[serde(serialize_with = "write_time", deserialize_with = "read_time")]
+    pub time: LocalTime,
+    /// The name shown at that moment: the entry may not exist any more.
+    pub name: Arc<str>,
+    pub commands: Vec<Command>,
+    pub outcome: Outcome,
+    /// The change that this one undoes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undoes: Option<u64>,
+}
+
+impl Record {
+    /// What was really executed, as far as we know, and can therefore be undone.
+    pub fn executed(&self) -> &[Command] {
+        match &self.outcome {
+            Outcome::Pending | Outcome::NotDone => &[],
+            Outcome::Failed { done, .. } => &self.commands[..(*done).min(self.commands.len())],
+            // If it did not happen after all, the undo finds nothing to do and says so.
+            Outcome::Done | Outcome::Unfinished | Outcome::Interrupted => &self.commands,
+        }
+    }
+
+    /// For a change left without an answer by a crash: what the state of the PC says about it. `None`: it is not known
+    /// yet, because the entry is still being read.
+    pub fn reconcile(&self, snapshot: &Snapshot) -> Option<Outcome> {
+        if self.outcome != Outcome::Pending {
+            return Some(self.outcome.clone());
+        }
+        let still_reading = |command: &Command| match command.entry() {
+            crate::row::EntryId::Service(name) => {
+                let service = snapshot.services.iter().find(|service| service.status.name == name);
+                service.map_or(!snapshot.services_progress.listed, |service| service.config.is_pending())
+            }
+            crate::row::EntryId::Task(path) => {
+                let task = snapshot.tasks.iter().find(|task| task.path == path);
+                task.map_or(!snapshot.tasks_progress.listed, |task| task.status.is_pending())
+            }
+        };
+        if self.commands.iter().any(still_reading) {
+            return None;
+        }
+        let in_place: Vec<Option<bool>> =
+            self.commands.iter().map(|command| crate::change::is_in_place(snapshot, command)).collect();
+        Some(if in_place.iter().all(|found| *found == Some(true)) {
+            Outcome::Done
+        } else if in_place.iter().all(|found| *found == Some(false)) {
+            Outcome::NotDone
+        } else {
+            Outcome::Interrupted
+        })
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct History {
+    /// From the oldest.
+    pub records: Vec<Record>,
+    /// Lines that could not be understood: cut by a crash, or written by a newer version.
+    pub unreadable: usize,
+}
+
+impl History {
+    pub fn parse(text: &str) -> Self {
+        let mut history = Self::default();
+        for line in text.lines().filter(|line| !line.trim().is_empty()) {
+            match serde_json::from_str::<Record>(line) {
+                Ok(record) => history.put(record),
+                Err(_) => history.unreadable += 1,
+            }
+        }
+        history
+    }
+
+    /// Adds a record, or replaces the one with the same number.
+    pub fn put(&mut self, record: Record) {
+        match self.records.iter_mut().rev().find(|known| known.id == record.id) {
+            Some(known) => *known = record,
+            None => self.records.push(record),
+        }
+    }
+
+    pub fn next_id(&self) -> u64 {
+        self.records.iter().map(|record| record.id).max().unwrap_or(0).saturating_add(1)
+    }
+
+    /// Whether a later change already put this one back.
+    pub fn is_undone(&self, id: u64) -> bool {
+        self.records.iter().any(|record| record.undoes == Some(id) && record.outcome == Outcome::Done)
+    }
+}
+
+/// One line, with its end.
+pub fn line(record: &Record) -> String {
+    let mut line = serde_json::to_string(record).expect("a record holds only texts and numbers");
+    line.push('\n');
+    line
+}
+
+fn write_time<S: Serializer>(time: &LocalTime, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_str(&time.to_string().replace(' ', "T"))
+}
+
+fn read_time<'de, D: Deserializer<'de>>(deserializer: D) -> Result<LocalTime, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    LocalTime::parse(&text).map(|(time, _)| time).ok_or_else(|| D::Error::custom("not a date"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        demo::Demo,
+        model::{Loadable, ServiceName, StartType},
+    };
+
+    fn record(id: u64, outcome: Outcome) -> Record {
+        let name = ServiceName("DemoSvc1".into());
+        Record {
+            id,
+            time: LocalTime { year: 2026, month: 12, day: 24, hour: 9, minute: 5 },
+            name: "Società \"Example\"\nUpdater".into(),
+            commands: vec![
+                Command::StopService { name: name.clone(), dependents: vec![ServiceName("Other".into())] },
+                Command::SetStartType { name, from: StartType::Automatic, to: StartType::Manual },
+            ],
+            outcome,
+            undoes: None,
+        }
+    }
+
+    #[test]
+    fn the_file_keeps_everything() {
+        let mut first = record(1, Outcome::Pending);
+        let mut text = line(&first);
+        assert_eq!(text.lines().count(), 1, "a name cannot break the line");
+        assert!(text.contains("\"2026-12-24T09:05\""), "{text}");
+        first.outcome =
+            Outcome::Failed { done: 1, problem: Problem { code: 5, message: "Access denied.".into() } };
+        let second = Record { undoes: Some(1), ..record(2, Outcome::Done) };
+        text += &(line(&first) + &line(&second));
+        let history = History::parse(&text);
+        assert_eq!(history, History { records: vec![first, second], unreadable: 0 });
+        assert_eq!(history.next_id(), 3);
+        assert!(history.is_undone(1) && !history.is_undone(2));
+    }
+
+    #[test]
+    fn a_damaged_line_does_not_lose_the_others() {
+        let whole = line(&record(1, Outcome::Done));
+        let cut = &whole[..whole.len() / 2];
+        let unknown = whole.replace("StopService", "FormatDisk");
+        let history = History::parse(&format!("{cut}\n{unknown}\n{whole}\n[]\n"));
+        assert_eq!((history.records.len(), history.unreadable), (1, 3));
+        assert_eq!(History::parse("").next_id(), 1);
+    }
+
+    #[test]
+    fn only_what_was_executed_can_be_undone() {
+        let problem = Problem { code: 1, message: "".into() };
+        let executed = |outcome| record(1, outcome).executed().len();
+        assert_eq!(executed(Outcome::Done), 2);
+        assert_eq!(executed(Outcome::Failed { done: 1, problem: problem.clone() }), 1);
+        assert_eq!(executed(Outcome::Failed { done: 99, problem }), 2, "the file can hold anything");
+        assert_eq!(executed(Outcome::NotDone), 0);
+    }
+
+    #[test]
+    fn after_a_crash_the_state_of_the_pc_decides() {
+        let mut snapshot = Demo::new(1, 0, 1).snapshot();
+        let mut set = |config: &dyn Fn(StartType) -> Option<StartType>, to| {
+            let service = Arc::make_mut(&mut snapshot.services[0]);
+            match (config(to), &mut service.config) {
+                (Some(to), Loadable::Ready(config)) => config.start_type = to,
+                (_, config) => *config = Loadable::Pending,
+            }
+            snapshot.clone()
+        };
+        let mut pending = record(1, Outcome::Pending);
+        let manual = set(&Some, StartType::Manual);
+        assert_eq!(pending.reconcile(&manual), Some(Outcome::Interrupted), "a stop leaves no proof");
+        pending.commands.remove(0);
+        assert_eq!(pending.reconcile(&manual), Some(Outcome::Done));
+        assert_eq!(pending.reconcile(&set(&Some, StartType::Automatic)), Some(Outcome::NotDone));
+        assert_eq!(pending.reconcile(&set(&|_| None, StartType::Manual)), None, "still reading");
+        assert_eq!(pending.reconcile(&Snapshot::default()), None, "not listed yet");
+        let mut gone = Snapshot::default();
+        gone.services_progress.listed = true;
+        assert_eq!(pending.reconcile(&gone), Some(Outcome::Interrupted));
+        assert_eq!(record(1, Outcome::Done).reconcile(&gone), Some(Outcome::Done));
+    }
+}

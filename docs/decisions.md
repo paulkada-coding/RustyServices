@@ -32,6 +32,10 @@ says so.
 | 25 | 2026-12-24 | "Hide Windows" hides only what is certainly part of Windows ([rules](architecture.md#origin)) | Showing a few entries too many is harmless, hiding a stranger is not |
 | 26 | 2026-12-24 | Signatures are checked without the network | Reading must not contact anybody; the price is that revoked certificates are not recognized |
 | 27 | 2026-12-24 | Sorting has two directions and no "unsorted" state | The third state of the widget made the second click seem broken |
+| 28 | 2026-12-24 | M3 is done in three parts: plans and previews, real changes, installer and signature | The first part can be checked without a virtual machine |
+| 29 | 2026-12-24 | How an essential service starts cannot be changed at all, not even to manual | It is as dangerous as disabling it, and shows only at the next restart |
+| 30 | 2026-12-24 | If an effect is not known there is no plan. Only a service that Windows hides from us becomes a note | A preview that may be wrong is worse than none; but one unreadable service must not block every change |
+| 31 | 2026-12-24 | The app does not change how the copies of a service for a user start | Windows makes them again from a template at each sign-in |
 
 ## Open questions
 

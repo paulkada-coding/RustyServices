@@ -5,10 +5,11 @@ use crate::model::{
     Action, Processes, Provenance, ServiceConfig, ServiceName, ServiceStatus, TaskDefinition, TaskPath,
     TaskStatus,
 };
+use serde::{Deserialize, Serialize};
 use std::{fmt, sync::Arc};
 
 /// An error of Windows: its number, which can be searched online, and its own words.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Problem {
     pub code: u32,
     pub message: Arc<str>,

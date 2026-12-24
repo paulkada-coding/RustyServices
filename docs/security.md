@@ -61,12 +61,18 @@ them.
 | Class | Examples | Behavior |
 |---|---|---|
 | Protected by Windows | Launch-protected services, such as antivirus ones | No change offered; the reason is shown |
-| Essential | RPC, DCOM, security accounts, sign-in sessions, power, Plug and Play | Stopping and disabling are blocked |
+| Essential | RPC, DCOM, security accounts, sign-in sessions, power, Plug and Play | Only starting is allowed |
 | Sensitive | Firewall, Windows Update, event log, network, audio | Strong warning that names the consequence |
 | Other | Everything else | Normal preview |
 
-The exact lists will be written and tested in a virtual machine during M3. They are part of the code, not
+The class of a service also counts for those it needs: a change that would stop or block an essential or protected service is
+refused, and a warning names every sensitive service that is reached.
+
+The lists are in `rsvc_core::policy` and still have to be tested in a virtual machine. They are part of the code, not
 an editable file: otherwise any program could weaken them.
+
+The history is a file that any program of the user can change. A false record can only make the app propose a preview: the policy
+applies to an undo as to any other change, and the user has to confirm it.
 
 ## Remaining risks
 

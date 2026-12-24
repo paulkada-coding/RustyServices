@@ -1,6 +1,7 @@
 use rsvc_core::{
+    change,
     model::{Dependency, Loadable, Service, Snapshot, Task},
-    row::Rows,
+    row::{EntryId, Rows},
     source::{ProcessSource as _, ServiceSource as _, TaskSource as _},
     words,
 };
@@ -17,9 +18,47 @@ pub fn print_processes() {
     }
 }
 
+/// One line for each entry: kind, identity, what the app offers to change, and why the rest is refused. For the services
+/// also those that depend on them. Nothing is changed: the plans are only computed.
+pub fn print_plans() {
+    let snapshot = read();
+    let services = snapshot.services.iter().map(|service| EntryId::Service(service.status.name.clone()));
+    let tasks = snapshot.tasks.iter().map(|task| EntryId::Task(task.path.clone()));
+    for entry in services.chain(tasks) {
+        let offers = change::offers(&snapshot, &entry);
+        let possible: Vec<&str> = offers.possible.iter().map(|change| change.label()).collect();
+        let refused: Vec<String> = offers.refused.iter().map(ToString::to_string).collect();
+        let dependents = match &entry {
+            EntryId::Service(name) => change::dependents(&snapshot, name),
+            EntryId::Task(_) => Vec::new(),
+        };
+        let dependents: Vec<String> = dependents.iter().map(ToString::to_string).collect();
+        println!(
+            "{}\t{}\t{}\t{}\t{}",
+            entry.kind().label(),
+            identity(&entry),
+            possible.join(";"),
+            refused.join(" "),
+            dependents.join(";")
+        );
+    }
+}
+
+fn identity(entry: &EntryId) -> String {
+    match entry {
+        EntryId::Service(name) => name.to_string(),
+        EntryId::Task(path) => path.to_string(),
+    }
+}
+
 /// One line for each entry: kind, identity, state and start as the app shows them, then what a service needs or what a
 /// task does, separated by tabs.
 pub fn print() {
+    let snapshot = read();
+    print_rows(&snapshot);
+}
+
+fn read() -> Snapshot {
     let mut services = WindowsServices::default();
     let mut tasks = WindowsTasks::default();
     let mut paths = Vec::new();
@@ -31,7 +70,7 @@ pub fn print() {
         eprintln!("services: {error:?}");
         Vec::new()
     });
-    let snapshot = Snapshot {
+    Snapshot {
         services: list
             .into_iter()
             .map(|status| {
@@ -48,9 +87,12 @@ pub fn print() {
             })
             .collect(),
         ..Default::default()
-    };
+    }
+}
+
+fn print_rows(snapshot: &Snapshot) {
     let mut rows = Rows::default();
-    rows.update(&snapshot);
+    rows.update(snapshot);
     let services = snapshot.services.iter().map(|service| {
         let needs = service.config.map(|config| {
             let names = config.depends_on.iter().filter_map(|dependency| match dependency {
@@ -75,10 +117,7 @@ pub fn print() {
     });
     // The rows are in the order of the snapshot.
     for (row, more) in rows.list().iter().zip(services.chain(tasks)) {
-        let id = match &row.id {
-            rsvc_core::row::EntryId::Service(name) => name.to_string(),
-            rsvc_core::row::EntryId::Task(path) => path.to_string(),
-        };
+        let id = identity(&row.id);
         let state = match &row.state {
             Loadable::Ready(state) => state.label().into(),
             other => format!("{other:?}"),
