@@ -1,0 +1,138 @@
+# Makes changes from the window of the app, as a user would, and compares the result with what Windows says.
+# ONLY FOR A VIRTUAL MACHINE: it refuses to run elsewhere. To be started as administrator, from the folder made by build-kit.ps1:
+# an app started by an administrator gets no permission prompt, which has to be tested by hand. See docs/vm-tests.md.
+param([string]$Pictures = "$PSScriptRoot\pictures")
+$ErrorActionPreference = 'Stop'
+$computer = Get-CimInstance Win32_ComputerSystem
+if ("$($computer.Manufacturer) $($computer.Model)" -notmatch 'VirtualBox|VMware|Virtual Machine|QEMU') {
+    throw "This is not a virtual machine ($($computer.Manufacturer) $($computer.Model)): nothing was done."
+}
+. "$PSScriptRoot\driver.ps1"
+New-Item -ItemType Directory -Force $Pictures | Out-Null
+$program = "$PSScriptRoot\rsvc-app.exe"
+$historyFile = "$env:LOCALAPPDATA\RustyServices\history.jsonl"
+$user, $base, $slow = 'RSVC test: needs base', 'RSVC test: base', 'RSVC test: slow to stop'
+$script:failed = 0; $script:picture = 0
+
+function Step([string]$What, [scriptblock]$Do) {
+    try { & $Do | Out-Null; "ok      $What" }
+    catch { $script:failed++; "FAILED  ${What}: $_" }
+    $script:picture++
+    if (-not $app.HasExited) { Save-Picture ('{0}\{1:00}.png' -f $Pictures, $script:picture) }
+}
+function Wait-Service([string]$Name, [string]$State, [int]$Seconds = 30) {
+    Wait-For "$Name is $State" { (Get-Service $Name).Status -eq $State } $Seconds
+}
+function Get-StartType([string]$Name) { (Get-CimInstance Win32_Service -Filter "Name='$Name'").StartMode }
+function Get-TaskState { [string](Get-ScheduledTask -TaskPath '\rsvc-test\' -TaskName 'task').State }
+# Each change once, with its last outcome.
+function Get-History {
+    $records = [ordered]@{}
+    Get-Content $historyFile -Encoding UTF8 | ForEach-Object { $record = $_ | ConvertFrom-Json; $records["$($record.id)"] = $record }
+    @($records.Values)
+}
+# Waits for the preview, then presses its button.
+function Confirm-Preview([string]$Title, [string]$Button) {
+    [void](Wait-Element $Title)
+    Start-Sleep -Milliseconds 700 # it slides in
+    Push-Button "^$Button$"
+}
+function Wait-Result([string]$Name, [string]$Result) { Wait-Element "$([regex]::Escape($Name)).*$Result" 90 }
+function Undo-Change([string]$Name) { Push-Button "^Undo the change to $([regex]::Escape($Name))$" }
+
+if (Test-Path $historyFile) { throw "There is already a history in ${historyFile}: these tests need a new user." }
+& "$PSScriptRoot\run.ps1" -Prepare
+Start-App $program
+try {
+    Step 'start a service, with the one it needs' {
+        Select-Entry 'rsvc' $user
+        Push-Button '^Start$'
+        Confirm-Preview '^Start .*needs base.*\?$' 'Start 2 services'
+        Wait-Service 'rsvc-test-user' 'Running'; Wait-Service 'rsvc-test-base' 'Running'
+        Wait-Result $user 'Done$'
+    }
+    Step 'undo it: only that service stops' {
+        Undo-Change $user
+        Confirm-Preview '^Stop .*needs base.*\?$' 'Stop'
+        Wait-Service 'rsvc-test-user' 'Stopped'
+        Wait-Result $user 'undo.*Done$'
+        if ((Get-Service 'rsvc-test-base').Status -ne 'Running') { throw 'the other one stopped too' }
+    }
+    Step 'disable a service from the menu' {
+        Select-Entry 'rsvc' $base
+        Push-Button '^Start type$'
+        Push-Button '^Disable$'
+        Confirm-Preview '^Disable .*base.*\?$' 'Disable'
+        Wait-Result $base 'Manual to Disabled.*Done$'
+        if ((Get-StartType 'rsvc-test-base') -ne 'Disabled') { throw (Get-StartType 'rsvc-test-base') }
+    }
+    Step 'undo it' {
+        Undo-Change $base
+        Confirm-Preview '^Set .*base.* to manual\?$' 'Set to manual'
+        Wait-Result $base 'undo.*Done$'
+        if ((Get-StartType 'rsvc-test-base') -ne 'Manual') { throw (Get-StartType 'rsvc-test-base') }
+    }
+    Step 'disable a task' {
+        Select-Entry 'rsvc' 'task'
+        Push-Button '^Disable$'
+        Confirm-Preview '^Disable .*task.*\?$' 'Disable'
+        Wait-Result 'task' 'Disabled.*Done$'
+        if ((Get-TaskState) -ne 'Disabled') { throw (Get-TaskState) }
+    }
+    Step 'undo it' {
+        Undo-Change 'task'
+        Confirm-Preview '^Enable .*task.*\?$' 'Enable'
+        Wait-Result 'task' 'undo.*Done$'
+        if ((Get-TaskState) -ne 'Ready') { throw (Get-TaskState) }
+    }
+    Step 'a change that is only previewed does nothing' {
+        $before = (Get-History).Count
+        Select-Entry 'rsvc' $base
+        Push-Button '^Stop$'
+        [void](Wait-Element '^Stop .*base.*\?$')
+        Start-Sleep -Milliseconds 700
+        Send-Key 0x0D
+        Send-Key 0x1B
+        Start-Sleep 2
+        if ((Get-Service 'rsvc-test-base').Status -ne 'Running' -or (Get-History).Count -ne $before) { throw 'something changed' }
+    }
+    Step 'close the app while a service is stopping' {
+        Select-Entry 'rsvc' $slow
+        Push-Button '^Start$'
+        Confirm-Preview '^Start .*slow.*\?$' 'Start'
+        Wait-Service 'rsvc-test-slow' 'Running'
+        Wait-Result $slow 'Done$'
+        Push-Button '^Stop$'
+        Confirm-Preview '^Stop .*slow.*\?$' 'Stop'
+        Wait-Service 'rsvc-test-slow' 'StopPending'
+        [void]$app.CloseMainWindow()
+        if (-not $app.WaitForExit(10000)) { throw 'the app did not close' }
+        $last = (Get-History)[-1]
+        if ($last.outcome -ne 'pending') { throw "the history says $($last.outcome | ConvertTo-Json -Compress)" }
+        Wait-Service 'rsvc-test-slow' 'Stopped' 100
+        Wait-For 'the helper ends' { -not (Get-Process 'rsvc-helper' -ErrorAction SilentlyContinue) } 30
+    }
+    if (-not $app.HasExited) { Stop-Process $app; $app.WaitForExit() }
+    Start-App $program
+    Step 'the next start says that the result is not known' {
+        Wait-For 'the history is completed' { (Get-History)[-1].outcome -eq 'interrupted' }
+        Push-Button '^History of changes$'
+        Wait-Element 'The result is not known'
+    }
+    Step 'the history is complete' {
+        $outcomes = (Get-History | ForEach-Object { $_.outcome }) -join ' '
+        if ($outcomes -ne 'done done done done done done done interrupted') { throw $outcomes }
+        if (@(Get-History | Where-Object { $_.PSObject.Properties['undoes'] }).Count -ne 3) { throw 'the undos are not three' }
+    }
+} catch {
+    $script:failed++; "FAILED  $_"
+} finally {
+    if (-not $app.HasExited) { Stop-Process $app }
+    & "$PSScriptRoot\run.ps1" -Remove
+}
+if ($script:failed) {
+    if (Test-Path $historyFile) { Get-Content $historyFile -Encoding UTF8 }
+    "`nTOTAL: $script:failed FAILED"; exit 1
+}
+"`nTOTAL: everything passed"
+exit 0

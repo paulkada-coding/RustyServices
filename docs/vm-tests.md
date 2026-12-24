@@ -24,12 +24,17 @@ done.
 ## Automatic tests
 
 They need no virtual machine of your own: the computers of GitHub Actions are virtual machines, used once and thrown away. On the
-page of the repository: Actions > Real changes > Run workflow. They have Windows Server, so the tests are to be repeated at least once
-on Windows 11: in the virtual machine, in PowerShell started as administrator:
+page of the repository: Actions > Real changes > Run workflow. It uses Windows Server 2025 and Windows 11 for ARM.
+
+To run them in a virtual machine of your own instead, in PowerShell started as administrator:
 
 ```
 powershell -ExecutionPolicy Bypass -File C:\vm-kit\run.ps1
+powershell -ExecutionPolicy Bypass -File C:\vm-kit\window.ps1
 ```
+
+`run.ps1` talks directly to the helper. `window.ps1` uses the app as a user would: it selects entries, opens previews, presses
+buttons, and compares the result with what Windows says.
 
 It takes a few minutes. It adds four services and a task made for the tests (`rsvc-test-...`), and removes them at the end. Script
 and tests refuse to run if the firmware does not say that this is a virtual machine.
@@ -42,6 +47,8 @@ and tests refuse to run if the firmware does not say that this is a virtual mach
 | Requests that the app would not make | Essential, protected or missing service, dependent not mentioned, wrong starting point, two entries together |
 | Messages that make no sense | Too long, not JSON, unknown command, another version: the helper closes without an answer |
 | Wrong ways to start the helper | Without a name, with a path instead of a name, with a pipe made by another program |
+| From the window | Start, disable and their undo, for services and a task; a preview without confirming; the history |
+| Closing the app while a service is stopping | The app closes at once, the helper completes the change and ends, and the next start says that the result is not known |
 
 ## Tests by hand
 

@@ -1,20 +1,53 @@
-# Makes real changes to services and tasks, on a virtual machine of GitHub that is thrown away afterwards.
+# Makes real changes to services and tasks, on virtual machines of GitHub that are thrown away afterwards.
 # Started by hand: Actions > Real changes > Run workflow. See docs/vm-tests.md.
 name: Real changes
 on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  changes:
+  build:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      - name: Build the tests
+        with:
+          cache-on-failure: true
+      - name: Build the app and the tests
         shell: powershell
-        run: .\tools\vm\build-kit.ps1 -TestsOnly
-      - name: Change services and a task
+        run: .\tools\vm\build-kit.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vm-kit
+          path: target/vm-kit
+          retention-days: 3
+  changes:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows Server 2025, and Windows 11 for ARM, where the programs run emulated.
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: vm-kit
+          path: vm-kit
+      - name: Commands, undo and hostile requests
         shell: powershell
-        run: .\target\vm-kit\run.ps1
+        run: |
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          .\vm-kit\run.ps1
+      - name: From the window of the app
+        if: always()
+        shell: powershell
+        run: .\vm-kit\window.ps1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-${{ matrix.os }}
+          path: vm-kit/pictures
+          retention-days: 14
