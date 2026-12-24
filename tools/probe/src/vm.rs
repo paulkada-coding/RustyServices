@@ -115,9 +115,23 @@ impl Test {
     }
 
     fn execute(&mut self, entry: &EntryId, changes: &[Change]) -> (Vec<Command>, Answer) {
-        let plan = change::plan(&self.snapshot(), entry, changes).expect("the change is possible");
-        let answer = self.helper.execute(&plan.commands).expect("the helper answers");
-        (plan.commands, answer)
+        match change::plan(&self.snapshot(), entry, changes) {
+            Ok(plan) => {
+                let answer = self.ask(&plan.commands);
+                (plan.commands, answer)
+            }
+            Err(refusal) => {
+                self.check(&format!("{entry:?}: {changes:?} is possible"), false, &refusal);
+                (Vec::new(), Answer::Refused(refusal))
+            }
+        }
+    }
+
+    fn ask(&mut self, commands: &[Command]) -> Answer {
+        self.helper.execute(commands).unwrap_or_else(|error| {
+            self.check("the helper answers", false, &error);
+            Answer::Refused(Refusal::Invalid)
+        })
     }
 
     /// Makes a change that is expected to work.
@@ -135,7 +149,7 @@ impl Test {
         self.check("  the PC changed", changed != before, &changed);
         match change::undo(&self.snapshot(), &commands) {
             Ok(Some(undo)) => {
-                let answer = self.helper.execute(&undo.commands).expect("the helper answers");
+                let answer = self.ask(&undo.commands);
                 self.check("  undo", answer == Answer::Done, &answer);
                 let after = self.state();
                 self.check("  as before", after == before, (&before, &after));

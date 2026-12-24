@@ -17,7 +17,9 @@ previews but does not let the user confirm them.
 
 ## Automatic tests
 
-In the virtual machine, in PowerShell started as administrator:
+They need no virtual machine of your own: the computers of GitHub Actions are virtual machines, used once and thrown away. On the
+page of the repository: Actions > Real changes > Run workflow. They have Windows Server, so the tests are to be repeated at least once
+on Windows 11: in the virtual machine, in PowerShell started as administrator:
 
 ```
 powershell -ExecutionPolicy Bypass -File C:\vm-kit\run.ps1

@@ -1,0 +1,20 @@
+# Makes real changes to services and tasks, on a virtual machine of GitHub that is thrown away afterwards.
+# Started by hand: Actions > Real changes > Run workflow. See docs/vm-tests.md.
+name: Real changes
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  changes:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the tests
+        shell: powershell
+        run: .\tools\vm\build-kit.ps1 -TestsOnly
+      - name: Change services and a task
+        shell: powershell
+        run: .\target\vm-kit\run.ps1

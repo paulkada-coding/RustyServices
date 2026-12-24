@@ -37,7 +37,10 @@ function Add-TestEntries {
     New-Service 'rsvc-test-slow' "$program slow" -StartupType Manual -DisplayName 'RSVC test: slow to stop' | Out-Null
     New-Service 'rsvc-test-fails' "$program fails" -StartupType Manual -DisplayName 'RSVC test: fails to start' | Out-Null
     $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\PING.EXE" -Argument '-n 300 127.0.0.1'
-    Register-ScheduledTask -TaskPath '\rsvc-test\' -TaskName 'task' -Action $action | Out-Null
+    $task = @{ TaskPath = '\rsvc-test\'; TaskName = 'task'; Action = $action }
+    # By hand it belongs to the user, who has to see it in the app. The automatic tests may run where nobody is signed in.
+    if (-not $Prepare) { $task.Principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount }
+    Register-ScheduledTask @task | Out-Null
 }
 
 Remove-TestEntries
@@ -55,3 +58,4 @@ try {
 } finally { Remove-TestEntries }
 if ($failed) { "`nTOTAL: $failed FAILED"; exit 1 }
 "`nTOTAL: everything passed"
+exit 0

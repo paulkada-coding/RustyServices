@@ -41,6 +41,7 @@ says so.
 | 34 | 2026-12-24 | The confirm button needs the feature `changes` until the tests in a virtual machine pass | The code can be published without anybody changing a PC with something never tested |
 | 35 | 2026-12-24 | `Enter` does not confirm a change | A key pressed by mistake must not stop a service |
 | 36 | 2026-12-24 | A service that does not stop makes those already stopped start again | The user asked for the whole change, not for a part of it |
+| 37 | 2026-12-24 | The automatic tests of the changes run also on GitHub Actions, started by hand | Its computers are disposable virtual machines with administrator rights. The permission prompt and the window still need a Windows 11 |
 
 ## Open questions
 
