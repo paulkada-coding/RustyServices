@@ -120,6 +120,18 @@ No shortcut stops or disables anything without a preview.
 
 ## Appearance and language
 
-- Follows the light or dark theme of Windows. Every action works from the keyboard and with a screen reader.
+- Follows the light or dark theme of Windows, also when it changes while the app is open. Every action works from the keyboard and
+  with a screen reader.
+- The look follows [HyperTask](https://github.com/gelenmedya/hypertask), a task manager made with the same libraries: neutral surfaces,
+  translucent lines, flat buttons, a quiet selection with a small accent bar, every other row faintly shaded. Some of its colours are
+  used here ([notice](third-party.md)). Surfaces are opaque: no glass, no blur.
+- The accent is the blue of the logo, `#4F8CFF` in the dark theme and `#2F6FE8` in the light one. Violet is only for small touches.
+  All the colours are in `look.rs`; the rest of the app takes them from the theme.
+- **Normal text has a contrast of at least 4.5:1** on every surface, in both themes. A test checks it.
+- **The title bar is drawn by the app**, in one surface with the toolbar. It stays above the dialogs, so the window can be moved and
+  closed while one is open.
+- In a preview the warnings are the most evident thing. The confirm button has the accent as border and tint, but is not filled: easy
+  to find, without inviting to press it. The same style says that "Hide Windows" is on.
+- One scale for all the parts: text of 14 px, 12 px for captions and status bar, 16 px for titles; corners of 6 px, 8 px for dialogs.
 - App text is in English, kept in one module so that translations can be added. Names and descriptions of
   services come from Windows, already in the user's language.

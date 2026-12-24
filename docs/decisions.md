@@ -48,6 +48,7 @@ says so.
 | 41 | 2026-12-24 | Uninstalling keeps the history | It belongs to each user, and says what was changed on the PC |
 | 42 | 2026-12-24 | The logo is a gear with a clock face, with a simpler drawing up to 24 px | Services run by themselves, tasks at a set time. Half a gear and half a clock was more original, but not readable at 16 px |
 | 43 | 2026-12-24 | In the tree, a service with several dependencies is only under the first that exists | Repeating it would make the numbers wrong and the selection ambiguous; the details list them all |
+| 44 | 2026-12-24 | The app has the look of HyperTask and draws its own title bar ([appearance](ui.md#appearance-and-language)) | Asked by the user. HyperTask is made with the same libraries and its MIT license allows taking the colours. The accent is ours and not that of Windows, so that the contrast can be checked by a test |
 
 ## Open questions
 

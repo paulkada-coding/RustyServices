@@ -1,8 +1,8 @@
 //! What was changed from this app: the list of all the changes, and the result of the last one.
 
-use crate::{text, window::MainWindow};
+use crate::{look, text, window::MainWindow};
 use gpui_kit::component::{
-    ActiveTheme as _, IconName, Sizable as _, WindowExt as _,
+    ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     label::Label,
@@ -63,7 +63,17 @@ fn undo_button(id: impl Into<ElementId>, record: &Record, view: &WeakEntity<Main
 pub fn render_last(changes: &Changes, closed: Option<u64>, cx: &mut Context<MainWindow>) -> Option<Div> {
     let history = &changes.history;
     let find = |id: Option<u64>| history.records.iter().rev().find(|record| Some(record.id) == id);
-    let line = h_flex().w_full().px_3().py_2().gap_3().border_t_1().border_color(cx.theme().border).text_sm();
+    let theme = cx.theme();
+    let line = h_flex()
+        .w_full()
+        .flex_none()
+        .px_4()
+        .py_2()
+        .gap_2()
+        .bg(theme.background)
+        .border_t_1()
+        .border_color(theme.border)
+        .text_sm();
     if let Some(record) = find(changes.running) {
         return Some(line.child(Label::new(text::changing(&record.name)).id("last change")));
     }
@@ -73,29 +83,30 @@ pub fn render_last(changes: &Changes, closed: Option<u64>, cx: &mut Context<Main
     let color = if is_trouble { cx.theme().danger } else { cx.theme().foreground };
     let undo = can_undo(history, record).then(|| undo_button("undo-last", record, &cx.weak_entity()));
     Some(
-        line.child(
-            div().flex_1().min_w_0().child(
-                Label::new(format!("“{}”: {}. {outcome}", record.name, what(record)))
-                    .id("last change")
-                    .text_color(color),
+        line.children(is_trouble.then(|| Icon::new(IconName::TriangleAlert).small().text_color(color)))
+            .child(
+                div().flex_1().min_w_0().child(
+                    Label::new(format!("“{}”: {}. {outcome}", record.name, what(record)))
+                        .id("last change")
+                        .text_color(color),
+                ),
+            )
+            .children(undo)
+            .child(
+                Button::new("close-last")
+                    .ghost()
+                    .small()
+                    .icon(IconName::Close)
+                    .tooltip(text::CLOSE)
+                    .on_click(cx.listener(move |this, _, _, cx| this.close_last(id, cx))),
             ),
-        )
-        .children(undo)
-        .child(
-            Button::new("close-last")
-                .ghost()
-                .small()
-                .icon(IconName::Close)
-                .tooltip(text::CLOSE)
-                .on_click(cx.listener(move |this, _, _, cx| this.close_last(id, cx))),
-        ),
     )
 }
 
 pub fn open(view: WeakEntity<MainWindow>, window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, move |dialog, _, cx| {
         let changes = view.upgrade().map(|view| view.read(cx).changes().clone()).unwrap_or_default();
-        dialog.title(text::HISTORY).w(px(640.)).child(content(&changes, &view, cx))
+        dialog.title(text::HISTORY).w(px(640.)).bg(cx.theme().popover).child(content(&changes, &view, cx))
     });
 }
 
@@ -114,39 +125,40 @@ fn content(changes: &Changes, view: &WeakEntity<MainWindow>, cx: &App) -> Div {
     if history.unreadable > 0 {
         notes.push(text::unreadable_changes(history.unreadable));
     }
-    let records =
-        history.records.iter().rev().take(SHOWN).map(|record| {
-            let id = record.id;
-            let (outcome, is_trouble) = how(history, record);
-            // Labels made in a loop need an id each, or a screen reader finds only the first one.
-            let label =
-                |text: String, part: &str| Label::new(text).id(SharedString::from(format!("{part} {id}")));
-            let undo = can_undo(history, record)
-                .then(|| undo_button(SharedString::from(format!("undo {id}")), record, view));
-            h_flex()
-                .py_2()
-                .gap_3()
-                .border_b_1()
-                .border_color(border)
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(label(record.name.to_string(), "name").font_weight(FontWeight::SEMIBOLD))
-                        .child(label(what(record), "what"))
-                        .child(
-                            label(format!("{} · {outcome}", record.time), "outcome")
-                                .text_color(if is_trouble { danger } else { muted }),
-                        ),
-                )
-                .children(undo)
-        });
+    let records = history.records.iter().rev().take(SHOWN).map(|record| {
+        let id = record.id;
+        let (outcome, is_trouble) = how(history, record);
+        // Labels made in a loop need an id each, or a screen reader finds only the first one.
+        let label =
+            |text: String, part: &str| Label::new(text).id(SharedString::from(format!("{part} {id}")));
+        let undo = can_undo(history, record)
+            .then(|| undo_button(SharedString::from(format!("undo {id}")), record, view));
+        h_flex()
+            .py_3()
+            .gap_3()
+            .border_b_1()
+            .border_color(border)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_0p5()
+                    .child(label(record.name.to_string(), "name").font_weight(FontWeight::SEMIBOLD))
+                    .child(label(what(record), "what"))
+                    .child(
+                        label(format!("{} · {outcome}", record.time), "outcome")
+                            .text_xs()
+                            .text_color(if is_trouble { danger } else { muted }),
+                    ),
+            )
+            .children(undo)
+    });
     let notes =
         notes.into_iter().enumerate().map(|(ix, note)| Label::new(note).id(("note", ix)).text_color(muted));
     v_flex()
         .gap_2()
         .text_sm()
-        .children(problem.map(|problem| Label::new(problem).id("problem").text_color(danger)))
+        .children(problem.map(|problem| look::notice("problem", problem, true, cx)))
         .child(v_flex().id("changes").max_h(px(420.)).overflow_y_scroll().children(records))
         .children(notes)
 }

@@ -1,14 +1,9 @@
 //! What a change would do, shown before making it. Nothing is ever changed without passing from here.
 
-use crate::text;
+use crate::{look, text};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, WindowExt as _,
-    alert::Alert,
-    button::{Button, ButtonVariants as _},
-    checkbox::Checkbox,
-    dialog::DialogFooter,
-    label::Label,
-    v_flex,
+    ActiveTheme as _, Disableable as _, WindowExt as _, button::Button, checkbox::Checkbox,
+    dialog::DialogFooter, label::Label, v_flex,
 };
 use gpui_kit::*;
 use rsvc_core::{
@@ -144,7 +139,7 @@ pub fn open(
             .child(
                 // The tests press it by this name.
                 div().debug_selector(|| "confirm".into()).child(
-                    Button::new("confirm").primary().label(label).disabled(!is_possible).on_click(
+                    look::evident(Button::new("confirm"), cx).label(label).disabled(!is_possible).on_click(
                         move |_, window, cx| {
                             if on_confirm(cx) {
                                 window.close_dialog(cx);
@@ -156,6 +151,7 @@ pub fn open(
         dialog
             .title(preview.title())
             .w(px(500.))
+            .bg(cx.theme().popover)
             // A key pressed by mistake changes nothing: only the button does.
             .on_ok(|_, _, _| false)
             .child(content(preview, confirm.is_some(), on_also, cx))
@@ -175,9 +171,11 @@ fn content(
     let plan = match &preview.plan {
         Ok(plan) => plan,
         Err(Refusal::NothingToDo) if matches!(preview.goal, Goal::Undo(_)) => {
-            return body.child(Alert::info("nothing-to-undo", text::NOTHING_TO_UNDO));
+            return body.child(look::notice("nothing-to-undo", text::NOTHING_TO_UNDO, false, cx));
         }
-        Err(refusal) => return body.child(Alert::warning("refusal", text::not_possible(refusal))),
+        Err(refusal) => {
+            return body.child(look::notice("refusal", text::not_possible(refusal), true, cx));
+        }
     };
     let effects = plan.effects.iter().enumerate().map(|(ix, effect)| {
         let names = effect.names.iter().enumerate().map(|(line, name)| {
@@ -190,17 +188,17 @@ fn content(
             .child(v_flex().id(("names", ix)).pl_2().max_h(px(180.)).overflow_y_scroll().children(names))
     });
     let warnings = plan.warnings.iter().enumerate();
-    let warnings = warnings.map(|(ix, warning)| Alert::warning(("warning", ix), warning.clone()));
+    let warnings = warnings.map(|(ix, warning)| look::notice(("warning", ix), warning.clone(), true, cx));
     let notes = plan.notes.iter().enumerate();
     let notes = notes.map(|(ix, note)| Label::new(note.clone()).id(("note", ix)).text_color(muted));
     let also = preview.also.map(|also| {
         Checkbox::new("also").label(text::also(also)).checked(preview.with_also).on_change(on_also)
     });
     body.children(effects).children(warnings).children(notes).children(also).child(if !can_change {
-        Alert::info("only-preview", text::ONLY_PREVIEW)
+        look::notice("only-preview", text::ONLY_PREVIEW, false, cx)
     } else if preview.busy {
-        Alert::warning("busy", text::BUSY)
+        look::notice("busy", text::BUSY, true, cx)
     } else {
-        Alert::info("permission", text::NEEDS_PERMISSION)
+        look::notice("permission", text::NEEDS_PERMISSION, false, cx)
     })
 }
