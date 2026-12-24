@@ -45,6 +45,10 @@ impl Query {
         self.words = fold(text).split_whitespace().map(Into::into).collect();
     }
 
+    pub fn is_search(&self) -> bool {
+        !self.words.is_empty()
+    }
+
     fn hides(&self, row: &Row) -> bool {
         self.hide_windows && row.is_windows
     }

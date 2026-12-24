@@ -46,6 +46,7 @@ says so.
 | 39 | 2026-12-24 | The installer accepts only `Program Files`, and there is no portable version | The helper must not be replaceable by a normal program |
 | 40 | 2026-12-24 | The C library is inside the programs | Nothing else to install, and one library less for the helper to load |
 | 41 | 2026-12-24 | Uninstalling keeps the history | It belongs to each user, and says what was changed on the PC |
+| 43 | 2026-12-24 | In the tree, a service with several dependencies is only under the first that exists | Repeating it would make the numbers wrong and the selection ambiguous; the details list them all |
 
 ## Open questions
 

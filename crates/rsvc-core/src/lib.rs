@@ -6,6 +6,7 @@ pub mod demo;
 pub mod history;
 pub mod model;
 pub mod origin;
+pub mod outline;
 pub mod policy;
 pub mod protocol;
 pub mod row;
