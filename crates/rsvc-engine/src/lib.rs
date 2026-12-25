@@ -15,8 +15,11 @@
 mod changes;
 pub mod history;
 mod plan;
+mod router;
 #[cfg(test)]
 mod tests;
+
+pub use router::Router;
 
 use plan::{
     ChangeJob, ChangeReply, OriginJob, OriginReply, Plan, ServiceJob, ServiceReply, TaskJob, TaskReply,
@@ -315,7 +318,7 @@ fn start_task_worker(
                     TaskReply::Status(path, result)
                 }
                 TaskJob::Definition(path) => {
-                    let result = source.definition(&path);
+                    let result = source.definition(&path).map(Box::new);
                     TaskReply::Definition(path, result)
                 }
             };

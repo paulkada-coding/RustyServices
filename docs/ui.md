@@ -37,8 +37,9 @@ This is the complete design. The buttons open a preview, but in the normal versi
 - **Failed** is a stopped service that ended with an error, or a task whose last run did. The filter also finds those that are
   running again or disabled.
 - The details panel can be closed; the list then takes its space. Its texts can be selected and copied.
-- **The actions of an entry** are icons at the top of the details: start, stop and restart for a service; run, stop and
-  enable or disable for a task. Each stays in its place, and is switched off while it is not possible. Then come the start type, with
+- **"New task…"** is in the toolbar of the tasks. For a service there is nothing like it.
+- **The actions of an entry** are icons at the top of the details: start, stop and restart for a service; run, stop,
+  enable or disable, delete and edit for a task. Each stays in its place, and is switched off while it is not possible. Then come the start type, with
   its present value, and the properties. The name of each appears under the pointer, and a screen reader says it.
 - **Details** list what an entry needs and what needs it, with the state of each, every trigger in words, what a task does, what
   Windows does if a service fails, who made it and the file that says so.
@@ -119,6 +120,37 @@ In all of them:
 command when it fails, that can be kept or removed, but the command itself is only shown ([why](security.md#commands)). While the name
 of the user is not complete, "Continue…" is off.
 
+## New task and edit
+
+"New task…" (`Ctrl+N` in the tab of the tasks) and "Edit…" (the details, or `Alt+Enter`) open the same form. It has four pages, and what
+was chosen in one is kept while another is open. A click outside does not close it, because all that was written would be lost.
+
+| Page | What it has |
+|---|---|
+| **General** | Name (only for a new task), description, who it runs as. The account is chosen once: for an existing task it is only shown, with the reason |
+| **Starts** | The list of the starts, each with a check that switches it off. "Add a start" proposes every day at the next hour. Under the list, the one that is open: when, from, repeat, delay, end |
+| **Program** | One program, its arguments, the folder where it starts |
+| **Options** | Run if the time was missed, start on battery, go on when unplugged, longest time, what to do if it is already running |
+
+- **Who it runs as**: you; you, with administrator rights; Local System; Local Service; Network Service. A line says what each means.
+  For all except the first, other lines say that the program must be in a protected folder and that a separate window will ask for a yes.
+- **The kinds of start that an account cannot have** are in the menu, switched off, with the reason under it.
+- A task without starts is allowed: it runs only when asked.
+- What is missing or wrong is said at the bottom, with the page where it is, and "Continue…" stays off. What is only still to be written
+  is not shown as an error.
+- Dates are written as `2026-12-31`, times as `09:00`. A start with a time zone or with seconds keeps them.
+- "Continue…" opens the preview. Closing the preview goes back to the form, with everything in its place. For an edit without
+  differences "Continue…" is off.
+- After the change the new task is selected.
+
+**Tasks that cannot be edited.** The icon stays in its place, switched off, and under the actions there is the reason: a task of Windows, a
+saved password, another user, several actions, an action that is not a program, a kind of start or a part that the app does not know.
+"Open Windows Task Scheduler" is there for them.
+
+The preview of an edit lists each difference ("Arguments: from … to …"), and by name the settings that the form does not show and that stay as
+they are. That of a deletion says what the task will not do any more, when it started, and whether it can be undone from here: if not, it is a
+warning with the reason. For an ordinary task the last line says that usually Windows does not ask for a permission.
+
 ## Preview of a change
 
 ```text
@@ -153,12 +185,14 @@ back.
 | `←` `→` | Close or open a heading, a folder or a service with others under it. Otherwise move to what holds it, or to the first inside |
 | `Enter` | Open or close the details. On a heading or a folder, close or open it |
 | `Ctrl+1` / `Ctrl+2` | Services / scheduled tasks. `Ctrl+Tab` goes to the other |
-| `Alt+Enter` | Properties of the service |
+| `Alt+Enter` | Properties of the service, or edit the task |
+| `Ctrl+N` | New task, in the tab of the tasks |
 | `Shift+F10` | Menu of the selected line |
 | `F5` | Refresh everything |
 | `Ctrl+Z` | Undo the last change (with preview). In the search it undoes the typing |
 
-No shortcut stops or disables anything without a preview.
+No shortcut stops or disables anything without a preview. `Del` does nothing: a task is deleted only from its icon or its menu, and then
+from the preview.
 
 ## Appearance and language
 

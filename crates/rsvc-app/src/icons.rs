@@ -10,6 +10,7 @@ use rsvc_core::{
     model::{RecoveryAction, StartType},
     outline::{Section, View},
     row::EntryKind,
+    task_draft::RunAs,
     view::Filter,
 };
 use std::borrow::Cow;
@@ -27,14 +28,17 @@ icon_assets!(
         List,
         ListTree,
         Monitor,
+        Pencil,
         Power,
         RotateCcwClock,
         Rows3,
         ServerCog,
         Shield,
+        ShieldCheck,
         SlidersHorizontal,
         Terminal,
         Timer,
+        Trash,
         User,
         Zap,
     ]
@@ -56,8 +60,11 @@ impl AssetSource for Assets {
 }
 
 pub const COPY: IconName = IconName::Copy;
+pub const DELETE: IconName = IconName::Trash;
+pub const EDIT: IconName = IconName::Pencil;
 pub const HIDE: IconName = IconName::EyeOff;
 pub const HISTORY: IconName = IconName::RotateCcwClock;
+pub const NEW: IconName = IconName::Plus;
 pub const OPEN_OUTSIDE: IconName = IconName::ExternalLink;
 pub const PROPERTIES: IconName = IconName::SlidersHorizontal;
 
@@ -103,6 +110,10 @@ pub fn change(change: &Change) -> IconName {
         Change::SetAccount(_) => IconName::User,
         Change::EnableTask => IconName::CircleCheck,
         Change::DisableTask => IconName::Ban,
+        Change::CreateTask(_) => NEW,
+        Change::EditTask(_) => EDIT,
+        Change::DeleteTask => DELETE,
+        Change::RestoreTask(_) => IconName::Undo2,
     }
 }
 
@@ -126,6 +137,17 @@ pub fn account(kind: AccountKind) -> IconName {
     }
 }
 
+/// The same as for the services, where it is the same account.
+pub fn run_as(run_as: RunAs) -> IconName {
+    match run_as {
+        RunAs::Me => account(AccountKind::User),
+        RunAs::MeWithFullRights => IconName::ShieldCheck,
+        RunAs::System => account(AccountKind::System),
+        RunAs::LocalService => account(AccountKind::LocalService),
+        RunAs::NetworkService => account(AccountKind::NetworkService),
+    }
+}
+
 pub fn recovery(action: RecoveryAction) -> IconName {
     match action {
         RecoveryAction::Nothing => IconName::Minus,
@@ -144,12 +166,13 @@ mod tests {
     /// One that is not in the program would leave an empty place, without any error.
     #[test]
     fn every_icon_is_in_the_program() {
-        let mut icons = vec![COPY, HIDE, HISTORY, OPEN_OUTSIDE, PROPERTIES];
+        let mut icons = vec![COPY, DELETE, EDIT, HIDE, HISTORY, NEW, OPEN_OUTSIDE, PROPERTIES];
         icons.extend(EntryKind::ALL.map(kind));
         icons.extend(Section::ALL.map(section));
         icons.extend(View::ALL.map(view));
         icons.extend(Filter::ALL.map(filter));
         icons.extend(AccountKind::ALL.map(account));
+        icons.extend(RunAs::ALL.map(run_as));
         icons.extend(START_TYPES.map(start_type));
         icons.push(start_type(StartType::Unknown));
         use RecoveryAction::*;
@@ -164,6 +187,8 @@ mod tests {
             Change::DisableTask,
             Change::RunTask,
             Change::StopTask,
+            Change::DeleteTask,
+            Change::RestoreTask("".into()),
         ];
         icons.extend(changes.iter().map(change));
         for icon in icons {

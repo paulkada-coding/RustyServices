@@ -2,8 +2,12 @@
 
 use async_channel::Receiver;
 use rsvc_core::{model::Snapshot, source::Problem};
-use rsvc_engine::{Engine, Request, Sources, Timing, history::HistoryFile};
-use rsvc_platform::replacement::{self, Consoles, Replacement};
+use rsvc_engine::{Engine, Request, Router, Sources, Timing, history::HistoryFile};
+use rsvc_platform::{
+    helper::Helper,
+    replacement::{self, Consoles, Replacement},
+};
+use rsvc_tasks::WindowsTasks;
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 /// Reading several tasks at the same time takes about half the time; more than this gains little
@@ -35,10 +39,10 @@ impl Link {
             services: Box::new(|| Box::new(rsvc_services::WindowsServices::default())),
             processes: Box::new(|| Box::new(rsvc_platform::process::WindowsProcesses::default())),
             origins: Box::new(|| Box::new(rsvc_platform::origin::WindowsOrigins::default())),
-            changes: Box::new(|| Box::new(rsvc_platform::helper::Helper::default())),
+            changes: Box::new(|| Box::new(Router::new(WindowsTasks::default(), Helper::default()))),
             history: Box::new(|| Box::new(HistoryFile::new(&data_folder()))),
             clock: rsvc_platform::clock::now,
-            tasks: Arc::new(|| Box::new(rsvc_tasks::WindowsTasks::default())),
+            tasks: Arc::new(|| Box::new(WindowsTasks::default())),
             task_workers: TASK_WORKERS,
         };
         let engine = Engine::start(sources, Timing::default(), move |snapshot| {

@@ -1,6 +1,12 @@
 //! Invented entries for the tests: they do not depend on what is installed on the PC.
 
-use crate::{model::*, source::Problem, time::LocalTime};
+use crate::{
+    model::*,
+    source::Problem,
+    task_draft::{Program, RunAs, Schedule, Start, TaskDraft, TaskOptions, Uneditable},
+    time::LocalTime,
+    words,
+};
 use std::sync::Arc;
 
 const SUBJECTS: [&str; 6] = ["Example", "Contoso", "Fabrikam", "Northwind", "Printer", "Backup"];
@@ -108,18 +114,80 @@ fn invent_task(ix: usize, random: &mut Random) -> Task {
         ),
         status: Loadable::Ready(invent_status(random)),
         definition: Loadable::Ready(TaskDefinition {
-            description: "An invented task".into(),
-            author: "Contoso".into(),
             hidden: random.below(5) == 0,
-            account: "SYSTEM".into(),
-            elevated: false,
-            triggers: vec![Trigger::new(kind)],
-            actions: vec![Action::Program {
-                command: r"C:\Example\task.exe".into(),
-                arguments: "/run".into(),
-            }],
+            ..invent_definition(ix, kind)
         }),
         provenance: invent_provenance(random),
+    }
+}
+
+/// The first ones can be edited, each with another account; after them, one for each reason not to. Then again.
+fn invent_definition(ix: usize, kind: TriggerKind) -> TaskDefinition {
+    let run_as = [RunAs::Me, RunAs::MeWithFullRights, RunAs::System].get(ix % 8).copied();
+    let schedule = match kind {
+        TriggerKind::Daily => Some(Schedule::Daily { every: 1 }),
+        TriggerKind::Weekly => Some(Schedule::Weekly { every: 1, weekdays: vec![1, 4] }),
+        TriggerKind::SignIn => Some(Schedule::SignIn { anyone: run_as == Some(RunAs::System) }),
+        _ => None,
+    };
+    let start = schedule.map(|schedule| Start {
+        from: schedule
+            .has_time()
+            .then(|| LocalTime { year: 2026, month: 12, day: 1, hour: 9, minute: 30 }.into()),
+        schedule,
+        enabled: true,
+        until: None,
+        repeat: None,
+        delay: None,
+        random_delay: None,
+        time_limit: None,
+    });
+    let trigger = start.as_ref().map_or_else(|| Trigger::new(kind), words::as_trigger);
+    let program =
+        Program { command: r"C:\Example\task.exe".into(), arguments: "/run".into(), folder: String::new() };
+    let mut actions =
+        vec![Action::Program { command: program.command.clone(), arguments: program.arguments.clone() }];
+    let draft = match (run_as, start, ix % 8) {
+        (Some(run_as), Some(start), _) => Ok(TaskDraft {
+            description: "An invented task".into(),
+            enabled: true,
+            run_as,
+            starts: vec![start],
+            program,
+            options: TaskOptions::default(),
+        }),
+        (Some(_), None, _) => Err(Uneditable::OtherStart),
+        (None, _, 3) => Err(Uneditable::Password),
+        (None, _, 4) => Err(Uneditable::OtherAccount),
+        (None, _, 5) => {
+            actions.push(actions[0].clone());
+            Err(Uneditable::SeveralActions)
+        }
+        (None, _, 6) => {
+            actions = vec![Action::Component { class: "{00000000-0000-0000-0000-000000000000}".into() }];
+            Err(Uneditable::OtherAction)
+        }
+        (None, ..) => Err(Uneditable::UnknownPart("Invented".into())),
+    };
+    let is_ordinary = run_as == Some(RunAs::Me);
+    let logon = if is_ordinary { "InteractiveToken" } else { "Invented" };
+    TaskDefinition {
+        description: "An invented task".into(),
+        author: "Contoso".into(),
+        hidden: false,
+        account: match (run_as, ix % 8) {
+            (Some(RunAs::Me | RunAs::MeWithFullRights), _) | (None, 3) => r"PC\Ann".into(),
+            (None, 4) => r"PC\Bob".into(),
+            _ => "SYSTEM".into(),
+        },
+        elevated: run_as == Some(RunAs::MeWithFullRights),
+        triggers: vec![trigger],
+        actions,
+        draft,
+        // One in two of those that can be edited.
+        kept: if ix % 16 < 8 { Vec::new() } else { vec!["Priority".into()] },
+        is_ordinary,
+        xml: format!("<Task><!-- {ix} --><LogonType>{logon}</LogonType></Task>").into(),
     }
 }
 
@@ -162,6 +230,30 @@ impl Random {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn some_tasks_can_be_edited_and_some_not() {
+        let snapshot = Demo::new(0, 200, 7).snapshot();
+        let definitions: Vec<&TaskDefinition> =
+            snapshot.tasks.iter().filter_map(|task| task.definition.ready()).collect();
+        for run_as in [RunAs::Me, RunAs::MeWithFullRights, RunAs::System] {
+            let found = definitions.iter().find(|it| it.draft.as_ref().is_ok_and(|it| it.run_as == run_as));
+            assert_eq!(found.unwrap().is_ordinary, run_as == RunAs::Me);
+        }
+        for reason in [
+            Uneditable::Password,
+            Uneditable::OtherAccount,
+            Uneditable::SeveralActions,
+            Uneditable::OtherAction,
+            Uneditable::OtherStart,
+            Uneditable::UnknownPart("Invented".into()),
+        ] {
+            assert!(definitions.iter().any(|it| it.draft.as_ref().err() == Some(&reason)), "{reason:?}");
+        }
+        for draft in definitions.iter().filter_map(|it| it.draft.as_ref().ok()) {
+            assert_eq!(draft.check(), Ok(()));
+        }
+    }
 
     #[test]
     fn same_seed_same_data() {

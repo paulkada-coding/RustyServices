@@ -42,9 +42,10 @@ test PCs.
 2. **Real changes (automatic tests passed, those by hand missing)**: `rsvc-helper`, the pipe, reading the state back, the History view. The confirm button stays off
    until the [tests in a virtual machine](vm-tests.md) pass. The [properties of a service](ui.md#properties-of-a-service) were added
    later: start type, account and what happens if it fails. All pass their automatic tests.
+   Creating, editing and deleting [tasks](ui.md#new-task-and-edit) was added too. It is written, and its tests have not run yet.
 3. **[Distribution](distribution.md)**: installer in `Program Files` (automatic test passed), code signing (to be chosen).
 
-**Done when**, in a virtual machine, every command and its undo work on the test service and task, all hostile requests to
+**Done when**, in a virtual machine, every command and its undo work on the test services and tasks, all hostile requests to
 the helper are refused, and closing the app halfway through a change leaves a correct history.
 
 ## M4: Replacement of the consoles
@@ -57,5 +58,5 @@ exactly.
 
 ## Later, if useful
 
-Creating and deleting tasks, comparison between two moments ("what was added since yesterday?"), startup programs from the
+More kinds of starts and several actions for a task, comparison between two moments ("what was added since yesterday?"), startup programs from the
 registry and the Startup folder, translations, ARM64.

@@ -3,6 +3,7 @@
 
 use crate::{ChangeRequest, Request, Timing};
 use rsvc_core::{
+    change::Command,
     history::{History, Outcome, Record},
     model::{
         Action, Changes, Loadable, Processes, Progress, Provenance, Service, ServiceConfig, ServiceName,
@@ -40,7 +41,8 @@ pub enum TaskReply {
     Walk(Read<Vec<UnreadableFolder>>),
     Running(Read<Vec<TaskPath>>),
     Status(TaskPath, Read<TaskStatus>),
-    Definition(TaskPath, Read<TaskDefinition>),
+    /// Much larger than the others.
+    Definition(TaskPath, Read<Box<TaskDefinition>>),
 }
 
 /// Who made an entry. It needs what was read before: the command, or the actions.
@@ -89,6 +91,8 @@ struct TaskSlot {
     status: Due,
     definition: Due,
     origin: Due,
+    /// It was edited: its origin is checked again after the next definition, even if it does the same things.
+    edited: bool,
     /// The last walk that found it.
     walk: u64,
 }
@@ -97,6 +101,14 @@ struct TaskSlot {
 struct InFlight {
     since: Instant,
     with_all: bool,
+    /// A task was changed in the meantime.
+    outdated: bool,
+}
+
+impl InFlight {
+    fn new(since: Instant, with_all: bool) -> Self {
+        Self { since, with_all, outdated: false }
+    }
 }
 
 pub struct Plan {
@@ -117,6 +129,10 @@ pub struct Plan {
     walk_due: bool,
     walking: bool,
     walk: u64,
+    /// The last task that was changed from here, read before the others.
+    touched: Option<TaskPath>,
+    /// Deleted during the walk in progress, which can still find them.
+    deleted: HashSet<TaskPath>,
 
     service_job: Option<InFlight>,
     task_jobs: Vec<Option<InFlight>>,
@@ -156,6 +172,8 @@ impl Plan {
             walk_due: true,
             walking: false,
             walk: 0,
+            touched: None,
+            deleted: HashSet::new(),
             service_job: None,
             task_jobs: (0..task_workers).map(|_| None).collect(),
             origin_job: None,
@@ -258,7 +276,7 @@ impl Plan {
             let due = std::mem::replace(&mut self.services.get_mut(&name)?.config, Due::No);
             (ServiceJob::Config(name), due == Due::WithAll)
         };
-        self.service_job = Some(InFlight { since: now, with_all });
+        self.service_job = Some(InFlight::new(now, with_all));
         Some(job)
     }
 
@@ -268,7 +286,7 @@ impl Plan {
         }
         let worker = self.task_jobs.iter().position(Option::is_none)?;
         let (job, with_all) = self.choose_task_job(now)?;
-        self.task_jobs[worker] = Some(InFlight { since: now, with_all });
+        self.task_jobs[worker] = Some(InFlight::new(now, with_all));
         Some((worker, job))
     }
 
@@ -277,7 +295,7 @@ impl Plan {
             return None;
         }
         let (job, with_all) = self.choose_origin_job()?;
-        self.origin_job = Some(InFlight { since: now, with_all });
+        self.origin_job = Some(InFlight::new(now, with_all));
         Some(job)
     }
 
@@ -303,11 +321,16 @@ impl Plan {
     }
 
     fn choose_task_job(&mut self, now: Instant) -> Option<(TaskJob, bool)> {
-        if let Some(EntryId::Task(path)) = &self.selected
-            && let Some(slot) = self.tasks.get_mut(path)
-            && let Some(job) = slot.take_status().or_else(|| slot.take_definition())
-        {
-            return Some(job);
+        let selected = match &self.selected {
+            Some(EntryId::Task(path)) => Some(path),
+            _ => None,
+        };
+        for path in self.touched.iter().chain(selected) {
+            if let Some(slot) = self.tasks.get_mut(path)
+                && let Some(job) = slot.take_status().or_else(|| slot.take_definition())
+            {
+                return Some(job);
+            }
         }
         if self.walk_due && !self.walking {
             self.walk_due = false;
@@ -463,13 +486,40 @@ impl Plan {
                         slot.config = slot.config.or_quietly();
                     }
                 }
-                EntryId::Task(path) => {
-                    if let Some(slot) = self.tasks.get_mut(&path) {
-                        slot.status = slot.status.or_quietly();
-                        slot.definition = slot.definition.or_quietly();
-                    }
-                }
+                EntryId::Task(path) => self.task_touched(path, command, &record.outcome),
             }
+        }
+    }
+
+    /// The whole list is not read again for one task.
+    fn task_touched(&mut self, path: TaskPath, command: &Command, outcome: &Outcome) {
+        self.task_jobs.iter_mut().flatten().for_each(|job| job.outdated = true);
+        self.touched = Some(path.clone());
+        match command {
+            Command::DeleteTask { .. } if *outcome == Outcome::Done => {
+                self.tasks.remove(&path);
+                if self.walking {
+                    self.deleted.insert(path);
+                }
+                return;
+            }
+            // Also after a failure that leaves a doubt: if it is not there, the first read takes it away.
+            Command::CreateTask { .. } | Command::RestoreTask { .. }
+                if !matches!(outcome, Outcome::Refused(_) | Outcome::NotDone) =>
+            {
+                self.deleted.remove(&path);
+                let walk = self.walk;
+                let slot =
+                    self.tasks.entry(path.clone()).or_insert_with_key(|path| TaskSlot::new(path, walk));
+                // The walk in progress may have already passed there.
+                slot.walk = walk;
+            }
+            _ => {}
+        }
+        if let Some(slot) = self.tasks.get_mut(&path) {
+            slot.status = slot.status.or_quietly();
+            slot.definition = slot.definition.or_quietly();
+            slot.edited |= matches!(command, Command::EditTask { .. });
         }
     }
 
@@ -517,16 +567,13 @@ impl Plan {
     }
 
     pub fn task_found(&mut self, path: TaskPath) {
+        if self.deleted.contains(&path) {
+            return;
+        }
         let walk = self.walk;
         let slot = self.tasks.entry(path).or_insert_with_key(|path| {
             self.changed = true;
-            let entry = Task {
-                path: path.clone(),
-                status: Loadable::Pending,
-                definition: Loadable::Pending,
-                provenance: Loadable::Pending,
-            };
-            TaskSlot { entry: Arc::new(entry), status: Due::No, definition: Due::No, origin: Due::No, walk }
+            TaskSlot::new(path, walk)
         });
         slot.walk = walk;
         slot.status = Due::WithAll;
@@ -534,10 +581,15 @@ impl Plan {
     }
 
     pub fn task_reply(&mut self, worker: usize, reply: TaskReply, now: Instant) {
-        let with_all = self.task_jobs[worker].take().is_some_and(|job| job.with_all);
+        let job = self.task_jobs[worker].take();
+        let with_all = job.as_ref().is_some_and(|job| job.with_all);
+        if job.is_some_and(|job| job.outdated) && self.ask_again(&reply, with_all) {
+            return;
+        }
         match reply {
             TaskReply::Walk(result) => {
                 self.walking = false;
+                self.deleted.clear();
                 self.running_at = now + self.timing.running;
                 match result {
                     Ok(unreadable) => self.walk_completed(unreadable),
@@ -555,13 +607,15 @@ impl Plan {
                 self.update_task(&path, |task| &mut task.status, status);
             }
             TaskReply::Definition(path, result) => {
+                let result = result.map(|definition| *definition);
                 let definition = Loadable::from(result);
                 let actions =
                     |definition: &Loadable<TaskDefinition>| definition.map(|task| task.actions.clone());
-                if let Some(slot) = self.tasks.get_mut(&path)
-                    && (with_all || actions(&slot.entry.definition) != actions(&definition))
-                {
-                    slot.origin = if definition.is_unreadable() { Due::No } else { Due::WithAll };
+                if let Some(slot) = self.tasks.get_mut(&path) {
+                    let edited = std::mem::take(&mut slot.edited);
+                    if with_all || edited || actions(&slot.entry.definition) != actions(&definition) {
+                        slot.origin = if definition.is_unreadable() { Due::No } else { Due::WithAll };
+                    }
                 }
                 if definition.is_unreadable() {
                     let unknown = definition.map(|_| unreachable!("it is unreadable"));
@@ -570,6 +624,20 @@ impl Plan {
                 self.update_task(&path, |task| &mut task.definition, definition);
             }
         }
+    }
+
+    /// An answer that was asked before a change can say how the task was. Whether it is one that has to be asked again.
+    fn ask_again(&mut self, reply: &TaskReply, with_all: bool) -> bool {
+        let (path, is_status) = match reply {
+            TaskReply::Status(path, _) => (path, true),
+            TaskReply::Definition(path, _) => (path, false),
+            TaskReply::Walk(_) | TaskReply::Running(_) => return false,
+        };
+        if let Some(slot) = self.tasks.get_mut(path) {
+            let due = if is_status { &mut slot.status } else { &mut slot.definition };
+            *due = if with_all { Due::WithAll } else { due.or_quietly() };
+        }
+        true
     }
 
     fn update_task<T: PartialEq>(&mut self, path: &TaskPath, field: fn(&mut Task) -> &mut T, value: T) {
@@ -735,6 +803,17 @@ impl ServiceSlot {
 }
 
 impl TaskSlot {
+    /// Of which only the name is known.
+    fn new(path: &TaskPath, walk: u64) -> Self {
+        let entry = Arc::new(Task {
+            path: path.clone(),
+            status: Loadable::Pending,
+            definition: Loadable::Pending,
+            provenance: Loadable::Pending,
+        });
+        Self { entry, status: Due::No, definition: Due::No, origin: Due::No, edited: false, walk }
+    }
+
     fn take_origin(&mut self) -> Option<(OriginJob, bool)> {
         let definition = self.entry.definition.ready()?;
         let with_all = self.origin.take()?;
@@ -749,3 +828,7 @@ impl TaskSlot {
         self.definition.take().map(|with_all| (TaskJob::Definition(self.entry.path.clone()), with_all))
     }
 }
+
+#[cfg(test)]
+#[path = "plan_tests.rs"]
+mod tests;

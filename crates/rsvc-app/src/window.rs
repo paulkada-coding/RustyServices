@@ -1,5 +1,8 @@
 //! The main window: a tab for the services and one for the tasks, search and filters, the list, the details and a status bar.
 
+#[path = "task_editor.rs"]
+mod task_editor;
+
 use crate::{
     actions::{self, Action, Actions, Actor},
     details::Details,
@@ -40,6 +43,7 @@ use rsvc_platform::{
     replacement::{Consoles, Replacement},
 };
 use std::rc::Rc;
+use task_editor::TaskEditor;
 
 /// Above the dialogs, which have less than this: the window can be moved and closed while one is open.
 const TITLE_BAR_PRIORITY: usize = 1_000_000;
@@ -61,6 +65,7 @@ actions!(
         ToggleHideWindows,
         ToggleDetails,
         ShowProperties,
+        NewTask,
         GoIn,
         GoOut,
         RefreshAll,
@@ -87,6 +92,7 @@ pub fn bind_keys(cx: &mut App) {
         // As in the windows of Windows.
         KeyBinding::new("alt-enter", ShowProperties, Some(CONTEXT)),
         KeyBinding::new("alt-enter", ShowProperties, Some(IN_LIST)),
+        KeyBinding::new("ctrl-n", NewTask, Some(CONTEXT)),
         KeyBinding::new("right", GoIn, Some(IN_LIST)),
         KeyBinding::new("left", GoOut, Some(IN_LIST)),
         KeyBinding::new("enter", FocusList, Some(IN_SEARCH)),
@@ -110,6 +116,9 @@ pub struct MainWindow {
     /// Alive while its dialog is open.
     preview: Option<WeakEntity<Preview>>,
     properties: Option<WeakEntity<Properties>>,
+    editor: Option<WeakEntity<TaskEditor>>,
+    /// The change whose new task was selected: only once, then the user chooses.
+    selected_creation: Option<u64>,
     send: Rc<dyn Fn(Request)>,
     /// Otherwise the changes can only be previewed.
     can_change: bool,
@@ -187,6 +196,8 @@ impl MainWindow {
             notice: None,
             preview: None,
             properties: None,
+            editor: None,
+            selected_creation: None,
             send,
             can_change,
             replace,
@@ -224,6 +235,7 @@ impl MainWindow {
         }
         self.snapshot = snapshot;
         self.change_list(cx, |list, snapshot| list.update(snapshot));
+        self.select_created(cx);
         if let Some(preview) = self.preview.as_ref().and_then(WeakEntity::upgrade) {
             preview.update(cx, |preview, cx| {
                 preview.update(&self.snapshot);
@@ -408,9 +420,17 @@ impl MainWindow {
         cx.stop_propagation();
     }
 
-    /// Only for services: the tasks have none that can be changed from here.
+    /// All that can be chosen about an entry, if something can.
     fn open_properties(&mut self, entry: &EntryId, window: &mut Window, cx: &mut Context<Self>) {
-        let EntryId::Service(name) = entry else { return };
+        let name = match entry {
+            EntryId::Service(name) => name,
+            EntryId::Task(path) => {
+                if let Some(choices) = task_editor::Choices::edit(&self.snapshot, path, clock::now()) {
+                    self.open_editor(choices, window, cx);
+                }
+                return;
+            }
+        };
         let Some(properties) = Properties::new(&self.snapshot, name) else { return };
         let view = cx.weak_entity();
         window.defer(cx, move |window, cx| {
@@ -424,6 +444,49 @@ impl MainWindow {
             let form = properties::open(properties, preview, window, cx);
             view.update(cx, |this, _| this.properties = Some(form.downgrade())).ok();
         });
+    }
+
+    fn open_editor(&mut self, choices: task_editor::Choices, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.weak_entity();
+        window.defer(cx, move |window, cx| {
+            let preview = {
+                let view = view.clone();
+                move |entry, change, window: &mut Window, cx: &mut App| {
+                    let goal = Goal::Change(entry, vec![change]);
+                    view.update(cx, |this, cx| this.open_goal(goal, 1, window, cx)).ok();
+                }
+            };
+            let form = task_editor::open(choices, preview, window, cx);
+            view.update(cx, |this, _| this.editor = Some(form.downgrade())).ok();
+        });
+    }
+
+    /// Only in the tab of the tasks: elsewhere it would not be seen where the new one goes.
+    fn new_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.kind(cx) == EntryKind::Task {
+            self.open_editor(task_editor::Choices::create(), window, cx);
+        }
+    }
+
+    /// The task that was just created, as soon as it is known.
+    fn select_created(&mut self, cx: &mut Context<Self>) {
+        let Some((change, entry)) = task_editor::created(self.changes()) else { return };
+        let is_known = self.snapshot.tasks.iter().any(|task| EntryId::Task(task.path.clone()) == entry);
+        if !is_known || self.selected_creation == Some(change) {
+            return;
+        }
+        self.selected_creation = Some(change);
+        if self.kind(cx) != EntryKind::Task {
+            self.selected_before = Some(entry);
+            return;
+        }
+        // A search or a filter can hide it.
+        if let Some(line) = self.table.read(cx).delegate().line_of(&entry) {
+            self.table.update(cx, |table, cx| {
+                table.set_selected_row(line, cx);
+                table.scroll_to_row(line, cx);
+            });
+        }
     }
 
     /// Shows what undoing a change of the history would do.
@@ -551,9 +614,12 @@ impl MainWindow {
                     })
                 })
         });
-        let properties = actions.properties.then(|| {
-            let hint = text::PROPERTIES_HINT.into();
-            icon_button(text::PROPERTIES, icons::PROPERTIES, hint, Action::Properties)
+        // For a task it is always there, like the others.
+        let has_properties = actions.properties || entry.kind() == EntryKind::Task;
+        let properties = has_properties.then(|| {
+            let (label, hint, icon) = actions::properties_of(entry);
+            icon_button(label, icon, hint.into(), Action::Properties)
+                .disabled(!actions.properties)
                 .debug_selector(|| "properties".into())
         });
         let line = || div().w(px(1.)).h_4().mx_1().flex_none().bg(cx.theme().border);
@@ -654,6 +720,15 @@ impl MainWindow {
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.weak_entity();
         let hide_windows = self.table.read(cx).delegate().query().hide_windows;
+        let new_task = (self.kind(cx) == EntryKind::Task).then(|| {
+            Button::new("new-task")
+                .debug_selector(|| "new-task".into())
+                .outline()
+                .icon(Icon::new(icons::NEW))
+                .label(text::NEW_TASK)
+                .tooltip(text::NEW_TASK_HINT)
+                .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx)))
+        });
         h_flex()
             .w_full()
             .px_3()
@@ -673,6 +748,7 @@ impl MainWindow {
             )
             .child(self.render_views(cx))
             .child(div().flex_1())
+            .children(new_task)
             .child(
                 Button::new("hide-windows")
                     // Entries are missing from the list: it has to be evident.
@@ -1013,6 +1089,7 @@ impl Render for MainWindow {
                     this.open_properties(&entry, window, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &NewTask, window, cx| this.new_task(window, cx)))
             .on_action(cx.listener(|this, _: &GoIn, _, cx| this.go(cx, EntryList::go_in)))
             .on_action(cx.listener(|this, _: &GoOut, _, cx| this.go(cx, EntryList::go_out)))
             .on_key_down(cx.listener(Self::on_key_down))
@@ -1049,7 +1126,8 @@ impl Render for MainWindow {
 mod tests {
     // Not `super::*`: it would bring in GPUI's own `test`, which then expands into itself without end.
     use super::{
-        EntryId, EntryKind, EntryList, Filter, Goal, Link, MainWindow, Request, bind_keys, properties,
+        EntryId, EntryKind, EntryList, Filter, Goal, Link, MainWindow, Request, TaskEditor, bind_keys,
+        properties, task_editor,
     };
     use gpui_kit::component::{
         WindowExt as _,
@@ -1062,11 +1140,14 @@ mod tests {
     use rsvc_core::source::Problem;
     use rsvc_core::{
         account::AccountKind,
-        change::{self, Change, Command, Refusal},
+        change::{self, Change, Command, Plan, Refusal},
         demo::Demo,
         history::{Outcome, Record},
-        model::{Dependency, Loadable, RecoveryAction, Service, ServiceState, Snapshot, StartType},
+        model::{
+            Dependency, Loadable, RecoveryAction, Service, ServiceState, Snapshot, StartType, Task, TaskPath,
+        },
         outline::View,
+        task_draft::{Program, RunAs, Schedule, TaskDraft, Uneditable},
         time::LocalTime,
     };
     use rsvc_engine::ChangeRequest;
@@ -1757,6 +1838,270 @@ mod tests {
         cx.simulate_keystrokes("down enter");
         draw(cx);
         assert_eq!(previewed(&test, cx), (task, vec![Change::RunTask]));
+    }
+
+    fn has_dialog(cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| window.has_active_dialog(cx))
+    }
+
+    fn editor(test: &Test, cx: &mut VisualTestContext) -> Entity<TaskEditor> {
+        test.view.read_with(cx, |view, _| view.editor.clone().unwrap().upgrade().unwrap())
+    }
+
+    /// What the preview on the screen shows, and whether the app makes it without administrator permission.
+    fn planned(test: &Test, cx: &mut VisualTestContext) -> (Result<Plan, Refusal>, bool) {
+        let preview = test.view.read_with(cx, |view, _| view.preview.clone().unwrap().upgrade().unwrap());
+        preview.read_with(cx, |preview, _| (preview.plan().clone(), preview.is_ordinary()))
+    }
+
+    const EXAMPLE: &str = r"C:\Program Files\Example\example.exe";
+
+    fn example(arguments: &str) -> Program {
+        Program { command: EXAMPLE.into(), arguments: arguments.into(), folder: String::new() }
+    }
+
+    fn draft(run_as: RunAs) -> TaskDraft {
+        let mut choices = task_editor::Choices::create();
+        choices.set("My copy", run_as, example(""));
+        let Ok((_, Change::CreateTask(draft))) = choices.change() else { panic!("it is complete") };
+        draft
+    }
+
+    /// Adds "My copy" to the tasks of the demo.
+    fn add_task(snapshot: &mut Snapshot, draft: Result<TaskDraft, Uneditable>) -> EntryId {
+        let path = TaskPath(r"\My copy".into());
+        let mut task = Task::clone(&snapshot.tasks[0]);
+        task.path = path.clone();
+        let Loadable::Ready(definition) = &mut task.definition else { panic!("the demo is all read") };
+        definition.is_ordinary = draft.as_ref().is_ok_and(|draft| !draft.run_as.has_full_rights());
+        definition.kept = Vec::new();
+        definition.draft = draft;
+        snapshot.tasks.push(Arc::new(task));
+        EntryId::Task(path)
+    }
+
+    /// Selected in its tab.
+    fn open_with_task(
+        draft: Result<TaskDraft, Uneditable>,
+        cx: &mut TestAppContext,
+    ) -> (Test, EntryId, &mut VisualTestContext) {
+        let (test, cx) = open(cx);
+        let mut snapshot = test.demo.snapshot();
+        let task = add_task(&mut snapshot, draft);
+        test.snapshots.try_send(snapshot).unwrap();
+        cx.simulate_keystrokes("ctrl-2");
+        draw(cx);
+        test.select(&task, cx);
+        cx.update(|window, cx| test.table.focus_handle(cx).focus(window, cx));
+        draw(cx);
+        (test, task, cx)
+    }
+
+    #[gpui_kit::test]
+    fn from_an_empty_form_to_a_new_task(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        assert!(cx.debug_bounds("new-task").is_none());
+        cx.simulate_keystrokes("ctrl-n");
+        draw(cx);
+        assert!(!has_dialog(cx), "a service cannot be created");
+        cx.simulate_keystrokes("ctrl-2");
+        draw(cx);
+        assert!(cx.debug_bounds("new-task").is_some());
+        cx.simulate_keystrokes("ctrl-n");
+        draw(cx);
+        // The name comes first, ready to be written.
+        cx.simulate_input("My copy");
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        click("continue".into(), cx);
+        assert!(test.view.read_with(cx, |view, _| view.preview.is_none()), "it has no program yet");
+
+        let form = editor(&test, cx);
+        form.update(cx, |form, cx| form.show(task_editor::Page::Program, cx));
+        draw(cx);
+        click("task-program".into(), cx);
+        cx.simulate_input(&format!("\"{EXAMPLE}\""));
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        assert!(test.view.read_with(cx, |view, _| view.preview.is_none()), "only the button goes on");
+        click("continue".into(), cx);
+        let path = TaskPath(r"\My copy".into());
+        let expected = Change::CreateTask(draft(RunAs::Me));
+        assert_eq!(previewed(&test, cx), (EntryId::Task(path.clone()), vec![expected]));
+        assert!(planned(&test, cx).1, "Windows asks no permission for it");
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        assert_eq!(asked(&test), []);
+
+        // Back to the choices, which are still there.
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(has_dialog(cx));
+        assert!(form.read_with(cx, |form, _| form.choices().change().is_ok()));
+        click("continue".into(), cx);
+        press_confirm(cx);
+        assert!(!has_dialog(cx), "both close");
+        let [request] = &asked(&test)[..] else { panic!("exactly one") };
+        assert_eq!(request.commands, [Command::CreateTask { path, draft: draft(RunAs::Me) }]);
+    }
+
+    #[gpui_kit::test]
+    fn a_start_is_written_and_removed(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        cx.simulate_keystrokes("ctrl-2");
+        draw(cx);
+        click("new-task".into(), cx);
+        let form = editor(&test, cx);
+        form.update(cx, |form, cx| {
+            form.choose(|choices| choices.set("My copy", RunAs::Me, example("")), cx);
+            form.show(task_editor::Page::Starts, cx);
+        });
+        draw(cx);
+        click("add-start".into(), cx);
+        let start = |cx: &mut VisualTestContext| match form.read_with(cx, |form, _| form.choices().change()) {
+            Ok((_, Change::CreateTask(draft))) => draft.starts.first().cloned(),
+            _ => None,
+        };
+        let is_daily = |every| Schedule::Daily { every };
+        assert_eq!(start(cx).unwrap().schedule, is_daily(1));
+        for (selector, text) in [("start-every", "3"), ("start-day", "2030-02-28"), ("start-hour", "7:30")] {
+            click(selector.into(), cx);
+            cx.simulate_keystrokes("ctrl-a backspace");
+            draw(cx);
+            assert_eq!(start(cx), None, "{selector} is empty");
+            cx.simulate_input(text);
+        }
+        draw(cx);
+        let written = start(cx).unwrap();
+        assert_eq!(written.schedule, is_daily(3));
+        assert_eq!(written.from.unwrap().to_string(), "2030-02-28T07:30:00");
+        click("remove-start-0".into(), cx);
+        assert_eq!(start(cx), None);
+        assert!(form.read_with(cx, |form, _| form.choices().change().is_ok()), "it runs only when asked");
+        assert_eq!(asked(&test), []);
+    }
+
+    #[gpui_kit::test]
+    fn a_task_is_edited(cx: &mut TestAppContext) {
+        let before = draft(RunAs::Me);
+        let (test, task, cx) = open_with_task(Ok(before.clone()), cx);
+        cx.simulate_keystrokes("alt-enter");
+        draw(cx);
+        let form = editor(&test, cx);
+        for page in [
+            task_editor::Page::Starts,
+            task_editor::Page::Program,
+            task_editor::Page::Options,
+            task_editor::Page::General,
+        ] {
+            form.update(cx, |form, cx| form.show(page, cx));
+            draw(cx);
+        }
+        click("continue".into(), cx);
+        assert!(test.view.read_with(cx, |view, _| view.preview.is_none()), "nothing was chosen");
+        click("task-description".into(), cx);
+        cx.simulate_input("Every evening");
+        draw(cx);
+        click("continue".into(), cx);
+        let after = TaskDraft { description: "Every evening".into(), ..before.clone() };
+        let EntryId::Task(path) = task else { panic!() };
+        let expected = Command::EditTask { path, from: before, to: after };
+        let (plan, is_ordinary) = planned(&test, cx);
+        assert_eq!((plan.unwrap().commands, is_ordinary), (vec![expected.clone()], true));
+        press_confirm(cx);
+        let [request] = &asked(&test)[..] else { panic!("exactly one") };
+        assert_eq!(request.commands, [expected]);
+    }
+
+    #[gpui_kit::test]
+    fn a_task_that_cannot_be_edited_says_why(cx: &mut TestAppContext) {
+        let (test, _, cx) = open_with_task(Err(Uneditable::Password), cx);
+        let offers = test.view.read_with(cx, |view, cx| view.details(cx).unwrap().offers);
+        assert!(!offers.edit);
+        assert!(offers.refused.contains(&Refusal::Uneditable(Uneditable::Password)));
+        cx.simulate_keystrokes("alt-enter");
+        draw(cx);
+        // The icon is in its place, switched off.
+        click("properties".into(), cx);
+        assert!(!has_dialog(cx));
+    }
+
+    #[gpui_kit::test]
+    fn a_task_is_deleted_only_from_the_preview(cx: &mut TestAppContext) {
+        let (test, task, cx) = open_with_task(Ok(draft(RunAs::Me)), cx);
+        cx.simulate_keystrokes("delete");
+        draw(cx);
+        assert!(!has_dialog(cx), "the key does nothing by itself");
+        test.view.update_in(cx, |view, window, cx| view.preview_selected(Change::DeleteTask, window, cx));
+        draw(cx);
+        assert_eq!(previewed(&test, cx), (task, vec![Change::DeleteTask]));
+        cx.simulate_keystrokes("enter delete");
+        draw(cx);
+        assert_eq!(asked(&test), []);
+        press_confirm(cx);
+        let [request] = &asked(&test)[..] else { panic!("exactly one") };
+        assert!(matches!(&request.commands[..], [Command::DeleteTask { .. }]));
+    }
+
+    #[gpui_kit::test]
+    fn the_preview_says_what_is_refused(cx: &mut TestAppContext) {
+        let (test, _, cx) = open_with_task(Ok(draft(RunAs::Me)), cx);
+        cx.simulate_keystrokes("ctrl-n");
+        draw(cx);
+        let form = editor(&test, cx);
+        let choose = |name: &str, run_as, cx: &mut VisualTestContext| {
+            form.update(cx, |form, cx| {
+                form.choose(|choices| choices.set(name, run_as, example(&"long ".repeat(90))), cx);
+            });
+            draw(cx);
+            click("continue".into(), cx);
+        };
+        choose("my COPY", RunAs::Me, cx);
+        assert_eq!(planned(&test, cx).0, Err(Refusal::Exists));
+        press_confirm(cx);
+        assert_eq!(asked(&test), []);
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+
+        choose("Another copy", RunAs::System, cx);
+        let (plan, is_ordinary) = planned(&test, cx);
+        assert!(plan.is_ok() && !is_ordinary, "it needs administrator permission");
+        // Texts as long as they can be leave the button where it can be pressed.
+        press_confirm(cx);
+        assert_eq!(asked(&test).len(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn a_new_task_is_selected_once(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        cx.simulate_keystrokes("ctrl-2");
+        draw(cx);
+        let selected = |cx: &mut VisualTestContext| test.view.read_with(cx, |view, _| view.selected.clone());
+        let show = |snapshot: &Snapshot, cx: &mut VisualTestContext| {
+            test.snapshots.try_send(snapshot.clone()).unwrap();
+            draw(cx);
+        };
+        let mut snapshot = test.demo.snapshot();
+        let path = TaskPath(r"\My copy".into());
+        let record = Record {
+            id: 3,
+            time: LocalTime { year: 2026, month: 12, day: 24, hour: 9, minute: 5 },
+            name: "My copy".into(),
+            commands: vec![Command::CreateTask { path, draft: draft(RunAs::Me) }],
+            outcome: Outcome::Done,
+            undoes: None,
+        };
+        Arc::make_mut(&mut snapshot.changes.history).put(record);
+        snapshot.changes.last = Some(3);
+        show(&snapshot, cx);
+        assert_eq!(selected(cx), None, "it is not in the list yet");
+        let task = add_task(&mut snapshot, Ok(draft(RunAs::Me)));
+        show(&snapshot, cx);
+        assert_eq!(selected(cx), Some(task.clone()));
+        let other = test.ids(cx).into_iter().find(|id| *id != task).unwrap();
+        test.select(&other, cx);
+        show(&snapshot, cx);
+        assert_eq!(selected(cx), Some(other), "then the user chooses");
     }
 
     #[gpui_kit::test]

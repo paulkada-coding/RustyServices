@@ -85,7 +85,8 @@ pub fn render_last(changes: &Changes, closed: Option<u64>, cx: &mut Context<Main
     Some(
         line.children(is_trouble.then(|| Icon::new(IconName::TriangleAlert).small().text_color(color)))
             .child(
-                div().flex_1().min_w_0().child(
+                // The path of a program can be very long: the list keeps its place.
+                div().id("last-change").flex_1().min_w_0().max_h(px(64.)).overflow_y_scroll().child(
                     Label::new(format!("“{}”: {}. {outcome}", record.name, what(record)))
                         .id("last change")
                         .text_color(color),

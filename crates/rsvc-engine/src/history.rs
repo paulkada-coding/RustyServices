@@ -51,6 +51,52 @@ impl HistoryFile {
         file.write_all(text.as_bytes())?;
         file.sync_data()
     }
+
+    /// Writes the definition of a task in the folder `deleted`, and returns when it is on the disk: the task is deleted only
+    /// after that.
+    pub fn keep_definition(&self, id: u64, name: &str, xml: &str) -> io::Result<()> {
+        let folder = self.path.with_file_name("deleted");
+        fs::create_dir_all(&folder)?;
+        let mut copy = 1;
+        let (path, mut file) = loop {
+            let path = folder.join(file_name(id, name, copy));
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(file) => break (path, file),
+                // If the history was lost the numbers start again, but the old copies must stay.
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists && copy < 1000 => copy += 1,
+                Err(error) => return Err(error),
+            }
+        };
+        let result = file.write_all(&utf16(xml)).and_then(|()| file.sync_all());
+        if result.is_err() {
+            // Half of a definition must not be taken for a copy.
+            drop(file);
+            let _ = fs::remove_file(path);
+        }
+        result
+    }
+}
+
+/// With the mark at the beginning, as Windows wants for the texts that say `encoding="UTF-16"`.
+fn utf16(text: &str) -> Vec<u8> {
+    [0xFEFF].into_iter().chain(text.encode_utf16()).flat_map(u16::to_le_bytes).collect()
+}
+
+/// "12 Backup.xml". Whoever made the task chose its name: it can be neither a path nor something that cannot be read. The
+/// number at the beginning also avoids the names that Windows keeps for itself, such as `CON`.
+fn file_name(id: u64, name: &str, copy: u32) -> String {
+    let safe = |c: char| match c {
+        '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+        // They cannot be seen, or change the order of the others.
+        '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}' => '_',
+        c if c.is_control() => '_',
+        c => c,
+    };
+    let name: String = name.chars().take(100).map(safe).collect();
+    match copy {
+        1 => format!("{id} {name}.xml"),
+        _ => format!("{id} {name} ({copy}).xml"),
+    }
 }
 
 impl HistoryStore for HistoryFile {
@@ -60,6 +106,10 @@ impl HistoryStore for HistoryFile {
 
     fn add(&mut self, record: &Record) -> Result<(), Problem> {
         HistoryFile::add(self, record).map_err(problem)
+    }
+
+    fn keep_definition(&mut self, id: u64, name: &str, xml: &str) -> Result<(), Problem> {
+        HistoryFile::keep_definition(self, id, name, xml).map_err(problem)
     }
 }
 
@@ -126,6 +176,37 @@ mod tests {
         let history = file.read().unwrap();
         assert_eq!(history.records, [record(1, Outcome::Done), record(3, Outcome::Done)]);
         assert_eq!(history.unreadable, 1);
+    }
+
+    #[test]
+    fn the_definition_of_a_deleted_task_is_kept() {
+        let folder = Folder::new("history-deleted");
+        let file = HistoryFile::new(&folder.0);
+        file.keep_definition(3, "Attività", "<Task>è</Task>").unwrap();
+        let read = |name: &str| fs::read(folder.0.join("deleted").join(name)).unwrap();
+        let bytes = read("3 Attività.xml");
+        assert_eq!(&bytes[..6], &[0xFF, 0xFE, b'<', 0, b'T', 0]);
+        assert_eq!(&bytes[14..16], &[0xE8, 0], "{bytes:?}");
+        file.keep_definition(3, "Attività", "other").unwrap();
+        assert_eq!(read("3 Attività.xml"), bytes, "the first one is not touched");
+        assert_eq!(read("3 Attività (2).xml").len(), 12);
+    }
+
+    #[test]
+    fn the_name_of_a_task_cannot_choose_the_place_of_the_file() {
+        assert_eq!(file_name(1, r"..\..\a:b", 1), "1 .._.._a_b.xml");
+        assert_eq!(file_name(1, "C:/x\n\u{202E}?", 1), "1 C__x___.xml");
+        assert_eq!(file_name(1, "CON", 2), "1 CON (2).xml");
+        assert!(file_name(u64::MAX, &"😀".repeat(500), 999).encode_utf16().count() < 255);
+    }
+
+    #[test]
+    fn a_copy_that_cannot_be_written_is_an_error() {
+        let folder = Folder::new("history-full");
+        fs::create_dir_all(&folder.0).unwrap();
+        // A file where the folder should be.
+        fs::write(folder.0.join("deleted"), "").unwrap();
+        assert!(HistoryFile::new(&folder.0).keep_definition(1, "T", "x").is_err());
     }
 
     #[test]

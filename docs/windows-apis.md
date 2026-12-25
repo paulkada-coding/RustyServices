@@ -121,6 +121,9 @@ A driver can need a service too (`applockerfltr` needs `AppIDSvc`). The app does
 | State | `IRegisteredTask::State`, `LastRunTime`, `LastTaskResult`, `NextRunTime` |
 | Definition | `IRegisteredTask::Xml` |
 | Changes | `put_Enabled`, `Run`, `Stop` |
+| Create, edit, put back | `ITaskFolder::RegisterTask` with the XML, and `TASK_CREATE` or `TASK_UPDATE` |
+| Delete | `ITaskFolder::DeleteTask` |
+| Who can do what with a task | `IRegisteredTask::GetSecurityDescriptor`, `SetSecurityDescriptor` |
 
 Pitfalls:
 
@@ -130,8 +133,8 @@ Pitfalls:
 - Collections start at 1, not 0.
 - `LastTaskResult` is not always an error when it is not 0: "still running" and "never run" are also reported
   there. Translate the known codes.
-- Exported XML does not contain saved passwords, so a deleted task cannot always be restored. This is one
-  reason why deletion is out of scope.
+- Exported XML does not contain saved passwords, so a deleted task cannot always be restored. This is why the app
+  neither edits such a task nor promises an undo after deleting it.
 - A code up to 0xFFFF is chosen by the program that ran: Windows' text for the same number would mislead.
 - Tasks with `MaintenanceSettings` are started by the automatic maintenance of Windows even without triggers: 42 have nothing else.
 - Half of the triggers (98 of 196) are of an undocumented kind, `WnfStateChangeTrigger`: a signal internal to Windows.
@@ -140,6 +143,50 @@ Pitfalls:
   [never opened](security.md#reading).
 - "Never run" arrives as a date of 1899 or 1999.
 - An action can be a COM object instead of a program: there is no path to show, only a class identifier.
+
+### What a normal user can do
+
+From the documentation of Microsoft (links at the end). "Normal" means a program without administrator rights, also of an administrator
+who has not accepted a permission prompt.
+
+| Task | Normal user | Administrator |
+|---|---|---|
+| Runs as the same user, only while signed in | Allowed, without a password | Allowed |
+| The same, with the highest rights | Refused | Allowed |
+| Runs as Local System, Local Service, Network Service or a group | Refused | Allowed |
+| Runs as another user | Only with the password | Only with the password, unless it runs only while that user is signed in |
+| Starts at the sign-in of the same user | Allowed | Allowed |
+| Starts at the sign-in of anybody or of another user | Refused | Allowed |
+| Starts at the startup of the PC | Refused | Allowed |
+
+The two ways in which this app writes the tasks follow this table ([decision 68](decisions.md)). A test tries it on a virtual machine,
+[as a normal user](vm-tests.md#automatic-tests).
+
+Read on the PC on 2026-12-25, without changing anything:
+
+- Every user can create tasks in the root folder, and gets full control of those that they create. In `\Microsoft\` and
+  `\Microsoft\Windows\` a normal user can only read.
+- So a task with full rights needs permissions of its own (the `sddl` argument): otherwise any program of the user who created it could
+  rewrite it. With `TASK_DONT_ADD_PRINCIPAL_ACE` Windows does not add the account that runs it to those who can read it.
+- 175 of 184 visible tasks are in `\Microsoft\Windows\`: the other 9 are those that this app could edit or delete, if their settings allow it.
+
+### The definition of a task
+
+- Windows does not give back the text that it received. The parts are in an order of its own, and a value equal to the usual one is
+  left out. So what is missing has the usual value.
+- The usual values are not always those that a person would choose:
+
+| Element | If it is missing |
+|---|---|
+| `DisallowStartIfOnBatteries`, `StopIfGoingOnBatteries` | `true`: on battery the task does not start, and stops |
+| `StartWhenAvailable` | `false`: if the PC was off at the right time, that run is lost |
+| `ExecutionTimeLimit` | 3 days. No limit is written `PT0S` |
+| `MultipleInstancesPolicy` | `IgnoreNew`: if it is already running, it does not start again |
+
+- `IdleSettings` is in every definition, also if nobody wrote it. It has an effect only if the task waits for the PC to be idle.
+- With `TASK_UPDATE` and no `sddl` the permissions stay as they are. With `TASK_CREATE` they come from the folder.
+- Whether a definition is accepted is known only by registering it: `TASK_VALIDATE_ONLY` checks the text, not the rights.
+- The order of the elements in a trigger matters: first what is common to all the kinds, then what belongs to one.
 
 ## Processes
 
@@ -165,6 +212,8 @@ with the `CryptCATAdmin` functions.
 | Question | When |
 |---|---|
 | How many more tasks does an administrator see? | M3 |
+| If `Duration` is missing in a repetition, does it last forever, as this app says, or one day, as MS-TSCH seems to say? | M3 |
+| Does a definition that is put back take its permissions from its own `SecurityDescriptor`, or from the folder? | M3 |
 
 ## Libraries
 
@@ -181,3 +230,8 @@ Versions checked on crates.io on 2026-12-24.
 - [ControlService](https://learn.microsoft.com/windows/win32/api/winsvc/nf-winsvc-controlservice)
 - [Protected services](https://learn.microsoft.com/windows/win32/api/winsvc/ns-winsvc-service_launch_protected_info)
 - [ITaskFolder::GetTasks](https://learn.microsoft.com/windows/win32/api/taskschd/nf-taskschd-itaskfolder-gettasks)
+- [ITaskFolder::RegisterTask](https://learn.microsoft.com/windows/win32/api/taskschd/nf-taskschd-itaskfolder-registertask)
+- [Security contexts for tasks](https://learn.microsoft.com/windows/win32/taskschd/security-contexts-for-running-tasks)
+- [MS-TSCH, task registration security checks](https://learn.microsoft.com/openspecs/windows_protocols/ms-tsch/d90eccec-83e9-450c-b144-17633c47be9a)
+- [MS-TSCH, SchRpcRegisterTask](https://learn.microsoft.com/openspecs/windows_protocols/ms-tsch/849c131a-64e4-46ef-b015-9d4c599c5167)
+- [Settings of a task and their usual values](https://learn.microsoft.com/windows/win32/taskschd/taskschedulerschema-settings-tasktype-element)

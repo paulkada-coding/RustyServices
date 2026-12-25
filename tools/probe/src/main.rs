@@ -11,10 +11,12 @@
 
 mod entries;
 mod origins;
+mod scheduler;
 mod services;
 mod tasks;
 mod testbed;
 mod vm;
+mod vm_tasks;
 
 use std::{collections::BTreeMap, time::Instant};
 
@@ -48,6 +50,10 @@ fn main() -> windows::core::Result<()> {
     match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["--service", behavior] => return testbed::run(behavior.into()),
         ["--vm-test"] => std::process::exit(vm::run() as i32),
+        ["--vm-tasks"] => std::process::exit(vm_tasks::run() as i32),
+        ["--vm-tasks-as-user"] => std::process::exit(vm_tasks::run_as_user() as i32),
+        ["--vm-tasks-of", user, "make"] => std::process::exit(vm_tasks::make_for(user) as i32),
+        ["--vm-tasks-of", user, "check"] => std::process::exit(vm_tasks::check_for(user) as i32),
         ["--vm-impostor", helper] => std::process::exit(vm::impostor(helper) as i32),
         ["--is-vm"] => {
             println!("{}", vm::is_virtual_machine());

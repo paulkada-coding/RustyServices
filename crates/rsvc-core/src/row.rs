@@ -360,6 +360,7 @@ mod tests {
         demo::Demo,
         model::{TaskDefinition, Trigger, TriggerKind, Usage},
         source::Problem,
+        task_draft::Uneditable,
     };
 
     fn task(state: TaskState, last_result: LastResult, triggers: &[(TriggerKind, bool)]) -> Row {
@@ -378,6 +379,10 @@ mod tests {
                     elevated: false,
                     triggers,
                     actions: Vec::new(),
+                    draft: Err(Uneditable::SeveralActions),
+                    kept: Vec::new(),
+                    is_ordinary: false,
+                    xml: "".into(),
                 }),
                 provenance: Loadable::Pending,
             },

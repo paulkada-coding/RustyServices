@@ -6,7 +6,7 @@ use gpui_kit::component::{
     Icon, Side,
     menu::{PopupMenu, PopupMenuItem},
 };
-use gpui_kit::{App, Window};
+use gpui_kit::{App, Window, assets};
 use rsvc_core::{
     change::{self, Change, Offers, START_TYPES},
     model::{Snapshot, StartType},
@@ -18,6 +18,7 @@ use std::rc::Rc;
 pub enum Action {
     /// Shows its preview.
     Change(Change),
+    /// All that can be chosen about it, in a window of its own.
     Properties,
     CopyName,
     OpenConsole,
@@ -46,8 +47,8 @@ impl Actions {
         let EntryId::Service(name) = entry else {
             let switch =
                 if is_possible(&Change::EnableTask) { Change::EnableTask } else { Change::DisableTask };
-            let main = [Change::RunTask, Change::StopTask, switch].map(with_state).into();
-            return Self { main, start_types: Vec::new(), start_type: None, properties: false };
+            let main = [Change::RunTask, Change::StopTask, switch, Change::DeleteTask].map(with_state).into();
+            return Self { main, start_types: Vec::new(), start_type: None, properties: offers.edit };
         };
         let start_types = START_TYPES.map(|to| (to, is_possible(&Change::SetStartType(to))));
         let any = start_types.iter().any(|(_, possible)| *possible);
@@ -58,6 +59,14 @@ impl Actions {
             start_type: service.and_then(|service| service.config.ready()).map(|config| config.start_type),
             properties: any || offers.on_failure,
         }
+    }
+}
+
+/// What shows all that can be chosen about an entry: its name, that name with the keys, and the icon.
+pub fn properties_of(entry: &EntryId) -> (&'static str, &'static str, assets::IconName) {
+    match entry {
+        EntryId::Service(_) => (text::PROPERTIES, text::PROPERTIES_HINT, icons::PROPERTIES),
+        EntryId::Task(_) => (text::EDIT, text::EDIT_HINT, icons::EDIT),
     }
 }
 
@@ -94,11 +103,8 @@ pub fn menu(snapshot: &Snapshot, entry: &EntryId, menu: PopupMenu, act: Actor) -
         icons::OPEN_OUTSIDE,
         Action::OpenConsole,
     ));
-    if matches!(entry, EntryId::Task(_)) {
-        return menu;
-    }
-    let properties = item(text::PROPERTIES, icons::PROPERTIES, Action::Properties);
-    menu.separator().item(properties.disabled(!actions.properties))
+    let (label, _, icon) = properties_of(entry);
+    menu.separator().item(item(label, icon, Action::Properties).disabled(!actions.properties))
 }
 
 #[cfg(test)]
@@ -114,7 +120,8 @@ mod tests {
         for entry in services.chain(tasks) {
             let offers = change::offers(&snapshot, &entry);
             let actions = Actions::new(&snapshot, &entry, &offers);
-            assert_eq!(actions.main.len(), 3, "{entry:?}");
+            let places = if matches!(entry, EntryId::Service(_)) { 3 } else { 4 };
+            assert_eq!(actions.main.len(), places, "{entry:?}");
             let main = actions.main.into_iter().filter(|(_, possible)| *possible).map(|(change, _)| change);
             let types = actions.start_types.into_iter().filter(|(_, possible)| *possible);
             let shown: Vec<Change> = main.chain(types.map(|(to, _)| Change::SetStartType(to))).collect();

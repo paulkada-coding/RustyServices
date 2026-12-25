@@ -6,6 +6,7 @@ use rsvc_core::{
     model::*,
     protocol::Answer,
     source::{ChangeError, Problem, SourceError, UnreadableFolder},
+    task_draft::{Program, RunAs, TaskDraft, TaskOptions, Uneditable},
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -37,6 +38,9 @@ struct State {
     origins_blocked: bool,
     history: History,
     history_fails: bool,
+    /// The definitions of the deleted tasks: number, name and text.
+    copies: Vec<(u64, String, String)>,
+    copies_fail: bool,
     answer: Option<Result<Answer, ChangeError>>,
 }
 
@@ -139,7 +143,9 @@ impl TaskSource for Fake {
     }
 
     fn definition(&mut self, path: &TaskPath) -> Result<TaskDefinition, SourceError> {
-        drop(self.0.task_call(format!("definition {path}"))?);
+        if !self.0.task_call(format!("definition {path}"))?.tasks.contains_key(&*path.0) {
+            return Err(SourceError::NotFound);
+        }
         Ok(TaskDefinition {
             description: String::new(),
             author: String::new(),
@@ -148,6 +154,10 @@ impl TaskSource for Fake {
             elevated: false,
             triggers: Vec::new(),
             actions: vec![Action::Retired(path.name().into())],
+            draft: Err(Uneditable::OtherAction),
+            kept: Vec::new(),
+            is_ordinary: false,
+            xml: "<Task/>".into(),
         })
     }
 }
@@ -179,7 +189,20 @@ impl ChangeSource for Fake {
         let pending = state.history.records.last().is_some_and(|last| last.outcome == Outcome::Pending);
         assert!(pending, "it has to be in the history before anything happens");
         state.calls.push(format!("change {}", commands.len()));
-        state.services.insert("A", ServiceState::Stopped);
+        for command in commands {
+            match command {
+                Command::CreateTask { path, .. } => {
+                    state.tasks.insert(path.0.to_string().leak(), TaskState::Ready);
+                }
+                Command::DeleteTask { path, .. } => {
+                    assert!(state.copies.iter().any(|copy| copy.1 == path.name()), "a copy comes first");
+                    state.tasks.remove(&*path.0);
+                }
+                _ => {
+                    state.services.insert("A", ServiceState::Stopped);
+                }
+            }
+        }
         state.answer.clone().unwrap_or(Ok(Answer::Done))
     }
 }
@@ -195,6 +218,15 @@ impl HistoryStore for Fake {
             return Err(Problem { code: 0, message: "The disk is full.".into() });
         }
         state.history.put(record.clone());
+        Ok(())
+    }
+
+    fn keep_definition(&mut self, id: u64, name: &str, xml: &str) -> Result<(), Problem> {
+        let mut state = self.0.lock();
+        if state.copies_fail {
+            return Err(Problem { code: 0, message: "The disk is full.".into() });
+        }
+        state.copies.push((id, name.into(), xml.into()));
         Ok(())
     }
 }
@@ -592,6 +624,64 @@ fn without_a_history_nothing_is_changed() {
     test.engine.send(Request::Change(stop_a()));
     let snapshot = test.wait("the user is told", |snapshot| snapshot.changes.not_started.is_some());
     assert_eq!((snapshot.changes.running, snapshot.changes.last), (None, None));
+    assert!(!world.lock().calls.iter().any(|call| call.starts_with("change")));
+}
+
+/// About one task.
+fn one(name: &str, command: Command) -> Request {
+    Request::Change(ChangeRequest { name: name.into(), commands: vec![command], undoes: None })
+}
+
+fn delete(path: &str) -> Request {
+    let path = TaskPath(path.into());
+    one(path.name(), Command::DeleteTask { path: path.clone(), was: None, xml: "<Task/>".into() })
+}
+
+#[test]
+fn tasks_that_are_created_and_deleted_do_not_need_a_new_read_of_the_list() {
+    let world = World::new(&[], &[r"\F\Kept", r"\Old"]);
+    let test = start(&world, quiet(), 2);
+    test.wait_loaded();
+    let draft = TaskDraft {
+        description: String::new(),
+        enabled: true,
+        run_as: RunAs::Me,
+        starts: Vec::new(),
+        program: Program::default(),
+        options: TaskOptions::default(),
+    };
+    test.engine.send(one("New", Command::CreateTask { path: TaskPath(r"\New".into()), draft }));
+    test.wait("it is read", |snapshot| {
+        let new = task(snapshot, r"\New");
+        assert_eq!(new.is_some(), snapshot.changes.last == Some(1), "it appears together with the answer");
+        new.is_some_and(|task| {
+            task.status.ready().is_some()
+                && task.definition.ready().is_some()
+                && task.provenance.ready().is_some()
+        })
+    });
+    test.engine.send(delete(r"\Old"));
+    let snapshot = test.wait("the change ends", |snapshot| snapshot.changes.last == Some(2));
+    let paths: Vec<&str> = snapshot.tasks.iter().map(|task| &*task.path.0).collect();
+    assert_eq!(paths, [r"\F\Kept", r"\New"]);
+    let state = world.lock();
+    assert_eq!(state.copies, [(2, "Old".to_string(), "<Task/>".to_string())]);
+    let count = |text: &str| state.calls.iter().filter(|call| *call == text).count();
+    assert_eq!((count("walk"), count(r"status \F\Kept")), (1, 1));
+}
+
+#[test]
+fn without_a_copy_a_task_is_not_deleted() {
+    let world = World::new(&[], &[r"\T"]);
+    world.lock().copies_fail = true;
+    let test = start(&world, quiet(), 1);
+    test.wait_loaded();
+    test.engine.send(delete(r"\T"));
+    let done = test.wait("the change ends", |snapshot| snapshot.changes.last == Some(1));
+    let Some(Outcome::Failed { done: 0, problem }) = outcome(&done) else { panic!("{:?}", outcome(&done)) };
+    let text = problem.to_string();
+    assert!(text.contains("not deleted") && text.contains("The disk is full."), "{text}");
+    assert!(task(&done, r"\T").is_some());
     assert!(!world.lock().calls.iter().any(|call| call.starts_with("change")));
 }
 

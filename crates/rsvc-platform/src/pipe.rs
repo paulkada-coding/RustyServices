@@ -1,7 +1,7 @@
 //! The channel between the app and the program with administrator rights. The app creates it, and each end checks which
 //! process is at the other one.
 
-use crate::account::current_user;
+use crate::{account::current_user, safety::owner};
 use std::{
     ffi::OsString,
     fs::File,
@@ -21,7 +21,9 @@ use windows::{
             GENERIC_WRITE, HANDLE, HLOCAL, LocalFree,
         },
         Security::{
-            Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
+            Authorization::{
+                ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1, SE_KERNEL_OBJECT,
+            },
             Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom},
             PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
         },
@@ -72,7 +74,9 @@ impl Listener {
 
     fn with_name(name: String) -> io::Result<Self> {
         // Only this user, and the administrators: on a standard account the permission is given by another user.
-        let rules = format!("D:P(A;;GRGW;;;{})(A;;GRGW;;;BA)", current_user()?);
+        // The owner says who made the pipe: see `peer_user`.
+        let user = current_user()?;
+        let rules = format!("O:{user}D:P(A;;GRGW;;;{user})(A;;GRGW;;;BA)");
         let mut descriptor = PSECURITY_DESCRIPTOR::default();
         // SAFETY: Windows allocates the descriptor, which is freed below after its last use.
         let handle = unsafe {
@@ -178,6 +182,20 @@ pub fn connect(name: &str, is_trusted: impl Fn(&Path) -> bool) -> io::Result<Fil
     }
 }
 
+/// The identifier of the user of the program that made the pipe. It is read from the pipe, not from the program: on a standard
+/// account that one belongs to another user, and Windows would not let it be opened. Nobody can write there the name of
+/// somebody else, except an administrator.
+pub fn peer_user(channel: &File) -> io::Result<String> {
+    // SAFETY: the pipe is open until the end of the call.
+    let user = unsafe { owner(HANDLE(channel.as_raw_handle()), SE_KERNEL_OBJECT)? };
+    // Only the accounts of persons: `S-1-5-21-...` those of a PC or of a domain, `S-1-12-1-...` those of a company in the cloud.
+    if user.starts_with("S-1-5-21-") || user.starts_with("S-1-12-1-") {
+        Ok(user)
+    } else {
+        Err(io::Error::new(io::ErrorKind::PermissionDenied, "the pipe does not belong to a user"))
+    }
+}
+
 fn program_of(process: u32) -> io::Result<PathBuf> {
     let mut path = [0u16; 1024];
     let mut length = path.len() as u32;
@@ -206,6 +224,7 @@ mod tests {
         let name = listener.name.clone();
         let other = thread::spawn(move || {
             let mut pipe = connect(&name, |program| *program == std::env::current_exe().unwrap()).unwrap();
+            assert_eq!(peer_user(&pipe).unwrap(), current_user().unwrap());
             let mut heard = [0; 5];
             pipe.read_exact(&mut heard).unwrap();
             pipe.write_all(&heard).unwrap();

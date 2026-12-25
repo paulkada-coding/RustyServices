@@ -243,7 +243,12 @@ pub fn open(
             Page::Failure => failure(properties, &shown, cx),
         };
         dialog
-            .title(heading(properties, cx))
+            .title(heading(
+                EntryKind::Service,
+                text::properties_of(&properties.name),
+                Some(properties.service.to_string()),
+                cx,
+            ))
             .w(px(560.))
             .bg(cx.theme().popover)
             .on_ok(|_, _, _| false)
@@ -254,21 +259,18 @@ pub fn open(
     form
 }
 
-/// A large icon, the name shown to the user and the one for the programs.
-fn heading(properties: &Properties, cx: &App) -> Div {
+/// A large icon, what the window is about and, for an entry that exists, the name for the programs.
+pub fn heading(kind: EntryKind, title: String, name: Option<String>, cx: &App) -> Div {
     let theme = cx.theme();
-    let icon = Icon::new(icons::kind(EntryKind::Service)).size_6().text_color(theme.muted_foreground);
-    let names = v_flex()
-        .min_w_0()
-        .gap_1()
-        .child(Label::new(text::properties_of(&properties.name)).id("properties-of"))
-        .child(
-            Label::new(properties.service.to_string())
-                .id("service-name")
-                .text_xs()
-                .font_weight(FontWeight::NORMAL)
-                .text_color(theme.muted_foreground),
-        );
+    let icon = Icon::new(icons::kind(kind)).size_6().text_color(theme.muted_foreground);
+    let name = name.map(|name| {
+        Label::new(name)
+            .id("name-of-entry")
+            .text_xs()
+            .font_weight(FontWeight::NORMAL)
+            .text_color(theme.muted_foreground)
+    });
+    let names = v_flex().min_w_0().gap_1().child(Label::new(title).id("properties-of")).children(name);
     let ground = h_flex().size_10().flex_none().justify_center().rounded(theme.radius).bg(theme.muted);
     h_flex().gap_3().pr_6().child(ground.child(icon)).child(names)
 }
@@ -404,15 +406,15 @@ fn failure(properties: &Properties, form: &Entity<Properties>, cx: &App) -> Div 
 }
 
 /// The usual choices, with the present one even if it is not among them.
-fn with<T: Copy + PartialEq>(usual: &[T], present: T) -> Vec<T> {
+pub fn with<T: Copy + PartialEq>(usual: &[T], present: T) -> Vec<T> {
     let extra = (!usual.contains(&present)).then_some(present);
     usual.iter().copied().chain(extra).collect()
 }
 
-const LINE: Pixels = px(42.);
+pub const LINE: Pixels = px(42.);
 
 /// Lines about the same thing, in a box with a thin line between them.
-fn card(lines: Vec<Div>, cx: &App) -> Div {
+pub fn card(lines: Vec<Div>, cx: &App) -> Div {
     let theme = cx.theme();
     let lines = lines.into_iter().enumerate();
     v_flex()
@@ -428,7 +430,7 @@ fn card(lines: Vec<Div>, cx: &App) -> Div {
 }
 
 /// The name on the left, what can be chosen on the right.
-fn line(name: &'static str, value: impl IntoElement) -> Div {
+pub fn line(name: &'static str, value: impl IntoElement) -> Div {
     h_flex()
         .w_full()
         .justify_between()
@@ -439,17 +441,16 @@ fn line(name: &'static str, value: impl IntoElement) -> Div {
 }
 
 /// Screen readers tell the texts apart by their identifier.
-fn hint(id: &'static str, text: String, cx: &App) -> Label {
+pub fn hint(id: &'static str, text: String, cx: &App) -> Label {
     Label::new(text).id(id).text_xs().text_color(cx.theme().muted_foreground)
 }
 
-struct Choice<T> {
-    value: T,
-    icon: Option<assets::IconName>,
-    label: SharedString,
+pub struct Choice<T> {
+    pub value: T,
+    pub icon: Option<assets::IconName>,
+    pub label: SharedString,
 }
 
-/// A button that shows the present choice and opens the others.
 fn menu<T: Copy + PartialEq + 'static>(
     name: &'static str,
     options: Vec<Choice<T>>,
@@ -457,9 +458,32 @@ fn menu<T: Copy + PartialEq + 'static>(
     form: &Entity<Properties>,
     set: impl Fn(&mut Choices, T) + 'static,
 ) -> impl IntoElement {
+    let form = form.clone();
+    choice_menu(
+        name,
+        options,
+        present,
+        |_| true,
+        move |value, _, cx| {
+            form.update(cx, |form, cx| {
+                set(&mut form.choices, value);
+                cx.notify();
+            });
+        },
+    )
+}
+
+/// A button that shows the present choice and opens the others. Those that are not possible are switched off.
+pub fn choice_menu<T: Copy + PartialEq + 'static>(
+    name: &'static str,
+    options: Vec<Choice<T>>,
+    present: T,
+    is_possible: impl Fn(T) -> bool + 'static,
+    set: impl Fn(T, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     let shown = options.iter().find(|option| option.value == present);
     let (icon, label) = shown.map_or((None, SharedString::default()), |it| (it.icon, it.label.clone()));
-    let (form, set) = (form.clone(), Rc::new(set));
+    let set = Rc::new(set);
     Button::new(name)
         .outline()
         .small()
@@ -470,15 +494,11 @@ fn menu<T: Copy + PartialEq + 'static>(
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
             // On the left there are the icons.
             options.iter().fold(menu.check_side(Side::Right), |menu, option| {
-                let (form, set, value) = (form.clone(), set.clone(), option.value);
+                let (set, value) = (set.clone(), option.value);
                 let item = PopupMenuItem::new(option.label.clone()).checked(value == present);
                 let item = item.when_some(option.icon, |item, icon| item.icon(Icon::new(icon)));
-                menu.item(item.on_click(move |_, _, cx| {
-                    form.update(cx, |form, cx| {
-                        set(&mut form.choices, value);
-                        cx.notify();
-                    });
-                }))
+                let item = item.disabled(!is_possible(value));
+                menu.item(item.on_click(move |_, window, cx| set(value, window, cx)))
             })
         })
 }

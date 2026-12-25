@@ -9,8 +9,9 @@ use crate::{
     },
     policy::{self, Class},
     row::{EntryId, start_text},
+    task_change,
     task_draft::{Flaw, TaskDraft, Uneditable},
-    words,
+    task_plan, words,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -164,7 +165,7 @@ impl fmt::Display for Refusal {
         match self {
             Self::Gone => write!(f, "It does not exist any more."),
             Self::StillReading => {
-                write!(f, "Its effects are not known yet: the services are still being read.")
+                write!(f, "Its effects are not known yet: the PC is still being read.")
             }
             Self::NotKnown => {
                 write!(f, "It could not be read completely, so the effects of a change are not known.")
@@ -201,6 +202,20 @@ impl fmt::Display for Refusal {
             Self::AlsoAffects(name) => {
                 write!(f, "“{name}” depends on it too, and the preview did not say so.")
             }
+            Self::Exists => write!(f, "There is already a task with this name."),
+            Self::TaskOfWindows => {
+                write!(f, "It is a task of Windows: it cannot be edited or deleted from here.")
+            }
+            Self::Uneditable(reason) => write!(f, "Its settings cannot be edited from here. {reason}"),
+            Self::Flaw(flaw) => write!(f, "{flaw}"),
+            Self::Replaceable(file) => write!(
+                f,
+                "Any program can replace “{file}”, which would run with the rights of this account. Move it to a folder that only administrators can change, such as Program Files."
+            ),
+            Self::CannotRestore => write!(
+                f,
+                "This app does not know everything that the task had, so it cannot put it back. A copy of its definition was kept in a file, which Windows can import."
+            ),
             Self::Invalid => write!(f, "The request is not valid."),
         }
     }
@@ -235,6 +250,8 @@ pub struct Offers {
     pub possible: Vec<Change>,
     /// What happens if it fails can be changed too: there are too many ways to list them.
     pub on_failure: bool,
+    /// What a task does and when can be edited, for the same reason.
+    pub edit: bool,
     /// Why others are not, each reason once.
     pub refused: Vec<Refusal>,
 }
@@ -267,6 +284,18 @@ pub fn offers(snapshot: &Snapshot, entry: &EntryId) -> Offers {
             Err(refusal) => offers.refused.push(refusal),
         }
     }
+    if let EntryId::Task(path) = entry {
+        let refusals = [
+            task_plan::editable(snapshot, path).map(|_| offers.edit = true),
+            task_plan::plan(snapshot, entry, &[Change::DeleteTask])
+                .map(|_| offers.possible.push(Change::DeleteTask)),
+        ];
+        for refusal in refusals.into_iter().filter_map(Result::err) {
+            if !offers.refused.contains(&refusal) {
+                offers.refused.push(refusal);
+            }
+        }
+    }
     offers
 }
 
@@ -277,17 +306,26 @@ pub fn can_set_account(snapshot: &Snapshot, entry: &EntryId) -> Result<(), Refus
 
 /// `changes` are for the same entry, and are put in an order that works.
 pub fn plan(snapshot: &Snapshot, entry: &EntryId, changes: &[Change]) -> Result<Plan, Refusal> {
+    if changes.iter().any(task_plan::is_definition) {
+        return task_plan::plan(snapshot, entry, changes);
+    }
     Planner::new(snapshot, entry)?.plan(changes)
 }
 
 /// The others leave things as they were, or cannot be taken back.
 pub fn is_undoable(command: &Command) -> bool {
+    if task_change::is_definition(command) {
+        return task_plan::is_undoable(command);
+    }
     !matches!(command, Command::RestartService { .. } | Command::RunTask { .. } | Command::StopTask { .. })
 }
 
 /// Puts things back as they were before `commands`, which were executed in this order. `Ok(None)`: they leave nothing
 /// that can be undone. The result is a normal change, with the same checks.
 pub fn undo(snapshot: &Snapshot, commands: &[Command]) -> Result<Option<Plan>, Refusal> {
+    if let Some(command) = commands.iter().find(|command| task_change::is_definition(command)) {
+        return task_plan::undo(snapshot, command);
+    }
     // All the commands of a change are for one entry.
     let Some(entry) = commands.iter().find(|command| is_undoable(command)).map(Command::entry) else {
         return Ok(None);
@@ -331,6 +369,11 @@ pub fn undo(snapshot: &Snapshot, commands: &[Command]) -> Result<Option<Plan>, R
             Command::SetTaskEnabled { from: true, .. } => Change::EnableTask,
             Command::SetTaskEnabled { from: false, .. } => Change::DisableTask,
             Command::RestartService { .. } | Command::RunTask { .. } | Command::StopTask { .. } => continue,
+            // They have their own undo.
+            Command::CreateTask { .. }
+            | Command::EditTask { .. }
+            | Command::DeleteTask { .. }
+            | Command::RestoreTask { .. } => continue,
         };
         changes.push(change);
     }
@@ -360,24 +403,18 @@ pub fn verify(snapshot: &Snapshot, commands: &[Command]) -> Result<(), Refusal> 
     if commands.len() > MAX_COMMANDS || commands.iter().any(|command| command.entry() != entry) {
         return Err(Refusal::Invalid);
     }
-    let mut planner = Planner::new(snapshot, &entry)?;
-    let changes = commands.iter().map(|command| match command {
-        Command::StartService { then, .. } => {
-            planner.then = then.clone();
-            Change::Start
+    let changes: Vec<Change> = commands.iter().map(Command::change).collect();
+    let expected = if commands.iter().any(task_change::is_definition) {
+        task_plan::plan(snapshot, &entry, &changes)?.commands
+    } else {
+        let mut planner = Planner::new(snapshot, &entry)?;
+        for command in commands {
+            if let Command::StartService { then, .. } = command {
+                planner.then = then.clone();
+            }
         }
-        Command::StopService { .. } => Change::Stop,
-        Command::RestartService { .. } => Change::Restart,
-        Command::SetStartType { to, .. } => Change::SetStartType(*to),
-        Command::SetOnFailure { to, .. } => Change::SetOnFailure(to.clone()),
-        Command::SetAccount { to, .. } => Change::SetAccount(to.clone()),
-        Command::SetTaskEnabled { to: true, .. } => Change::EnableTask,
-        Command::SetTaskEnabled { to: false, .. } => Change::DisableTask,
-        Command::RunTask { .. } => Change::RunTask,
-        Command::StopTask { .. } => Change::StopTask,
-    });
-    let changes: Vec<Change> = changes.collect();
-    let expected = planner.plan(&changes)?.commands;
+        planner.plan(&changes)?.commands
+    };
     for (expected, given) in expected.iter().zip(commands) {
         if let (Some(expected), Some(given)) = (expected.dependents(), given.dependents())
             && let Some(unseen) = expected.iter().find(|name| !given.contains(name))
@@ -422,6 +459,7 @@ pub fn is_in_place(snapshot: &Snapshot, command: &Command) -> Option<bool> {
             let task = snapshot.tasks.iter().find(|task| task.path == *path)?;
             is_enabled(task).map(|enabled| enabled == *to)
         }
+        command if task_change::is_definition(command) => task_plan::is_in_place(snapshot, command),
         _ => None,
     }
 }
@@ -1106,6 +1144,10 @@ impl Change {
             Self::SetAccount(_) => "Change account",
             Self::EnableTask => "Enable",
             Self::RunTask => "Run now",
+            Self::CreateTask(_) => "Create",
+            Self::EditTask(_) => "Save changes",
+            Self::DeleteTask => "Delete",
+            Self::RestoreTask(_) => "Put back",
         }
     }
 }
@@ -1119,6 +1161,7 @@ impl Plan {
                 Some(start_type) => format!("Set {what} to {start_type}"),
                 None if *change == Change::RunTask => format!("Run {what} now"),
                 None if matches!(change, Change::SetAccount(_)) => format!("Change the account of {what}"),
+                None if matches!(change, Change::EditTask(_)) => format!("Save the changes to {what}"),
                 None if matches!(change, Change::SetOnFailure(_)) => {
                     format!("Change what happens if {what} fails")
                 }
@@ -1169,9 +1212,44 @@ impl Command {
             | Self::SetStartType { name, .. }
             | Self::SetOnFailure { name, .. }
             | Self::SetAccount { name, .. } => EntryId::Service(name.clone()),
-            Self::SetTaskEnabled { path, .. } | Self::RunTask { path } | Self::StopTask { path } => {
-                EntryId::Task(path.clone())
-            }
+            Self::SetTaskEnabled { path, .. }
+            | Self::RunTask { path }
+            | Self::StopTask { path }
+            | Self::CreateTask { path, .. }
+            | Self::EditTask { path, .. }
+            | Self::DeleteTask { path, .. }
+            | Self::RestoreTask { path, .. } => EntryId::Task(path.clone()),
+        }
+    }
+
+    /// What the user asked to have it.
+    fn change(&self) -> Change {
+        match self {
+            Self::StartService { .. } => Change::Start,
+            Self::StopService { .. } => Change::Stop,
+            Self::RestartService { .. } => Change::Restart,
+            Self::SetStartType { to, .. } => Change::SetStartType(*to),
+            Self::SetOnFailure { to, .. } => Change::SetOnFailure(to.clone()),
+            Self::SetAccount { to, .. } => Change::SetAccount(to.clone()),
+            Self::SetTaskEnabled { to: true, .. } => Change::EnableTask,
+            Self::SetTaskEnabled { to: false, .. } => Change::DisableTask,
+            Self::RunTask { .. } => Change::RunTask,
+            Self::StopTask { .. } => Change::StopTask,
+            Self::CreateTask { draft, .. } => Change::CreateTask(draft.clone()),
+            Self::EditTask { to, .. } => Change::EditTask(to.clone()),
+            Self::DeleteTask { .. } => Change::DeleteTask,
+            Self::RestoreTask { xml, .. } => Change::RestoreTask(xml.clone()),
+        }
+    }
+
+    /// Whether the program with administrator rights asks the user again, in a window of its own.
+    pub fn asks_user(&self) -> bool {
+        match self {
+            Self::SetAccount { .. } => true,
+            Self::CreateTask { draft, .. } => draft.run_as.has_full_rights(),
+            Self::EditTask { to, .. } => to.run_as.has_full_rights(),
+            Self::DeleteTask { .. } => !is_undoable(self),
+            _ => false,
         }
     }
 
@@ -1212,6 +1290,21 @@ impl Command {
             Self::SetTaskEnabled { to: false, .. } => "Disabled".into(),
             Self::RunTask { .. } => "Run".into(),
             Self::StopTask { .. } => "Stopped".into(),
+            Self::CreateTask { draft, .. } => {
+                let arguments = if draft.program.arguments.is_empty() { "" } else { " with arguments" };
+                format!(
+                    "Created, to run {}{arguments} as: {}",
+                    draft.program.command,
+                    words::run_as(draft.run_as)
+                )
+            }
+            Self::EditTask { from, to, .. } => {
+                let settings = words::draft(from).into_iter().zip(words::draft(to));
+                let names = settings.filter(|(from, to)| from != to).map(|((name, _), _)| name);
+                format!("Edited: {}", names.collect::<Vec<_>>().join(", "))
+            }
+            Self::DeleteTask { .. } => "Deleted".into(),
+            Self::RestoreTask { .. } => "Put back".into(),
         }
     }
 }

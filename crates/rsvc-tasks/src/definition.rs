@@ -1,5 +1,6 @@
 //! Reads the XML that describes a task.
 
+use crate::draft::{self, Accounts};
 use roxmltree::{Document, Node};
 use rsvc_core::{
     model::{Action, Calendar, TaskDefinition, Trigger, TriggerKind},
@@ -7,19 +8,32 @@ use rsvc_core::{
     time::{LocalTime, parse_duration},
 };
 
+/// As Windows calls them. The position is the number used in the rest of the app, except that January is 1.
+pub const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+pub const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
 /// `resolve` replaces the texts that are only a reference to a library, such as `$(@%SystemRoot%\\a.dll,-1)`.
 /// `offset` tells how many minutes the PC is ahead of UTC at a given UTC time.
 pub fn parse(
     xml: &str,
     resolve: impl Fn(&str) -> String,
     offset: &dyn Fn(LocalTime) -> Option<i32>,
+    accounts: &Accounts,
 ) -> Result<TaskDefinition, SourceError> {
-    let document = Document::parse(xml).map_err(|error| {
-        SourceError::Failed(Problem {
-            code: 13, // "the data is invalid"
-            message: format!("The definition cannot be understood: {error}").into(),
-        })
-    })?;
+    let document = document(xml)?;
     let task = document.root_element();
     let information = child(task, "RegistrationInfo");
     let text = |name| information.and_then(|node| child_text(node, name)).map_or_else(String::new, &resolve);
@@ -47,6 +61,19 @@ pub fn parse(
             .flat_map(|node| node.children().filter(Node::is_element))
             .map(action)
             .collect(),
+        draft: draft::draft(task, accounts),
+        kept: draft::kept(task),
+        is_ordinary: draft::is_ordinary(task, accounts),
+        xml: xml.into(),
+    })
+}
+
+pub fn document(xml: &str) -> Result<Document<'_>, SourceError> {
+    Document::parse(xml).map_err(|error| {
+        SourceError::Failed(Problem {
+            code: 13, // "the data is invalid"
+            message: format!("The definition cannot be understood: {error}").into(),
+        })
     })
 }
 
@@ -106,21 +133,6 @@ fn trigger(node: Node, offset: &dyn Fn(LocalTime) -> Option<i32>) -> Trigger {
 }
 
 fn calendar(trigger: Node) -> Calendar {
-    const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-    const MONTHS: [&str; 12] = [
-        "January",
-        "February",
-        "March",
-        "April",
-        "May",
-        "June",
-        "July",
-        "August",
-        "September",
-        "October",
-        "November",
-        "December",
-    ];
     let schedules = ["ScheduleByDay", "ScheduleByWeek", "ScheduleByMonthDayOfWeek", "ScheduleByMonth"];
     let Some(schedule) = schedules.iter().find_map(|name| child(trigger, name)) else {
         return Calendar::default();
@@ -186,7 +198,11 @@ fn kind(trigger: Node) -> TriggerKind {
     }
 }
 
-fn child<'a, 'b>(node: Node<'a, 'b>, name: &str) -> Option<Node<'a, 'b>> {
+pub fn elements<'a, 'b>(node: Node<'a, 'b>) -> impl Iterator<Item = Node<'a, 'b>> {
+    node.children().filter(Node::is_element)
+}
+
+pub fn child<'a, 'b>(node: Node<'a, 'b>, name: &str) -> Option<Node<'a, 'b>> {
     node.children().find(|child| child.is_element() && child.tag_name().name() == name)
 }
 
@@ -223,7 +239,8 @@ mod tests {
 
     /// Two hours ahead of UTC.
     fn read(xml: &str) -> Result<TaskDefinition, SourceError> {
-        parse(xml, |text| text.replace("$(@a.dll,-1)", "Resolved"), &|_| Some(120))
+        let accounts = Accounts { me: "S-1-5-21-1", find: &|_| None };
+        parse(xml, |text| text.replace("$(@a.dll,-1)", "Resolved"), &|_| Some(120), &accounts)
     }
 
     #[test]
@@ -295,6 +312,14 @@ mod tests {
     fn an_almost_empty_definition() {
         let task = read("<Task><Actions/></Task>").unwrap();
         assert!(!task.hidden && task.triggers.is_empty() && task.description.is_empty());
+    }
+
+    #[test]
+    fn the_whole_text_is_there() {
+        let task = read(XML).unwrap();
+        assert_eq!(&*task.xml, XML);
+        assert!(task.draft.is_err() && !task.is_ordinary);
+        assert_eq!(task.kept, ["Hidden", "MaintenanceSettings"]);
     }
 
     #[test]

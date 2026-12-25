@@ -16,7 +16,7 @@ use rsvc_platform::{
 use std::{
     io::{Read as _, Write as _},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread,
@@ -24,11 +24,14 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::WPARAM,
+        Foundation::{HWND, LPARAM, WPARAM},
         System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW},
-        UI::WindowsAndMessaging::{FindWindowW, IDNO, IDYES, IsWindow, PostMessageW, WM_COMMAND},
+        UI::WindowsAndMessaging::{
+            FindWindowExW, GetWindowTextW, IDNO, IDYES, IsWindow, PostMessageW, SendMessageW, WM_COMMAND,
+            WM_GETTEXT,
+        },
     },
-    core::{HSTRING, w},
+    core::{HSTRING, PCWSTR, w},
 };
 
 const TASK: &str = r"\rsvc-test\task";
@@ -57,29 +60,84 @@ pub fn is_virtual_machine() -> bool {
 }
 
 /// What the user answers to the questions of the helper, and how many there were.
-static SAYS_YES: AtomicBool = AtomicBool::new(true);
-static QUESTIONS: AtomicUsize = AtomicUsize::new(0);
+pub static SAYS_YES: AtomicBool = AtomicBool::new(true);
+pub static QUESTIONS: AtomicUsize = AtomicUsize::new(0);
+/// What the last one said.
+pub static LAST_QUESTION: Mutex<String> = Mutex::new(String::new());
 
 /// These tests have administrator rights too, or Windows would not let them press the button.
-fn answer_questions() {
+pub fn answer_questions() {
     loop {
         thread::sleep(Duration::from_millis(50));
         // SAFETY: the texts live until the end of the call. A window that has gone away in the meantime is an error.
         unsafe {
-            // The class of the simplest windows with a question.
-            let Ok(question) = FindWindowW(w!("#32770"), &HSTRING::from(approval::TITLE)) else { continue };
+            let Some((question, title)) = find_question() else { continue };
             // It appears a little before it can answer.
             thread::sleep(Duration::from_millis(300));
-            let button = if SAYS_YES.load(Ordering::SeqCst) { IDYES } else { IDNO };
-            if PostMessageW(Some(question), WM_COMMAND, WPARAM(button.0 as usize), Default::default()).is_ok()
+            // A long question continues in other windows: "RustyServices - part 2 of 3".
+            let continues = title.contains(" - part ") && !title.contains(" - part 1 of ");
+            let text = text_of(question);
             {
+                let mut last = LAST_QUESTION.lock().unwrap();
+                *last = if continues { format!("{last}{text}") } else { text };
+            }
+            if !continues {
+                // Before the answer, after which the tests go on.
                 QUESTIONS.fetch_add(1, Ordering::SeqCst);
             }
+            let button = if SAYS_YES.load(Ordering::SeqCst) { IDYES } else { IDNO };
+            let _ = PostMessageW(Some(question), WM_COMMAND, WPARAM(button.0 as usize), Default::default());
             let end = Instant::now() + Duration::from_secs(5);
             while IsWindow(Some(question)).as_bool() && Instant::now() < end {
                 thread::sleep(Duration::from_millis(20));
             }
         }
+    }
+}
+
+/// The window of the helper and its title.
+fn find_question() -> Option<(HWND, String)> {
+    let mut last = None;
+    // SAFETY: the buffer is valid until the end of the call. A window that has gone away in the meantime has no title.
+    unsafe {
+        // The class of the simplest windows with a question.
+        while let Ok(window) = FindWindowExW(None, last, w!("#32770"), PCWSTR::null()) {
+            let mut title = [0u16; 100];
+            let length = GetWindowTextW(window, &mut title).max(0) as usize;
+            let title = String::from_utf16_lossy(&title[..length.min(title.len())]);
+            if title.starts_with(approval::TITLE) {
+                return Some((window, title));
+            }
+            last = Some(window);
+        }
+    }
+    None
+}
+
+/// Everything written in a window.
+fn text_of(window: HWND) -> String {
+    let mut all = String::new();
+    let mut last = None;
+    // SAFETY: the buffer has the declared length. A window that has gone away in the meantime has no texts.
+    unsafe {
+        while let Ok(part) = FindWindowExW(Some(window), last, w!("Static"), PCWSTR::null()) {
+            let mut text = vec![0u16; 32 * 1024];
+            let (size, place) = (WPARAM(text.len()), LPARAM(text.as_mut_ptr() as isize));
+            let length = SendMessageW(part, WM_GETTEXT, Some(size), Some(place)).0 as usize;
+            all += &String::from_utf16_lossy(&text[..length.min(text.len())]);
+            all.push('\n');
+            last = Some(part);
+        }
+    }
+    all
+}
+
+/// One line for each check.
+pub fn report(what: &str, passed: bool, found: impl std::fmt::Debug) {
+    if passed {
+        println!("ok      {what}");
+    } else {
+        println!("FAILED  {what}: {found:?}");
     }
 }
 
@@ -113,12 +171,8 @@ pub fn run() -> usize {
 
 impl Test {
     fn check(&mut self, what: &str, passed: bool, found: impl std::fmt::Debug) {
-        if passed {
-            println!("ok      {what}");
-        } else {
-            self.failed += 1;
-            println!("FAILED  {what}: {found:?}");
-        }
+        self.failed += usize::from(!passed);
+        report(what, passed, found);
     }
 
     fn snapshot(&mut self) -> Snapshot {
@@ -416,6 +470,11 @@ impl Test {
                 "an unknown command",
                 protocol::VERSION,
                 framed(r#"{"commands":[{"RunProgram":{"path":"cmd"}}]}"#),
+            ),
+            (
+                "a task with its whole definition",
+                protocol::VERSION,
+                framed(r#"{"commands":[{"CreateTask":{"path":"\\rsvc-test-hostile","xml":"<Task/>"}}]}"#),
             ),
             ("another version", protocol::VERSION + 1, Vec::new()),
         ] {

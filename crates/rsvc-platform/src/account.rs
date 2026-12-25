@@ -65,6 +65,33 @@ impl Sid {
 
 /// Only users: not groups, nor the accounts of Windows.
 pub fn find_user(account: &str) -> Result<Sid, Error> {
+    let (sid, kind) = find(account)?;
+    if kind == SidTypeUser { Ok(sid) } else { Err(ERROR_NONE_MAPPED.into()) }
+}
+
+/// The identifier (`S-1-5-18`) of any account, from its name in the language of the system.
+pub fn find_identifier(account: &str) -> Option<String> {
+    let (sid, _) = find(account).ok()?;
+    // SAFETY: the identifier was written by Windows and lives until the end of the call.
+    unsafe { identifier(sid.as_ptr()) }.ok()
+}
+
+/// The text of an identifier.
+///
+/// # Safety
+/// It must be a valid one.
+pub(crate) unsafe fn identifier(sid: PSID) -> Result<String, Error> {
+    let mut text = PWSTR::null();
+    // SAFETY: the caller answers for the identifier. Windows allocates a text that ends with a zero, freed after copying it.
+    unsafe {
+        ConvertSidToStringSidW(sid, &mut text)?;
+        let result = String::from_utf16_lossy(text.as_wide());
+        LocalFree(Some(HLOCAL(text.0.cast())));
+        Ok(result)
+    }
+}
+
+fn find(account: &str) -> Result<(Sid, SID_NAME_USE), Error> {
     // This function of Windows does not know the dot, which means this PC.
     let account = match account.strip_prefix(r".\") {
         Some(name) => format!(r"{}\{name}", computer_name()?),
@@ -86,7 +113,7 @@ pub fn find_user(account: &str) -> Result<Sid, Error> {
             &mut kind,
         )?;
     }
-    if kind == SidTypeUser { Ok(sid) } else { Err(ERROR_NONE_MAPPED.into()) }
+    Ok((sid, kind))
 }
 
 pub fn computer_name() -> Result<String, Error> {
@@ -117,11 +144,7 @@ pub fn current_user() -> std::io::Result<String> {
         let _ = CloseHandle(token);
         result?;
         let user = &*buffer.as_ptr().cast::<TOKEN_USER>();
-        let mut text = PWSTR::null();
-        ConvertSidToStringSidW(user.User.Sid, &mut text)?;
-        let result = String::from_utf16_lossy(text.as_wide());
-        LocalFree(Some(HLOCAL(text.0.cast())));
-        Ok(result)
+        Ok(identifier(user.User.Sid)?)
     }
 }
 
@@ -146,6 +169,15 @@ mod tests {
         for other in [r".\rsvc-no-such-user", &account_name("S-1-5-18"), &account_name("S-1-5-32-544")] {
             assert!(find_user(other).is_err(), "{other}");
         }
+    }
+
+    #[test]
+    fn names_become_identifiers() {
+        let user = current_user().unwrap();
+        for identifier in [user.as_str(), "S-1-5-18", "S-1-5-19", "S-1-5-20", "S-1-5-32-544"] {
+            assert_eq!(find_identifier(&account_name(identifier)).as_deref(), Some(identifier));
+        }
+        assert_eq!(find_identifier("rsvc-no-such-user"), None);
     }
 
     #[test]

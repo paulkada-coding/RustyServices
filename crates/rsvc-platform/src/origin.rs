@@ -2,6 +2,7 @@
 
 use crate::{
     error::{problem, source_error},
+    safety::{is_in, protected_folders},
     signature::Verifier,
 };
 use rsvc_core::{
@@ -146,11 +147,11 @@ impl Lookup for WindowsOrigins {
     }
 }
 
-fn failure(message: String) -> SourceError {
+pub(crate) fn failure(message: String) -> SourceError {
     SourceError::Failed(Problem { code: 0, message: message.into() })
 }
 
-fn problem_of(code: Option<i32>) -> SourceError {
+pub(crate) fn problem_of(code: Option<i32>) -> SourceError {
     match code {
         Some(5) => SourceError::Denied,
         code => SourceError::Failed(problem(code.unwrap_or(0) as u32)),
@@ -158,7 +159,7 @@ fn problem_of(code: Option<i32>) -> SourceError {
 }
 
 /// Asked to Windows, because any program can change the variables of its user.
-fn windows_folder() -> String {
+pub(crate) fn windows_folder() -> String {
     let mut buffer = [0u16; 260];
     // SAFETY: the buffer is valid until the end of the call.
     let length = unsafe { GetSystemWindowsDirectoryW(Some(&mut buffer)) } as usize;
@@ -204,12 +205,8 @@ fn is_remote(path: &Path) -> bool {
 
 /// Folders where Windows is, and where only administrators can write. `path` is in lower case.
 fn is_protected(path: &str) -> bool {
-    let is_in = |folder: String| path.starts_with(&format!(r"{}\", folder.to_lowercase()));
-    let variable = |name| std::env::var(name).ok().filter(|folder| !folder.is_empty());
-    let windows = windows_folder();
-    is_in(windows.clone()) && !is_in(format!(r"{windows}\Temp"))
-        || ["ProgramFiles", "ProgramFiles(x86)"].into_iter().filter_map(variable).any(is_in)
-        || variable("ProgramData").is_some_and(|data| is_in(format!(r"{data}\Microsoft\Windows Defender")))
+    !is_in(path, &Path::new(&windows_folder()).join("Temp"))
+        && protected_folders().iter().any(|folder| is_in(path, folder))
 }
 
 /// They only read, so they are safe on any PC.

@@ -35,11 +35,55 @@ pub fn let_others_come_forward() {
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
 }
 
-/// A question with "No" as the usual answer.
+/// A question with "No" as the usual answer. One that is too long becomes several windows, and each needs a yes: Windows cuts
+/// what does not fit on the screen without saying it, and whoever wrote the texts could hide something there.
 pub fn confirm(question: &str) -> bool {
     let style = MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST;
-    // SAFETY: the texts live until the end of the call.
-    unsafe { MessageBoxW(None, &HSTRING::from(question), &HSTRING::from(TITLE), style) == IDYES }
+    let pages = pages(question);
+    pages.iter().enumerate().all(|(ix, page)| {
+        let title = if pages.len() == 1 {
+            TITLE.to_owned()
+        } else {
+            format!("{TITLE} - part {} of {}", ix + 1, pages.len())
+        };
+        let more = if ix + 1 < pages.len() { "\n\nThere is more to read. Go on?" } else { "" };
+        // SAFETY: the texts live until the end of the call.
+        unsafe {
+            MessageBoxW(None, &HSTRING::from(format!("{page}{more}")), &HSTRING::from(title), style) == IDYES
+        }
+    })
+}
+
+/// How much certainly fits on a small screen, also with large text.
+const MAX_LINES: usize = 24;
+/// The window is wider than this, but not all the letters are equally wide.
+const LINE_LENGTH: usize = 50;
+
+/// Divides at the lines, or inside one that is too long by itself. Nothing is left out.
+fn pages(question: &str) -> Vec<String> {
+    let mut pages = vec![String::new()];
+    let mut used = 0;
+    for line in question.split('\n') {
+        let letters: Vec<char> = line.chars().collect();
+        let mut pieces: Vec<&[char]> = letters.chunks(LINE_LENGTH * MAX_LINES).collect();
+        if pieces.is_empty() {
+            pieces.push(&[]);
+        }
+        for piece in pieces {
+            let height = piece.len().div_ceil(LINE_LENGTH).max(1);
+            if used > 0 && used + height > MAX_LINES {
+                pages.push(String::new());
+                used = 0;
+            }
+            let page = pages.last_mut().expect("never empty");
+            if used > 0 {
+                page.push('\n');
+            }
+            page.extend(piece);
+            used += height;
+        }
+    }
+    pages
 }
 
 /// Text ending with a zero, wiped when it is not needed any more.
@@ -300,6 +344,23 @@ fn with_right<T>(then: impl FnOnce(LSA_UNICODE_STRING) -> T) -> T {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_question_is_divided_and_not_cut() {
+        assert_eq!(pages("Program: a.exe\n\nMake it?"), ["Program: a.exe\n\nMake it?"]);
+        let lines: Vec<String> = (0..60).map(|line| format!("line {line}")).collect();
+        let question = format!("{}\n{}\nMake it?", lines.join("\n"), "x".repeat(3000));
+        let pages = pages(&question);
+        assert!(pages.len() > 3);
+        for page in &pages {
+            let height: usize =
+                page.split('\n').map(|line| line.chars().count().div_ceil(LINE_LENGTH).max(1)).sum();
+            assert!(height <= MAX_LINES, "{height}");
+        }
+        let all = |text: &str| text.replace('\n', "");
+        assert_eq!(all(&pages.concat()), all(&question));
+        assert!(pages.last().unwrap().ends_with("Make it?"));
+    }
 
     /// No window is opened: what would be written in it comes back.
     #[test]

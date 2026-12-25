@@ -5,6 +5,7 @@ use rsvc_core::{
     protocol::Answer,
     row::EntryId,
     source::{Problem, ServiceControl, SourceError, TaskControl},
+    task_change::{self, Side},
 };
 use std::{
     sync::Arc,
@@ -43,6 +44,16 @@ fn explain(message: &str) -> Halt {
 
 impl<S: ServiceControl, T: TaskControl> Executor<S, T> {
     pub fn execute(&mut self, commands: &[Command]) -> Answer {
+        // These have their own rules, and ask the user about what is written and what cannot be undone. One at a time, and
+        // alone: the question is about all that is going to happen.
+        if commands.iter().any(task_change::is_definition) {
+            return match commands {
+                // A whole definition can hold anything, and nobody could be shown what it does.
+                [Command::RestoreTask { .. }] => Answer::Refused(Refusal::Invalid),
+                [_] => task_change::make(&mut self.tasks, Side::Helper, commands),
+                _ => Answer::Refused(Refusal::Invalid),
+            };
+        }
         match self.check(commands) {
             Ok(Ok(())) => {}
             Ok(Err(refusal)) => return Answer::Refused(refusal),
@@ -139,6 +150,11 @@ impl<S: ServiceControl, T: TaskControl> Executor<S, T> {
             }
             Command::RunTask { path } => Ok(self.tasks.run(path)?),
             Command::StopTask { path } => Ok(self.tasks.stop(path)?),
+            // They never get here: see `execute`.
+            Command::CreateTask { .. }
+            | Command::EditTask { .. }
+            | Command::DeleteTask { .. }
+            | Command::RestoreTask { .. } => Err(explain(&Refusal::Invalid.to_string())),
         }
     }
 

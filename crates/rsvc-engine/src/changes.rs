@@ -2,6 +2,7 @@
 
 use crate::ChangeRequest;
 use rsvc_core::{
+    change::Command,
     history::{Outcome, Record},
     protocol::Answer,
     source::{ChangeError, ChangeSource, HistoryStore, Problem},
@@ -22,7 +23,11 @@ pub fn make(
     let mut record = Record { id, time, name, commands, outcome: Outcome::Pending, undoes };
     store.add(&record)?;
     started(&record);
-    record.outcome = match source.execute(&record.commands) {
+    let answer = match keep_definitions(store, id, &record.commands) {
+        Ok(()) => source.execute(&record.commands),
+        Err(problem) => Err(ChangeError::NotSent(problem)),
+    };
+    record.outcome = match answer {
         Ok(Answer::Done) => Outcome::Done,
         Ok(Answer::Refused(refusal)) => Outcome::Refused(refusal),
         Ok(Answer::Failed { done, problem }) => Outcome::Failed { done, problem },
@@ -34,4 +39,18 @@ pub fn make(
     // The change was made: if this line cannot be written, the next start will look at the PC, as after a crash.
     let _ = store.add(&record);
     Ok(record)
+}
+
+/// A copy of what is going to be deleted, in a file that Windows can import: also when it cannot be undone from here.
+fn keep_definitions(store: &mut dyn HistoryStore, id: u64, commands: &[Command]) -> Result<(), Problem> {
+    for command in commands {
+        if let Command::DeleteTask { path, xml, .. } = command {
+            store.keep_definition(id, path.name(), xml).map_err(|Problem { code, message }| Problem {
+                code,
+                message: format!("It was not deleted, because a copy could not be kept first: {message}")
+                    .into(),
+            })?;
+        }
+    }
+    Ok(())
 }

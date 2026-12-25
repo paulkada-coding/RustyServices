@@ -17,6 +17,7 @@ What the app shows was written by others: any program can create a task with the
 - These texts are only displayed. "Declared author" is labelled as such.
 - A description can point to a library that contains it. It is opened only as data, and never from the network: that would make the
   PC contact a stranger's server, and identify the user to it, just by looking at the list.
+- The definition of a task is only read as text: a part that the app does not know makes the task impossible to edit, it is not guessed.
 - To say who made an entry the app opens the files it names, only to read them. A file on the network is not opened, for the same
   reason, and neither is one on a drive letter that is another computer. Certificates that are not on the PC are not looked for, and
   revoked ones are not recognized: checking would need the network.
@@ -80,6 +81,46 @@ program and the new account. Without a yes, nothing changes.
 
 This is tested on an invented PC and, with the real helper, on a virtual machine ([results](vm-tests.md)).
 
+### Ordinary tasks
+
+The app itself creates, edits and deletes the tasks that run as its user, only while signed in, with normal rights. There is no
+permission prompt, because Windows does not ask for one either ([what a normal user can do](windows-apis.md#what-a-normal-user-can-do)).
+Any program of the user can do the same without this app, so a prompt would protect nothing, and would make people used to accept it.
+
+What the app does before writing is there against mistakes, not against other programs: a preview, the history, a copy of what is deleted.
+
+### Tasks with full rights
+
+A task that runs with administrator rights, or as Local System, is the easiest way to keep the control of a PC. So this is the part
+where a request from the app counts the least: it is treated as if a hostile program had written it.
+
+| Threat | Measure |
+|---|---|
+| A program that controls the app asks for a task with full rights | The helper asks for a yes in its own window, which programs without administrator rights cannot press (on a PC with the permission prompt switched on). "No" is the usual answer |
+| The preview in the app says something else than what is asked | The question is written by the helper, from what it received and from what it read. It shows the program, the arguments, the folder, the account and the starts, in full |
+| A text so long that part of the question is outside the screen, which Windows would cut without saying it | A long question becomes several windows ("part 1 of 2"), and each needs a yes |
+| The request holds something that the question does not show | The helper accepts only the fields of a task, never a definition, and a field that it does not know is an error |
+| Texts that deceive the reader: hidden characters, characters that reverse the order, new lines, spaces of other kinds | Refused, not removed |
+| Texts too long to be read in a window | Refused: at most 260 characters for a path, 500 for the arguments |
+| The program is replaced after the yes | The program, its start folder and the files named in the arguments must be on a drive of this PC, inside Windows or `Program Files`. Nobody but the administrators may be able to replace them or a folder above them, nor to add a file next to the program, which could load it. Links are followed, and each step is checked |
+| `%windir%`, whose value any program of the user can change, or `$(Arg0)`, chosen by who starts the task | Refused in the program, in the arguments and in the folder |
+| A name without a path, found where another program put it first | The complete path is required, without `..` |
+| A shell, such as PowerShell, which does whatever its arguments say | Allowed, with a warning in the preview and another in the question. The files that are named must be protected like the program |
+| An ordinary task, already prepared by another program, that gets full rights | The account of a task cannot be changed. If `from` is not the present state, nothing is done |
+| The task, once made, is changed by a program of the same user | Its permissions let that user only read it. By default Windows would give full control to who creates it |
+| The PC changes while the question is open | After the yes everything is checked again. A very short moment remains between that and the writing |
+| A deletion used to do damage | Nothing in `\Microsoft\Windows\` can be deleted. One that cannot be undone from here needs a yes in the same window |
+| A definition changed in the history file before an undo | The helper refuses every definition. The app puts one back only as an ordinary task, and removes it if it turns out to be something else |
+| The permission prompt is answered with another administrator | "The user" is who runs the app, read by the helper from the pipe, not who answered. The window shows the name |
+
+Warnings for the user, in the preview: a shell, Local System, administrator rights, a task of another program or in a folder of Microsoft
+(that program may stop updating, or make the task again).
+
+The arguments of a task can be read by every program of its user and stay in the history of this app: the form says not to write
+passwords there. Tasks with a saved password are never edited: nobody can read it back, so it would be lost.
+
+All this is written, and its tests in a virtual machine have not run yet ([what they cover](vm-tests.md)).
+
 ## Policy
 
 The rules live in `rsvc-core` and are applied twice: by the app, to explain them, and by the helper, to enforce
@@ -95,6 +136,14 @@ them.
 The class of a service also counts for those it needs: a change that would stop or block an essential or protected service is
 refused, and a warning names every sensitive service that is reached.
 
+For tasks the folder decides, because only administrators can write in those of Microsoft:
+
+| Where the task is | Running, enabling, disabling | Creating, editing, deleting |
+|---|---|---|
+| `\Microsoft\Windows\` and every path written in a strange way, such as with `..` | Normal preview | Refused |
+| The rest of `\Microsoft\` | Normal preview | Strong warning |
+| Elsewhere | Normal preview | Normal preview, with a warning if it runs a program of somebody else and was not made with this app |
+
 The lists are in `rsvc_core::policy` and still have to be tested in a virtual machine. They are part of the code, not
 an editable file: otherwise any program could weaken them.
 
@@ -108,6 +157,19 @@ applies to an undo as to any other change, and the user has to confirm it.
 - **Malware already running as the same user** could manipulate our app while the helper is active. Microsoft does not
   consider UAC a complete security boundary, and neither do we. The short life of the helper and the closed list
   of commands limit the damage.
+- **An ordinary task** can be changed by every program of the same user, before and after this app writes it. It has no more rights than
+  that program already has, but it starts again after a restart.
+- **A yes given without reading.** The window of the helper says everything, but nobody can make a person read it. This is why it opens
+  only when something is written with full rights, or lost.
+- **A yes on a PC with the permission prompt switched off**, or in a session where every program has administrator rights: the programs of the
+  user can press the buttons of the helper. On such a PC they could also make the task by themselves.
+- **Programs in `Program Files` with wrong permissions**: some installers let everybody write in their folder. The helper refuses them,
+  and the user has to correct the folder or use the Windows console. What a safe program loads later, such as a file of settings or a
+  library elsewhere, is not checked: it is not written in the task.
+- **What a shell does** is not understood, only the files named in its arguments are looked at. `powershell -Command` can download and run
+  anything.
+- **A task with full rights made by another program** keeps its permissions after an edit. If they let its user change it, that stays so:
+  tightening them could stop the program that made it.
 - **Copy in another folder**: where the user can write, the helper file can be replaced. This is why the
   [installer](distribution.md) accepts only `Program Files` and there is no portable version.
 - **Unsigned releases**: SmartScreen and antivirus programs may warn. Code signing should be in place before M3 is

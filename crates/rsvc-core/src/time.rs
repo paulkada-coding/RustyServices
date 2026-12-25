@@ -73,7 +73,10 @@ impl LocalTime {
             Some('Z') => Some(0),
             Some(sign) => {
                 let (hours, minutes) = zone[1..].split_once(':')?;
-                let minutes = hours.parse::<i32>().ok()? * 60 + minutes.parse::<i32>().ok()?;
+                let number = |text: &str, below: i32| {
+                    text.parse::<i32>().ok().filter(|number| (0..below).contains(number))
+                };
+                let minutes: i32 = number(hours, 24)? * 60 + number(minutes, 60)?;
                 Some(if sign == '-' { -minutes } else { minutes })
             }
         };
@@ -153,7 +156,9 @@ mod tests {
         assert_eq!(parse("2026-12-24T14:05:00"), Some(("2026-12-24 14:05".into(), None)));
         assert_eq!(parse("2026-12-24T14:05:00.123Z"), Some(("2026-12-24 14:05".into(), Some(0))));
         assert_eq!(parse("2026-12-24T14:05:00-03:30"), Some(("2026-12-24 14:05".into(), Some(-210))));
-        for wrong in ["", "2026-12-24", "2026-13-24T14:05:00", "2026-12-24T25:05:00", "T"] {
+        let zones = ["2026-12-24T14:05:00+99999999:00", "2026-12-24T14:05:00-01:99"];
+        let dates = ["", "2026-12-24", "2026-13-24T14:05:00", "2026-12-24T25:05:00", "T"];
+        for wrong in dates.into_iter().chain(zones) {
             assert_eq!(parse(wrong), None, "{wrong}");
         }
     }

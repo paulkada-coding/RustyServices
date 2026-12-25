@@ -6,7 +6,7 @@
 use rsvc_helper::{Activity, Executor, serve};
 use rsvc_platform::{
     helper::is_our_app,
-    pipe::connect,
+    pipe::{connect, peer_user},
     replacement::{self, Consoles},
 };
 use std::{process::exit, sync::Arc, thread, time::Duration};
@@ -20,6 +20,8 @@ fn main() {
         exit(replacement::replace(consoles) as i32);
     }
     let Ok(mut pipe) = connect(&name, is_our_app) else { exit(3) };
+    // On a standard account the prompt is answered by another user, but the tasks belong to the one of the app.
+    let Ok(user) = peer_user(&pipe) else { exit(4) };
 
     let activity = Arc::new(Activity::default());
     let watched = activity.clone();
@@ -33,7 +35,7 @@ fn main() {
 
     let mut executor = Executor {
         services: rsvc_services::WindowsServices::default(),
-        tasks: rsvc_tasks::WindowsTasks::default(),
+        tasks: rsvc_tasks::WindowsTasks::for_user(user),
         patience: Duration::from_secs(60),
         interval: Duration::from_millis(100),
     };

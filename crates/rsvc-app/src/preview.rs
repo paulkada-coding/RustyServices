@@ -7,7 +7,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 use rsvc_core::{
-    change::{self, Change, Plan, Refusal},
+    change::{self, Change, Command, Plan, Refusal},
     history::Record,
     model::Snapshot,
     row::EntryId,
@@ -34,6 +34,22 @@ pub struct Preview {
     with_also: bool,
     also: Option<Change>,
     plan: Result<Plan, Refusal>,
+    /// The app makes it by itself: usually Windows asks nothing.
+    is_ordinary: bool,
+}
+
+/// Whether it is about a task of the user with normal rights, which needs no administrator permission.
+fn is_ordinary(snapshot: &Snapshot, command: &Command) -> bool {
+    match command {
+        Command::CreateTask { draft, .. } => !draft.run_as.has_full_rights(),
+        // Only for the ordinary ones: the others are created again.
+        Command::RestoreTask { .. } => true,
+        Command::EditTask { path, .. } | Command::DeleteTask { path, .. } => {
+            let task = snapshot.tasks.iter().find(|task| task.path == *path);
+            task.and_then(|task| task.definition.ready()).is_some_and(|definition| definition.is_ordinary)
+        }
+        _ => false,
+    }
 }
 
 impl Preview {
@@ -44,7 +60,7 @@ impl Preview {
 
     fn new(snapshot: &Snapshot, goal: Goal) -> Self {
         let plan = Err(Refusal::StillReading);
-        let mut preview = Self { goal, busy: false, with_also: false, also: None, plan };
+        let mut preview = Self { goal, busy: false, with_also: false, also: None, plan, is_ordinary: false };
         preview.update(snapshot);
         preview
     }
@@ -66,6 +82,8 @@ impl Preview {
                 self.plan = plan.and_then(|plan| plan.ok_or(Refusal::NothingToDo));
             }
         }
+        let plan = self.plan.as_ref();
+        self.is_ordinary = plan.is_ok_and(|plan| plan.commands.iter().all(|it| is_ordinary(snapshot, it)));
     }
 
     fn title(&self) -> String {
@@ -92,6 +110,11 @@ impl Preview {
     #[cfg(test)]
     pub fn plan(&self) -> &Result<Plan, Refusal> {
         &self.plan
+    }
+
+    #[cfg(test)]
+    pub fn is_ordinary(&self) -> bool {
+        self.is_ordinary
     }
 
     #[cfg(test)]
@@ -208,6 +231,7 @@ fn content(
     } else if preview.busy {
         look::notice("busy", text::BUSY, true, cx)
     } else {
-        look::notice("permission", text::NEEDS_PERMISSION, false, cx)
+        let permission = if preview.is_ordinary { text::NO_PERMISSION } else { text::NEEDS_PERMISSION };
+        look::notice("permission", permission, false, cx)
     })
 }

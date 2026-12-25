@@ -11,6 +11,7 @@ if ("$($computer.Manufacturer) $($computer.Model)" -notmatch 'VirtualBox|VMware|
 New-Item -ItemType Directory -Force $Pictures | Out-Null
 $program = "$PSScriptRoot\rsvc-app.exe"
 $historyFile = "$env:LOCALAPPDATA\RustyServices\history.jsonl"
+$deletedFolder = "$env:LOCALAPPDATA\RustyServices\deleted"
 $user, $base, $slow = 'RSVC test: needs base', 'RSVC test: base', 'RSVC test: slow to stop'
 $script:failed = 0; $script:picture = 0
 
@@ -55,6 +56,27 @@ function Choose-Account([string]$From, [string]$To, [string]$User) {
     }
     Push-Button '^Continue'
     Confirm-Preview '^Change the account of ' 'Change account'
+}
+function Get-Task([string]$Name) { Get-ScheduledTask -TaskPath '\' -TaskName $Name -ErrorAction SilentlyContinue }
+# From the button to the preview. The date is far away, so it never starts by itself.
+function New-Task([string]$Name, [string]$Account) {
+    Push-Button '^New task'
+    [void](Wait-Element '^New task$')
+    Start-Sleep -Milliseconds 700
+    Write-In 'Name' $Name
+    if ($Account) {
+        Push-Button '^Runs as: You(,|$)'
+        Push-Button "^$Account$"
+        [void](Wait-Element "^Runs as: $Account$")
+    }
+    Open-Tab 'Program'
+    Write-In 'Program' "$env:SystemRoot\System32\PING.EXE"
+    Write-In 'Arguments' '-n 1 127.0.0.1'
+    Open-Tab 'Starts'
+    Push-Button '^Add a start$'
+    Write-In 'Day' '2035-03-01'
+    Push-Button '^Continue'
+    Confirm-Preview "^Create .*$Name.*\?$" 'Create'
 }
 function Undo-Change([string]$Name) { Push-Button "^Undo the change to $([regex]::Escape($Name))$" }
 
@@ -185,6 +207,82 @@ try {
         Wait-Result 'task' 'undo.*Done$'
         if ((Get-TaskState) -ne 'Ready') { throw (Get-TaskState) }
     }
+    # Its arguments have a space, a point and a minus: what is written has to arrive as it is.
+    $mine, $full = 'rsvc-test-mine', 'rsvc-test-full'
+    Step 'a new task, which runs as the user' {
+        New-Task $mine
+        Wait-Result $mine 'Created.*Done$'
+        $task = Get-Task $mine
+        $found = $task.Actions[0].Execute, $task.Actions[0].Arguments, $task.Principal.LogonType, $task.Principal.RunLevel, $task.Triggers[0].StartBoundary -join '|'
+        if ($found -notmatch '\\PING\.EXE\|-n 1 127\.0\.0\.1\|Interactive\|Limited\|2035-03-01T') { throw $found }
+    }
+    Step 'edit it' {
+        Select-Entry 'rsvc' $mine
+        $script:before = Export-ScheduledTask -TaskPath '\' -TaskName $mine
+        Push-Button '^Edit(?! this)'
+        [void](Wait-Element "^Edit .$mine.$")
+        Start-Sleep -Milliseconds 700
+        Open-Tab 'Program'
+        Write-In 'Arguments' '-n 2 127.0.0.1'
+        Push-Button '^Continue'
+        Confirm-Preview '^Save the changes to .*\?$' 'Save changes'
+        Wait-Result $mine 'Edited.*Done$'
+        $found = (Get-Task $mine).Actions[0].Arguments
+        if ($found -ne '-n 2 127.0.0.1') { throw $found }
+    }
+    Step 'undo it' {
+        Undo-Change $mine
+        Confirm-Preview '^Save the changes to .*\?$' 'Save changes'
+        Wait-Result $mine 'undo.*Done$'
+        $found = Export-ScheduledTask -TaskPath '\' -TaskName $mine
+        if ($found -ne $script:before) { throw $found }
+    }
+    Step 'delete it: a copy is kept' {
+        Select-Entry 'rsvc' $mine
+        Push-Button '^Delete$'
+        Confirm-Preview '^Delete .*\?$' 'Delete'
+        Wait-Result $mine 'Deleted.*Done$'
+        if (Get-Task $mine) { throw 'it is still there' }
+        $copy = @(Get-ChildItem $deletedFolder -Filter "*$mine*.xml")
+        if ($copy.Count -ne 1) { throw "$($copy.Count) copies" }
+        # As the console of Windows would read it.
+        $kept = [xml](Get-Content $copy[0].FullName -Raw)
+        if ($kept.Task.Actions.Exec.Arguments -ne '-n 1 127.0.0.1') { throw $kept.OuterXml }
+    }
+    Step 'undo it' {
+        Undo-Change $mine
+        Confirm-Preview '^Put back .*\?$' 'Put back'
+        Wait-Result $mine 'undo.*Done$'
+        $found = Export-ScheduledTask -TaskPath '\' -TaskName $mine
+        if ($found -ne $script:before) { throw $found }
+    }
+    Step 'a new task with full rights, but answering no' {
+        New-Task $full 'Local System'
+        Answer-Question $false "$Pictures\question-task.png"
+        Wait-Result $full 'It was not confirmed'
+        if (Get-Task $full) { throw 'it was made' }
+    }
+    Step 'a new task with full rights' {
+        New-Task $full 'Local System'
+        Answer-Question $true
+        Wait-Result $full 'Created.*Done$'
+        $found = (Get-Task $full).Principal.UserId
+        if ($found -notmatch 'SYSTEM|S-1-5-18') { throw $found }
+    }
+    Step 'delete it, without another question' {
+        Select-Entry 'rsvc' $full
+        Push-Button '^Delete$'
+        Confirm-Preview '^Delete .*\?$' 'Delete'
+        Wait-Result $full 'Deleted.*Done$'
+        if (Get-Task $full) { throw 'it is still there' }
+    }
+    Step 'undo it, with a question' {
+        Undo-Change $full
+        Confirm-Preview '^Create .*\?$' 'Create'
+        Answer-Question $true
+        Wait-Result $full 'undo.*Done$'
+        if (-not (Get-Task $full)) { throw 'it is not there' }
+    }
     Step 'a change that is only previewed does nothing' {
         $before = (Get-History).Count
         Open-Tab 'Services'
@@ -223,15 +321,16 @@ try {
     Step 'the history is complete' {
         # Those with a reason are not simple texts.
         $outcomes = (Get-History | ForEach-Object { if ($_.outcome -is [string]) { $_.outcome } else { $_.outcome.PSObject.Properties.Name } }) -join ' '
-        $expected = @('done') * 6 + 'refused', 'done', 'done', 'refused' + @('done') * 5 + 'interrupted'
+        $expected = @('done') * 6 + 'refused', 'done', 'done', 'refused' + @('done') * 9 + 'refused' + @('done') * 4 + 'interrupted'
         if ($outcomes -ne ($expected -join ' ')) { throw $outcomes }
-        if (@(Get-History | Where-Object { $_.PSObject.Properties['undoes'] }).Count -ne 5) { throw 'the undos are not five' }
+        if (@(Get-History | Where-Object { $_.PSObject.Properties['undoes'] }).Count -ne 8) { throw 'the undos are not eight' }
     }
 } catch {
     $script:failed++; "FAILED  $_"
 } finally {
     if (-not $app.HasExited) { Stop-Process $app }
     & "$PSScriptRoot\run.ps1" -Remove
+    Remove-Item "$deletedFolder\*rsvc-test-*.xml" -ErrorAction SilentlyContinue
     Remove-LocalUser $person
 }
 if ($script:failed) {

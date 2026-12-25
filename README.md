@@ -17,6 +17,7 @@ services, here every change shows its effects first and can be undone.
 - Hide what belongs to Windows, so third-party entries stand out.
 - Show the memory and CPU used by each service, and say so when a process is shared.
 - Preview the effects of a change before making it, and undo it afterwards.
+- Create, edit and delete scheduled tasks of the common kinds.
 - Optionally open in place of the Windows consoles, without touching any system file.
 
 ## Documentation

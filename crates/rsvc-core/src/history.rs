@@ -67,7 +67,15 @@ impl Record {
             }
             crate::row::EntryId::Task(path) => {
                 let task = snapshot.tasks.iter().find(|task| task.path == path);
-                task.map_or(!snapshot.tasks_progress.listed, |task| task.status.is_pending())
+                let progress = &snapshot.tasks_progress;
+                // After a failed list, what is not there could be new: the list is tried again.
+                let is_incomplete = !progress.listed || progress.problem.is_some();
+                task.map_or(is_incomplete, |task| match command {
+                    Command::CreateTask { .. } | Command::EditTask { .. } => task.definition.is_pending(),
+                    // It is enough to know that it is there.
+                    Command::DeleteTask { .. } | Command::RestoreTask { .. } => false,
+                    _ => task.status.is_pending(),
+                })
             }
         };
         if self.commands.iter().any(still_reading) {
@@ -144,7 +152,10 @@ mod tests {
     use super::*;
     use crate::{
         demo::Demo,
-        model::{Loadable, ServiceName, StartType},
+        model::{Loadable, ServiceName, StartType, TaskPath},
+        row::EntryId,
+        source::{SourceError, UnreadableFolder},
+        task_draft::{Program, RunAs, TaskDraft, TaskOptions},
     };
 
     fn record(id: u64, outcome: Outcome) -> Record {
@@ -176,6 +187,130 @@ mod tests {
         assert_eq!(history, History { records: vec![first, second], unreadable: 0 });
         assert_eq!(history.next_id(), 3);
         assert!(history.is_undone(1) && !history.is_undone(2));
+    }
+
+    /// As they were written before tasks could be created, edited and deleted.
+    #[test]
+    fn old_lines_are_still_understood() {
+        let line = |command: &str| {
+            format!(
+                r#"{{"id":7,"time":"2026-12-20T10:00","name":"Report","commands":[{command}],"outcome":"done"}}"#
+            )
+        };
+        let path = || TaskPath(r"\Report".into());
+        for (text, command) in [
+            (
+                r#"{"SetTaskEnabled":{"path":"\\Report","from":true,"to":false}}"#,
+                Command::SetTaskEnabled { path: path(), from: true, to: false },
+            ),
+            (r#"{"RunTask":{"path":"\\Report"}}"#, Command::RunTask { path: path() }),
+            (
+                r#"{"SetStartType":{"name":"A","from":"Automatic","to":"Manual"}}"#,
+                Command::SetStartType {
+                    name: ServiceName("A".into()),
+                    from: StartType::Automatic,
+                    to: StartType::Manual,
+                },
+            ),
+        ] {
+            let history = History::parse(&line(text));
+            assert_eq!(history.unreadable, 0, "{text}");
+            assert_eq!(history.records[0].commands, [command]);
+        }
+    }
+
+    fn draft(description: &str) -> TaskDraft {
+        TaskDraft {
+            description: description.into(),
+            enabled: true,
+            run_as: RunAs::Me,
+            starts: Vec::new(),
+            program: Program { command: r"C:\a.exe".into(), ..Default::default() },
+            options: TaskOptions::default(),
+        }
+    }
+
+    fn pending(command: Command) -> Record {
+        Record { commands: vec![command], ..record(1, Outcome::Pending) }
+    }
+
+    #[test]
+    fn the_new_commands_are_kept_too() {
+        let path = || TaskPath(r"\Società".into());
+        let xml: Arc<str> = "<Task>\r\n  \"quoted\"\n</Task>".into();
+        let commands = [
+            Command::CreateTask { path: path(), draft: draft("a") },
+            Command::EditTask { path: path(), from: draft("a"), to: draft("b") },
+            Command::DeleteTask { path: path(), was: Some(draft("b")), xml: xml.clone() },
+            Command::DeleteTask { path: path(), was: None, xml: xml.clone() },
+            Command::RestoreTask { path: path(), xml },
+        ];
+        for command in commands {
+            let mut record = pending(command);
+            record.outcome = Outcome::Refused(Refusal::Replaceable(r"C:\a.exe".into()));
+            let text = line(&record);
+            assert_eq!(text.lines().count(), 1);
+            assert_eq!(History::parse(&text), History { records: vec![record], unreadable: 0 });
+        }
+    }
+
+    #[test]
+    fn after_a_crash_the_task_says_what_happened() {
+        let mut snapshot = Demo::new(0, 1, 1).snapshot();
+        let path = snapshot.tasks[0].path.clone();
+        let define = |snapshot: &mut Snapshot, draft: TaskDraft| {
+            let Loadable::Ready(definition) = &mut Arc::make_mut(&mut snapshot.tasks[0]).definition else {
+                panic!("invented tasks have a definition")
+            };
+            definition.draft = Ok(draft);
+        };
+        let create = pending(Command::CreateTask { path: path.clone(), draft: draft("a") });
+        let edit = pending(Command::EditTask { path: path.clone(), from: draft("a"), to: draft("b") });
+        let delete = pending(Command::DeleteTask { path: path.clone(), was: None, xml: "".into() });
+        let restore = pending(Command::RestoreTask { path: path.clone(), xml: "".into() });
+        assert_eq!(create.commands[0].entry(), EntryId::Task(path));
+
+        define(&mut snapshot, draft("a"));
+        assert_eq!(create.reconcile(&snapshot), Some(Outcome::Done));
+        assert_eq!(edit.reconcile(&snapshot), Some(Outcome::NotDone));
+        assert_eq!(delete.reconcile(&snapshot), Some(Outcome::NotDone));
+        assert_eq!(restore.reconcile(&snapshot), Some(Outcome::Done));
+        define(&mut snapshot, draft("b"));
+        assert_eq!(create.reconcile(&snapshot), Some(Outcome::Interrupted), "it could be of somebody else");
+        assert_eq!(edit.reconcile(&snapshot), Some(Outcome::Done));
+        define(&mut snapshot, draft("c"));
+        assert_eq!(edit.reconcile(&snapshot), Some(Outcome::Interrupted));
+
+        Arc::make_mut(&mut snapshot.tasks[0]).definition = Loadable::Pending;
+        assert_eq!(create.reconcile(&snapshot), None, "still reading");
+        assert_eq!(edit.reconcile(&snapshot), None);
+        assert_eq!(delete.reconcile(&snapshot), Some(Outcome::NotDone), "it is listed: that is enough");
+        Arc::make_mut(&mut snapshot.tasks[0]).definition = Loadable::Denied;
+        assert_eq!(edit.reconcile(&snapshot), Some(Outcome::Interrupted));
+
+        snapshot.tasks.clear();
+        assert_eq!(create.reconcile(&snapshot), Some(Outcome::NotDone));
+        assert_eq!(edit.reconcile(&snapshot), Some(Outcome::Interrupted));
+        assert_eq!(delete.reconcile(&snapshot), Some(Outcome::Done));
+        assert_eq!(restore.reconcile(&snapshot), Some(Outcome::NotDone));
+
+        // Absent, but nobody knows whether it is there.
+        let folder = TaskPath(r"\".into());
+        let unreadable = UnreadableFolder { path: folder, error: SourceError::Denied };
+        snapshot.tasks_progress.unreadable_folders = vec![unreadable];
+        for record in [&create, &edit, &delete, &restore] {
+            assert_eq!(record.reconcile(&snapshot), Some(Outcome::Interrupted));
+        }
+        snapshot.tasks_progress.unreadable_folders.clear();
+        snapshot.tasks_progress.problem = Some(SourceError::Denied);
+        for record in [&create, &edit, &delete, &restore] {
+            assert_eq!(record.reconcile(&snapshot), None, "it will be listed again");
+        }
+        snapshot.tasks_progress.problem = None;
+        snapshot.tasks_progress.listed = false;
+        for record in [create, edit, delete, restore] {
+            assert_eq!(record.reconcile(&snapshot), None, "not listed yet");
+        }
     }
 
     #[test]

@@ -3,9 +3,10 @@
 use crate::{
     account::AccountKind,
     model::{
-        Action, OnFailure, Origin, Recovery, RecoveryAction, ServiceName, ServiceTriggerKind, TaskDefinition,
-        Trigger, TriggerKind,
+        Action, Calendar, OnFailure, Origin, Recovery, RecoveryAction, ServiceName, ServiceTriggerKind,
+        TaskDefinition, Trigger, TriggerKind,
     },
+    task_draft::{IfRunning, Moment, RunAs, Schedule, Start, TaskDraft},
     time::LocalTime,
 };
 
@@ -112,6 +113,153 @@ pub fn trigger(trigger: &Trigger) -> String {
         text += " (switched off)";
     }
     text
+}
+
+/// One of the starts of a draft, with everything that it says: two different starts never have the same words.
+pub fn start(start: &Start) -> String {
+    let is_calendar = start.schedule.has_time() && start.schedule != Schedule::Once;
+    let mut text = match start.schedule {
+        Schedule::SignIn { anyone: true } => "At the sign-in of anybody".into(),
+        _ => when(&as_trigger(start)),
+    };
+    if let Some(delay) = start.delay {
+        text += &format!(", after {}", duration(delay));
+    }
+    if let Some(from) = start.from {
+        if is_calendar {
+            text += &format!(
+                "{}, from {:04}-{:02}-{:02}",
+                rest(&from),
+                from.time.year,
+                from.time.month,
+                from.time.day
+            );
+        } else if start.schedule == Schedule::Once && start.repeat.is_none() {
+            text += &rest(&from);
+        } else {
+            text += &format!(", from {}", moment(&from));
+        }
+    }
+    if let Some(repeat) = start.repeat {
+        if start.schedule != Schedule::Once {
+            text += &format!(", then every {}", duration(repeat.every));
+        }
+        if let Some(lasting) = repeat.lasting {
+            text += &format!(", for {}", duration(lasting));
+        }
+        if repeat.stop_at_end {
+            text += ", when also the run in progress is stopped";
+        }
+    }
+    if let Some(delay) = start.random_delay {
+        text += &format!(", up to {} later at random", duration(delay));
+    }
+    if let Some(limit) = start.time_limit {
+        text += &format!(", each run for {} at most", duration(limit));
+    }
+    if let Some(until) = start.until {
+        text += &format!(", until {}", moment(&until));
+    }
+    if !start.enabled {
+        text += " (switched off)";
+    }
+    text
+}
+
+fn moment(moment: &Moment) -> String {
+    moment.time.to_string() + &rest(moment)
+}
+
+/// What is not in the hour and the minute, and is seldom there.
+fn rest(moment: &Moment) -> String {
+    let mut text = if moment.second == 0 { String::new() } else { format!(" and {} s", moment.second) };
+    match moment.zone {
+        None => {}
+        Some(0) => text += " UTC",
+        Some(zone) => {
+            let sign = if zone < 0 { '-' } else { '+' };
+            text += &format!(" UTC{sign}{:02}:{:02}", zone.abs() / 60, zone.abs() % 60);
+        }
+    }
+    text
+}
+
+/// As if it was read from Windows.
+pub(crate) fn as_trigger(start: &Start) -> Trigger {
+    let (kind, calendar) = match &start.schedule {
+        Schedule::Once => (TriggerKind::Once, Calendar::default()),
+        Schedule::Daily { every } => {
+            (TriggerKind::Daily, Calendar { every: (*every).into(), ..Default::default() })
+        }
+        Schedule::Weekly { every, weekdays } => {
+            let calendar =
+                Calendar { every: (*every).into(), weekdays: weekdays.clone(), ..Default::default() };
+            (TriggerKind::Weekly, calendar)
+        }
+        Schedule::Monthly { days, last, months } => {
+            let days = days.iter().map(|day| day.to_string()).chain(last.then(|| "Last".to_owned()));
+            let calendar =
+                Calendar { every: 1, days: days.collect(), months: months.clone(), ..Default::default() };
+            (TriggerKind::Monthly, calendar)
+        }
+        Schedule::SignIn { .. } => (TriggerKind::SignIn, Calendar::default()),
+        Schedule::Startup => (TriggerKind::Startup, Calendar::default()),
+    };
+    Trigger {
+        enabled: start.enabled,
+        calendar,
+        start: start.from.map(|from| from.time),
+        end: start.until.map(|until| until.time),
+        repeat: start.repeat.map(|repeat| repeat.every),
+        delay: start.delay,
+        ..Trigger::new(kind)
+    }
+}
+
+/// For a choice, and for the previews.
+pub fn run_as(run_as: RunAs) -> &'static str {
+    match run_as {
+        RunAs::Me => "You",
+        RunAs::MeWithFullRights => "You, with administrator rights",
+        RunAs::System => "Local System",
+        RunAs::LocalService => "Local Service",
+        RunAs::NetworkService => "Network Service",
+    }
+}
+
+/// Completes "If it is already running: ...".
+pub fn if_running(if_running: IfRunning) -> &'static str {
+    match if_running {
+        IfRunning::Ignore => "it does not start again",
+        IfRunning::Parallel => "both run together",
+        IfRunning::Queue => "it starts when the other ends",
+        IfRunning::StopExisting => "the other is stopped",
+    }
+}
+
+/// Everything that a draft says, each thing with its name. The names are always the same and in the same order.
+pub fn draft(draft: &TaskDraft) -> Vec<(&'static str, String)> {
+    let or = |text: &str, empty: &str| if text.is_empty() { empty.to_owned() } else { text.to_owned() };
+    let choice = |chosen: bool, yes: &str, no: &str| if chosen { yes.to_owned() } else { no.to_owned() };
+    let options = &draft.options;
+    let starts: Vec<String> = draft.starts.iter().map(start).collect();
+    vec![
+        ("Description", or(&draft.description, "none")),
+        ("State", choice(draft.enabled, "enabled", "disabled")),
+        ("Account", run_as(draft.run_as).into()),
+        ("Program", draft.program.command.clone()),
+        ("Arguments", or(&draft.program.arguments, "none")),
+        ("Start folder", or(&draft.program.folder, "chosen by Windows")),
+        ("Starts", or(&starts.join("; "), "only on request")),
+        (
+            "If the PC was off",
+            choice(options.run_if_missed, "it runs as soon as possible", "it waits for the next time"),
+        ),
+        ("On battery", choice(options.start_on_battery, "it starts", "it does not start")),
+        ("When the PC is unplugged", choice(options.keep_on_battery, "it goes on", "it is stopped")),
+        ("Time limit", options.time_limit.map_or("none".into(), duration)),
+        ("If it is already running", if_running(options.if_running).into()),
+    ]
 }
 
 fn start_text(time: LocalTime, separator: &str) -> String {
@@ -238,7 +386,7 @@ pub fn origin(origin: &Origin) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Calendar;
+    use crate::task_draft::{Program, Repeat, TaskOptions};
 
     fn at(kind: TriggerKind, calendar: Calendar) -> Trigger {
         let start = LocalTime::parse("2026-12-24T09:05:00").map(|(time, _)| time);
@@ -291,6 +439,105 @@ mod tests {
         assert_eq!(trigger(&sign_in), "At sign-in, only PC\\Ann, after 30 s (switched off)");
         let event = Trigger { detail: Some("System".into()), ..Trigger::new(TriggerKind::Event) };
         assert_eq!(trigger(&event), "On an event: System");
+    }
+
+    #[test]
+    fn starts_of_a_draft() {
+        let from = Moment::parse("2026-12-24T09:05:00");
+        let plain = |schedule, from| Start {
+            schedule,
+            enabled: true,
+            from,
+            until: None,
+            repeat: None,
+            delay: None,
+            random_delay: None,
+            time_limit: None,
+        };
+        let repeat = |lasting, stop_at_end| Some(Repeat { every: 3600, lasting, stop_at_end });
+        let weekly = Schedule::Weekly { every: 1, weekdays: vec![1, 5] };
+        let monthly = Schedule::Monthly { days: vec![1], last: true, months: vec![1, 7] };
+        for (text, found) in [
+            ("Once, 2026-12-24 at 09:05", plain(Schedule::Once, from)),
+            (
+                "Every 1 h, from 2026-12-24 09:05",
+                Start { repeat: repeat(None, false), ..plain(Schedule::Once, from) },
+            ),
+            ("Daily at 09:05, from 2026-12-24", plain(Schedule::Daily { every: 1 }, from)),
+            (
+                "Every 2 days at 09:05, from 2026-12-24, then every 1 h, for 8 h, when also the run in progress is stopped",
+                Start { repeat: repeat(Some(28_800), true), ..plain(Schedule::Daily { every: 2 }, from) },
+            ),
+            ("Weekly on Mon, Fri at 09:05, from 2026-12-24", plain(weekly, from)),
+            ("Monthly on day 1, the last in Jan, Jul at 09:05, from 2026-12-24", plain(monthly, from)),
+            ("At sign-in", plain(Schedule::SignIn { anyone: false }, None)),
+            (
+                "At the sign-in of anybody, after 30 s (switched off)",
+                Start { delay: Some(30), enabled: false, ..plain(Schedule::SignIn { anyone: true }, None) },
+            ),
+            (
+                "At startup, from 2026-12-24 09:05, each run for 1 h at most, until 2027-01-01 00:00 and 30 s UTC+01:00",
+                Start {
+                    time_limit: Some(3600),
+                    until: Moment::parse("2027-01-01T00:00:30+01:00"),
+                    ..plain(Schedule::Startup, from)
+                },
+            ),
+            (
+                "Daily at 09:05 and 7 s UTC, from 2026-12-24, up to 1 min later at random",
+                Start {
+                    random_delay: Some(60),
+                    ..plain(Schedule::Daily { every: 1 }, Moment::parse("2026-12-24T09:05:07Z"))
+                },
+            ),
+        ] {
+            assert_eq!(start(&found), text);
+        }
+    }
+
+    #[test]
+    fn a_draft_says_everything() {
+        let before = TaskDraft {
+            description: String::new(),
+            enabled: true,
+            run_as: RunAs::Me,
+            starts: Vec::new(),
+            program: Program { command: r"C:\a.exe".into(), ..Default::default() },
+            options: TaskOptions::default(),
+        };
+        let options = TaskOptions {
+            run_if_missed: false,
+            start_on_battery: false,
+            keep_on_battery: false,
+            time_limit: None,
+            if_running: IfRunning::Queue,
+        };
+        let start_folder = r"C:\Data".to_owned();
+        let after = TaskDraft {
+            description: "Copies".into(),
+            enabled: false,
+            run_as: RunAs::System,
+            starts: vec![Start {
+                schedule: Schedule::Startup,
+                enabled: true,
+                from: None,
+                until: None,
+                repeat: None,
+                delay: None,
+                random_delay: None,
+                time_limit: None,
+            }],
+            program: Program { command: r"C:\b.exe".into(), arguments: "/x".into(), folder: start_folder },
+            options,
+        };
+        let (before, after) = (draft(&before), draft(&after));
+        assert_eq!(before.len(), after.len());
+        for (before, after) in before.iter().zip(&after) {
+            assert_eq!(before.0, after.0);
+            assert_ne!(before.1, after.1, "{}", before.0);
+        }
+        assert_eq!(before[6].1, "only on request");
+        assert_eq!(after[11].1, "it starts when the other ends");
     }
 
     #[test]

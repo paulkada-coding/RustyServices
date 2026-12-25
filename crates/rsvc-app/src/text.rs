@@ -5,10 +5,11 @@ use rsvc_core::{
     account::AccountKind,
     change::{Change, Refusal},
     history::Outcome,
-    model::{Loadable, Progress},
+    model::{Loadable, Progress, TriggerKind},
     outline::{Branch, Section, View},
     row::{EntryKind, Load},
     source::{Problem, SourceError},
+    task_draft::RunAs,
     time::LocalTime,
     view::Filter,
     words,
@@ -63,6 +64,10 @@ pub const FIELD_DOES: &str = "What it does";
 pub const START_TYPE: &str = "Start type";
 pub const PROPERTIES: &str = "Properties…";
 pub const PROPERTIES_HINT: &str = "Properties (Alt+Enter)";
+pub const NEW_TASK: &str = "New task…";
+pub const NEW_TASK_HINT: &str = "New task (Ctrl+N)";
+pub const EDIT: &str = "Edit…";
+pub const EDIT_HINT: &str = "Edit (Alt+Enter)";
 pub const COPY_SERVICE: &str = "Copy the name of the service";
 pub const COPY_TASK: &str = "Copy the path of the task";
 pub const EXPAND: &str = "Expand";
@@ -82,6 +87,58 @@ pub const USER_EXAMPLE: &str = r".\name";
 pub const USER_HINT: &str = r"Write .\name for a user of this PC, or domain\name.";
 pub const PASSWORD_HINT: &str =
     "Windows will ask for the password after the confirmation. This app does not keep it.";
+
+pub const NEW_TASK_TITLE: &str = "New task";
+pub const PAGE_STARTS: &str = "Starts";
+pub const PAGE_PROGRAM: &str = "Program";
+pub const PAGE_OPTIONS: &str = "Options";
+pub const TASK_NAME: &str = "Name";
+pub const TASK_NAME_EXAMPLE: &str = "Nightly copy";
+pub const DESCRIPTION: &str = "Description";
+pub const DESCRIPTION_EXAMPLE: &str = "What it is for";
+pub const ACCOUNT_KEPT: &str = "The account cannot be changed: to have another one, make a new task.";
+pub const NO_STARTS: &str = "It has no starts: it runs only when you ask for it.";
+pub const ADD_START: &str = "Add a start";
+pub const EDIT_START: &str = "Edit this start";
+pub const REMOVE_START: &str = "Remove this start";
+pub const UNCLEAR_START: &str = "A start that is not complete";
+pub const WHEN: &str = "When";
+pub const DATE: &str = "Date and time";
+pub const FROM: &str = "From";
+pub const DAY: &str = "Day";
+pub const HOUR: &str = "Time";
+pub const DAY_EXAMPLE: &str = "2026-12-31";
+pub const HOUR_EXAMPLE: &str = "09:00";
+pub const EVERY: &str = "Every";
+pub const EVERY_DAYS: &str = "How many days";
+pub const EVERY_WEEKS: &str = "How many weeks";
+pub const ON_WEEKDAYS: &str = "On";
+pub const ON_DAYS: &str = "On the days";
+pub const ON_DAYS_EXAMPLE: &str = "1, 15";
+pub const LAST_DAY: &str = "The last day of the month";
+pub const IN_MONTHS: &str = "In";
+pub const ALL_MONTHS: &str = "All the months";
+pub const OF_WHOM: &str = "Of whom";
+pub const DELAY: &str = "Wait";
+pub const REPEAT: &str = "Then again";
+pub const REPEAT_LASTING: &str = "For how long";
+pub const ENDS: &str = "Until";
+pub const ENDS_AT: &str = "It has an end";
+pub const LAST_DATE: &str = "Last day";
+pub const LAST_HOUR: &str = "Last time";
+pub const PROGRAM: &str = "Program";
+pub const PROGRAM_EXAMPLE: &str = r"C:\Program Files\Example\example.exe";
+pub const ARGUMENTS: &str = "Arguments";
+pub const ARGUMENTS_HINT: &str = "The history keeps the arguments: do not write passwords here.";
+pub const START_FOLDER: &str = "Start folder";
+pub const START_FOLDER_HINT: &str = "If it is empty, Windows chooses the folder.";
+pub const FULL_RIGHTS_PROGRAM: &str = "With full rights, the program must be in a folder protected by Windows, such as Program Files: otherwise other programs could replace it.";
+pub const FULL_RIGHTS_CONFIRM: &str = "After the preview, a separate window will ask for a yes.";
+pub const RUN_IF_MISSED: &str = "If it could not start at its time, run it as soon as possible";
+pub const START_ON_BATTERY: &str = "Start it also on battery";
+pub const KEEP_ON_BATTERY: &str = "Let it go on when the PC is unplugged";
+pub const TIME_LIMIT: &str = "Stop it if it runs for more than";
+pub const IF_RUNNING: &str = "If it is already running";
 pub const CLOSE: &str = "Close";
 pub const HISTORY: &str = "History of changes";
 pub const NO_CHANGES: &str = "Nothing has been changed with this app yet.";
@@ -91,6 +148,8 @@ pub const UNDONE: &str = "Undone";
 pub const IS_UNDO: &str = "undo";
 pub const BUSY: &str = "Another change is being made. Wait for it to end.";
 pub const NEEDS_PERMISSION: &str = "Windows will ask for administrator permission.";
+pub const NO_PERMISSION: &str =
+    "It is a task of yours, with normal rights: usually Windows does not ask for administrator permission.";
 pub const ONLY_PREVIEW: &str = "This version only shows what would happen: it cannot change anything yet.";
 
 pub const PENDING: &str = "…";
@@ -209,6 +268,102 @@ pub fn account_kind(kind: AccountKind) -> &'static str {
 
 pub fn properties_of(name: &str) -> String {
     format!("Properties of “{name}”")
+}
+
+pub fn edit_task(name: &str) -> String {
+    format!("Edit “{name}”")
+}
+
+/// 0 is Sunday.
+pub fn weekday(day: u8) -> &'static str {
+    const NAMES: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    NAMES[usize::from(day) % NAMES.len()]
+}
+
+/// 1 is January.
+pub fn month(month: u8) -> &'static str {
+    const NAMES: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    NAMES[(usize::from(month) + NAMES.len() - 1) % NAMES.len()]
+}
+
+/// "Mon", "Jan": the full name is for a screen reader.
+pub fn short(name: &'static str) -> &'static str {
+    &name[..3]
+}
+
+/// Who a task runs as says more than a name: a whole sentence.
+pub fn run_as_hint(run_as: RunAs) -> &'static str {
+    match run_as {
+        RunAs::Me => "It runs only while you are signed in, with the rights that any program has.",
+        RunAs::MeWithFullRights => {
+            "It runs only while you are signed in, with administrator rights if your account has them."
+        }
+        RunAs::System => {
+            "It can do anything on this PC, also when nobody is signed in. Its windows are not seen."
+        }
+        RunAs::LocalService => {
+            "It has few rights, and runs also when nobody is signed in. Its windows are not seen."
+        }
+        RunAs::NetworkService => {
+            "It has few rights but uses the network as this PC, and runs also when nobody is signed in. Its windows are not seen."
+        }
+    }
+}
+
+/// The kinds that are offered have the same names as in the details.
+pub fn start_kind(kind: TriggerKind) -> &'static str {
+    words::trigger_kind(kind)
+}
+
+/// A choice that is switched off: the reason is under it.
+pub fn not_with_account(label: &str) -> String {
+    format!("{label} (not with this account)")
+}
+
+pub fn sign_in_of(anyone: bool) -> &'static str {
+    if anyone { "Anybody" } else { "Me" }
+}
+
+/// Seconds.
+pub fn repeat(every: Option<u64>) -> String {
+    every.map_or_else(|| "Never".into(), |every| format!("Every {}", words::duration(every)))
+}
+
+pub fn repeat_lasting(lasting: Option<u64>) -> String {
+    lasting.map_or_else(|| "without an end".into(), |time| format!("for {}", words::duration(time)))
+}
+
+pub fn start_delay(delay: Option<u64>) -> String {
+    delay.map_or_else(|| "Not at all".into(), words::duration)
+}
+
+pub fn time_limit(limit: Option<u64>) -> String {
+    limit.map_or_else(|| "Never stop it".into(), words::duration)
+}
+
+/// Minutes ahead of UTC.
+pub fn time_zone(zone: i32) -> String {
+    let sign = if zone < 0 { '-' } else { '+' };
+    let (hours, minutes) = (zone.abs() / 60, zone.abs() % 60);
+    format!("Its times are those of UTC{sign}{hours:02}:{minutes:02}, not of this PC. They stay so.")
+}
+
+/// What is missing or wrong in a page of the form.
+pub fn in_page(page: Option<&str>, flaw: &impl std::fmt::Display) -> String {
+    page.map_or_else(|| flaw.to_string(), |page| format!("{page}: {flaw}"))
 }
 
 pub fn its_command(command: &str) -> String {
@@ -422,6 +577,15 @@ mod tests {
         use rsvc_core::model::StartType;
         assert_eq!(also(&Change::SetStartType(StartType::Manual)), "Also set it to manual");
         assert_eq!(also(&Change::Stop), "Also stop it");
+    }
+
+    #[test]
+    fn days_and_months() {
+        assert_eq!([0, 1, 6].map(weekday).map(short), ["Sun", "Mon", "Sat"]);
+        assert_eq!([1, 9, 12].map(month).map(short), ["Jan", "Sep", "Dec"]);
+        // Numbers that make no sense do not stop the app.
+        let _ = (weekday(255), month(0), month(255));
+        assert!(time_zone(-90).contains("UTC-01:30"));
     }
 
     #[test]

@@ -79,6 +79,17 @@ function Send-Key([int]$Code) {
     [void][Rsvc.Window]::PostMessage($script:window, 0x101, [IntPtr]$Code, [IntPtr]0xC0000001L)
 }
 
+# Replaces what is written in the box with this name.
+function Write-In([string]$Name, [string]$Text) {
+    Push-Mouse (Wait-For "it can be written in '$Name'" { Find-All "^$Name$" | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'Edit' } | Select-Object -Last 1 })
+    Start-Sleep -Milliseconds 300
+    Send-Key 0x23 # End
+    foreach ($letter in 1..80) { Send-Key 0x08 }
+    # Characters and not keys: they do not depend on the keyboard, nor on which keys are held.
+    foreach ($letter in $Text.ToCharArray()) { [void][Rsvc.Window]::PostMessage($script:window, 0x102, [IntPtr][int]$letter, [IntPtr]1) }
+    Start-Sleep -Milliseconds 500
+}
+
 # 'Services' or 'Scheduled tasks'.
 function Open-Tab([string]$Name) {
     Push-Mouse (Wait-For "the tab '$Name'" { Find-All "^$Name(,|$)" | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'TabItem' } | Select-Object -First 1 })

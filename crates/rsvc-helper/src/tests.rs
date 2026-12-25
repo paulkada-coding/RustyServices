@@ -7,6 +7,7 @@ use rsvc_core::{
     protocol::{self, Answer, Order},
     row::EntryId,
     source::*,
+    task_draft::{Flaw, Program, RunAs, TaskDraft, TaskOptions},
 };
 use std::{
     cell::RefCell,
@@ -22,6 +23,12 @@ struct World {
     /// Name, running, start type, needs. In the order of the list of Windows.
     services: Vec<(&'static str, ServiceState, StartType, &'static [&'static str])>,
     task: Option<TaskState>,
+    /// Those whose definition can be read.
+    tasks: HashMap<TaskPath, TaskDefinition>,
+    /// A program that others can replace.
+    replaceable: Option<&'static str>,
+    /// What the user was asked, in the window of the helper.
+    questions: Vec<String>,
     /// Drivers that need a service.
     drivers: HashMap<&'static str, &'static str>,
     on_failure: HashMap<String, OnFailure>,
@@ -74,6 +81,20 @@ impl Pc {
         change::plan(&self.snapshot(), &entry, changes).unwrap().commands
     }
 
+    /// The commands that the preview of the app would show.
+    fn plan_task(&self, path: &str, change: Change) -> Vec<Command> {
+        let tasks = self.0.borrow().tasks.clone();
+        let mut pc = self.clone();
+        let tasks = tasks.into_iter().map(|(path, definition)| {
+            let status = Loadable::from(pc.status(&path));
+            let definition = Loadable::Ready(definition);
+            Arc::new(Task { path, status, definition, provenance: Loadable::Pending })
+        });
+        let tasks_progress = Progress { listed: true, ..Default::default() };
+        let snapshot = Snapshot { tasks: tasks.collect(), tasks_progress, ..Default::default() };
+        change::plan(&snapshot, &EntryId::Task(TaskPath(path.into())), &[change]).unwrap().commands
+    }
+
     fn executor(&self) -> Executor<Pc, Pc> {
         Executor {
             services: self.clone(),
@@ -84,7 +105,10 @@ impl Pc {
     }
 
     fn execute(&self, commands: &[Command]) -> Answer {
-        self.0.borrow_mut().done.clear();
+        let mut world = self.0.borrow_mut();
+        world.done.clear();
+        world.questions.clear();
+        drop(world);
         self.executor().execute(commands)
     }
 
@@ -182,13 +206,20 @@ impl TaskSource for Pc {
         panic!("not needed")
     }
 
-    fn status(&mut self, _: &TaskPath) -> Result<TaskStatus, SourceError> {
-        let state = self.0.borrow().task.ok_or(SourceError::NotFound)?;
+    fn status(&mut self, path: &TaskPath) -> Result<TaskStatus, SourceError> {
+        let world = self.0.borrow();
+        let known = world.tasks.get(path).map(|definition| match &definition.draft {
+            Ok(draft) if !draft.enabled => TaskState::Disabled,
+            _ => TaskState::Ready,
+        });
+        let state = known.or(world.task).ok_or(SourceError::NotFound)?;
         Ok(TaskStatus { state, last_run: None, last_result: LastResult::NeverRun, next_run: None })
     }
 
-    fn definition(&mut self, _: &TaskPath) -> Result<TaskDefinition, SourceError> {
-        Err(SourceError::Denied)
+    fn definition(&mut self, path: &TaskPath) -> Result<TaskDefinition, SourceError> {
+        let world = self.0.borrow();
+        let missing = if world.task.is_some() { SourceError::Denied } else { SourceError::NotFound };
+        world.tasks.get(path).cloned().ok_or(missing)
     }
 }
 
@@ -205,6 +236,81 @@ impl TaskControl for Pc {
 
     fn stop(&mut self, path: &TaskPath) -> Result<(), SourceError> {
         self.act("end", &path.0)
+    }
+
+    fn create(&mut self, path: &TaskPath, draft: &TaskDraft) -> Result<(), SourceError> {
+        self.act("create", &path.0)?;
+        self.0.borrow_mut().tasks.insert(path.clone(), definition(draft));
+        Ok(())
+    }
+
+    fn edit(&mut self, path: &TaskPath, to: &TaskDraft) -> Result<(), SourceError> {
+        self.act("edit", &path.0)?;
+        self.0.borrow_mut().tasks.insert(path.clone(), definition(to));
+        Ok(())
+    }
+
+    fn delete(&mut self, path: &TaskPath) -> Result<(), SourceError> {
+        self.act("delete", &path.0)?;
+        self.0.borrow_mut().tasks.remove(path);
+        Ok(())
+    }
+
+    fn restore(&mut self, path: &TaskPath, _: &str) -> Result<(), SourceError> {
+        panic!("never from here: {path}")
+    }
+
+    fn safety(&mut self, program: &Program) -> Result<Safety, SourceError> {
+        let replaceable = self.0.borrow().replaceable;
+        Ok(match replaceable.filter(|file| program.command.eq_ignore_ascii_case(file)) {
+            Some(file) => Safety::Replaceable(file.into()),
+            None => Safety::Safe,
+        })
+    }
+
+    fn confirm(&mut self, question: &str) -> bool {
+        let mut world = self.0.borrow_mut();
+        world.questions.push(question.into());
+        !world.declines
+    }
+
+    fn user_name(&mut self) -> String {
+        r"PC\Ann".into()
+    }
+}
+
+fn draft(run_as: RunAs) -> TaskDraft {
+    TaskDraft {
+        description: String::new(),
+        enabled: true,
+        run_as,
+        starts: Vec::new(),
+        program: Program {
+            command: r"C:\Tools\tool.exe".into(),
+            arguments: "--all".into(),
+            folder: String::new(),
+        },
+        options: TaskOptions::default(),
+    }
+}
+
+/// A task that has nothing more than its draft.
+fn definition(draft: &TaskDraft) -> TaskDefinition {
+    TaskDefinition {
+        description: draft.description.clone(),
+        author: String::new(),
+        hidden: false,
+        account: "SYSTEM".into(),
+        elevated: draft.run_as.has_full_rights(),
+        triggers: Vec::new(),
+        actions: vec![Action::Program {
+            command: draft.program.command.clone(),
+            arguments: draft.program.arguments.clone(),
+        }],
+        draft: Ok(draft.clone()),
+        kept: Vec::new(),
+        is_ordinary: !draft.run_as.has_full_rights(),
+        xml: format!("<Task>{draft:?}</Task>").into(),
     }
 }
 
@@ -294,6 +400,105 @@ fn tasks() {
     assert_eq!(pc.execute(&[Command::RunTask { path }]), Answer::Refused(Refusal::NothingToDo));
 }
 
+#[test]
+fn a_task_with_full_rights_changes_only_if_the_user_confirms() {
+    let pc = pc();
+    let first = draft(RunAs::System);
+    let second = TaskDraft { description: "New".into(), ..first.clone() };
+    for (change, done) in [
+        (Change::CreateTask(first), r"create \T"),
+        (Change::EditTask(second), r"edit \T"),
+        (Change::DeleteTask, r"delete \T"),
+    ] {
+        if change == Change::DeleteTask {
+            // A deletion that can be undone asks nothing.
+            let mut world = pc.0.borrow_mut();
+            world.tasks.values_mut().for_each(|task| task.kept = vec!["Priority".into()]);
+        }
+        let commands = pc.plan_task(r"\T", change);
+        pc.0.borrow_mut().declines = true;
+        assert_eq!(pc.execute(&commands), Answer::Refused(Refusal::Declined));
+        assert!(pc.done().is_empty(), "{done}");
+        pc.0.borrow_mut().declines = false;
+        assert_eq!(pc.execute(&commands), Answer::Done);
+        assert_eq!(pc.done(), [done]);
+        let questions = pc.0.borrow().questions.clone();
+        assert_eq!(questions.len(), 1, "{done}");
+        assert!(questions[0].contains(r"C:\Tools\tool.exe"), "{}", questions[0]);
+    }
+}
+
+/// Requests that the app would never make: what matters is that nothing happens, not even a question.
+#[test]
+fn hostile_requests_about_tasks_are_refused() {
+    let pc = pc();
+    let old = draft(RunAs::System);
+    let path = |text: &str| TaskPath(text.into());
+    let of_windows = path(r"\Microsoft\Windows\T");
+    {
+        let mut world = pc.0.borrow_mut();
+        world.tasks.insert(path(r"\T"), definition(&old));
+        world.tasks.insert(of_windows.clone(), definition(&old));
+        world.replaceable = Some(r"C:\Users\Ann\a.exe");
+    }
+    let refused = |commands: &[Command]| {
+        let Answer::Refused(refusal) = pc.execute(commands) else { panic!("{commands:?}") };
+        assert!(pc.done().is_empty() && pc.0.borrow().questions.is_empty(), "{commands:?}");
+        refusal
+    };
+    let create = |name: &str, draft: TaskDraft| Command::CreateTask { path: path(name), draft };
+    let runs = |command: &str, arguments: &str| {
+        let program = Program { command: command.into(), arguments: arguments.into(), folder: String::new() };
+        refused(&[create(r"\New", TaskDraft { program, ..old.clone() })])
+    };
+    assert_eq!(runs(r"%windir%\a.exe", ""), Refusal::Flaw(Flaw::Variable));
+    assert_eq!(runs(r"C:\a.exe", "%TEMP%"), Refusal::Flaw(Flaw::Variable));
+    assert_eq!(runs("a.exe", ""), Refusal::Flaw(Flaw::IncompletePath));
+    assert_eq!(runs(r"\\server\share\a.exe", ""), Refusal::Flaw(Flaw::IncompletePath));
+    assert_eq!(runs(r"C:\a.exe", "\u{202E}txt"), Refusal::Flaw(Flaw::HiddenCharacter));
+    assert_eq!(runs(r"C:\a.exe", &"a".repeat(40_000)), Refusal::Flaw(Flaw::TooLong));
+    assert!(matches!(runs(r"C:\Users\Ann\a.exe", ""), Refusal::Replaceable(_)));
+
+    assert_eq!(refused(&[create(r"\T", old.clone())]), Refusal::Exists);
+    refused(&[create(r"\Microsoft\Windows\New", old.clone())]);
+    refused(&[create("New", old.clone())]);
+    refused(&[create(r"\..\New", old.clone())]);
+
+    let xml = definition(&old).xml;
+    let delete =
+        |path: TaskPath, xml: &str| Command::DeleteTask { path, was: Some(old.clone()), xml: xml.into() };
+    assert_eq!(refused(&[delete(of_windows, &xml)]), Refusal::TaskOfWindows);
+    assert_eq!(refused(&[delete(path(r"\Gone"), &xml)]), Refusal::Gone);
+    assert_eq!(refused(&[delete(path(r"\T"), "another one")]), Refusal::Different);
+    // Neither can a request say that a task had something different, nor give it another account.
+    let described = |text: &str| TaskDraft { description: text.into(), ..old.clone() };
+    let edit = |from, to| Command::EditTask { path: path(r"\T"), from, to };
+    assert_eq!(refused(&[edit(described("Invented"), described("New"))]), Refusal::Different);
+    refused(&[edit(old.clone(), TaskDraft { run_as: RunAs::MeWithFullRights, ..described("New") })]);
+}
+
+#[test]
+fn a_whole_definition_and_mixed_requests_are_not_valid() {
+    let pc = pc();
+    pc.0.borrow_mut().tasks.insert(TaskPath(r"\T".into()), definition(&draft(RunAs::Me)));
+    let restore =
+        Command::RestoreTask { path: TaskPath(r"\Old".into()), xml: definition(&draft(RunAs::Me)).xml };
+    let create = pc.plan_task(r"\New", Change::CreateTask(draft(RunAs::System))).remove(0);
+    let run = Command::RunTask { path: TaskPath(r"\New".into()) };
+    let stop = pc.plan("User", &[Change::Stop]).remove(0);
+    for commands in [
+        vec![restore.clone()],
+        vec![restore, create.clone()],
+        vec![create.clone(), create.clone()],
+        vec![create.clone(), run.clone()],
+        vec![run, create.clone()],
+        vec![stop, create],
+    ] {
+        assert_eq!(pc.execute(&commands), Answer::Refused(Refusal::Invalid), "{commands:?}");
+        assert!(pc.done().is_empty() && pc.0.borrow().questions.is_empty());
+    }
+}
+
 /// What the app says, and what it hears.
 struct Stream(io::Cursor<Vec<u8>>, Vec<u8>);
 
@@ -353,6 +558,19 @@ fn a_conversation_over_a_real_pipe() {
     let stop = Order { commands: pc().plan("Base", &[Change::Stop]) };
     for expected in [Answer::Done, Answer::Refused(Refusal::NothingToDo)] {
         protocol::send(&mut app, &stop).unwrap();
+        assert_eq!(protocol::receive::<Answer>(&mut app).unwrap(), expected);
+    }
+    let create = pc().plan_task(r"\T", Change::CreateTask(draft(RunAs::System)));
+    let restore = Command::RestoreTask { path: TaskPath(r"\Old".into()), xml: "<Task/>".into() };
+    // Many times longer than what the pipe holds at once.
+    let long = Command::RestoreTask { path: TaskPath(r"\Old".into()), xml: "x".repeat(60_000).into() };
+    for (commands, expected) in [
+        (create.clone(), Answer::Done),
+        (create, Answer::Refused(Refusal::Exists)),
+        (vec![restore], Answer::Refused(Refusal::Invalid)),
+        (vec![long], Answer::Refused(Refusal::Invalid)),
+    ] {
+        protocol::send(&mut app, &Order { commands }).unwrap();
         assert_eq!(protocol::receive::<Answer>(&mut app).unwrap(), expected);
     }
     drop(app);

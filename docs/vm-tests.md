@@ -5,6 +5,8 @@ previews but does not let the user confirm them.
 
 **Status:** the automatic tests pass on Windows Server 2025 and on Windows 11 for ARM, where the programs run emulated. The tests by
 hand have not been done, and nothing has been tried on Windows 11 for ordinary (x64) PCs.
+The tests about creating, editing and deleting tasks are **written and have not run yet**: until they do, what this page says about them
+is what they are meant to check.
 
 | Date | Where | Result |
 |---|---|---|
@@ -49,8 +51,9 @@ powershell -ExecutionPolicy Bypass -File C:\vm-kit\window.ps1
 `run.ps1` talks directly to the helper. `window.ps1` uses the app as a user would: it selects entries, opens previews, presses
 buttons, and compares the result with what Windows says.
 
-It takes a few minutes. It adds four services and a task made for the tests (`rsvc-test-...`), a user with a random password
-(`rsvctestann`) and the folder `C:\ProgramData\rsvc-test`, and removes them at the end. Script
+It takes a few minutes. It adds four services and some tasks made for the tests (`rsvc-test-...`, and the folder `\rsvc-test\`), two users
+with a random password (`rsvctestann`, `rsvctestbob`) and the folders `C:\ProgramData\rsvc-test` and `rsvc-test` in that of the user, and
+removes them at the end, also after a failure. All the tasks have dates of 2035, so none starts by itself. Script
 and tests refuse to run if the firmware does not say that this is a virtual machine.
 
 | Tested | How |
@@ -64,12 +67,20 @@ and tests refuse to run if the firmware does not say that this is a virtual mach
 | Wrong ways to start the helper | Without a name, with a path instead of a name, with a pipe made by another program |
 | From the window | Start, disable, properties and their undo, for services and a task; the menu of the right button; a preview without confirming; the history |
 | A user as the account, from the window | Password not given, wrong, then right; each request comes in front of the app; the service really runs as that user; the password is not in the history |
+| New tasks *(not run yet)* | Every kind of start with every account, disabled too: Windows, asked through its own objects, says the same as the form; then undo. Local System, Local Service and Network Service also run it |
+| Edited tasks *(not run yet)* | Each field alone and all together, with every account, and the undo: the definition is then the same text, with the same permissions. A disabled task stays disabled |
+| Tasks of other programs *(not run yet)* | With an author, a version, a priority, a network, an idle PC, a restart after a failure and permissions of their own: all this stays the same after every edit. One with a start that the app does not offer cannot be edited |
+| Deleted tasks *(not run yet)* | Put back as they were, enabled or not, also in a folder. One that the app cannot make again: the preview says so, and there is no undo |
+| Requests that the app would not make, about tasks *(not run yet)* | A whole definition, a name that exists or a strange one, a task of Windows, full rights with a program, a folder or a script that the user can replace, also through a link; variables, hidden characters, new lines, long texts; another starting point; an ordinary task that gets full rights. Nothing changes and nobody is asked |
+| The question of the helper *(not run yet)* | It has the name, the program, all the arguments, the folder, the account and the start; a shell has a stronger one; answering no changes nothing |
+| A user without administrator rights *(not run yet)* | Creates, edits and deletes their own tasks without the helper. Windows refuses the others whatever the app asks, and refuses to edit, disable, start or delete a task with full rights made by the helper for that user, and to touch its file |
+| Tasks from the window *(not run yet)* | New task, edit, delete and their undo; the copy of what was deleted; with full rights, answering no and then yes |
 | Closing the app while a service is stopping | The app closes at once, the helper completes the change and ends, and the next start says that the result is not known |
 
 ## Tests by hand
 
 These need the permission prompt, so they are done with the app started normally, **not** as administrator. First add the test
-services and task with `run.ps1 -Prepare`; at the end remove them with `run.ps1 -Remove`.
+services and tasks with `run.ps1 -Prepare`; at the end remove them with `run.ps1 -Remove`.
 
 | # | Do | Expected |
 |---|---|---|
@@ -83,9 +94,25 @@ services and task with `run.ps1 -Prepare`; at the end remove them with `run.ps1 
 | 8 | Repeat 1 from a standard account, answering the prompt with the password of the administrator | "Done" |
 | 9 | Stop a sensitive service, such as Windows Update, and undo it | Strong warning, then as before |
 | 10 | Change the account of "RSVC test: base" to Local Service, then to a user, and undo both | The question and the request for the password come in front of the app |
+| 11 | Create a task that runs as you, edit it, delete it and undo each time | "Done", with no prompt and no other window |
+| 12 | Create a task as Local System with `C:\Windows\System32\PING.EXE` | One prompt, then the question in front of the app. "No" is the usual answer: `Enter` alone creates nothing |
+| 13 | The same, with arguments of about 490 characters | All of them can be read, in one window or in more, also with the text of Windows at 150% |
+| 14 | Repeat 12 from a standard account with "You, with administrator rights", answering the prompt with the password of an administrator | The question and the Task Scheduler of Windows name the user of the app, not the administrator |
+| 15 | Create a task that runs as you a few minutes later, and one at your sign-in. Wait, then sign out and in | Both ran. Last run and result are right |
+| 16 | Create a task as Local System at the startup of the PC, with a delay of 1 minute. Restart | It ran, also before signing in |
+| 17 | On a laptop, or by changing the battery of the virtual machine: a new task on battery, then the same without that option | The first runs, the second does not |
+| 18 | Create a task for a time when the virtual machine is off | It runs soon after the start |
+| 19 | Try to press "Yes" in the question with a program without administrator rights | It does not work |
+| 20 | Delete "other-system" (folder `rsvc-test`), then import the copy from `%LOCALAPPDATA%\RustyServices\deleted` in the Task Scheduler of Windows | The preview warns that there is no undo. The imported task has the same settings |
+| 21 | Delete a task of yours, close the app, open it and undo | The task is back |
+| 22 | Edit "other-mine" (folder `rsvc-test`), and look at it in the Task Scheduler of Windows before and after (View > Show Hidden Tasks) | Only what was changed is different |
+| 23 | Fill in the form with the keyboard only, then with Narrator | Every box and choice has its name, and what is wrong is read |
 
 The automatic tests already cover what 2, 3 and 5 do after the prompt. Still never tried are the prompt itself,
 accepted (1), refused (4, 6) and answered by another user (8), the helper that closes by itself (7), a sensitive service (9) and the
 windows of a helper started through the prompt (10).
+
+For the tasks, 11 to 14 and 19 need the prompt too. 15 to 18 need a person who signs in, a restart or a battery. No test can say whether a
+person reads the question before pressing "Yes", nor see the short moment between the last check and the writing.
 
 Test 8 matters: there the helper runs as a different user, and has to reach a pipe made by the first one.

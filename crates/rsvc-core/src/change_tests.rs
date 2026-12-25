@@ -389,6 +389,10 @@ fn task(state: TaskState) -> (Snapshot, EntryId) {
             elevated: true,
             triggers: vec![Trigger::new(TriggerKind::SignIn)],
             actions: vec![Action::Program { command: "report.exe".into(), arguments: "/all".into() }],
+            draft: Err(Uneditable::OtherAccount),
+            kept: Vec::new(),
+            is_ordinary: false,
+            xml: "<Task/>".into(),
         }),
         provenance: Loadable::Ready(Provenance { origin: Origin::Windows, file: "".into() }),
     };
@@ -401,9 +405,9 @@ fn tasks() {
         let (pc, id) = task(state);
         offers(&pc, &id).possible
     };
-    assert_eq!(possible(TaskState::Ready), [Change::RunTask, Change::DisableTask]);
-    assert_eq!(possible(TaskState::Running), [Change::StopTask, Change::DisableTask]);
-    assert_eq!(possible(TaskState::Disabled), [Change::EnableTask]);
+    assert_eq!(possible(TaskState::Ready), [Change::RunTask, Change::DisableTask, Change::DeleteTask]);
+    assert_eq!(possible(TaskState::Running), [Change::StopTask, Change::DisableTask, Change::DeleteTask]);
+    assert_eq!(possible(TaskState::Disabled), [Change::EnableTask, Change::DeleteTask]);
     assert_eq!(possible(TaskState::Unknown), []);
 
     let (ready, id) = task(TaskState::Ready);

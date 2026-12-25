@@ -197,12 +197,18 @@ pub enum Command {
     SetTaskEnabled { path: TaskPath, from: bool, to: bool },
     RunTask        { path: TaskPath },
     StopTask       { path: TaskPath },
+    CreateTask     { path: TaskPath, draft: TaskDraft },
+    EditTask       { path: TaskPath, from: TaskDraft, to: TaskDraft },
+    DeleteTask     { path: TaskPath, was: Option<TaskDraft>, xml: Arc<str> }, // `was`: only if it says everything
+    RestoreTask    { path: TaskPath, xml: Arc<str> }, // never accepted by the helper
 }
 ```
 
 A change can hold up to three commands for the same entry, such as "stop" and "set to manual". Stopping always comes first and starting
 last, because a disabled service cannot start. The account comes before the other properties: it is the only one that the user can
 still refuse, and nothing has to be left half done. `then` is used only by an undo: the dependents to start again.
+
+The last four are always alone in their change: see [below](#creating-editing-and-deleting-tasks).
 
 `from` and the lists of names record what the user saw. If reality differs when the helper gets there, it
 changes nothing and the app says why.
@@ -218,14 +224,39 @@ the result is not known, and the history says so.
 
 If the app closes, the helper completes the change it is making and then ends.
 
+### Creating, editing and deleting tasks
+
+What can be chosen about a task is a `TaskDraft` (`rsvc_core::task_draft`): description, enabled or not, who it runs as, starts, one
+program with its arguments and its folder, options. `check` says what is wrong with it, with the same words in the form and in a refusal.
+
+A draft is made from an existing task only if it says exactly what its definition says about these things. Otherwise the task cannot be
+edited, and the details say why. The other settings do not prevent an edit: they stay as they are, and the preview names them.
+
+There are two ways, and `Router` (`rsvc-engine`) chooses between them after reading the task again:
+
+| | Who writes it | Permission |
+|---|---|---|
+| **Ordinary task**: it runs as the user of the app, only while signed in, with normal rights | The app, in the worker that makes the changes | None. If Windows refuses, for example because an administrator owns it, the helper |
+| **Task with full rights**: the user with administrator rights, Local System, Local Service, Network Service | The helper | The permission prompt, then a [yes in the window of the helper](security.md#tasks-with-full-rights) |
+
+Both use the same code, `rsvc_core::task_change`: read the task again, work out the plan again, ask if needed, check once more after the
+answer, write, read back. What would be refused is refused before the permission prompt.
+
+- **Creating** fails if there is already a task with that name.
+- **Editing** changes the text of the present definition only where it differs. What comes out is read again before and after giving it
+  to Windows: if anything else was lost, the edit is refused or the previous definition is put back.
+- **Deleting** comes after writing a copy of the definition in `%LOCALAPPDATA%\RustyServices\deleted\`, in a file that Windows can
+  import, such as `12 Backup.xml`: the number is that of the change in the history. If the copy cannot be written, nothing is deleted.
+  The copies are never removed by the app.
+
 ### History and undo
 
 The history is a file with one JSON record per line, in `%LOCALAPPDATA%\RustyServices\history.jsonl`. Lines are only added: a
 change is written before it is made, and again with its result. The last line with the same number counts, and a damaged line does
 not hide the others.
 The app writes it, not the helper: an elevated process should not write to a folder the user controls.
-A record left "pending" by a crash is checked against the real state at the next start. A start type, or a task that is enabled,
-proves what happened. A service that runs or not proves nothing, and the record says that the result is not known.
+A record left "pending" by a crash is checked against the real state at the next start. A start type, a task that is enabled or the settings of a task
+prove what happened. A service that runs or not proves nothing, and the record says that the result is not known.
 
 | Change | Undo |
 |---|---|
@@ -234,7 +265,13 @@ proves what happened. A service that runs or not proves nothing, and the record 
 | Service started | Stops it. The services started because it needed them stay as they are |
 | Service stopped | Starts it, and the dependents that were running |
 | Service restarted, task stopped | Nothing to put back |
+| Task created | Deletes it, if nobody changed it in the meantime. Enabling or disabling it does not count |
+| Task edited | Writes back the previous values, if nobody changed them in the meantime |
+| Ordinary task deleted | Puts back its whole definition, from the history |
+| Task with full rights deleted | Makes it again from its draft, only if the draft says everything about it. Otherwise it is not possible, and the preview says so before the deletion |
 | Task run | Not possible: what it did stays done. The preview says so |
+
+A task that is put back has no past: Windows forgets its last run and its result when it is deleted.
 
 An undo is a normal change: it goes through the same preview, policy and read-back. It does not overwrite what somebody changed
 in the meantime: a start type that is no longer the one we set is left alone, and the app says so.
@@ -255,5 +292,5 @@ in the meantime: a start type that is no longer the one we set is left alone, an
 | `rsvc-engine` | Fake sources: slow, failing, denied, entries that appear and disappear |
 | `rsvc-services`, `rsvc-tasks` | Read-only tests on the real system, safe on any PC |
 | `rsvc-helper` | On an invented PC: changes, failures, slow services, out-of-date and malformed requests, a conversation over a real pipe |
-| Real changes | **[Only in a virtual machine](vm-tests.md)**, on services and a task made for the tests |
+| Real changes | **[Only in a virtual machine](vm-tests.md)**, on services and tasks made for the tests |
 | UI | gpui-kit headless tests, then by hand |

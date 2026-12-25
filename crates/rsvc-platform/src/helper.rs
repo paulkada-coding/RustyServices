@@ -8,9 +8,10 @@ use rsvc_core::{
 };
 use std::{
     fs::File,
-    io,
+    io::{self, Write as _},
     os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle},
     path::{Path, PathBuf},
+    thread,
     time::Duration,
 };
 use windows::{
@@ -41,14 +42,15 @@ pub struct Helper {
 
 impl ChangeSource for Helper {
     fn execute(&mut self, commands: &[Command]) -> Result<Answer, ChangeError> {
-        let order = Order { commands: commands.to_vec() };
-        let asks_user = commands.iter().any(|command| matches!(command, Command::SetAccount { .. }));
+        // Before anything else: a request that cannot be sent must not show the permission prompt.
+        let request = encode(commands)?;
+        let asks_user = commands.iter().any(Command::asks_user);
         if asks_user && self.channel.is_some() {
             let_others_come_forward();
         }
         // It may have closed in the meantime. A message that cannot be written was not received, so it can be repeated.
         if let Some(mut channel) = self.channel.take()
-            && protocol::send(&mut channel, &order).is_ok()
+            && channel.write_all(&request).is_ok()
         {
             return self.answer(channel);
         }
@@ -57,7 +59,7 @@ impl ChangeSource for Helper {
         if asks_user {
             let_others_come_forward();
         }
-        protocol::send(&mut channel, &order).map_err(not_sent)?;
+        channel.write_all(&request).map_err(not_sent)?;
         self.answer(channel)
     }
 }
@@ -68,6 +70,18 @@ impl Helper {
         self.channel = Some(channel);
         Ok(answer)
     }
+}
+
+/// The message as it travels.
+fn encode(commands: &[Command]) -> Result<Vec<u8>, ChangeError> {
+    let mut message = Vec::new();
+    // In memory nothing else can go wrong.
+    protocol::send(&mut message, &Order { commands: commands.to_vec() }).map_err(|_| {
+        let message = "This change is too long to be sent to the program that makes it, so nothing was changed. It can \
+                       happen with a task that has a very long definition: use the Task Scheduler of Windows for it.";
+        ChangeError::NotSent(Problem { code: 0, message: message.into() })
+    })?;
+    Ok(message)
 }
 
 fn not_sent(error: io::Error) -> ChangeError {
@@ -84,7 +98,14 @@ pub enum Prompt {
 /// Starts the helper through the permission prompt, and returns when the user has answered.
 pub fn ask_elevated(argument: &str) -> io::Result<Prompt> {
     let program = helper_path()?;
-    let (file, argument) = (HSTRING::from(program.as_path()), HSTRING::from(argument));
+    // In a thread of its own: this function of Windows wants COM in a way, and the tasks, which the caller can already be
+    // using, in another.
+    thread::scope(|scope| scope.spawn(|| run_elevated(&program, argument)).join())
+        .unwrap_or_else(|_| Err(io::Error::other("the permission could not be asked")))
+}
+
+fn run_elevated(program: &Path, argument: &str) -> io::Result<Prompt> {
+    let (file, argument) = (HSTRING::from(program), HSTRING::from(argument));
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
@@ -156,4 +177,29 @@ pub fn is_our_app(program: &Path) -> bool {
     expected.is_ok_and(|expected| {
         expected.to_string_lossy().to_lowercase() == program.to_string_lossy().to_lowercase()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rsvc_core::model::TaskPath;
+
+    fn delete(length: usize) -> Vec<Command> {
+        vec![Command::DeleteTask { path: TaskPath(r"\T".into()), was: None, xml: "x".repeat(length).into() }]
+    }
+
+    #[test]
+    fn a_request_arrives_as_it_was() {
+        let commands = delete(1000);
+        let order: Order = protocol::receive(&mut &encode(&commands).unwrap()[..]).unwrap();
+        assert_eq!(order.commands, commands);
+    }
+
+    /// It ends before looking for the other program: this test does not start it.
+    #[test]
+    fn a_request_that_is_too_long_is_explained_without_asking_for_a_permission() {
+        let error = Helper::default().execute(&delete(70_000)).unwrap_err();
+        let ChangeError::NotSent(problem) = error else { panic!("{error:?}") };
+        assert!(problem.to_string().contains("nothing was changed"), "{problem}");
+    }
 }

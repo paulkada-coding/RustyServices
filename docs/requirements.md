@@ -22,16 +22,20 @@
 | R10 | Preview before every change, history and undo after it | M3 |
 | R11 | Optional replacement of `services.msc` and `taskschd.msc`, each with its own switch, reversible | M4 |
 | R12 | "Open the Windows version" is always available | M1 |
+| R13 | Create, edit and delete a task: its starts, one program, its options | M3 |
 
 ## Out of scope for the first release
 
 - Creating or deleting services, and changing their executable.
-- Creating, editing or deleting tasks. Their XML can be viewed and exported.
+- For tasks, what needs more than one program, a saved password or another user, and the starts that are not a time, a sign-in or the
+  startup, such as an event or an idle PC. The Windows console can do it, and is one click away.
+- Creating, editing or deleting the tasks of Windows, those in `\Microsoft\Windows\`.
 - Kernel and file-system drivers.
 - Remote computers.
 - "Optimize my PC" buttons or automatic advice to disable things.
 
-The first two are left out because a mistake there is hard or impossible to undo.
+Services are left out because a mistake there is hard or impossible to undo. For the tasks of the second line the app could not
+promise an undo, because Windows does not give a password back.
 
 ## Performance targets
 
