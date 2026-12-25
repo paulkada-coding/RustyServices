@@ -9,6 +9,7 @@ use crate::{
         TaskDefinition, TaskPath, TaskStatus,
     },
     protocol::Answer,
+    task_draft::{Program, TaskDraft},
 };
 use serde::{Deserialize, Serialize};
 use std::{fmt, sync::Arc};
@@ -115,11 +116,36 @@ pub trait ServiceControl: ServiceSource {
     fn set_on_failure(&mut self, name: &ServiceName, to: &OnFailure) -> Result<(), SourceError>;
 }
 
-/// Changes the tasks. Only `rsvc-helper` uses it.
+/// Changes the tasks. `rsvc-helper` uses it, and the app for the ordinary tasks of its user.
 pub trait TaskControl: TaskSource {
     fn set_enabled(&mut self, path: &TaskPath, enabled: bool) -> Result<(), SourceError>;
     fn run(&mut self, path: &TaskPath) -> Result<(), SourceError>;
     fn stop(&mut self, path: &TaskPath) -> Result<(), SourceError>;
+    /// An error if there is already a task there.
+    fn create(&mut self, path: &TaskPath, draft: &TaskDraft) -> Result<(), SourceError>;
+    /// Writes in the present definition only what differs from `to`, then reads it again. If Windows lost something else, it
+    /// puts the previous one back and gives an error.
+    fn edit(&mut self, path: &TaskPath, to: &TaskDraft) -> Result<(), SourceError>;
+    fn delete(&mut self, path: &TaskPath) -> Result<(), SourceError>;
+    /// Only the app uses it. An error if there is already a task there.
+    fn restore(&mut self, path: &TaskPath, xml: &str) -> Result<(), SourceError>;
+    /// Whether other programs can replace what this one runs.
+    fn safety(&mut self, program: &Program) -> Result<Safety, SourceError>;
+    /// Asks the user, in a window that other programs cannot touch. Only the program with administrator rights uses it.
+    fn confirm(&mut self, question: &str) -> bool;
+    /// The name of the user of the app, to be shown in that window.
+    fn user_name(&mut self) -> String;
+}
+
+/// About the files that a program runs, for a task with full rights.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Safety {
+    /// Only administrators can replace them.
+    Safe,
+    /// It runs commands, such as PowerShell: the files that are named are safe, but it could use others.
+    Commands,
+    /// This file can be replaced by any program.
+    Replaceable(Arc<str>),
 }
 
 /// Why there is no answer to a request for a change.
@@ -142,4 +168,6 @@ pub trait ChangeSource {
 pub trait HistoryStore {
     fn read(&mut self) -> Result<crate::history::History, Problem>;
     fn add(&mut self, record: &Record) -> Result<(), Problem>;
+    /// Writes the definition of a task that is going to be deleted in a file of its own, which Windows can import.
+    fn keep_definition(&mut self, id: u64, name: &str, xml: &str) -> Result<(), Problem>;
 }

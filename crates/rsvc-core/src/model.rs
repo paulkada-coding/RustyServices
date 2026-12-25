@@ -3,6 +3,7 @@
 use crate::{
     history::History,
     source::{Problem, SourceError, UnreadableFolder},
+    task_draft::{TaskDraft, Uneditable},
     time::LocalTime,
 };
 use serde::{Deserialize, Serialize};
@@ -383,6 +384,14 @@ pub struct TaskDefinition {
     pub elevated: bool,
     pub triggers: Vec<Trigger>,
     pub actions: Vec<Action>,
+    /// What can be edited, or why nothing can.
+    pub draft: Result<TaskDraft, Uneditable>,
+    /// Settings that are not in the draft and are not the usual ones, as Windows calls them. An edit leaves them as they are.
+    pub kept: Vec<String>,
+    /// It runs as the user of the app, only while signed in, with normal rights: the app can change it by itself.
+    pub is_ordinary: bool,
+    /// The whole definition, as Windows writes it.
+    pub xml: Arc<str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

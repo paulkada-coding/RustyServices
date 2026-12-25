@@ -9,6 +9,7 @@ use crate::{
     },
     policy::{self, Class},
     row::{EntryId, start_text},
+    task_draft::{Flaw, TaskDraft, Uneditable},
     words,
 };
 use serde::{Deserialize, Serialize};
@@ -31,6 +32,12 @@ pub enum Change {
     DisableTask,
     RunTask,
     StopTask,
+    /// The entry is the path that it will have.
+    CreateTask(TaskDraft),
+    EditTask(TaskDraft),
+    DeleteTask,
+    /// Undo only: puts back a deleted ordinary task from its whole definition.
+    RestoreTask(Arc<str>),
 }
 
 /// What will be executed: a closed list. The lists of names and the `from` values record what the user saw. If the
@@ -80,6 +87,28 @@ pub enum Command {
     StopTask {
         path: TaskPath,
     },
+    CreateTask {
+        path: TaskPath,
+        draft: TaskDraft,
+    },
+    /// Only what differs is written: the rest of the definition stays as it is. `run_as` cannot differ.
+    EditTask {
+        path: TaskPath,
+        from: TaskDraft,
+        to: TaskDraft,
+    },
+    /// `xml` is the whole definition: what the user saw, and the copy that stays in the history.
+    DeleteTask {
+        path: TaskPath,
+        /// If it says everything about the task, which can then be made again from it.
+        was: Option<TaskDraft>,
+        xml: Arc<str>,
+    },
+    /// Never accepted by the program with administrator rights: only the app does it, for the ordinary tasks of its user.
+    RestoreTask {
+        path: TaskPath,
+        xml: Arc<str>,
+    },
 }
 
 /// Why a change is not possible. The text is a complete sentence.
@@ -116,6 +145,16 @@ pub enum Refusal {
     Different,
     /// This service depends on it too, and the preview did not say it.
     AlsoAffects(Arc<str>),
+    /// There is already a task with this name.
+    Exists,
+    /// It is in the folder of Windows: its tasks are not created, edited or deleted from here.
+    TaskOfWindows,
+    Uneditable(Uneditable),
+    Flaw(Flaw),
+    /// With full rights: a program without administrator rights could replace this file after the user said yes.
+    Replaceable(Arc<str>),
+    /// Undo only: the app does not know everything that the deleted task had.
+    CannotRestore,
     /// Not a request that this app can make.
     Invalid,
 }
