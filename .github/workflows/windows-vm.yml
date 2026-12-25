@@ -1,0 +1,67 @@
+# The tests by hand, without hands: installs Windows 11 in a virtual machine on a computer of GitHub, and uses it from the outside.
+# See docs/vm-tests.md.
+name: Windows 11 in a virtual machine
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Build the app, the tests and the installer
+        shell: powershell
+        run: |
+          .\tools\vm\build-kit.ps1
+          .\tools\installer\build.ps1
+          Copy-Item target\installer\*-setup.exe target\vm-kit\setup.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vm-kit
+          path: target/vm-kit
+          retention-days: 3
+  windows:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: vm-kit
+          path: vm-kit
+      - name: What this computer has
+        run: |
+          lscpu | grep -E 'Model name|Virtualization|^CPU\(s\)'; free -g | head -2; df -h / /mnt; ls -l /dev/kvm
+      - name: Virtual machines
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils ovmf genisoimage > /dev/null
+          qemu-system-x86_64 --version | head -1
+      - name: Room for the disk
+        run: |
+          # Large tools that are not needed here. The computer is thrown away.
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet /opt/hostedtoolcache/CodeQL
+          folder=$(df --output=avail,target / /mnt | tail -n +2 | sort -n | tail -1 | awk '{print $2}')
+          sudo mkdir -p "${folder%/}/vm" && sudo chown "$USER" "${folder%/}/vm"
+          echo "VM=${folder%/}/vm" >> "$GITHUB_ENV"; df -h "$folder"
+      - name: Start the installation
+        run: bash tools/vm/windows/start.sh "$VM" vm-kit
+      - name: Install Windows and do the tests
+        run: python3 tools/vm/windows/hand.py "$VM" pictures
+      - name: At the end
+        if: always()
+        run: ls -lsh "$VM" || true; df -h "$VM" || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures
+          path: pictures
+          retention-days: 14

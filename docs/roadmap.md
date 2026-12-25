@@ -39,10 +39,10 @@ test PCs.
 ## M3: Changes
 
 1. **Plans and previews (done)**: policy, effects of every change, history file, undo. The app shows the preview and cannot confirm it.
-2. **Real changes (automatic tests passed, those by hand missing)**: `rsvc-helper`, the pipe, reading the state back, the History view. The confirm button stays off
-   until the [tests in a virtual machine](vm-tests.md) pass. The [properties of a service](ui.md#properties-of-a-service) were added
-   later: start type, account and what happens if it fails. All pass their automatic tests.
-   Creating, editing and deleting [tasks](ui.md#new-task-and-edit) was added too: its automatic tests pass, those by hand are missing.
+2. **Real changes (done)**: `rsvc-helper`, the pipe, reading the state back, the History view. On since 2026-12-25,
+   when the [tests in a virtual machine](vm-tests.md) passed. The [properties of a service](ui.md#properties-of-a-service) were added
+   later: start type, account and what happens if it fails. All pass their tests.
+   Creating, editing and deleting [tasks](ui.md#new-task-and-edit) was added too: its automatic tests pass.
    [Unlocking](ui.md#the-right-side-of-the-status-bar) the administrator rights from the status bar is written, and its tests have not run yet.
 3. **[Distribution](distribution.md)**: installer in `Program Files` (automatic test passed), code signing (to be chosen).
 
@@ -51,7 +51,8 @@ the helper are refused, and closing the app halfway through a change leaves a co
 
 ## M4: Replacement of the consoles
 
-`rsvc-launcher` and the two switches in the `⋯` menu are written, together with their [test](distribution.md#installer), which has not run yet.
+`rsvc-launcher` and the two switches in the `⋯` menu are written, and pass their [automatic test](https://github.com/paulkada-coding/RustyServices/actions/runs/51776109123).
+On Windows 11, with the permission prompt, `Win+R` and the Start menu, [they pass too](https://github.com/paulkada-coding/RustyServices/actions/runs/51780555041).
 
 **Done when**, in a virtual machine, `services.msc` and `taskschd.msc` open the app from Start and from `Win+R`, every other
 console in `System32` still opens as before, and turning the options off or uninstalling restores the original association
