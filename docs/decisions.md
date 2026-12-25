@@ -80,10 +80,16 @@ says so.
 | 78 | 2026-12-25 | New tasks go in the root folder. One that is put back goes where it was | One choice less in the form; a normal user cannot write in most of the other folders |
 | 79 | 2026-12-25 | The first version offers the common starts (once, daily, weekly, monthly, at sign-in, at startup) and one program. The rest is left to the Windows console | They cover most of the tasks that people make by hand. Every other kind needs its own form, its own checks and its own undo |
 | 80 | 2026-12-25 | A new task runs also on battery, and as soon as possible if its time was missed. Windows proposes the opposite | A task that silently does not run is the most common surprise with the Task Scheduler |
+| 81 | 2026-12-25 | The administrator rights can be unlocked from the status bar, until the user locks or closes the app. The app is not restarted: its helper stays | Asked by the user, who preferred it to a restart as administrator, as in HyperTask. Decision 4 stays: only the helper is elevated |
+| 82 | 2026-12-25 | How long the helper stays is an argument of its command line, not a message | It is decided before the permission prompt. A program that controls the app cannot make a helper stay that was started for one change |
+| 83 | 2026-12-25 | The status bar says "Administrator" whenever a helper is running, also for the 5 minutes after a change, and pressing it always locks | It says how things are. Pressing it to stay unlocked would be the opposite of what the same button does a moment later |
+| 84 | 2026-12-25 | The unlock is not remembered and has no longest time | It has to be a choice of each time. A limit would surprise who is working, and would not stop a hostile program, which acts at once ([risks](security.md#unlocked)) |
+| 85 | 2026-12-25 | The numbers of the helper are only in the hint, apart from those of the app | It is another program, there only at times: the sum would jump without a reason that can be seen |
 
 ## Open questions
 
 | Question | Proposal | Needed by |
 |---|---|---|
 | **Code signing**: which certificate, and at what cost | SignPath Foundation, free; otherwise Certum ([comparison](distribution.md#signature)) | M3 |
+| **Tasks that only administrators can see**: show them while unlocked? | First count them in a virtual machine and on a real PC. If they are few or only of Windows, just say that some can be missing; otherwise names first, and the rest only for the selected one | After M3 |
 | **Virtual machine** for testing changes. Windows Home does not include Hyper-V | VirtualBox or VMware | M3 |

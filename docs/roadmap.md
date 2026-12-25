@@ -43,6 +43,7 @@ test PCs.
    until the [tests in a virtual machine](vm-tests.md) pass. The [properties of a service](ui.md#properties-of-a-service) were added
    later: start type, account and what happens if it fails. All pass their automatic tests.
    Creating, editing and deleting [tasks](ui.md#new-task-and-edit) was added too: its automatic tests pass, those by hand are missing.
+   [Unlocking](ui.md#the-right-side-of-the-status-bar) the administrator rights from the status bar is written, and its tests have not run yet.
 3. **[Distribution](distribution.md)**: installer in `Program Files` (automatic test passed), code signing (to be chosen).
 
 **Done when**, in a virtual machine, every command and its undo work on the test services and tasks, all hostile requests to

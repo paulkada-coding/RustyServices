@@ -8,6 +8,9 @@ hand have not been done, and nothing has been tried on Windows 11 for ordinary (
 The tests about creating, editing and deleting tasks pass since 2026-12-25 on Windows Server 2025 and on Windows 11 for ARM
 ([run](https://github.com/paulkada-coding/RustyServices/actions/runs/51810056456)). Those by hand, from 11 on, have not been done.
 
+The tests about [unlocking and locking](ui.md#the-right-side-of-the-status-bar) are **written and have not run yet**: until they do, what this
+page says about them is what they are meant to check.
+
 | Date | Where | Result |
 |---|---|---|
 | 2026-12-24 | GitHub Actions, Windows Server 2025 | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51596584817): 105 checks, all passed |
@@ -51,7 +54,8 @@ powershell -ExecutionPolicy Bypass -File C:\vm-kit\window.ps1
 `run.ps1` talks directly to the helper. `window.ps1` uses the app as a user would: it selects entries, opens previews, presses
 buttons, and compares the result with what Windows says.
 
-It takes a few minutes. It adds four services and some tasks made for the tests (`rsvc-test-...`, and the folder `\rsvc-test\`), two users
+It takes about ten minutes, also because two helpers have to stay idle for more than five.
+It adds four services and some tasks made for the tests (`rsvc-test-...`, and the folder `\rsvc-test\`), two users
 with a random password (`rsvctestann`, `rsvctestbob`) and the folders `C:\ProgramData\rsvc-test` and `rsvc-test` in that of the user, and
 removes them at the end, also after a failure. All the tasks have dates of 2035, so none starts by itself. Script
 and tests refuse to run if the firmware does not say that this is a virtual machine.
@@ -75,7 +79,10 @@ and tests refuse to run if the firmware does not say that this is a virtual mach
 | The question of the helper | It has the name, the program, all the arguments, the folder, the account and the start; a shell has a stronger one; answering no changes nothing |
 | A user without administrator rights | Creates, edits and deletes their own tasks without the helper. Windows refuses the others whatever the app asks, and refuses to edit, disable or delete a task with full rights made by the helper for that user, and to touch its file. The user can start it only if it runs as them |
 | Tasks from the window | New task, edit, delete and their undo; the copy of what was deleted; with full rights, answering no and then yes |
-| Closing the app while a service is stopping | The app closes at once, the helper completes the change and ends, and the next start says that the result is not known |
+| Unlocking and locking *(not run yet)* | The same helper makes several changes; the rules and the questions about accounts are still there; locking ends its process, and the next change starts another one. One started by a change cannot be told to stay. If somebody closes it, it is known at once. Also with the messages that make no sense |
+| How long the helper stays *(not run yet)* | After 5 minutes and a half without requests, the one started by a change has ended by itself, and the unlocked one still answers |
+| Unlocking and locking from the window *(not run yet)* | What the button says, compared with the processes that are running; locking while a service is stopping waits for the end of the change; what the app uses is read by a screen reader |
+| Closing the app while a service is stopping | With the helper unlocked. The app closes at once, the helper completes the change and ends, and the next start says that the result is not known |
 
 ## Tests by hand
 
@@ -107,10 +114,21 @@ services and tasks with `run.ps1 -Prepare`; at the end remove them with `run.ps1
 | 21 | Delete a task of yours, close the app, open it and undo | The task is back |
 | 22 | Edit "other-mine" (folder `rsvc-test`), and look at it in the Task Scheduler of Windows before and after (View > Show Hidden Tasks) | Only what was changed is different |
 | 23 | Fill in the form with the keyboard only, then with Narrator | Every box and choice has its name, and what is wrong is read |
+| 24 | Press "Standard" and accept the prompt. Make two changes, waiting 6 minutes before the second | "Administrator". No other prompt |
+| 25 | Press "Administrator" | "Standard", and `rsvc-helper.exe` is no longer in Task Manager. The next change asks for permission |
+| 26 | Press "Standard" and **refuse** the prompt | "Asking…", then "Standard" again, without a message |
+| 27 | Make a change with "Standard" and accept the prompt. Look at the button, then wait 6 minutes | "Administrator", with the hint about the 5 minutes, then "Standard" by itself |
+| 28 | Unlock, then end `rsvc-helper.exe` from Task Manager | "Standard" at once, with a message |
+| 29 | Unlock, start "RSVC test: slow to stop", stop it, and lock at once | "Administrator" until the change ends, then "Standard" |
+| 30 | Unlock, change the account of "RSVC test: base" to Local Service, and answer "No" in the question | The question is there also while unlocked. Nothing changes |
+| 31 | Repeat 24 and 25 from a standard account, answering the prompt with the password of an administrator. While unlocked create a task with "You, with administrator rights" | The same. The question and the Task Scheduler of Windows name the user of the app, not the administrator |
+| 32 | Unlock and close the app | `rsvc-helper.exe` ends too |
 
 The automatic tests already cover what 2, 3 and 5 do after the prompt. Still never tried are the prompt itself,
 accepted (1), refused (4, 6) and answered by another user (8), the helper that closes by itself (7), a sensitive service (9) and the
 windows of a helper started through the prompt (10).
+
+Unlocking has the same limit: the automatic tests have administrator rights from the start, so 24 to 32 are the only ones with a real prompt.
 
 For the tasks, 11 to 14 and 19 need the prompt too. 15 to 18 need a person who signs in, a restart or a battery. No test can say whether a
 person reads the question before pressing "Yes", nor see the short moment between the last check and the writing.
