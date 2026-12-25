@@ -65,6 +65,8 @@ measured.
 | The same, with the files already in memory | 2.3 s |
 | The same, in the app, just after a new version was compiled | 13.6 s |
 
+The programs that start at sign-in are measured in [their design](startup.md#measurements).
+
 ## Services
 
 | Purpose | Function | Rights |

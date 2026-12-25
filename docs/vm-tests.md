@@ -4,8 +4,8 @@ Changes are tested only here, never on a real PC. A new command is turned on in 
 only when it passes here.
 
 **Status:** everything on this page passes: the automatic tests on Windows Server 2025, on Windows 11 for ARM, where the programs run
-emulated, and on Windows 11 for ordinary (x64) PCs; the tests by hand, done [without hands](#without-hands), on the last one. These have
-run once.
+emulated, and on Windows 11 for ordinary (x64) PCs; the tests by hand, done [without hands](#without-hands), on the last one,
+twice.
 
 The automatic tests about creating, editing and deleting tasks pass on the first two
 ([run](https://github.com/paulkada-coding/RustyServices/actions/runs/51810056456)). Those by hand, from 11 on, have not run yet.
@@ -22,6 +22,7 @@ The tests about [unlocking and locking](ui.md#the-right-side-of-the-status-bar),
 | 2026-12-25 | The same two | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51770912658), with the menu of the right button: 273 checks and 19 steps from the window, all passed on both |
 | 2026-12-25 | The same two | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51780554899), with the second request for a password in front of the app: everything passed on both |
 | 2026-12-25 | GitHub Actions, Windows 11 Enterprise (x64) in a virtual machine | [Tests by hand without hands](https://github.com/paulkada-coding/RustyServices/actions/runs/51780555041): all ten, the consoles from `Win+R` and Start, and the automatic tests of the commands. Everything passed |
+| 2026-12-25 | The same, with the normal installer and the changes turned on | [The same tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51809755720): everything passed |
 
 The pictures of the run 51770912658 show a problem that no step noticed: after a wrong password, the second request opened behind the app, and
 the test brought it to the front by itself. The app now lets it come forward, and the test checks it.

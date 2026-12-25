@@ -87,6 +87,12 @@ says so.
 | 83 | 2026-12-25 | The status bar says "Administrator" whenever a helper is running, also for the 5 minutes after a change, and pressing it always locks | It says how things are. Pressing it to stay unlocked would be the opposite of what the same button does a moment later |
 | 84 | 2026-12-25 | The unlock is not remembered and has no longest time | It has to be a choice of each time. A limit would surprise who is working, and would not stop a hostile program, which acts at once ([risks](security.md#unlocked)) |
 | 85 | 2026-12-25 | The numbers of the helper are only in the hint, apart from those of the app | It is another program, there only at times: the sum would jump without a reason that can be seen |
+| 86 | 2026-12-25 | Another tool of Windows enters this app only if it helps to answer "what starts by itself, what does it do, why did it fail?", and if its changes can be undone. The first is that of the startup apps ([design](startup.md)) | A copy of every console would have no purpose of its own, and could not promise an undo: disks and registry stay out |
+| 87 | 2026-12-25 | The programs that start at sign-in are in a third tab, "Startup apps" | It is the name that Windows uses |
+| 88 | 2026-12-25 | The entries of every user can be changed too, with the permission prompt. Those of the user are changed by the app, never by the helper | Many programs write there. On a standard account the helper runs as another person, and would change their entries |
+| 89 | 2026-12-25 | The startup entries of packaged apps are only shown, with a link to the Settings of Windows | Their state is in a place that is not documented, and no function changes it for another app. To be seen again after the others work |
+| 90 | 2026-12-25 | A startup entry can be turned off and on, not added, removed or edited | Turning off has the same effect as removing, and can always be undone |
+| 91 | 2026-12-25 | The tasks that run at sign-in are counted in the new tab, not repeated | The same entry in two tabs would confuse selection, numbers and history |
 
 ## Open questions
 
