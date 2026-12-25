@@ -189,6 +189,28 @@ impl ChangeSource for Pc {
         world.done.push(format!("helper {}", commands.len()));
         if world.declines { Err(ChangeError::Declined) } else { Ok(Answer::Done) }
     }
+
+    fn unlock(&mut self) -> Result<(), ChangeError> {
+        self.0.borrow_mut().done.push("unlock".into());
+        Ok(())
+    }
+
+    fn lock(&mut self) -> bool {
+        self.0.borrow_mut().done.push("lock".into());
+        true
+    }
+}
+
+#[test]
+fn an_unlock_is_about_the_helper_and_changes_nothing_else() {
+    let pc = Pc::with(r"\T", RunAs::Me);
+    let mut router = Router::new(pc.clone(), pc.clone());
+    assert_eq!(router.unlock(), Ok(()));
+    // The ordinary tasks still do not need it.
+    let commands = pc.plan(r"\T", Change::DeleteTask);
+    assert_eq!(router.execute(&commands), Ok(Answer::Done));
+    assert!(router.lock());
+    assert_eq!(pc.done(), ["unlock", r"delete \T", "lock"]);
 }
 
 #[test]

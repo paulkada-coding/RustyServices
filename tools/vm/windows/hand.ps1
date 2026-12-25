@@ -247,8 +247,10 @@ try {
             $found = (Get-Task 'rsvc-test-plain-full').Principal
             Assert 'the account' "$($found.UserId -replace '.*\\') $($found.RunLevel)" "$env:USERNAME Highest"
         }
+        . "$PSScriptRoot\hand-unlock.ps1"
         return
     }
+
     # ---- Tasks
 
     $mine, $full, $soon, $signIn, $startup, $missed = 'mine', 'full', 'soon', 'sign-in', 'startup', 'missed' | ForEach-Object { "rsvc-test-$_" }
@@ -378,6 +380,7 @@ try {
         Wait-For 'the helper ends' { -not (Get-Process 'rsvc-helper' -ErrorAction SilentlyContinue) } 380 | Out-Null
         if ($script:app.HasExited) { throw 'the app ended too' }
         Ask-Host "log         it closed after $([int]((Get-Date) - $begin).TotalSeconds) s"
+        [void](Wait-Element '^Standard\.')
         Select-Entry 'rsvc' $base
         Push-Button '^Start type$'
         Push-Button '^Disable$'
@@ -386,6 +389,8 @@ try {
         Expect-Outcome 'done' { Undo-Change $base; Confirm-Preview '^Set .*base.* to manual\?$' 'Set to manual' }
         Assert 'the start type' (Get-Setup 'rsvc-test-base').StartMode 'Manual'
     }
+
+    . "$PSScriptRoot\hand-unlock.ps1"
 
     # ---- In place of the Windows consoles
 

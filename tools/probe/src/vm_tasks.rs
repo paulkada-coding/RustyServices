@@ -68,6 +68,14 @@ impl ChangeSource for Nobody {
         ASKED_NOBODY.fetch_add(1, Ordering::SeqCst);
         Err(ChangeError::Declined)
     }
+
+    fn unlock(&mut self) -> Result<(), ChangeError> {
+        Err(ChangeError::Declined)
+    }
+
+    fn lock(&mut self) -> bool {
+        true
+    }
 }
 
 struct Test<H> {

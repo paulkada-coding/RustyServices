@@ -19,7 +19,7 @@
 │              │                                                │ Needs: 1          │
 │ History      │                                                │ File, account...  │
 ├──────────────┴────────────────────────────────────────────────┴───────────────────┤
-│ 289 entries · 1 could not be read · updated 2 s ago                               │
+│ 289 entries · 1 could not be read · updated 2 s ago   CPU 0.1% · 48 MB  ⛨ Standard│
 └───────────────────────────────────────────────────────────────────────────────────┘
   * shared with 3 other services
 ```
@@ -52,6 +52,31 @@ This is the complete design. The buttons open a preview, but in the normal versi
   `services.msc` opens the app on the services and `taskschd.msc` on the tasks; the first two still open those of Windows.
 - **There is one window.** Opening the app again brings it to the front, on the tab that was asked for. If it does not answer within 5
   seconds, a new one opens.
+
+## The right side of the status bar
+
+A long message on the left is cut before it can cover this side.
+
+**What the app itself uses**: CPU, as a percentage of the whole PC, and memory, the same number as in the Task Manager. They are read together with
+those of the services, every 2 s. What is not known is written as such, never as zero. The hint says it in words, and a screen reader reads that. If
+the program with administrator rights is running, the hint also has its numbers, apart: they are never added to those of the app.
+
+**Administrator rights.** The button says how things are now, not what was asked:
+
+| It says | It means | Pressing it |
+|---|---|---|
+| **Standard** | Windows asks for permission when a change needs it | Asks for it now, once for all the changes that follow |
+| **Asking…** | The permission prompt is open | Nothing, until the answer |
+| **Administrator**, with a tick in the shield | Changes need no other permission from Windows. The hint says until when: until the user locks or closes the app or, if it was a change that asked, after 5 minutes without changes | Locks: the program with administrator rights ends |
+
+- Pressed during a change, it locks when that ends. Meanwhile it still says "Administrator", and the hint says why.
+- While a change is being made with "Standard", the button is off: that change may already have opened the prompt.
+- To keep the rights after a change that asked for them, lock and unlock.
+- If that program ends by itself, the status bar says so. `F5` removes the message.
+- The preview says whether Windows will ask for permission. The questions about [accounts and tasks with full rights](security.md#unlocked) are
+  always there.
+- In a version that only shows previews the button is off.
+- Nothing is remembered: each time the app starts with "Standard".
 
 ## Menu of the right mouse button
 

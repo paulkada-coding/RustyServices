@@ -215,7 +215,7 @@ with the `CryptCATAdmin` functions.
 
 | Question | When |
 |---|---|
-| How many more tasks does an administrator see? | M3 |
+| How many more tasks does an administrator see? Without the rights not even their number can be read: Windows leaves them out of the lists without an error, and the registry key with all of them is closed | M3 |
 | If `Duration` is missing in a repetition, does it last forever, as this app says, or one day, as MS-TSCH seems to say? | M3 |
 
 ## Libraries

@@ -11,6 +11,7 @@ use crate::{
     look,
     preview::{self, Goal, Preview},
     properties::{self, Properties},
+    status_bar,
     table::{self, EntryList},
     text,
 };
@@ -989,6 +990,7 @@ impl MainWindow {
         let changes = self.changes();
         parts.extend(changes.not_started.as_ref().map(|problem| (text::not_started(problem), true)));
         parts.extend(changes.problem.as_ref().map(|problem| (text::history_problem(problem), true)));
+        parts.extend(self.snapshot.own.problem.as_ref().map(|problem| (text::switch_problem(problem), true)));
         parts.extend(self.notice.clone().map(|notice| (notice, true)));
         let origins = &self.snapshot.origins_progress;
         if origins.stalled {
@@ -1054,12 +1056,19 @@ impl Render for MainWindow {
             .h(px(26.))
             .flex_none()
             .gap_4()
-            .overflow_hidden()
             .bg(theme.status_bar)
             .border_t_1()
             .border_color(theme.status_bar_border)
             .text_xs()
-            .children(status);
+            // A long message does not push away what is on the right.
+            .child(h_flex().flex_1().min_w_0().gap_4().overflow_hidden().children(status))
+            .child(status_bar::render(
+                &self.snapshot.own,
+                self.changes().running.is_some(),
+                self.can_change,
+                self.send.clone(),
+                cx,
+            ));
         let title_bar = TitleBar::new().bg(theme.title_bar).border_b_0().child(
             h_flex()
                 .gap_2()
@@ -1127,7 +1136,7 @@ mod tests {
     // Not `super::*`: it would bring in GPUI's own `test`, which then expands into itself without end.
     use super::{
         EntryId, EntryKind, EntryList, Filter, Goal, Link, MainWindow, Request, TaskEditor, bind_keys,
-        properties, task_editor,
+        properties, task_editor, text,
     };
     use gpui_kit::component::{
         WindowExt as _,
@@ -1144,7 +1153,8 @@ mod tests {
         demo::Demo,
         history::{Outcome, Record},
         model::{
-            Dependency, Loadable, RecoveryAction, Service, ServiceState, Snapshot, StartType, Task, TaskPath,
+            Dependency, Helper, Loadable, Own, RecoveryAction, Service, ServiceState, Snapshot, StartType,
+            Switch, SwitchProblem, Task, TaskPath,
         },
         outline::View,
         task_draft::{Program, RunAs, Schedule, TaskDraft, Uneditable},
@@ -2184,6 +2194,71 @@ mod tests {
         let at = cx.debug_bounds(selector).expect("it is on the screen").center();
         cx.simulate_click(at, Modifiers::default());
         draw(cx);
+    }
+
+    /// What was asked about the administrator rights.
+    fn switches(test: &Test) -> Vec<Request> {
+        let is_switch = |request: &&Request| matches!(request, Request::Unlock | Request::Lock);
+        test.requests.borrow().iter().filter(is_switch).cloned().collect()
+    }
+
+    #[gpui_kit::test]
+    fn the_rights_are_unlocked_and_locked_from_the_status_bar(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        click("access".into(), cx);
+        assert_eq!(switches(&test), [Request::Unlock]);
+
+        // The prompt is open: nothing more can be asked.
+        let mut snapshot = test.demo.snapshot();
+        snapshot.own.switch = Some(Switch::Unlock);
+        test.snapshots.try_send(snapshot.clone()).unwrap();
+        draw(cx);
+        click("access".into(), cx);
+        assert_eq!(switches(&test).len(), 1);
+
+        snapshot.own.switch = None;
+        snapshot.own.helper = Some(Helper { process: 7, until_locked: true });
+        test.snapshots.try_send(snapshot.clone()).unwrap();
+        draw(cx);
+        click("access".into(), cx);
+        assert_eq!(switches(&test), [Request::Unlock, Request::Lock]);
+
+        snapshot.own = Own { problem: Some(SwitchProblem::Ended), ..Own::default() };
+        test.snapshots.try_send(snapshot).unwrap();
+        draw(cx);
+        let says = test.view.read_with(cx, |view, cx| view.status(cx));
+        assert!(says.iter().any(|(text, is_trouble)| *is_trouble && text.contains("has ended")), "{says:?}");
+    }
+
+    #[gpui_kit::test]
+    fn the_preview_says_whether_windows_will_ask_for_a_permission(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        select_running(&test, cx);
+        test.view.update_in(cx, |view, window, cx| view.preview_selected(Change::Stop, window, cx));
+        draw(cx);
+        let permission = |cx: &mut VisualTestContext| {
+            let preview = test.view.read_with(cx, |view, _| view.preview.clone().unwrap().upgrade().unwrap());
+            preview.read_with(cx, |preview, _| preview.permission())
+        };
+        assert_eq!(permission(cx), text::NEEDS_PERMISSION);
+        let mut snapshot = test.demo.snapshot();
+        snapshot.own.helper = Some(Helper { process: 7, until_locked: false });
+        test.snapshots.try_send(snapshot).unwrap();
+        draw(cx);
+        assert_eq!(permission(cx), text::PERMISSION_GIVEN, "also while the preview is open");
+    }
+
+    #[gpui_kit::test]
+    fn a_long_message_does_not_hide_the_rights(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        test.view.update(cx, |view, cx| {
+            view.notice = Some("A very long message. ".repeat(40));
+            cx.notify();
+        });
+        draw(cx);
+        let button = cx.debug_bounds("access").expect("it is there");
+        let window = cx.update(|window, _| window.viewport_size());
+        assert!(button.right() <= window.width && button.size.width > px(20.), "{button:?} in {window:?}");
     }
 
     #[gpui_kit::test]

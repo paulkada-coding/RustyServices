@@ -29,8 +29,9 @@ What the app shows was written by others: any program can create a task with the
 ## The helper
 
 It starts at the first change, through the normal Windows permission prompt (UAC). It exits when the app closes
-or after 5 minutes without commands. It has no window, and its only argument is the name of the pipe, or the choice
-of [the consoles](#replacing-the-windows-consoles).
+or after 5 minutes without commands. If the user started it from the status bar, it stays [until they lock](#unlocked) or close the app.
+It has no window. Its arguments are the name of the pipe, with or without `--until-locked`, or the choice
+of [the consoles](#replacing-the-windows-consoles), and nothing else.
 
 ### Channel
 
@@ -58,6 +59,37 @@ the PC as it is now, and executes only if the request is identical. Then it read
 
 For the same reason some properties of a service cannot be changed from here. A command to run when it fails would be a way to run any
 program with full rights: an existing one can be kept or removed, never written.
+
+### Unlocked
+
+"Standard" in the status bar gives the permission once, for all the changes until the user locks or closes the app. The app itself still
+has no more rights than before: only the helper has them, with the same closed list, the same checks on every request, and the same
+questions in its own window for [accounts](#account-of-a-service) and [tasks with full rights](#tasks-with-full-rights).
+
+**What it gives to a hostile program.** One that runs as the same user can control the app: read its memory, use its pipe, press its buttons.
+While a helper is running it can ask, without any prompt, for everything that needs no question:
+
+| It can | It still cannot |
+|---|---|
+| Start, stop and disable services that are neither essential nor protected: also the firewall, Windows Update, or an antivirus that Windows does not protect | Touch the essential ones and those protected by Windows |
+| Change what Windows does when such a service fails, also "restart the PC" | Choose a program to run in that case |
+| Enable, disable, run and stop every task, and delete those that can be made again from here | Create or edit a task with full rights, or delete one that cannot be undone, without a yes in the window of the helper |
+| Run something with full rights **that is already on the PC**. If the program of a service or of a task is in a folder where everybody can write, it can replace that program first, and so get full rights | Give another account to a service without a yes or a password; run a program that nobody had registered |
+
+None of this is new: it was so for the minutes after each change. **What changes is the time**, which can become hours. Moreover, the 5 minutes
+never were a limit for such a program, because any request, even a refused one, makes them start again. They are a limit for the case that matters
+more: a user who forgets. So:
+
+- Unlocking is always a choice of the user. It is never proposed by a change, never remembered, and off at every start.
+- While a helper is running, for a while or until the lock, the app says "Administrator" with another icon and colour. A program that controls
+  the app can hide it, but not `rsvc-helper.exe` in the Task Manager.
+- Locking really ends the program, and the app waits to see it end.
+- No message can make the helper stay: it is decided before the permission prompt, and can be read in its details.
+
+It is a convenience for who makes many changes, not the way to keep the app open all day. Where other people or programs are not trusted, the
+usual way, with a prompt when it is needed, is safer.
+
+Its tests in a virtual machine are written and have not run yet ([what they cover](vm-tests.md)).
 
 ### Account of a service
 
@@ -155,8 +187,9 @@ applies to an undo as to any other change, and the user has to confirm it.
 - **The window for the password** is the usual one of Windows, not on the protected screen of the permission prompt: a program of the
   same user could show an identical one, as for any other password.
 - **Malware already running as the same user** could manipulate our app while the helper is active. Microsoft does not
-  consider UAC a complete security boundary, and neither do we. The short life of the helper and the closed list
-  of commands limit the damage.
+  consider UAC a complete security boundary, and neither do we. The closed list of commands limits the damage, and so does the short life of
+  the helper, unless the user [unlocks](#unlocked).
+- **Unlocked and forgotten**: there is no longest time. The helper stays also while Windows is locked, or the PC sleeps.
 - **An ordinary task** can be changed by every program of the same user, before and after this app writes it. It has no more rights than
   that program already has, but it starts again after a restart.
 - **A task with administrator rights that runs as the user** can be started by every program of that user, at any time, because Windows

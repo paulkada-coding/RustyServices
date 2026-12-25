@@ -11,6 +11,7 @@ mod link;
 mod look;
 mod preview;
 mod properties;
+mod status_bar;
 mod table;
 mod text;
 mod window;

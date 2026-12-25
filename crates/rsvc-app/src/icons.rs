@@ -148,6 +148,11 @@ pub fn run_as(run_as: RunAs) -> IconName {
     }
 }
 
+/// Whether changes can be made without the permission prompt.
+pub fn access(has_rights: bool) -> IconName {
+    if has_rights { IconName::ShieldCheck } else { IconName::Shield }
+}
+
 pub fn recovery(action: RecoveryAction) -> IconName {
     match action {
         RecoveryAction::Nothing => IconName::Minus,
@@ -173,6 +178,7 @@ mod tests {
         icons.extend(Filter::ALL.map(filter));
         icons.extend(AccountKind::ALL.map(account));
         icons.extend(RunAs::ALL.map(run_as));
+        icons.extend([true, false].map(access));
         icons.extend(START_TYPES.map(start_type));
         icons.push(start_type(StartType::Unknown));
         use RecoveryAction::*;

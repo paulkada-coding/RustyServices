@@ -11,6 +11,7 @@ also from the window, with the account of a service, and on Windows 11 for ARM;
 the tests by hand (permission prompt, standard account) pass too, done by scripts on Windows 11 (workflow "Windows 11 in a virtual machine").
 The confirm button is on (feature `changes`, now default): a new command has to pass those tests before it reaches `main`.
 Creating, editing and deleting tasks passes the automatic tests; its tests by hand are being added to that workflow.
+Unlocking the administrator rights from the status bar is written, and its tests in both workflows have not run yet.
 Part 3: [installer](docs/distribution.md) passes its test on GitHub, signature to be chosen. M4 (opening in place
 of the Windows consoles) is written and passes its tests, in the workflows "Installer" and "Windows 11 in a virtual machine". See
 [docs/roadmap.md](docs/roadmap.md). Existing crates: `rsvc-core`, `rsvc-services`, `rsvc-tasks`, `rsvc-platform`, `rsvc-engine`,

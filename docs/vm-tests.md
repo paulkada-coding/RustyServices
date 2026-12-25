@@ -10,6 +10,9 @@ run once.
 The automatic tests about creating, editing and deleting tasks pass on the first two
 ([run](https://github.com/paulkada-coding/RustyServices/actions/runs/51810056456)). Those by hand, from 11 on, have not run yet.
 
+The tests about [unlocking and locking](ui.md#the-right-side-of-the-status-bar), automatic and by hand (24 to 32), are
+**written and have not run yet**: until they do, what this page says about them is what they are meant to check.
+
 | Date | Where | Result |
 |---|---|---|
 | 2026-12-24 | GitHub Actions, Windows Server 2025 | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51596584817): 105 checks, all passed |
@@ -55,7 +58,8 @@ powershell -ExecutionPolicy Bypass -File C:\vm-kit\window.ps1
 `run.ps1` talks directly to the helper. `window.ps1` uses the app as a user would: it selects entries, opens previews, presses
 buttons, and compares the result with what Windows says.
 
-It takes a few minutes. It adds four services and some tasks made for the tests (`rsvc-test-...`, and the folder `\rsvc-test\`), two users
+It takes about ten minutes, also because two helpers have to stay idle for more than five.
+It adds four services and some tasks made for the tests (`rsvc-test-...`, and the folder `\rsvc-test\`), two users
 with a random password (`rsvctestann`, `rsvctestbob`) and the folders `C:\ProgramData\rsvc-test` and `rsvc-test` in that of the user, and
 removes them at the end, also after a failure. All the tasks have dates of 2035, so none starts by itself. Script
 and tests refuse to run if the firmware does not say that this is a virtual machine.
@@ -79,7 +83,10 @@ and tests refuse to run if the firmware does not say that this is a virtual mach
 | The question of the helper | It has the name, the program, all the arguments, the folder, the account and the start; a shell has a stronger one; answering no changes nothing |
 | A user without administrator rights | Creates, edits and deletes their own tasks without the helper. Windows refuses the others whatever the app asks, and refuses to edit, disable or delete a task with full rights made by the helper for that user, and to touch its file. The user can start it only if it runs as them |
 | Tasks from the window | New task, edit, delete and their undo; the copy of what was deleted; with full rights, answering no and then yes |
-| Closing the app while a service is stopping | The app closes at once, the helper completes the change and ends, and the next start says that the result is not known |
+| Unlocking and locking *(not run yet)* | The same helper makes several changes; the rules and the questions about accounts are still there; locking ends its process, and the next change starts another one. One started by a change cannot be told to stay. If somebody closes it, it is known at once. Also with the messages that make no sense |
+| How long the helper stays *(not run yet)* | After 5 minutes and a half without requests, the one started by a change has ended by itself, and the unlocked one still answers |
+| Unlocking and locking from the window *(not run yet)* | What the button says, compared with the processes that are running; locking while a service is stopping waits for the end of the change; what the app uses is read by a screen reader |
+| Closing the app while a service is stopping | With the helper unlocked. The app closes at once, the helper completes the change and ends, and the next start says that the result is not known |
 
 ## Tests by hand
 
@@ -111,6 +118,15 @@ services and tasks with `run.ps1 -Prepare`; at the end remove them with `run.ps1
 | 21 | Delete a task of yours, close the app, open it and undo | The task is back |
 | 22 | Edit "other-mine" (folder `rsvc-test`), and look at it in the Task Scheduler of Windows before and after (View > Show Hidden Tasks) | Only what was changed is different |
 | 23 | Fill in the form with the keyboard only, then with Narrator | Every box and choice has its name, and what is wrong is read |
+| 24 | Press "Standard" and accept the prompt. Make two changes, waiting 6 minutes before the second | "Administrator". No other prompt |
+| 25 | Press "Administrator" | "Standard", and `rsvc-helper.exe` is no longer in Task Manager. The next change asks for permission |
+| 26 | Press "Standard" and **refuse** the prompt | "Asking…", then "Standard" again, without a message |
+| 27 | Make a change with "Standard" and accept the prompt. Look at the button, then wait 6 minutes | "Administrator", with the hint about the 5 minutes, then "Standard" by itself |
+| 28 | Unlock, then end `rsvc-helper.exe` from Task Manager | "Standard" at once, with a message |
+| 29 | Unlock, start "RSVC test: slow to stop", stop it, and lock at once | "Administrator" until the change ends, then "Standard" |
+| 30 | Unlock, change the account of "RSVC test: base" to Local Service, and answer "No" in the question | The question is there also while unlocked. Nothing changes |
+| 31 | Repeat 24 and 25 from a standard account, answering the prompt with the password of an administrator. While unlocked create a task with "You, with administrator rights" | The same. The question and the Task Scheduler of Windows name the user of the app, not the administrator |
+| 32 | Unlock and close the app | `rsvc-helper.exe` ends too |
 
 ### Without hands
 
@@ -122,6 +138,9 @@ consoles from `Win+R` and from the Start menu, and the automatic tests of the co
 - `hand.ps1`, inside, uses the installed app as a normal program. It cannot press the buttons of the permission prompt, so it asks
   `hand.py`, outside, which has the keyboard of the machine.
 - Each step leaves a picture of the whole screen.
+
+Unlocking (24 to 32) is in `hand-unlock.ps1`, which has not run yet. It does not repeat the wait of more than 5 minutes of 24, which the automatic
+tests do, nor the task of 31, which is the same as 14. The end of the 5 minutes (27) is checked together with 7.
 
 Windows says that its license is expired, because without network it cannot be activated. It might then turn itself off after an hour: one
 sitting has to be shorter.

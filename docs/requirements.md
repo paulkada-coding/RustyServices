@@ -23,6 +23,8 @@
 | R11 | Optional replacement of `services.msc` and `taskschd.msc`, each with its own switch, reversible | M4 |
 | R12 | "Open the Windows version" is always available | M1 |
 | R13 | Create, edit and delete a task: its starts, one program, its options | M3 |
+| R14 | Give the administrator permission once for many changes, and take it back, without restarting the app | M3 |
+| R15 | Show what the app itself uses | M3 |
 
 ## Out of scope for the first release
 

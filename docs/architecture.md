@@ -18,6 +18,8 @@
 └────────────────────────────────────────────────┘
 ```
 
+The helper starts also when the user [unlocks](#administrator-rights) from the status bar, and then it stays.
+
 Three rules hold everywhere:
 
 1. **The UI thread never calls Windows services or COM.** It draws the last snapshot it received.
@@ -103,6 +105,7 @@ pub struct Snapshot {
     pub services: Vec<Arc<Service>>,   // entries that did not change are shared with the previous snapshot
     pub tasks: Vec<Arc<Task>>,
     pub processes: Loadable<Arc<Processes>>, // memory and CPU, by process number
+    pub own: Own,                      // what the app and the helper use, and whether the helper is running
     pub origins_progress: Progress,
     pub services_progress: Progress,   // names complete? still reading? no answer? why did it fail?
     pub tasks_progress: Progress,
@@ -156,7 +159,7 @@ results and publishes at most one snapshot every 50 ms, so loading never floods 
 | Data | When it is read again |
 |---|---|
 | Service list and states | Every 2 s |
-| Memory and CPU | Every 2 s, right after the list of services |
+| Memory and CPU, also of the app itself and of the helper | Every 2 s, right after the list of services |
 | Origin | With everything else, on F5; for one entry, when its command or its actions change |
 | Running tasks | Every 10 s |
 | Selected entry | On selection, then every 5 s, while the details are open |
@@ -223,6 +226,27 @@ cannot be written, nothing is changed. A request that could not be sent was not 
 the result is not known, and the history says so.
 
 If the app closes, the helper completes the change it is making and then ends.
+
+### Administrator rights
+
+The app never has them: the helper does. So "unlocked" means that a helper is running, and there are two kinds:
+
+| Started by | It ends |
+|---|---|
+| A change that needs it | After 5 minutes without changes, when the user locks, or with the app |
+| "Standard" in the status bar | When the user locks, or with the app |
+
+- **Which kind it is, the helper learns from its command line** (`--until-locked`), so before the user answers the permission prompt. No
+  message can turn the first kind into the second: whoever wants that has to lock and unlock, with another prompt. The messages between the
+  two programs did not change, and neither did their version.
+- **The state that is shown is the real one.** `Helper` (`rsvc-platform`) says that it started only after its first answer, and a thread
+  waits for the end of its process, whoever caused it. The engine changes `Own::helper` only on these two events, never on a request.
+- **Unlocking and locking are done by the worker of the changes**, one thing at a time. A lock asked during a change waits for its end. Until
+  then the app still says "Administrator", because it is so.
+- **Locking** closes the pipe. The helper has nothing left to do and ends; the app waits for its process, at most 10 s. If it is still there,
+  the app says so and goes on saying "Administrator".
+- If an unlocked helper ends by itself, a message says it, and the next change asks for permission as usual.
+- If the prompt is refused nothing happens, and no message: the user already knows.
 
 ### Creating, editing and deleting tasks
 

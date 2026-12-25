@@ -6,11 +6,12 @@ use rsvc_core::{
     change::Command,
     history::{History, Outcome, Record},
     model::{
-        Action, Changes, Loadable, Processes, Progress, Provenance, Service, ServiceConfig, ServiceName,
-        ServiceStatus, Snapshot, Task, TaskDefinition, TaskPath, TaskState, TaskStatus, Usage,
+        Action, Changes, Loadable, Own, Processes, Progress, Provenance, Service, ServiceConfig, ServiceName,
+        ServiceStatus, Snapshot, Switch, SwitchProblem, Task, TaskDefinition, TaskPath, TaskState,
+        TaskStatus, Usage,
     },
     row::EntryId,
-    source::{Problem, SourceError, UnreadableFolder},
+    source::{ChangeError, HelperEvent, Problem, SourceError, UnreadableFolder},
 };
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
@@ -58,6 +59,8 @@ pub enum ChangeJob {
     Make(ChangeRequest),
     /// The result of a change that a crash had left without an answer.
     Save(Record),
+    Unlock,
+    Lock,
 }
 
 pub enum ChangeReply {
@@ -68,6 +71,9 @@ pub enum ChangeReply {
     /// The history could not be written, so nothing was changed.
     NotStarted(Problem),
     Saved(Record, Result<(), Problem>),
+    Unlocked(Result<(), ChangeError>),
+    /// Whether the program with administrator rights has ended.
+    Locked(bool),
 }
 
 /// Whether a value has to be read.
@@ -116,6 +122,9 @@ pub struct Plan {
     services: BTreeMap<ServiceName, ServiceSlot>,
     tasks: BTreeMap<TaskPath, TaskSlot>,
     processes: Loadable<Arc<Processes>>,
+    /// The number of this process.
+    own_process: u32,
+    own: Own,
 
     selected: Option<EntryId>,
     shown: Vec<EntryId>,
@@ -154,13 +163,15 @@ pub struct Plan {
 }
 
 impl Plan {
-    pub fn new(timing: Timing, task_workers: usize, now: Instant) -> Self {
+    pub fn new(timing: Timing, task_workers: usize, own_process: u32, now: Instant) -> Self {
         let reading = Progress { reading: true, ..Default::default() };
         Self {
             timing,
             services: BTreeMap::new(),
             tasks: BTreeMap::new(),
             processes: Loadable::Pending,
+            own_process,
+            own: Own::default(),
             selected: None,
             shown: Vec::new(),
             visible: true,
@@ -195,7 +206,12 @@ impl Plan {
 
     pub fn request(&mut self, request: Request, now: Instant) {
         match request {
-            Request::Refresh => self.read_all(now),
+            Request::Refresh => {
+                // It was read. The other ones are still so.
+                self.changed |=
+                    self.own.problem.take_if(|problem| *problem != SwitchProblem::NotLocked).is_some();
+                self.read_all(now);
+            }
             Request::Select(entry) => {
                 self.selected = entry;
                 self.read_selected(now);
@@ -215,6 +231,17 @@ impl Plan {
                     self.change_jobs.push_back(ChangeJob::Make(request));
                 }
             }
+            // While a change is being made, the prompt can already be open for it.
+            Request::Unlock => {
+                if self.own.helper.is_none() && self.own.switch.is_none() && !self.changing {
+                    self.switch(Switch::Unlock, ChangeJob::Unlock);
+                }
+            }
+            Request::Lock => {
+                if self.own.helper.is_some() && self.own.switch.is_none() {
+                    self.switch(Switch::Lock, ChangeJob::Lock);
+                }
+            }
             Request::Active(false) => self.inactive_since = self.inactive_since.or(Some(now)),
             Request::Active(true) => {
                 if self.inactive_since.take().is_some_and(|since| now - since >= self.timing.away) {
@@ -222,6 +249,14 @@ impl Plan {
                 }
             }
         }
+    }
+
+    /// The worker makes one thing at a time, so a lock comes after the change in progress.
+    fn switch(&mut self, switch: Switch, job: ChangeJob) {
+        self.own.switch = Some(switch);
+        self.own.problem = None;
+        self.change_jobs.push_back(job);
+        self.changed = true;
     }
 
     fn read_all(&mut self, now: Instant) {
@@ -406,8 +441,32 @@ impl Plan {
         }
     }
 
-    /// The programs that are not services are left out, and so are the changes too small to be seen.
+    /// The programs that are not services are left out, except ours, and so are the changes too small to be seen.
     fn processes_read(&mut self, processes: Read<Processes>) {
+        let usage = |process| {
+            Loadable::from(match &processes {
+                Ok(all) => all.get(&process).copied().ok_or(SourceError::NotFound),
+                Err(error) => Err(error.clone()),
+            })
+        };
+        let own = usage(self.own_process);
+        // The one that has just started was not there yet: it is not known, which is not an error.
+        let helper = match &self.own.helper {
+            Some(helper) if !matches!(&processes, Ok(all) if !all.contains_key(&helper.process)) => {
+                usage(helper.process)
+            }
+            _ => Loadable::Pending,
+        };
+        for (before, now) in [(&mut self.own.usage, own), (&mut self.own.helper_usage, helper)] {
+            let same = match (&*before, &now) {
+                (Loadable::Ready(before), Loadable::Ready(now)) => looks_same(before, now),
+                (before, now) => before == now,
+            };
+            if !same {
+                *before = now;
+                self.changed = true;
+            }
+        }
         let pids: HashSet<u32> = self.services.values().filter_map(|slot| slot.entry.status.pid).collect();
         let processes = Loadable::from(processes.map(|mut processes| {
             processes.retain(|pid, _| pids.contains(pid));
@@ -471,7 +530,41 @@ impl Plan {
                 self.changes.not_started = Some(problem);
             }
             ChangeReply::Saved(record, Ok(())) => Arc::make_mut(&mut self.changes.history).put(record),
+            ChangeReply::Unlocked(result) => {
+                self.own.switch = None;
+                self.own.problem = match result {
+                    Ok(()) | Err(ChangeError::Declined) => None,
+                    Err(ChangeError::NotSent(problem)) => Some(SwitchProblem::NotUnlocked(problem)),
+                    Err(ChangeError::Lost) => Some(SwitchProblem::Ended),
+                };
+            }
+            ChangeReply::Locked(has_ended) => {
+                self.own.switch = None;
+                self.own.problem = (!has_ended).then_some(SwitchProblem::NotLocked);
+            }
         }
+    }
+
+    /// The state that is shown comes only from here, never from what was asked.
+    pub fn helper_event(&mut self, event: HelperEvent) {
+        match event {
+            HelperEvent::Started(helper) => {
+                self.own.helper = Some(helper);
+                self.own.problem = None;
+            }
+            // Of one that was already replaced there is nothing to say.
+            HelperEvent::Ended(process) => {
+                let Some(helper) = self.own.helper.take_if(|helper| helper.process == process) else {
+                    return;
+                };
+                let was_asked = self.own.switch == Some(Switch::Lock)
+                    || self.own.problem == Some(SwitchProblem::NotLocked);
+                // The other kind ends by itself when nobody needs it.
+                self.own.problem = (helper.until_locked && !was_asked).then_some(SwitchProblem::Ended);
+            }
+        }
+        self.own.helper_usage = Loadable::Pending;
+        self.changed = true;
     }
 
     /// What the user sees after a change is what Windows says, not what was asked.
@@ -699,6 +792,7 @@ impl Plan {
             services_progress: self.services_progress.clone(),
             tasks_progress: self.tasks_progress.clone(),
             changes: self.changes.clone(),
+            own: self.own.clone(),
         };
         self.reconcile(&snapshot);
         Some(snapshot)

@@ -442,6 +442,68 @@ pub struct Changes {
     pub not_started: Option<Problem>,
 }
 
+/// The program with administrator rights, while it is running.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Helper {
+    pub process: u32,
+    /// It stays until the user locks or the app closes. Otherwise it ends after some time without changes.
+    pub until_locked: bool,
+}
+
+/// What the user asked about the administrator rights.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Switch {
+    Unlock,
+    Lock,
+}
+
+/// Something about the administrator rights that the user did not ask for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SwitchProblem {
+    /// Not because the user refused: that is an answer, not a problem.
+    NotUnlocked(Problem),
+    /// The program was told to end, and is still there.
+    NotLocked,
+    /// The program ended by itself, or somebody closed it.
+    Ended,
+}
+
+/// Whether a change needs the permission prompt: as it is, not as it was asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    Standard,
+    /// The user has not answered the prompt yet.
+    Unlocking,
+    Administrator {
+        until_locked: bool,
+    },
+    /// The rights are still there: the change in progress has to end first.
+    Locking,
+}
+
+/// About the app itself and the program with administrator rights, which is a separate one.
+#[derive(Clone, Debug, Default)]
+pub struct Own {
+    pub usage: Loadable<Usage>,
+    pub helper: Option<Helper>,
+    /// Only if it is running.
+    pub helper_usage: Loadable<Usage>,
+    /// Asked, and not finished yet.
+    pub switch: Option<Switch>,
+    pub problem: Option<SwitchProblem>,
+}
+
+impl Own {
+    pub fn access(&self) -> Access {
+        match (&self.helper, self.switch) {
+            (Some(_), Some(Switch::Lock)) => Access::Locking,
+            (Some(helper), _) => Access::Administrator { until_locked: helper.until_locked },
+            (None, Some(Switch::Unlock)) => Access::Unlocking,
+            (None, _) => Access::Standard,
+        }
+    }
+}
+
 /// Everything known at one moment. Copying it is cheap: the entries are shared.
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
@@ -453,6 +515,7 @@ pub struct Snapshot {
     /// Only `reading` and `stalled` are used.
     pub origins_progress: Progress,
     pub changes: Changes,
+    pub own: Own,
     pub services_progress: Progress,
     pub tasks_progress: Progress,
 }
@@ -463,6 +526,18 @@ mod tests {
 
     fn path(text: &str) -> TaskPath {
         TaskPath(text.into())
+    }
+
+    #[test]
+    fn the_access_is_the_real_one() {
+        let helper = |until_locked| Some(Helper { process: 7, until_locked });
+        let access = |helper, switch| Own { helper, switch, ..Default::default() }.access();
+        assert_eq!(access(None, None), Access::Standard);
+        assert_eq!(access(None, Some(Switch::Unlock)), Access::Unlocking, "asked is not given");
+        assert_eq!(access(helper(true), Some(Switch::Unlock)), Access::Administrator { until_locked: true });
+        assert_eq!(access(helper(false), None), Access::Administrator { until_locked: false });
+        assert_eq!(access(helper(true), Some(Switch::Lock)), Access::Locking, "it still has the rights");
+        assert_eq!(access(None, Some(Switch::Lock)), Access::Standard);
     }
 
     #[test]

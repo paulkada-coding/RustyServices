@@ -14,6 +14,8 @@ use std::{
 };
 
 const PATIENCE: Duration = Duration::from_secs(10);
+/// The process of the program with administrator rights.
+const HELPER: u32 = 5;
 
 /// An invented PC, shared between the test and the sources.
 #[derive(Default)]
@@ -42,6 +44,9 @@ struct State {
     copies: Vec<(u64, String, String)>,
     copies_fail: bool,
     answer: Option<Result<Answer, ChangeError>>,
+    announce: Option<Announce>,
+    /// How the user answers when they are asked for administrator rights.
+    declines: bool,
 }
 
 impl World {
@@ -165,7 +170,7 @@ impl TaskSource for Fake {
 impl ProcessSource for Fake {
     fn processes(&mut self) -> Result<Processes, SourceError> {
         let usage = self.0.lock().usage.ok_or(SourceError::Denied)?;
-        Ok([(4, usage), (5, usage)].into())
+        Ok([(4, usage), (HELPER, usage), (std::process::id(), usage)].into())
     }
 }
 
@@ -204,6 +209,24 @@ impl ChangeSource for Fake {
             }
         }
         state.answer.clone().unwrap_or(Ok(Answer::Done))
+    }
+
+    fn unlock(&mut self) -> Result<(), ChangeError> {
+        let mut state = self.0.lock();
+        state.calls.push("unlock".into());
+        if state.declines {
+            return Err(ChangeError::Declined);
+        }
+        let announce = state.announce.clone().unwrap();
+        announce(HelperEvent::Started(Helper { process: HELPER, until_locked: true }));
+        Ok(())
+    }
+
+    fn lock(&mut self) -> bool {
+        let mut state = self.0.lock();
+        state.calls.push("lock".into());
+        state.announce.clone().unwrap()(HelperEvent::Ended(HELPER));
+        true
     }
 }
 
@@ -265,7 +288,10 @@ fn start(world: &Arc<World>, timing: Timing, task_workers: usize) -> Test {
         services: Box::new(move || Box::new(Fake(a))),
         processes: Box::new(move || Box::new(Fake(c))),
         origins: Box::new(move || Box::new(Fake(d))),
-        changes: Box::new(move || Box::new(Fake(e))),
+        changes: Box::new(move |announce| {
+            e.lock().announce = Some(announce);
+            Box::new(Fake(e))
+        }),
         history: Box::new(move || Box::new(Fake(f))),
         clock: || LocalTime { year: 2026, month: 12, day: 24, hour: 9, minute: 5 },
         tasks: Arc::new(move || Box::new(Fake(b.clone()))),
@@ -594,6 +620,39 @@ fn a_change_is_in_the_history_and_the_list_shows_the_result_at_once() {
     });
     assert_eq!((done.changes.running, outcome(&done)), (None, Some(Outcome::Done)));
     assert_eq!(world.lock().history, *done.changes.history);
+}
+
+#[test]
+fn unlocked_until_the_user_locks() {
+    let world = World::new(&["A"], &[]);
+    let usage = Usage { memory: 48 << 20, cpu: Some(1.) };
+    world.lock().usage = Some(usage);
+    let test = start(&world, Timing { services: Duration::from_millis(5), ..quiet() }, 1);
+    let first = test.wait("the app knows what it uses", |snapshot| snapshot.own.usage != Loadable::Pending);
+    assert_eq!((&first.own.usage, first.own.access()), (&Loadable::Ready(usage), Access::Standard));
+
+    world.lock().declines = true;
+    test.engine.send(Request::Unlock);
+    let refused = test.wait("the user says no", |snapshot| {
+        assert!(matches!(snapshot.own.access(), Access::Standard | Access::Unlocking));
+        snapshot.own.switch.is_none() && world.lock().calls.iter().any(|call| call == "unlock")
+    });
+    assert_eq!((refused.own.access(), refused.own.problem), (Access::Standard, None));
+
+    world.lock().declines = false;
+    test.engine.send(Request::Unlock);
+    let unlocked = Access::Administrator { until_locked: true };
+    test.wait("its use is read too", |snapshot| {
+        snapshot.own.access() == unlocked && snapshot.own.helper_usage == Loadable::Ready(usage)
+    });
+    test.engine.send(Request::Change(stop_a()));
+    let done = test.wait("the change ends", |snapshot| snapshot.changes.last == Some(1));
+    assert_eq!(done.own.access(), unlocked);
+    test.engine.send(Request::Lock);
+    let locked = test.wait("it is locked", |snapshot| {
+        snapshot.own.access() == Access::Standard && snapshot.own.switch.is_none()
+    });
+    assert_eq!((locked.own.helper_usage, locked.own.problem), (Loadable::Pending, None));
 }
 
 #[test]

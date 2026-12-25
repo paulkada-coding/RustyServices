@@ -3,20 +3,22 @@
 use crate::{approval::let_others_come_forward, error::problem, pipe::Listener};
 use rsvc_core::{
     change::Command,
+    model,
     protocol::{self, Answer, Order},
-    source::{ChangeError, ChangeSource, Problem},
+    source::{Announce, ChangeError, ChangeSource, HelperEvent, Problem},
 };
 use std::{
     fs::File,
     io::{self, Write as _},
     os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle},
     path::{Path, PathBuf},
+    sync::Arc,
     thread,
     time::Duration,
 };
 use windows::{
     Win32::{
-        Foundation::{ERROR_CANCELLED, HANDLE, WAIT_TIMEOUT},
+        Foundation::{ERROR_CANCELLED, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
         System::{
             Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
             Threading::{GetExitCodeProcess, GetProcessId, INFINITE, WaitForSingleObject},
@@ -34,10 +36,26 @@ pub const HELPER_FILE: &str = "rsvc-helper.exe";
 /// From the answer to the prompt to the first message.
 const START_PATIENCE: Duration = Duration::from_secs(30);
 
-/// Started at the first change, and again if it went away because nobody needed it.
-#[derive(Default)]
+/// After it was told to end. It has nothing left to do, so it takes a moment.
+const END_PATIENCE: Duration = Duration::from_secs(10);
+/// Second argument of the other program, after the name of the pipe: it does not end when nobody needs it. It is said only
+/// here, before the user gives the permission: no message can ask it later.
+pub const UNTIL_LOCKED: &str = "--until-locked";
+
+/// Started at the first change, and again if it went away because nobody needed it; or when the user asks for it, and then
+/// it stays.
 pub struct Helper {
     channel: Option<File>,
+    /// Of the last one that was started. Windows does not give its number to another program while this is open.
+    process: Option<OwnedHandle>,
+    announce: Announce,
+}
+
+/// For who does not need to know what happens to it.
+impl Default for Helper {
+    fn default() -> Self {
+        Self::new(Arc::new(|_| {}))
+    }
 }
 
 impl ChangeSource for Helper {
@@ -54,17 +72,61 @@ impl ChangeSource for Helper {
         {
             return self.answer(channel);
         }
-        let mut channel = start()?;
-        protocol::greet(&mut channel).map_err(not_sent)?;
+        let mut channel = self.start(false)?;
         if asks_user {
             let_others_come_forward();
         }
         channel.write_all(&request).map_err(not_sent)?;
         self.answer(channel)
     }
+
+    fn unlock(&mut self) -> Result<(), ChangeError> {
+        // It cannot be told to stay any more: a new one takes its place.
+        self.lock();
+        self.channel = Some(self.start(true)?);
+        Ok(())
+    }
+
+    fn lock(&mut self) -> bool {
+        // This is what tells it to end.
+        self.channel = None;
+        let Some(process) = &self.process else { return true };
+        // SAFETY: the process handle is open.
+        let id = unsafe { GetProcessId(HANDLE(process.as_raw_handle())) };
+        let has_ended = has_ended(process, END_PATIENCE.as_millis() as u32);
+        if has_ended {
+            self.process = None;
+            // The thread that watches it can be a little late.
+            (self.announce)(HelperEvent::Ended(id));
+        }
+        has_ended
+    }
 }
 
 impl Helper {
+    pub fn new(announce: Announce) -> Self {
+        Self { channel: None, process: None, announce }
+    }
+
+    /// A new one, ready for the first request.
+    fn start(&mut self, until_locked: bool) -> Result<File, ChangeError> {
+        let (mut channel, process) = start(until_locked)?;
+        protocol::greet(&mut channel).map_err(not_sent)?;
+        let watched = process.try_clone().map_err(not_sent)?;
+        // SAFETY: the process handle is open.
+        let id = unsafe { GetProcessId(HANDLE(process.as_raw_handle())) };
+        self.process = Some(process);
+        (self.announce)(HelperEvent::Started(model::Helper { process: id, until_locked }));
+        let announce = self.announce.clone();
+        // It says when it ends, whoever made it end.
+        thread::spawn(move || {
+            if has_ended(&watched, INFINITE) {
+                announce(HelperEvent::Ended(id));
+            }
+        });
+        Ok(channel)
+    }
+
     fn answer(&mut self, mut channel: File) -> Result<Answer, ChangeError> {
         let answer = protocol::receive(&mut channel).map_err(|_| ChangeError::Lost)?;
         self.channel = Some(channel);
@@ -145,17 +207,26 @@ pub fn wait(process: &OwnedHandle) -> io::Result<u32> {
     Ok(code)
 }
 
+/// Whether it ended within that many milliseconds. If it cannot be known, it is not said that it did.
+fn has_ended(process: &OwnedHandle, patience: u32) -> bool {
+    // SAFETY: the process handle is open.
+    unsafe { WaitForSingleObject(HANDLE(process.as_raw_handle()), patience) == WAIT_OBJECT_0 }
+}
+
 /// A new helper, to which nothing has been said yet. It returns when the user has answered the prompt.
-pub fn start() -> Result<File, ChangeError> {
+pub fn start(until_locked: bool) -> Result<(File, OwnedHandle), ChangeError> {
     let listener = Listener::new().map_err(not_sent)?;
-    let process = match ask_elevated(&listener.name).map_err(not_sent)? {
+    let argument =
+        if until_locked { format!("{} {UNTIL_LOCKED}", listener.name) } else { listener.name.clone() };
+    let process = match ask_elevated(&argument).map_err(not_sent)? {
         Prompt::Accepted(process) => process,
         Prompt::Declined => return Err(ChangeError::Declined),
     };
     let handle = HANDLE(process.as_raw_handle());
     // SAFETY: the process handle is open.
     let (id, is_alive) = unsafe { (GetProcessId(handle), || WaitForSingleObject(handle, 0) == WAIT_TIMEOUT) };
-    listener.accept(id, START_PATIENCE, is_alive).map_err(not_sent)
+    let channel = listener.accept(id, START_PATIENCE, is_alive).map_err(not_sent)?;
+    Ok((channel, process))
 }
 
 /// Always next to this program, wherever it is.
@@ -193,6 +264,38 @@ mod tests {
         let commands = delete(1000);
         let order: Order = protocol::receive(&mut &encode(&commands).unwrap()[..]).unwrap();
         assert_eq!(order.commands, commands);
+    }
+
+    /// With this test in the place of the other program: nothing is started.
+    #[test]
+    fn it_is_locked_only_when_the_program_has_ended() {
+        use std::sync::Mutex;
+        use windows::Win32::{
+            Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle},
+            System::Threading::GetCurrentProcess,
+        };
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let mut helper = {
+            let events = events.clone();
+            Helper::new(Arc::new(move |event| events.lock().unwrap().push(event)))
+        };
+        assert!(helper.lock(), "there is none");
+        let mut this = HANDLE::default();
+        // SAFETY: the handle is ours and nobody else closes it.
+        let this = unsafe {
+            let me = GetCurrentProcess();
+            DuplicateHandle(me, me, me, &mut this, 0, false, DUPLICATE_SAME_ACCESS).unwrap();
+            OwnedHandle::from_raw_handle(this.0)
+        };
+        assert!(!has_ended(&this, 0));
+        // A program of Windows that ends at once.
+        let program = r"C:\Windows\System32\whoami.exe";
+        let ended = std::process::Command::new(program).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let id = ended.id();
+        helper.process = Some(ended.into());
+        assert!(helper.lock());
+        assert!(helper.process.is_none());
+        assert_eq!(*events.lock().unwrap(), [HelperEvent::Ended(id)]);
     }
 
     /// It ends before looking for the other program: this test does not start it.
