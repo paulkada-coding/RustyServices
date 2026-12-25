@@ -10,7 +10,7 @@ changes) written, and the automatic [tests in a virtual machine](docs/vm-tests.m
 also from the window, with the account of a service, and on Windows 11 for ARM;
 missing are the tests by hand (permission prompt, standard account). Until they pass, the confirm button works only with the feature `changes`.
 Part 3: [installer](docs/distribution.md) passes its test on GitHub, signature to be chosen. M4 (opening in place
-of the Windows consoles) is written; its test, in the workflow "Installer", has not run yet. See
+of the Windows consoles) is written and passes its test, in the workflow "Installer"; missing are the tests by hand. See
 [docs/roadmap.md](docs/roadmap.md). Existing crates: `rsvc-core`, `rsvc-services`, `rsvc-tasks`, `rsvc-platform`, `rsvc-engine`,
 `rsvc-helper`, `rsvc-launcher`, `rsvc-app`, `tools/probe`; the others are created when needed.
 

@@ -26,8 +26,8 @@ powershell -ExecutionPolicy Bypass -File tools\installer\build.ps1
 
 On GitHub, Actions > Installer > Run workflow builds it, and on that disposable virtual machine installs it, checks that a normal
 user cannot replace its files, installs it again over itself with the app open, and removes it. It also puts the app in place of the
-Windows consoles, opens every console, breaks the app on purpose, and checks that at the end everything is as before. This part has not
-run yet.
+Windows consoles, opens every console, breaks the app on purpose, and checks that at the end everything is as before. All of it
+[passed](https://github.com/paulkada-coding/RustyServices/actions/runs/51776109123) on 2026-12-25, on Windows Server 2025, where there is no permission prompt.
 
 ## Signature
 

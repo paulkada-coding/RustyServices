@@ -116,7 +116,8 @@ applies to an undo as to any other change, and the user has to confirm it.
 ## Replacing the Windows consoles
 
 `.msc` files are opened by `mmc.exe` through the `MSCFile` association. The replacement changes the command of that association
-to `rsvc-launcher`, which opens the app or passes the request on. Written, not yet tried in a virtual machine.
+to `rsvc-launcher`, which opens the app or passes the request on. It passes its
+[test](distribution.md#installer) in a virtual machine.
 
 - Opt-in, for the whole PC (`HKLM`). **Never through `HKCU`**: a normal program can write there,
   and malware has used exactly that association to gain administrator rights.
