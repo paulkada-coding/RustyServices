@@ -1,7 +1,7 @@
 # Tests in the virtual machine
 
-Changes are tested only here, never on a real PC. Until everything on this page passes, the normal version of the app shows the
-previews but does not let the user confirm them.
+Changes are tested only here, never on a real PC. A new command is turned on in the normal version of the app
+only when it passes here.
 
 **Status:** everything on this page passes: the automatic tests on Windows Server 2025, on Windows 11 for ARM, where the programs run
 emulated, and on Windows 11 for ordinary (x64) PCs; the tests by hand, done [without hands](#without-hands), on the last one. These have
@@ -34,7 +34,7 @@ little, and starts the app again if the window looks empty.
    ```
    powershell -ExecutionPolicy Bypass -File tools\vm\build-kit.ps1
    ```
-   It holds an app that can confirm changes (feature `changes`), the helper, and the tests. Copy it to `C:\vm-kit` in the virtual
+   It holds the app, the helper, and the tests. Copy it to `C:\vm-kit` in the virtual
    machine.
 
 ## Automatic tests

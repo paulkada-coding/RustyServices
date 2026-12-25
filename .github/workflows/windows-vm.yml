@@ -18,7 +18,8 @@ jobs:
         shell: powershell
         run: |
           .\tools\vm\build-kit.ps1
-          .\tools\installer\build.ps1 -ForVm
+          .\tools\installer\build.ps1
+          Copy-Item target\installer\*-setup.exe target\vm-kit\setup.exe
       - uses: actions/upload-artifact@v7
         with:
           name: vm-kit

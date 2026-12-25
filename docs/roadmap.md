@@ -39,9 +39,9 @@ test PCs.
 ## M3: Changes
 
 1. **Plans and previews (done)**: policy, effects of every change, history file, undo. The app shows the preview and cannot confirm it.
-2. **Real changes (every test passed, to be turned on)**: `rsvc-helper`, the pipe, reading the state back, the History view. The confirm button stays off
-   until the [tests in a virtual machine](vm-tests.md) pass. The [properties of a service](ui.md#properties-of-a-service) were added
-   later: start type, account and what happens if it fails. All pass their automatic tests.
+2. **Real changes (done)**: `rsvc-helper`, the pipe, reading the state back, the History view. On since 2026-12-25,
+   when the [tests in a virtual machine](vm-tests.md) passed. The [properties of a service](ui.md#properties-of-a-service) were added
+   later: start type, account and what happens if it fails. All pass their tests.
 3. **[Distribution](distribution.md)**: installer in `Program Files` (automatic test passed), code signing (to be chosen).
 
 **Done when**, in a virtual machine, every command and its undo work on the test service and task, all hostile requests to

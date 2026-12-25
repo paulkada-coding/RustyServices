@@ -5,11 +5,11 @@ Start from [README.md](README.md); the design is in `docs/`.
 
 Repository: https://github.com/paulkada-coding/RustyServices (public, branch `main`).
 
-**Status:** M2 done ([results](docs/m2-results.md)). M3 in progress: part 1 of 3 done (plans and previews); part 2 (real
-changes) written, and the automatic [tests in a virtual machine](docs/vm-tests.md) pass on GitHub Actions (workflow "Real changes");
+**Status:** M2 done ([results](docs/m2-results.md)). M3 in progress: parts 1 (plans and previews) and 2 (real
+changes) of 3 done: the automatic [tests in a virtual machine](docs/vm-tests.md) pass on GitHub Actions (workflow "Real changes");
 also from the window, with the account of a service, and on Windows 11 for ARM;
 the tests by hand (permission prompt, standard account) pass too, done by scripts on Windows 11 (workflow "Windows 11 in a virtual machine").
-The confirm button still works only with the feature `changes`: turning it on is a decision of the user.
+The confirm button is on (feature `changes`, now default): a new command has to pass those tests before it reaches `main`.
 Part 3: [installer](docs/distribution.md) passes its test on GitHub, signature to be chosen. M4 (opening in place
 of the Windows consoles) is written and passes its tests, in the workflows "Installer" and "Windows 11 in a virtual machine". See
 [docs/roadmap.md](docs/roadmap.md). Existing crates: `rsvc-core`, `rsvc-services`, `rsvc-tasks`, `rsvc-platform`, `rsvc-engine`,
