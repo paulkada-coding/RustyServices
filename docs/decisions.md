@@ -55,6 +55,9 @@ says so.
 | 48 | 2026-12-24 | The account of a service can be changed too. It replaces that part of decision 46 | Asked by the user. It can be undone, but going back to a user needs the password again |
 | 49 | 2026-12-24 | The helper asks for the password through the window of Windows, and for a yes when there is no password | The password never passes through the app, the pipe or the history, and a program that controls the app cannot give a service more rights by itself |
 | 50 | 2026-12-24 | The account of services that can share a process cannot be changed | They must all have the same one: changing one could stop the others |
+| 51 | 2026-12-24 | The actions of an entry are icons, always in the same places, switched off when not possible. They replace the buttons with text, which were there only when possible | Asked by the user. An icon is found by its place, so the place must not change |
+| 52 | 2026-12-24 | The right mouse button opens a menu with the same actions, each with its preview | Asked by the user: it is what people who use the Windows console expect. The menu and the details share one list of actions |
+| 53 | 2026-12-24 | "Pause" is not among the actions | Few services accept it, and it would be one more command for the program with administrator rights |
 
 ## Open questions
 

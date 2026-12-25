@@ -25,12 +25,17 @@ function Wait-For([string]$What, [scriptblock]$Condition, [int]$Seconds = 15) {
 }
 
 function Start-App([string]$Path) {
-    $script:app = Start-Process $Path -PassThru
-    [void](Wait-For 'the window opens' { $script:app.Refresh(); $script:app.MainWindowHandle -ne 0 } 60)
-    $script:window = $script:app.MainWindowHandle
-    $script:root = [Windows.Automation.AutomationElement]::FromHandle($script:window)
-    # The first request switches accessibility on.
-    [void](Find-All '.')
+    foreach ($attempt in 1..3) {
+        $script:app = Start-Process $Path -PassThru
+        [void](Wait-For 'the window opens' { $script:app.Refresh(); $script:app.MainWindowHandle -ne 0 } 60)
+        $script:window = $script:app.MainWindowHandle
+        # Whoever looks inside a window that has just been born finds nothing, and Windows remembers that answer for the
+        # program that asked. The others see everything.
+        Start-Sleep 3
+        $script:root = [Windows.Automation.AutomationElement]::FromHandle($script:window)
+        try { [void](Wait-For 'something is in the window' { Find-All '.' } 20); break }
+        catch { if ($attempt -eq 3) { throw }; Stop-Process $script:app; $script:app.WaitForExit() }
+    }
     [void](Wait-For 'the list is read' { Find-All '^Everything read at' } 240)
 }
 
@@ -46,9 +51,9 @@ function Wait-Element([string]$Pattern, [int]$Seconds = 15) {
 }
 
 # Presses the last button with this name: a dialog comes after what is behind it.
-function Push-Button([string]$Pattern) {
+function Push-Button([string]$Pattern, [string]$Kind = 'Button|MenuItem') {
     $button = Wait-For "the button '$Pattern' can be pressed" {
-        Find-All $Pattern | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'Button|MenuItem' -and $_.Current.IsEnabled } | Select-Object -Last 1
+        Find-All $Pattern | Where-Object { $_.Current.ControlType.ProgrammaticName -match $Kind -and $_.Current.IsEnabled } | Select-Object -Last 1
     }
     $way = $null
     # A button that opens a menu is not "invoked".
@@ -57,13 +62,14 @@ function Push-Button([string]$Pattern) {
     else { Push-Mouse $button }
 }
 
-function Push-Mouse($Element) {
+function Push-Mouse($Element, [switch]$Right) {
     $box = $Element.Current.BoundingRectangle
     $point = New-Object Rsvc.Window+Point -Property @{ X = [int]($box.X + $box.Width / 2); Y = [int]($box.Y + $box.Height / 2) }
     [void][Rsvc.Window]::ScreenToClient($script:window, [ref]$point)
     $where = [IntPtr]($point.Y * 65536 + $point.X)
-    foreach ($message in 0x200, 0x201, 0x202) { # move, press, release
-        [void][Rsvc.Window]::PostMessage($script:window, $message, [IntPtr][int]($message -eq 0x201), $where)
+    $press, $release, $held = if ($Right) { 0x204, 0x205, 2 } else { 0x201, 0x202, 1 }
+    foreach ($message in 0x200, $press, $release) {
+        [void][Rsvc.Window]::PostMessage($script:window, $message, [IntPtr]$(if ($message -eq $press) { $held } else { 0 }), $where)
         Start-Sleep -Milliseconds 60
     }
 }
@@ -75,17 +81,17 @@ function Send-Key([int]$Code) {
 
 # 'Services' or 'Scheduled tasks'.
 function Open-Tab([string]$Name) {
-    Push-Mouse (Wait-For "the tab '$Name'" { Find-All "^$Name, " | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'TabItem' } | Select-Object -First 1 })
+    Push-Mouse (Wait-For "the tab '$Name'" { Find-All "^$Name(,|$)" | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'TabItem' } | Select-Object -First 1 })
     Start-Sleep -Milliseconds 500
 }
 
 # Searches for some words in the open tab and selects the entry with this name.
-function Select-Entry([string]$Words, [string]$Name) {
+function Select-Entry([string]$Words, [string]$Name, [switch]$Right) {
     # Not with Esc: when there is nothing to clear, it closes the details.
     if (Find-All '^Clear$') { Push-Button '^Clear$'; Start-Sleep -Milliseconds 300 }
     foreach ($letter in $Words.ToUpper().ToCharArray()) { Send-Key ([int]$letter) }
     $row = Wait-For "'$Name' is in the list" { Find-All "^$([regex]::Escape($Name))$" | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'DataItem' } | Select-Object -First 1 }
-    Push-Mouse $row
+    Push-Mouse $row -Right:$Right
     Start-Sleep -Milliseconds 500
 }
 
@@ -99,14 +105,16 @@ function Answer-Question([bool]$Yes, [string]$Picture) {
 
 # Writes in the window where Windows asks for a password, which opens with the cursor in the right place. Its content
 # cannot be read by other programs. An empty text cancels.
+# A $null would become an empty title, which this window has only while it opens.
+$any = [NullString]::Value
 function Answer-Password([string]$Password, [string]$Picture) {
-    $request = Wait-For 'Windows asks for the password' { $found = [Rsvc.Window]::FindWindow('Credential Dialog Xaml Host', $null); if ($found -ne 0) { $found } } 30
+    $request = Wait-For 'Windows asks for the password' { $found = [Rsvc.Window]::FindWindow('Credential Dialog Xaml Host', $any); if ($found -ne 0) { $found } } 30
     Start-Sleep 2 # it slides in
     if ($Picture) { Save-Screen $Picture }
     [void][Rsvc.Window]::SetForegroundWindow($request)
     Wait-For 'the request is in front' { [Rsvc.Window]::GetForegroundWindow() -eq $request } | Out-Null
     [Windows.Forms.SendKeys]::SendWait($(if ($Password) { "$Password{ENTER}" } else { '{ESC}' }))
-    Wait-For 'the request closes' { [Rsvc.Window]::FindWindow('Credential Dialog Xaml Host', $null) -ne $request } | Out-Null
+    Wait-For 'the request closes' { [Rsvc.Window]::FindWindow('Credential Dialog Xaml Host', $any) -ne $request } | Out-Null
 }
 
 # What the user sees, with every window.

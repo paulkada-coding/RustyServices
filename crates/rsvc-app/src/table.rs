@@ -1,8 +1,9 @@
 //! The list: tells the table widget what to draw for each cell.
 
-use crate::{heat, text};
+use crate::{heat, icons, text};
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, SelectionKey, Sizable as _, h_flex,
+    menu::{PopupMenu, PopupMenuItem},
     table::{Column, ColumnSort, TableDelegate, TableState},
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
@@ -78,7 +79,11 @@ pub struct EntryList {
     /// The tab whose columns the widget has.
     shown_tab: usize,
     send: Rc<dyn Fn(Request)>,
+    /// For the right mouse button. The window gives it, because it knows what can be done with each entry.
+    pub menu: Option<EntryMenu>,
 }
+
+pub type EntryMenu = Rc<dyn Fn(&EntryId, PopupMenu, &App) -> PopupMenu>;
 
 impl EntryList {
     pub fn new(send: Rc<dyn Fn(Request)>) -> Self {
@@ -97,6 +102,7 @@ impl EntryList {
             widths: TABS.map(|columns| columns.map(|(_, _, width)| px(width))),
             shown_tab: 0,
             send,
+            menu: None,
         }
     }
 
@@ -293,8 +299,12 @@ fn render_heading(line: &Line, column: usize, cx: &App) -> AnyElement {
     };
     let muted = cx.theme().muted_foreground;
     let is_folder = matches!(branch, Branch::Folder(_));
+    let icon = match branch {
+        Branch::Section(section) => Icon::new(icons::section(*section)),
+        _ => Icon::new(IconName::Folder),
+    };
     indent(line, false)
-        .when(is_folder, |this| this.child(Icon::new(IconName::Folder).xsmall().mr_1().text_color(muted)))
+        .child(icon.small().flex_none().mr_2().text_color(muted))
         .child(
             div()
                 .truncate()
@@ -424,6 +434,37 @@ impl TableDelegate for EntryList {
         div().id(("row", line)).debug_selector(|| format!("line-{line}")).when_some(branch, |row, branch| {
             row.on_click(cx.listener(move |table, _, _, cx| toggle(table, &branch, cx)))
         })
+    }
+
+    fn context_menu(
+        &mut self,
+        line: usize,
+        menu: PopupMenu,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> PopupMenu {
+        if let Some(entry) = self.row(line).map(|row| row.id.clone()) {
+            // As in Windows, the menu is about what is selected. After it is made: until then the widget needs to know
+            // which line was pressed, and a selection makes it forget.
+            let table = cx.weak_entity();
+            cx.defer(move |cx| {
+                table.update(cx, |table, cx| table.set_selected_row(line, cx)).ok();
+            });
+            return match &self.menu {
+                Some(fill) => fill(&entry, menu, cx),
+                None => menu,
+            };
+        }
+        let Some((branch, open)) = self.branch(line) else { return menu };
+        let (label, icon) = if open {
+            (text::COLLAPSE, IconName::ChevronRight)
+        } else {
+            (text::EXPAND, IconName::ChevronDown)
+        };
+        let table = cx.weak_entity();
+        menu.item(PopupMenuItem::new(label).icon(icon).on_click(move |_, _, cx| {
+            table.update(cx, |table, cx| toggle(table, &branch, cx)).ok();
+        }))
     }
 
     fn render_empty(&mut self, _: &mut Window, cx: &mut Context<TableState<Self>>) -> impl IntoElement {

@@ -59,8 +59,14 @@ pub const FIELD_DOES: &str = "What it does";
 
 pub const START_TYPE: &str = "Start type";
 pub const PROPERTIES: &str = "Properties…";
+pub const PROPERTIES_HINT: &str = "Properties (Alt+Enter)";
+pub const COPY_SERVICE: &str = "Copy the name of the service";
+pub const COPY_TASK: &str = "Copy the path of the task";
+pub const EXPAND: &str = "Expand";
+pub const COLLAPSE: &str = "Collapse";
 pub const CONTINUE: &str = "Continue…";
-pub const IF_IT_FAILS: &str = "IF IT FAILS, WINDOWS WILL";
+pub const GENERAL: &str = "General";
+pub const IF_IT_FAILS: &str = "If it fails";
 pub const FAILURES: [&str; 3] = ["The first time", "The second time", "After that"];
 /// For a screen reader, next to the action of each failure.
 pub const FAILURE_DELAYS: [&str; 3] = ["Wait the first time", "Wait the second time", "Wait after that"];

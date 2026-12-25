@@ -37,6 +37,11 @@ pub struct Preview {
 }
 
 impl Preview {
+    #[cfg(test)]
+    pub fn goal(&self) -> &Goal {
+        &self.goal
+    }
+
     fn new(snapshot: &Snapshot, goal: Goal) -> Self {
         let plan = Err(Refusal::StillReading);
         let mut preview = Self { goal, busy: false, with_also: false, also: None, plan };

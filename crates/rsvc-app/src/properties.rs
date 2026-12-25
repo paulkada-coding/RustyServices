@@ -1,9 +1,9 @@
 //! What can be chosen about a service: how it starts, the account it runs as, and what Windows does if it fails. Nothing is changed from here: the
 //! choices become a change like the others, with its preview.
 
-use crate::{look, text};
+use crate::{icons, look, text};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
+    ActiveTheme as _, Disableable as _, Icon, Side, Sizable as _, WindowExt as _,
     button::Button,
     checkbox::Checkbox,
     dialog::DialogFooter,
@@ -11,6 +11,7 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState},
     label::Label,
     menu::{DropdownMenu as _, PopupMenuItem},
+    tab::{Tab, TabBar},
     v_flex,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
@@ -18,7 +19,7 @@ use rsvc_core::{
     account::{self, AccountKind},
     change::{self, Change, Refusal, START_TYPES},
     model::{Loadable, OnFailure, RecoveryAction, ServiceName, Snapshot, StartType},
-    row::{EntryId, start_text},
+    row::{EntryId, EntryKind, start_text},
     words,
 };
 use std::{rc::Rc, sync::Arc};
@@ -82,7 +83,27 @@ impl Choices {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    General,
+    Failure,
+}
+
+impl Page {
+    const ALL: [Self; 2] = [Self::General, Self::Failure];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::General => text::GENERAL,
+            Self::Failure => text::IF_IT_FAILS,
+        }
+    }
+}
+
 pub struct Properties {
+    page: Page,
+    /// What it runs. This app does not change it.
+    program: String,
     service: ServiceName,
     name: Arc<str>,
     /// Has to be told apart from "nothing can be chosen", which has its reasons in the details.
@@ -115,6 +136,8 @@ impl Properties {
             choices.user = config.account.clone();
         }
         Some(Self {
+            page: Page::General,
+            program: config.command.clone(),
             service: name.clone(),
             can_set_account: change::can_set_account(snapshot, &entry),
             account: config.account.clone(),
@@ -125,6 +148,11 @@ impl Properties {
             before: choices.clone(),
             choices,
         })
+    }
+
+    pub fn show(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.page = page;
+        cx.notify();
     }
 
     /// Empty also when the name of the user is not complete.
@@ -210,15 +238,49 @@ pub fn open(
                         .on_click(move |_, window, cx| preview(entry.clone(), changes.clone(), window, cx)),
                 ),
             );
+        let page = match properties.page {
+            Page::General => general(properties, &shown, &user, cx),
+            Page::Failure => failure(properties, &shown, cx),
+        };
         dialog
-            .title(text::properties_of(&properties.name))
-            .w(px(540.))
+            .title(heading(properties, cx))
+            .w(px(560.))
             .bg(cx.theme().popover)
             .on_ok(|_, _, _| false)
-            .child(content(properties, &shown, &user, cx))
+            // The buttons do not move when another page is shown.
+            .child(v_flex().gap_3().text_sm().child(tabs(properties, &shown)).child(page.min_h(px(258.))))
             .footer(footer)
     });
     form
+}
+
+/// A large icon, the name shown to the user and the one for the programs.
+fn heading(properties: &Properties, cx: &App) -> Div {
+    let theme = cx.theme();
+    let icon = Icon::new(icons::kind(EntryKind::Service)).size_6().text_color(theme.muted_foreground);
+    let names = v_flex()
+        .min_w_0()
+        .gap_1()
+        .child(Label::new(text::properties_of(&properties.name)).id("properties-of"))
+        .child(
+            Label::new(properties.service.to_string())
+                .id("service-name")
+                .text_xs()
+                .font_weight(FontWeight::NORMAL)
+                .text_color(theme.muted_foreground),
+        );
+    let ground = h_flex().size_10().flex_none().justify_center().rounded(theme.radius).bg(theme.muted);
+    h_flex().gap_3().pr_6().child(ground.child(icon)).child(names)
+}
+
+fn tabs(properties: &Properties, form: &Entity<Properties>) -> TabBar {
+    let form = form.clone();
+    let tabs = Page::ALL.map(|page| Tab::new().label(page.name()).aria_label(page.name()));
+    TabBar::new("pages")
+        .underline()
+        .selected_index(properties.page as usize)
+        .children(tabs)
+        .on_click(move |ix: &usize, _, cx| form.update(cx, |form, cx| form.show(Page::ALL[*ix], cx)))
 }
 
 /// The account, with the name and the hints that it needs.
@@ -228,53 +290,63 @@ fn account_lines(
     user: &Entity<InputState>,
     cx: &App,
 ) -> Vec<Div> {
-    // Screen readers tell the texts apart by their identifier.
-    let hint = |id: &'static str, text: String| {
-        Label::new(text).id(id).text_xs().text_color(cx.theme().muted_foreground)
-    };
     let kind = match (&properties.can_set_account, properties.choices.account) {
         (Ok(()), Some(kind)) => kind,
         (reason, _) => {
             let present = words::account(&properties.account, &properties.service);
-            let reason = reason.as_ref().err().map(|reason| hint("account-reason", reason.to_string()));
-            return vec![line(text::RUNS_AS, v_flex().min_w_0().child(Label::new(present)).children(reason))];
+            let reason = reason.as_ref().err().map(|reason| hint("account-reason", reason.to_string(), cx));
+            let present = Label::new(present).id("account");
+            return vec![line(text::RUNS_AS, v_flex().items_end().child(present).children(reason))];
         }
     };
-    let options = AccountKind::ALL.map(|kind| (kind, text::account_kind(kind).to_owned()));
+    let options = AccountKind::ALL.map(|kind| Choice {
+        value: kind,
+        icon: Some(icons::account(kind)),
+        label: text::account_kind(kind).into(),
+    });
     let choice =
         menu(text::RUNS_AS, options.into(), kind, form, |choices, kind| choices.account = Some(kind));
     let mut lines = vec![line(text::RUNS_AS, choice)];
     if kind == AccountKind::User {
-        let name = v_flex().flex_1().min_w_0().gap_1();
-        let name = name.child(
-            div()
-                .debug_selector(|| "user".into())
-                .child(Input::new(user).small().aria_label(text::USER_NAME)),
-        );
+        let name = div()
+            .w(px(250.))
+            .debug_selector(|| "user".into())
+            .child(Input::new(user).small().aria_label(text::USER_NAME));
         let hints = [("user-hint", text::USER_HINT), ("password-hint", text::PASSWORD_HINT)];
-        let hints = hints.map(|(id, text)| hint(id, text.into()));
-        lines.push(line(text::USER_NAME, name.children(hints)).items_start());
+        let hints = hints.map(|(id, text)| hint(id, text.into(), cx));
+        let hints = v_flex().pb_2().gap_1().children(hints);
+        lines.push(v_flex().child(line(text::USER_NAME, name)).child(hints));
     }
     lines
 }
 
-fn content(properties: &Properties, form: &Entity<Properties>, user: &Entity<InputState>, cx: &App) -> Div {
-    let muted = cx.theme().muted_foreground;
+fn general(properties: &Properties, form: &Entity<Properties>, user: &Entity<InputState>, cx: &App) -> Div {
     let choices = &properties.choices;
     let start_type = if properties.can_set_start {
-        let options = START_TYPES.map(|start_type| (start_type, start_text(start_type, false).to_owned()));
+        let options = START_TYPES.map(|start_type| Choice {
+            value: start_type,
+            icon: Some(icons::start_type(start_type)),
+            label: start_text(start_type, false).into(),
+        });
         menu(text::START_TYPE, options.into(), choices.start_type, form, |choices, start_type| {
             choices.start_type = start_type;
         })
         .into_any_element()
     } else {
-        Label::new(start_text(choices.start_type, false)).into_any_element()
+        Label::new(start_text(choices.start_type, false)).id("start-type").into_any_element()
     };
-    let body = v_flex().gap_2().text_sm().child(line(text::START_TYPE, start_type));
-    let body = body.children(account_lines(properties, form, user, cx));
-    let body = body.child(look::caption(text::IF_IT_FAILS, cx).px_0().pt_3());
+    let mut lines = vec![line(text::START_TYPE, start_type)];
+    lines.extend(account_lines(properties, form, user, cx));
+    let program = Label::new(properties.program.clone()).id("program").selectable(true).text_xs();
+    let program = div().max_w(px(340.)).text_color(cx.theme().muted_foreground).child(program);
+    v_flex().gap_3().child(card(lines, cx)).child(card(vec![line(text::FIELD_COMMAND, program).py_2()], cx))
+}
+
+fn failure(properties: &Properties, form: &Entity<Properties>, cx: &App) -> Div {
+    let choices = &properties.choices;
     if !properties.can_set_failure {
-        return body.child(Label::new(text::FAILURE_NOT_KNOWN).text_color(muted));
+        let reason = Label::new(text::FAILURE_NOT_KNOWN).id("failure-reason");
+        return v_flex().child(reason.text_color(cx.theme().muted_foreground));
     }
     let steps = (0..STEPS).map(|ix| {
         let (action, delay) = choices.steps[ix];
@@ -285,42 +357,50 @@ fn content(properties: &Properties, form: &Entity<Properties>, user: &Entity<Inp
         if !actions.contains(&action) {
             actions.push(action);
         }
-        let actions = actions.into_iter().map(|action| (action, words::recovery_action(action).to_owned()));
+        let actions = actions.into_iter().map(|action| Choice {
+            value: action,
+            icon: Some(icons::recovery(action)),
+            label: words::recovery_action(action).into(),
+        });
         let name = text::FAILURES[ix];
         let what = menu(name, actions.collect(), action, form, move |choices, action| {
             set_action(choices, ix, action);
         });
         let when = (action != RecoveryAction::Nothing).then(|| {
-            let options = with(&DELAYS, delay).into_iter().map(|delay| (delay, text::delay(delay)));
+            let options = with(&DELAYS, delay).into_iter();
+            let options =
+                options.map(|delay| Choice { value: delay, icon: None, label: text::delay(delay).into() });
             menu(text::FAILURE_DELAYS[ix], options.collect(), delay, form, move |choices, delay| {
                 choices.steps[ix].1 = delay;
             })
         });
         line(name, h_flex().gap_2().child(what).children(when))
     });
-    let options = with(&FORGET_AFTER, choices.forget_after).into_iter();
-    let options = options.map(|time| (time, text::forget_after(time))).collect();
-    let forget_after = menu(text::START_OVER, options, choices.forget_after, form, |choices, time| {
-        choices.forget_after = time;
-    });
-    let on_errors = {
+    let mut lines: Vec<Div> = steps.collect();
+    if !choices.does_nothing() {
+        let options = with(&FORGET_AFTER, choices.forget_after).into_iter();
+        let options =
+            options.map(|time| Choice { value: time, icon: None, label: text::forget_after(time).into() });
+        let present = choices.forget_after;
+        let forget_after = menu(text::START_OVER, options.collect(), present, form, |choices, time| {
+            choices.forget_after = time;
+        });
+        lines.push(line(text::START_OVER, forget_after));
         let form = form.clone();
-        Checkbox::new("on-errors").label(text::ON_ERRORS).checked(choices.on_errors).on_change(
-            move |checked: &bool, _: &mut Window, cx: &mut App| {
+        let on_errors = Checkbox::new("on-errors")
+            .label(text::ON_ERRORS)
+            .checked(choices.on_errors)
+            .on_change(move |checked: &bool, _: &mut Window, cx: &mut App| {
                 form.update(cx, |form, cx| {
                     form.choices.on_errors = *checked;
                     cx.notify();
                 });
-            },
-        )
-    };
+            });
+        lines.push(h_flex().min_h(LINE).child(on_errors));
+    }
     let command = (!properties.command.is_empty())
-        .then(|| Label::new(text::its_command(&properties.command)).id("command").text_color(muted));
-    body.children(steps)
-        .when(!choices.does_nothing(), |body| {
-            body.child(line(text::START_OVER, forget_after)).child(div().pt_1().child(on_errors))
-        })
-        .children(command)
+        .then(|| hint("command", text::its_command(&properties.command), cx).px_1());
+    v_flex().gap_3().child(card(lines, cx)).children(command)
 }
 
 /// The usual choices, with the present one even if it is not among them.
@@ -329,33 +409,73 @@ fn with<T: Copy + PartialEq>(usual: &[T], present: T) -> Vec<T> {
     usual.iter().copied().chain(extra).collect()
 }
 
+const LINE: Pixels = px(42.);
+
+/// Lines about the same thing, in a box with a thin line between them.
+fn card(lines: Vec<Div>, cx: &App) -> Div {
+    let theme = cx.theme();
+    let lines = lines.into_iter().enumerate();
+    v_flex()
+        .w_full()
+        .px_3()
+        .rounded(theme.radius)
+        .bg(theme.table_even)
+        .border_1()
+        .border_color(theme.border)
+        .children(
+            lines.map(|(ix, line)| line.when(ix > 0, |line| line.border_t_1().border_color(theme.border))),
+        )
+}
+
+/// The name on the left, what can be chosen on the right.
 fn line(name: &'static str, value: impl IntoElement) -> Div {
-    h_flex().gap_3().min_h(px(28.)).child(div().w(px(150.)).flex_none().child(name)).child(value)
+    h_flex()
+        .w_full()
+        .justify_between()
+        .gap_4()
+        .min_h(LINE)
+        .child(div().flex_none().child(name))
+        .child(div().min_w_0().child(value))
+}
+
+/// Screen readers tell the texts apart by their identifier.
+fn hint(id: &'static str, text: String, cx: &App) -> Label {
+    Label::new(text).id(id).text_xs().text_color(cx.theme().muted_foreground)
+}
+
+struct Choice<T> {
+    value: T,
+    icon: Option<assets::IconName>,
+    label: SharedString,
 }
 
 /// A button that shows the present choice and opens the others.
 fn menu<T: Copy + PartialEq + 'static>(
     name: &'static str,
-    options: Vec<(T, String)>,
+    options: Vec<Choice<T>>,
     present: T,
     form: &Entity<Properties>,
     set: impl Fn(&mut Choices, T) + 'static,
 ) -> impl IntoElement {
-    let label = options.iter().find(|(option, _)| *option == present);
-    let label = label.map_or(String::new(), |(_, label)| label.clone());
+    let shown = options.iter().find(|option| option.value == present);
+    let (icon, label) = shown.map_or((None, SharedString::default()), |it| (it.icon, it.label.clone()));
     let (form, set) = (form.clone(), Rc::new(set));
     Button::new(name)
         .outline()
         .small()
         .accessibility_label(format!("{name}: {label}"))
+        .when_some(icon, |button, icon| button.icon(Icon::new(icon)))
         .label(label)
         .dropdown_caret(true)
-        .dropdown_menu(move |menu, _, _| {
-            options.iter().cloned().fold(menu, |menu, (option, label)| {
-                let (form, set) = (form.clone(), set.clone());
-                menu.item(PopupMenuItem::new(label).checked(option == present).on_click(move |_, _, cx| {
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            // On the left there are the icons.
+            options.iter().fold(menu.check_side(Side::Right), |menu, option| {
+                let (form, set, value) = (form.clone(), set.clone(), option.value);
+                let item = PopupMenuItem::new(option.label.clone()).checked(value == present);
+                let item = item.when_some(option.icon, |item, icon| item.icon(Icon::new(icon)));
+                menu.item(item.on_click(move |_, _, cx| {
                     form.update(cx, |form, cx| {
-                        set(&mut form.choices, option);
+                        set(&mut form.choices, value);
                         cx.notify();
                     });
                 }))

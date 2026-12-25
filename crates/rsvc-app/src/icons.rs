@@ -1,0 +1,174 @@
+//! The icons, all from Lucide: thin lines in the colour of the text. The same thing has the same icon everywhere.
+
+use gpui_kit::{
+    AssetSource, Result, SharedString,
+    assets::{self, IconName, icon_assets},
+};
+use rsvc_core::{
+    account::AccountKind,
+    change::Change,
+    model::{RecoveryAction, StartType},
+    outline::{Section, View},
+    row::EntryKind,
+    view::Filter,
+};
+use std::borrow::Cow;
+
+// Those that the widgets do not have already.
+icon_assets!(
+    Extra,
+    [
+        Activity,
+        AppWindow,
+        CalendarClock,
+        CircleCheck,
+        Hand,
+        KeyRound,
+        List,
+        ListTree,
+        Monitor,
+        Power,
+        RotateCcwClock,
+        Rows3,
+        ServerCog,
+        Shield,
+        SlidersHorizontal,
+        Terminal,
+        Timer,
+        User,
+        Zap,
+    ]
+);
+
+pub struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        match Extra.load(path)? {
+            Some(icon) => Ok(Some(icon)),
+            None => assets::Assets.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        Ok([assets::Assets.list(path)?, Extra.list(path)?].concat())
+    }
+}
+
+pub const COPY: IconName = IconName::Copy;
+pub const HIDE: IconName = IconName::EyeOff;
+pub const HISTORY: IconName = IconName::RotateCcwClock;
+pub const OPEN_OUTSIDE: IconName = IconName::ExternalLink;
+pub const PROPERTIES: IconName = IconName::SlidersHorizontal;
+
+pub fn kind(kind: EntryKind) -> IconName {
+    match kind {
+        EntryKind::Service => IconName::ServerCog,
+        EntryKind::Task => IconName::CalendarClock,
+    }
+}
+
+pub fn section(section: Section) -> IconName {
+    match section {
+        Section::Services => kind(EntryKind::Service),
+        Section::Tasks => kind(EntryKind::Task),
+        Section::WindowsServices | Section::WindowsTasks => IconName::AppWindow,
+    }
+}
+
+pub fn view(view: View) -> IconName {
+    match view {
+        View::Sections => IconName::Rows3,
+        View::List => IconName::List,
+        View::Tree => IconName::ListTree,
+    }
+}
+
+pub fn filter(filter: Filter) -> IconName {
+    match filter {
+        Filter::Running => IconName::Activity,
+        Filter::Automatic => IconName::Zap,
+        Filter::Failed => IconName::TriangleAlert,
+        Filter::Disabled => IconName::Ban,
+    }
+}
+
+pub fn change(change: &Change) -> IconName {
+    match change {
+        Change::Start | Change::RunTask => IconName::Play,
+        Change::Stop | Change::StopTask => IconName::Square,
+        Change::Restart => IconName::RotateCw,
+        Change::SetStartType(to) => start_type(*to),
+        Change::SetOnFailure(_) => PROPERTIES,
+        Change::SetAccount(_) => IconName::User,
+        Change::EnableTask => IconName::CircleCheck,
+        Change::DisableTask => IconName::Ban,
+    }
+}
+
+pub fn start_type(start_type: StartType) -> IconName {
+    match start_type {
+        StartType::Automatic | StartType::Boot | StartType::System => IconName::Zap,
+        StartType::AutomaticDelayed => IconName::Timer,
+        StartType::Manual => IconName::Hand,
+        StartType::Disabled => IconName::Ban,
+        StartType::Unknown => IconName::Info,
+    }
+}
+
+pub fn account(kind: AccountKind) -> IconName {
+    match kind {
+        AccountKind::System => IconName::Shield,
+        AccountKind::LocalService => IconName::Monitor,
+        AccountKind::NetworkService => IconName::Network,
+        AccountKind::Own => IconName::KeyRound,
+        AccountKind::User => IconName::User,
+    }
+}
+
+pub fn recovery(action: RecoveryAction) -> IconName {
+    match action {
+        RecoveryAction::Nothing => IconName::Minus,
+        RecoveryAction::Restart | RecoveryAction::OwnRestart => IconName::RotateCw,
+        RecoveryAction::RestartPc => IconName::Power,
+        RecoveryAction::RunCommand => IconName::Terminal,
+        RecoveryAction::Unknown => IconName::Info,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rsvc_core::change::START_TYPES;
+
+    /// One that is not in the program would leave an empty place, without any error.
+    #[test]
+    fn every_icon_is_in_the_program() {
+        let mut icons = vec![COPY, HIDE, HISTORY, OPEN_OUTSIDE, PROPERTIES];
+        icons.extend(EntryKind::ALL.map(kind));
+        icons.extend(Section::ALL.map(section));
+        icons.extend(View::ALL.map(view));
+        icons.extend(Filter::ALL.map(filter));
+        icons.extend(AccountKind::ALL.map(account));
+        icons.extend(START_TYPES.map(start_type));
+        icons.push(start_type(StartType::Unknown));
+        use RecoveryAction::*;
+        icons.extend([Nothing, Restart, RestartPc, RunCommand, Unknown].map(recovery));
+        let changes = [
+            Change::Start,
+            Change::Stop,
+            Change::Restart,
+            Change::SetOnFailure(Default::default()),
+            Change::SetAccount(String::new()),
+            Change::EnableTask,
+            Change::DisableTask,
+            Change::RunTask,
+            Change::StopTask,
+        ];
+        icons.extend(changes.iter().map(change));
+        for icon in icons {
+            let path = icon.path();
+            assert!(Assets.load(&path).unwrap().is_some(), "{path}");
+        }
+    }
+}

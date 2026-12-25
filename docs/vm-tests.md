@@ -11,11 +11,15 @@ hand have not been done, and nothing has been tried on Windows 11 for ordinary (
 | 2026-12-24 | GitHub Actions, Windows Server 2025 | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51596584817): 105 checks, all passed |
 | 2026-12-24 | GitHub Actions, Windows Server 2025 and Windows 11 Enterprise for ARM | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51611183176): 105 checks, and 10 steps from the window, all passed on both |
 | 2026-12-24 | The same two | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51628655409), with what happens if a service fails: 200 checks and 12 steps from the window, all passed on both |
+| 2026-12-24 | The same two | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51634336566), with the account of a service: 273 checks passed on both. From the window, everything passed until a wrong password for the account; the rest failed |
 
-In the last run the window test for ARM had to be repeated: the first time the app opened, but its list was not read in 4 minutes. The
-reason is not known. If it happens again, the test now saves what was on the screen.
+The failure of the last run was in the test: it looked for the second request for the password in a way that finds that window only
+while it opens. The steps after it failed because the app was still waiting for an answer. So giving a service to a user, from the
+window, has not passed its test yet.
 
-The changes to the account of a service were added after these runs, and have not been tested yet.
+In two runs the app opened but its list was "not read" in 4 minutes. This too was in the test: a program that looks inside a window just
+born finds nothing, and Windows remembers that answer for that program only. Another one saw the whole list. The test now waits a
+little, and starts the app again if the window looks empty.
 
 ## Preparation
 
@@ -55,7 +59,7 @@ and tests refuse to run if the firmware does not say that this is a virtual mach
 | Another account | Between every pair of those without a password, starting the service with each; answering no; a user that does not exist |
 | Messages that make no sense | Too long, not JSON, unknown command, another version: the helper closes without an answer |
 | Wrong ways to start the helper | Without a name, with a path instead of a name, with a pipe made by another program |
-| From the window | Start, disable, properties and their undo, for services and a task; a preview without confirming; the history |
+| From the window | Start, disable, properties and their undo, for services and a task; the menu of the right button; a preview without confirming; the history |
 | A user as the account, from the window | Password not given, wrong, then right; the service really runs as that user; the password is not in the history |
 | Closing the app while a service is stopping | The app closes at once, the helper completes the change and ends, and the next start says that the result is not known |
 

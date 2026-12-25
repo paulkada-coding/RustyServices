@@ -1,8 +1,9 @@
 //! The main window: a tab for the services and one for the tasks, search and filters, the list, the details and a status bar.
 
 use crate::{
+    actions::{self, Action, Actions, Actor},
     details::Details,
-    history,
+    history, icons,
     link::Link,
     look,
     preview::{self, Goal, Preview},
@@ -11,7 +12,7 @@ use crate::{
     text,
 };
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, TitleBar,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _, TitleBar,
     button::{Button, ButtonGroup, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -26,7 +27,7 @@ use rsvc_core::{
     change::{Change, Offers},
     model::{Changes, Progress, Snapshot},
     outline::View,
-    row::{EntryId, EntryKind},
+    row::{EntryId, EntryKind, start_text},
     time::LocalTime,
     view::{Filter, Query},
 };
@@ -116,7 +117,15 @@ impl MainWindow {
     pub fn new(link: Link, window: &mut Window, cx: &mut Context<Self>) -> Self {
         look::apply(window, cx);
         let Link { snapshots, send, can_change } = link;
-        let list = EntryList::new(send.clone());
+        let mut list = EntryList::new(send.clone());
+        let view = cx.weak_entity();
+        list.menu = Some(Rc::new(move |entry, menu, cx| match view.upgrade() {
+            Some(this) => {
+                let act = Self::actor(view.clone(), entry.clone());
+                actions::menu(&this.read(cx).snapshot, entry, menu, act)
+            }
+            None => menu,
+        }));
         let table =
             cx.new(|cx| TableState::new(list, window, cx).col_selectable(false).loop_selection(false));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(text::SEARCH));
@@ -373,16 +382,9 @@ impl MainWindow {
         cx.stop_propagation();
     }
 
-    /// Shows what the change would do to the selected entry.
-    fn open_preview(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(entry) = self.selected.clone() {
-            self.open_goal(Goal::Change(entry, vec![change]), 0, window, cx);
-        }
-    }
-
     /// Only for services: the tasks have none that can be changed from here.
-    fn open_properties(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(EntryId::Service(name)) = &self.selected else { return };
+    fn open_properties(&mut self, entry: &EntryId, window: &mut Window, cx: &mut Context<Self>) {
+        let EntryId::Service(name) = entry else { return };
         let Some(properties) = Properties::new(&self.snapshot, name) else { return };
         let view = cx.weak_entity();
         window.defer(cx, move |window, cx| {
@@ -443,65 +445,114 @@ impl MainWindow {
         });
     }
 
-    /// What can be done with the selected entry, and why the rest cannot.
-    fn render_offers(&self, offers: Offers, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        if offers == Offers::default() {
-            return None;
+    /// What can be done with an entry, from the details or from the menu of the right button.
+    fn act(&mut self, entry: &EntryId, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            Action::Change(change) => {
+                self.open_goal(Goal::Change(entry.clone(), vec![change]), 0, window, cx);
+            }
+            Action::Properties => self.open_properties(entry, window, cx),
+            Action::CopyName => {
+                let name = match entry {
+                    EntryId::Service(name) => name.0.to_string(),
+                    EntryId::Task(path) => path.0.to_string(),
+                };
+                cx.write_to_clipboard(ClipboardItem::new_string(name));
+            }
+            Action::OpenConsole => {
+                let console = match entry {
+                    EntryId::Service(_) => Console::Services,
+                    EntryId::Task(_) => Console::TaskScheduler,
+                };
+                self.open_console(console, cx);
+            }
         }
-        let (start_types, others): (Vec<Change>, Vec<Change>) =
-            offers.possible.into_iter().partition(|change| matches!(change, Change::SetStartType(_)));
-        let buttons = others.into_iter().map(|change| {
-            Button::new(change.label()).outline().small().label(change.label()).on_click(cx.listener(
-                move |this, _, window, cx| {
-                    this.open_preview(change.clone(), window, cx);
-                },
-            ))
+    }
+
+    #[cfg(test)]
+    fn preview_selected(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
+        let entry = self.selected.clone().unwrap();
+        self.act(&entry, Action::Change(change), window, cx);
+    }
+
+    /// For the menus, which outlive the frame in which they are drawn.
+    fn actor(view: WeakEntity<Self>, entry: EntryId) -> Actor {
+        Rc::new(move |action, window, cx| {
+            view.update(cx, |this, cx| this.act(&entry, action, window, cx)).ok();
+        })
+    }
+
+    /// What can be done with the selected entry, and why the rest cannot.
+    fn render_offers(
+        &self,
+        entry: &EntryId,
+        offers: &Offers,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let actions = Actions::new(&self.snapshot, entry, offers);
+        let act = Self::actor(cx.weak_entity(), entry.clone());
+        let icon_button = |id: &'static str, icon, hint: SharedString, action: Action| {
+            let act = act.clone();
+            Button::new(id)
+                .ghost()
+                .icon(Icon::new(icon))
+                .tooltip(hint)
+                .accessibility_label(id)
+                .on_click(move |_, window, cx| act(action.clone(), window, cx))
+        };
+        let main = actions.main.into_iter().map(|(change, possible)| {
+            let (label, icon) = (change.label(), icons::change(&change));
+            icon_button(label, icon, label.into(), Action::Change(change)).disabled(!possible)
         });
-        let buttons: Vec<Button> = buttons.collect();
-        let view = cx.weak_entity();
-        let properties = (offers.on_failure || !start_types.is_empty()).then(|| {
-            Button::new("properties")
-                .debug_selector(|| "properties".into())
-                .outline()
-                .small()
-                .label(text::PROPERTIES)
-                .on_click(cx.listener(|this, _, window, cx| this.open_properties(window, cx)))
-        });
-        let menu = (!start_types.is_empty()).then(|| {
+        let start_types = actions.start_types;
+        let present = actions.start_type.filter(|_| !start_types.is_empty()).map(|start_type| {
+            let act = act.clone();
             Button::new("start-type")
-                .outline()
-                .small()
-                .label(text::START_TYPE)
+                .ghost()
+                .icon(Icon::new(icons::start_type(start_type)))
+                .label(start_text(start_type, false))
+                .tooltip(text::START_TYPE)
+                .accessibility_label(text::START_TYPE)
                 .dropdown_caret(true)
                 .dropdown_menu(move |menu, _, _| {
-                    start_types.iter().cloned().fold(menu, |menu, change| {
-                        let view = view.clone();
-                        menu.item(PopupMenuItem::new(change.label()).on_click(move |_, window, cx| {
-                            let change = change.clone();
-                            view.update(cx, |this, cx| this.open_preview(change, window, cx)).ok();
+                    let possible = start_types.iter().filter(|(_, possible)| *possible);
+                    possible.fold(menu, |menu, (to, _)| {
+                        let (act, change) = (act.clone(), Change::SetStartType(*to));
+                        let item = PopupMenuItem::new(change.label()).icon(Icon::new(icons::change(&change)));
+                        menu.item(item.on_click(move |_, window, cx| {
+                            act(Action::Change(change.clone()), window, cx);
                         }))
                     })
                 })
         });
+        let properties = actions.properties.then(|| {
+            let hint = text::PROPERTIES_HINT.into();
+            icon_button(text::PROPERTIES, icons::PROPERTIES, hint, Action::Properties)
+                .debug_selector(|| "properties".into())
+        });
+        let line = || div().w(px(1.)).h_4().mx_1().flex_none().bg(cx.theme().border);
         let reasons = offers.refused.iter().enumerate().map(|(ix, refusal)| {
             Label::new(refusal.to_string())
                 .id(("refusal", ix))
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
         });
-        let has_buttons = !buttons.is_empty() || properties.is_some();
-        Some(
-            v_flex()
-                .px_4()
-                .pb_4()
-                .gap_2()
-                .when(has_buttons, |this| {
-                    this.child(
-                        h_flex().flex_wrap().gap_2().children(buttons).children(menu).children(properties),
-                    )
-                })
-                .children(reasons),
-        )
+        let more = present.is_some() || properties.is_some();
+        v_flex()
+            .px_4()
+            .pb_3()
+            .gap_2()
+            .child(
+                h_flex()
+                    // The icons, and not their invisible edges, are in line with the texts.
+                    .ml(px(-8.))
+                    .gap_0p5()
+                    .children(main)
+                    .children(more.then(line))
+                    .children(present)
+                    .children(properties),
+            )
+            .children(reasons)
     }
 
     fn open_console(&mut self, console: Console, cx: &mut Context<Self>) {
@@ -549,6 +600,7 @@ impl MainWindow {
             .child(
                 Button::new("hide-windows")
                     // Entries are missing from the list: it has to be evident.
+                    .icon(Icon::new(icons::HIDE))
                     .map(|button| if hide_windows { look::evident(button, cx) } else { button.outline() })
                     .label(text::HIDE_WINDOWS)
                     .toggled(hide_windows)
@@ -588,9 +640,10 @@ impl MainWindow {
         let buttons = View::ALL.map(|view| {
             Button::new(text::view(view))
                 .debug_selector(move || format!("view-{view:?}"))
-                .label(text::view(view))
+                .icon(Icon::new(icons::view(view)))
+                .accessibility_label(text::view(view))
                 .selected(view == chosen)
-                .tooltip(text::view_hint(view))
+                .tooltip(format!("{}: {}", text::view(view), text::view_hint(view)))
                 .on_click(cx.listener(move |this, _, _, cx| this.set_view(view, cx)))
         });
         ButtonGroup::new("views").flex_none().outline().children(buttons)
@@ -605,6 +658,7 @@ impl MainWindow {
             let count = counts[kind as usize];
             Tab::new()
                 .label(text::kind(kind))
+                .prefix(Icon::new(icons::kind(kind)).small())
                 .aria_label(text::kind_in_words(kind, count))
                 .suffix(div().text_xs().text_color(muted).child(count.to_string()))
         });
@@ -625,9 +679,10 @@ impl MainWindow {
         let filters = std::array::from_fn::<_, 4, _>(|ix| {
             let filter = Filter::ALL[ix];
             let selected = query.filter == Some(filter);
-            let button = choice(text::filter(filter), counts.filters[ix], selected, cx)
-                .tooltip(text::filter_hint(filter))
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle_filter(filter, cx)));
+            let button =
+                choice(text::filter(filter), icons::filter(filter), counts.filters[ix], selected, cx)
+                    .tooltip(text::filter_hint(filter))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_filter(filter, cx)));
             marked(button, selected, cx)
         });
         v_flex()
@@ -654,7 +709,7 @@ impl MainWindow {
                         h_flex()
                             .w_full()
                             .gap_2()
-                            .child(Icon::new(IconName::Undo2).small().text_color(cx.theme().muted_foreground))
+                            .child(Icon::new(icons::HISTORY).small().text_color(cx.theme().muted_foreground))
                             .child("History"),
                     )
                     .on_click(cx.listener(|this, _, window, cx| this.open_history(window, cx))),
@@ -663,6 +718,7 @@ impl MainWindow {
 
     fn render_details(&self, details: Details, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
+        let offers = self.selected.clone().map(|entry| self.render_offers(&entry, &details.offers, cx));
         let (open_label, console) = match self.selected {
             Some(EntryId::Task(_)) => (text::OPEN_TASKS, Console::TaskScheduler),
             _ => (text::OPEN_SERVICES, Console::Services),
@@ -711,7 +767,7 @@ impl MainWindow {
                             })),
                     ),
             )
-            .children(self.render_offers(details.offers, cx))
+            .children(offers)
             .child(
                 v_flex()
                     .id("fields")
@@ -789,7 +845,7 @@ impl MainWindow {
 const SIDE_LINE: Pixels = px(28.);
 
 /// One line of the left column: a name and how many entries it has.
-fn choice(name: &'static str, count: usize, selected: bool, cx: &App) -> Button {
+fn choice(name: &'static str, icon: assets::IconName, count: usize, selected: bool, cx: &App) -> Button {
     let theme = cx.theme();
     let color = if selected { theme.foreground } else { theme.muted_foreground };
     Button::new(name)
@@ -803,8 +859,9 @@ fn choice(name: &'static str, count: usize, selected: bool, cx: &App) -> Button 
         .child(
             h_flex()
                 .w_full()
-                .justify_between()
-                .child(name)
+                .gap_2()
+                .child(Icon::new(icon).small().text_color(color))
+                .child(div().flex_1().child(name))
                 .child(div().text_xs().text_color(color).child(count.to_string())),
         )
 }
@@ -863,7 +920,11 @@ impl Render for MainWindow {
             .on_action(cx.listener(|this, _: &UndoLast, window, cx| this.undo_last(window, cx)))
             .on_action(cx.listener(|this, _: &RefreshAll, _, cx| this.refresh(cx)))
             .on_action(cx.listener(|this, _: &ToggleDetails, _, cx| this.toggle_details(cx)))
-            .on_action(cx.listener(|this, _: &ShowProperties, window, cx| this.open_properties(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowProperties, window, cx| {
+                if let Some(entry) = this.selected.clone() {
+                    this.open_properties(&entry, window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &GoIn, _, cx| this.go(cx, EntryList::go_in)))
             .on_action(cx.listener(|this, _: &GoOut, _, cx| this.go(cx, EntryList::go_out)))
             .on_key_down(cx.listener(Self::on_key_down))
@@ -899,18 +960,20 @@ impl Render for MainWindow {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: it would bring in GPUI's own `test`, which then expands into itself without end.
-    use super::{EntryId, EntryKind, EntryList, Filter, Link, MainWindow, Request, bind_keys};
+    use super::{
+        EntryId, EntryKind, EntryList, Filter, Goal, Link, MainWindow, Request, bind_keys, properties,
+    };
     use gpui_kit::component::{
         WindowExt as _,
         table::{ColumnSort, TableDelegate as _, TableState},
     };
     use gpui_kit::{
-        App, AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, base::Root,
-        point, px,
+        App, AppContext as _, Entity, Focusable as _, Modifiers, MouseButton, TestAppContext,
+        VisualTestContext, base::Root, point, px,
     };
     use rsvc_core::{
         account::AccountKind,
-        change::{Change, Command, Refusal},
+        change::{self, Change, Command, Refusal},
         demo::Demo,
         history::{Outcome, Record},
         model::{Dependency, Loadable, RecoveryAction, Service, ServiceState, Snapshot, StartType},
@@ -1259,7 +1322,7 @@ mod tests {
         assert_eq!(offers.possible[..2], [Change::Stop, Change::Restart]);
 
         let requests = test.requests.borrow().len();
-        test.view.update_in(cx, |view, window, cx| view.open_preview(Change::Stop, window, cx));
+        test.view.update_in(cx, |view, window, cx| view.preview_selected(Change::Stop, window, cx));
         draw(cx);
         assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
         let preview = test.view.read_with(cx, |view, _| view.preview.clone().unwrap().upgrade().unwrap());
@@ -1322,7 +1385,7 @@ mod tests {
     fn a_version_that_only_shows_previews_never_asks_for_a_change(cx: &mut TestAppContext) {
         let (test, cx) = open_with(false, cx);
         select_running(&test, cx);
-        test.view.update_in(cx, |view, window, cx| view.open_preview(Change::Stop, window, cx));
+        test.view.update_in(cx, |view, window, cx| view.preview_selected(Change::Stop, window, cx));
         draw(cx);
         press_confirm(cx);
         assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
@@ -1333,7 +1396,7 @@ mod tests {
     fn a_change_from_the_preview_to_its_undo(cx: &mut TestAppContext) {
         let (test, cx) = open(cx);
         let service = select_running(&test, cx);
-        test.view.update_in(cx, |view, window, cx| view.open_preview(Change::Stop, window, cx));
+        test.view.update_in(cx, |view, window, cx| view.preview_selected(Change::Stop, window, cx));
         draw(cx);
         cx.simulate_keystrokes("enter");
         draw(cx);
@@ -1358,7 +1421,7 @@ mod tests {
         std::sync::Arc::make_mut(&mut snapshot.changes.history).put(record.clone());
         snapshot.changes.running = Some(7);
         test.snapshots.try_send(snapshot.clone()).unwrap();
-        test.view.update_in(cx, |view, window, cx| view.open_preview(Change::Restart, window, cx));
+        test.view.update_in(cx, |view, window, cx| view.preview_selected(Change::Restart, window, cx));
         draw(cx);
         press_confirm(cx);
         assert_eq!(asked(&test).len(), 1);
@@ -1403,6 +1466,8 @@ mod tests {
         assert!(test.view.read_with(cx, |view, _| view.preview.is_none()), "nothing was chosen");
 
         let form = test.view.read_with(cx, |view, _| view.properties.clone().unwrap().upgrade().unwrap());
+        // What was chosen in a page is kept while the other is shown.
+        form.update(cx, |form, cx| form.show(properties::Page::Failure, cx));
         form.update(cx, |form, cx| {
             form.choose(StartType::Manual, 0, RecoveryAction::Restart);
             cx.notify();
@@ -1427,6 +1492,78 @@ mod tests {
         assert!(matches!(&request.commands[..],
             [Command::SetStartType { name, to: StartType::Manual, .. }, Command::SetOnFailure { to, .. }]
                 if *name == service.status.name && to.actions[0] == (RecoveryAction::Restart, 60_000)));
+    }
+
+    fn right_click(selector: &'static str, cx: &mut VisualTestContext) {
+        let at = cx.debug_bounds(selector).expect("it is on the screen").center();
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        draw(cx);
+        draw(cx);
+    }
+
+    /// The entry and the change of the preview on the screen.
+    fn previewed(test: &Test, cx: &mut VisualTestContext) -> (EntryId, Vec<Change>) {
+        let preview = test.view.read_with(cx, |view, _| view.preview.clone().unwrap().upgrade().unwrap());
+        match preview.read_with(cx, |preview, _| preview.goal().clone()) {
+            Goal::Change(entry, changes) => (entry, changes),
+            Goal::Undo(_) => panic!("it is not an undo"),
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_right_button_shows_what_can_be_done(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        select_running(&test, cx);
+        let selected =
+            |cx: &mut VisualTestContext| test.view.read_with(cx, |view, _| view.selected.clone().unwrap());
+        let before = selected(cx);
+        // The first line is a heading.
+        let line = test.lines(cx).into_iter().skip(1).take(10).position(|line| {
+            let Some(id) = &line else { return false };
+            let offers = change::offers(&test.demo.snapshot(), id);
+            *id != before && offers.possible.first() == Some(&Change::Stop)
+        });
+        let line = line.expect("one that is running") + 1;
+        right_click(format!("line-{line}").leak(), cx);
+        let entry = test.lines(cx)[line].clone().unwrap();
+        assert_eq!(selected(cx), entry, "the menu is about the entry under the pointer");
+        assert!(test.view.read_with(cx, |view, _| view.preview.is_none()));
+        // "Start" is there but switched off.
+        cx.simulate_keystrokes("down enter");
+        draw(cx);
+        assert_eq!(previewed(&test, cx), (entry, vec![Change::Stop]));
+        assert_eq!(asked(&test), [], "only its preview");
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+
+        // Without a mouse; the last choice is that of the properties.
+        cx.update(|window, cx| test.table.focus_handle(cx).focus(window, cx));
+        cx.simulate_keystrokes("shift-f10");
+        draw(cx);
+        cx.simulate_keystrokes("up enter");
+        draw(cx);
+        assert!(test.view.read_with(cx, |view, _| view.properties.is_some()));
+    }
+
+    #[gpui_kit::test]
+    fn a_task_has_its_own_choices(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        let snapshot = test.demo.snapshot();
+        let task = snapshot.tasks.iter().map(|task| EntryId::Task(task.path.clone()));
+        let task = task
+            .into_iter()
+            .find(|id| change::offers(&snapshot, id).possible.first() == Some(&Change::RunTask));
+        let task = task.unwrap();
+        cx.simulate_keystrokes("ctrl-2");
+        draw(cx);
+        test.select(&task, cx);
+        cx.update(|window, cx| test.table.focus_handle(cx).focus(window, cx));
+        cx.simulate_keystrokes("shift-f10");
+        draw(cx);
+        cx.simulate_keystrokes("down enter");
+        draw(cx);
+        assert_eq!(previewed(&test, cx), (task, vec![Change::RunTask]));
     }
 
     #[gpui_kit::test]

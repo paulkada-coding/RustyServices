@@ -6,13 +6,13 @@
 ┌───────────────────────────────────────────────────────────────────────────────────┐
 │  Services 289   Scheduled tasks 184                                               │
 │  ‾‾‾‾‾‾‾‾‾‾‾‾                                                                     │
-│  [ Search services and tasks...      ] [Groups|List|Tree] [Hide Windows] [↻] [⋯]  │
+│  [ Search services and tasks...      ]       [▤|☰|⊢]      [Hide Windows] [↻] [⋯]  │
 ├──────────────┬────────────────────────────────────────────────┬───────────────────┤
 │ Running  139 │ Name              State     Starts     Memory  │ Example Updater   │
 │ Automatic    │ ● Example Updater Running   Automatic   48 MB  │ Service, running  │
-│ Failed       │ ○ Example Sync    Stopped   Manual       —     │ [Stop] [Restart]  │
-│ Disabled     │ ✕ Example Report  Failed    Manual       —     │ [Start type ▾]    │
-│              │ ● Shared host A   Running   Automatic  12 MB*  │ [Properties…]     │
+│ Failed       │ ○ Example Sync    Stopped   Manual       —     │ [▷] [□] [↻]       │
+│ Disabled     │ ✕ Example Report  Failed    Manual       —     │ [Automatic ▾] [⚙] │
+│              │ ● Shared host A   Running   Automatic  12 MB*  │                   │
 │              │                                                │                   │
 │              │                                                │ Starts: automatic │
 │              │                                                │ Used by: 2        │
@@ -37,7 +37,9 @@ This is the complete design. The buttons open a preview, but in the normal versi
 - **Failed** is a stopped service that ended with an error, or a task whose last run did. The filter also finds those that are
   running again or disabled.
 - The details panel can be closed; the list then takes its space. Its texts can be selected and copied.
-- Until M3 the action buttons do not exist: they are not shown greyed out.
+- **The actions of an entry** are icons at the top of the details: start, stop and restart for a service; run, stop and
+  enable or disable for a task. Each stays in its place, and is switched off while it is not possible. Then come the start type, with
+  its present value, and the properties. The name of each appears under the pointer, and a screen reader says it.
 - **Details** list what an entry needs and what needs it, with the state of each, every trigger in words, what a task does, what
   Windows does if a service fails, who made it and the file that says so.
 - **Memory and CPU** are those of the process. If it hosts several services the number has a star, and the details name the others.
@@ -45,9 +47,17 @@ This is the complete design. The buttons open a preview, but in the normal versi
 - **Clicking a column** sorts by it; again, reverses the order. Numbers start from the largest.
 - `⋯` holds "Open Windows Services", "Open Windows Task Scheduler", settings and about.
 
+## Menu of the right mouse button
+
+On an entry it selects it and shows what can be done with it: the same actions as in the details, the start types with the present one
+marked, copy its name, open the Windows console, properties. What is not possible now is switched off. The actions that change
+something open their preview. On a heading or a folder it closes or opens it. `Shift+F10` opens the same menu for the selected line.
+
+There is no "Pause": few services accept it, and this app does not have that command.
+
 ## Three views
 
-A control next to the search chooses how the list is laid out. The choice is not kept when the app closes.
+Three icons next to the search choose how the list is laid out. The choice is not kept when the app closes.
 
 - **Groups**, the first one: what is [certainly part of Windows](architecture.md#origin) is in a section of its own, at the end, and
   everything else in the one above, also what is not known. Each says how many entries it has. An empty section is not shown.
@@ -85,13 +95,19 @@ In all of them:
 
 ## Properties of a service
 
-"Properties…" in the details, or `Alt+Enter`, opens what can be chosen about a service:
+"Properties…" in the details, or `Alt+Enter`, opens what can be chosen about a service, in two pages. What was chosen in one is kept while the other is open.
+
+**General**
 
 - **Start type.**
 - **The account it runs as**: Local System, Local Service, Network Service, its own account made by Windows, or a user, whose name is
   written here. After the preview is confirmed, a separate window asks for a yes, or Windows asks for the password
   ([why](security.md#account-of-a-service)). If the account cannot be changed, the reason is under it.
-- **What Windows does if it fails**: the first time, the second and after that. Nothing, restart it or restart the PC, and after how
+- **Command**: what it runs. It is only shown.
+
+**If it fails**
+
+- **What Windows does**: the first time, the second and after that. Nothing, restart it or restart the PC, and after how
   long; when to count again from one; whether it counts also when the service stops by itself and reports an error.
 
 "Continue…" opens the preview of all the choices together. Closing the preview goes back to the choices. If the service already runs a
@@ -112,7 +128,7 @@ of the user is not complete, "Continue…" is off.
 └──────────────────────────────────────────────────────┘
 ```
 
-Only the changes that are possible get a button. Under the buttons the app says why others are not, for example because Windows does
+Only the changes that are possible can be chosen. Under the actions the app says why others are not, for example because Windows does
 not work without the service. The preview follows the PC: if the service stops by itself in the meantime, it says so.
 
 The button says what will happen, not "OK", and is the only way to confirm: `Enter` by itself does nothing. After the change, a line
@@ -133,6 +149,7 @@ back.
 | `Enter` | Open or close the details. On a heading or a folder, close or open it |
 | `Ctrl+1` / `Ctrl+2` | Services / scheduled tasks. `Ctrl+Tab` goes to the other |
 | `Alt+Enter` | Properties of the service |
+| `Shift+F10` | Menu of the selected line |
 | `F5` | Refresh everything |
 | `Ctrl+Z` | Undo the last change (with preview). In the search it undoes the typing |
 
@@ -145,6 +162,9 @@ No shortcut stops or disables anything without a preview.
 - The look follows [HyperTask](https://github.com/gelenmedya/hypertask), a task manager made with the same libraries: neutral surfaces,
   translucent lines, flat buttons, a quiet selection with a small accent bar, every other row faintly shaded. Some of its colours are
   used here ([notice](third-party.md)). Surfaces are opaque: no glass, no blur.
+- The icons are thin lines in the colour of the text, from [Lucide](https://lucide.dev), as in HyperTask. They are all in `icons.rs`: the
+  same thing has the same icon everywhere. The properties are laid out like those of
+  [RustyFiles](https://github.com/gelenmedya/rustyfiles): lines with the name on the left and the choice on the right, in boxes.
 - The accent is the blue of the logo, `#4F8CFF` in the dark theme and `#2F6FE8` in the light one. Violet is only for small touches.
   All the colours are in `look.rs`; the rest of the app takes them from the theme.
 - **Normal text has a contrast of at least 4.5:1** on every surface, in both themes. A test checks it.

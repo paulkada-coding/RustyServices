@@ -1,0 +1,125 @@
+//! What can be done with an entry. The same choices are in the details and in the menu of the right mouse button, always in
+//! the same places: those that are not possible now are switched off, not missing.
+
+use crate::{icons, text};
+use gpui_kit::component::{
+    Icon, Side,
+    menu::{PopupMenu, PopupMenuItem},
+};
+use gpui_kit::{App, Window};
+use rsvc_core::{
+    change::{self, Change, Offers, START_TYPES},
+    model::{Snapshot, StartType},
+    row::{EntryId, start_text},
+};
+use std::rc::Rc;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    /// Shows its preview.
+    Change(Change),
+    Properties,
+    CopyName,
+    OpenConsole,
+}
+
+/// Does what the user has chosen.
+pub type Actor = Rc<dyn Fn(Action, &mut Window, &mut App)>;
+
+pub struct Actions {
+    /// Each with whether it is possible.
+    pub main: Vec<(Change, bool)>,
+    /// None if none is possible.
+    pub start_types: Vec<(StartType, bool)>,
+    /// The present one, if known.
+    pub start_type: Option<StartType>,
+    pub properties: bool,
+}
+
+impl Actions {
+    pub fn new(snapshot: &Snapshot, entry: &EntryId, offers: &Offers) -> Self {
+        let is_possible = |change: &Change| offers.possible.contains(change);
+        let with_state = |change: Change| {
+            let possible = is_possible(&change);
+            (change, possible)
+        };
+        let EntryId::Service(name) = entry else {
+            let switch =
+                if is_possible(&Change::EnableTask) { Change::EnableTask } else { Change::DisableTask };
+            let main = [Change::RunTask, Change::StopTask, switch].map(with_state).into();
+            return Self { main, start_types: Vec::new(), start_type: None, properties: false };
+        };
+        let start_types = START_TYPES.map(|to| (to, is_possible(&Change::SetStartType(to))));
+        let any = start_types.iter().any(|(_, possible)| *possible);
+        let service = snapshot.services.iter().find(|service| service.status.name == *name);
+        Self {
+            main: [Change::Start, Change::Stop, Change::Restart].map(with_state).into(),
+            start_types: if any { start_types.into() } else { Vec::new() },
+            start_type: service.and_then(|service| service.config.ready()).map(|config| config.start_type),
+            properties: any || offers.on_failure,
+        }
+    }
+}
+
+/// Fills the menu of an entry.
+pub fn menu(snapshot: &Snapshot, entry: &EntryId, menu: PopupMenu, act: Actor) -> PopupMenu {
+    let actions = Actions::new(snapshot, entry, &change::offers(snapshot, entry));
+    let item = |label: &'static str, icon, action: Action| {
+        let act = act.clone();
+        PopupMenuItem::new(label)
+            .icon(Icon::new(icon))
+            .on_click(move |_, window, cx| act(action.clone(), window, cx))
+    };
+    let menu = actions.main.into_iter().fold(menu, |menu, (change, possible)| {
+        let (label, icon) = (change.label(), icons::change(&change));
+        menu.item(item(label, icon, Action::Change(change)).disabled(!possible))
+    });
+    let menu = if actions.start_types.is_empty() {
+        menu
+    } else {
+        // On the left there are the icons.
+        let menu = menu.check_side(Side::Right).separator().label(text::START_TYPE);
+        actions.start_types.into_iter().fold(menu, |menu, (to, possible)| {
+            let action = Action::Change(Change::SetStartType(to));
+            let item = item(start_text(to, false), icons::start_type(to), action);
+            menu.item(item.checked(actions.start_type == Some(to)).disabled(!possible))
+        })
+    };
+    let (copy, console) = match entry {
+        EntryId::Service(_) => (text::COPY_SERVICE, text::OPEN_SERVICES),
+        EntryId::Task(_) => (text::COPY_TASK, text::OPEN_TASKS),
+    };
+    let menu = menu.separator().item(item(copy, icons::COPY, Action::CopyName)).item(item(
+        console,
+        icons::OPEN_OUTSIDE,
+        Action::OpenConsole,
+    ));
+    if matches!(entry, EntryId::Task(_)) {
+        return menu;
+    }
+    let properties = item(text::PROPERTIES, icons::PROPERTIES, Action::Properties);
+    menu.separator().item(properties.disabled(!actions.properties))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rsvc_core::demo::Demo;
+
+    #[test]
+    fn the_same_places_for_every_entry() {
+        let snapshot = Demo::new(60, 40, 2026).snapshot();
+        let services = snapshot.services.iter().map(|it| EntryId::Service(it.status.name.clone()));
+        let tasks = snapshot.tasks.iter().map(|it| EntryId::Task(it.path.clone()));
+        for entry in services.chain(tasks) {
+            let offers = change::offers(&snapshot, &entry);
+            let actions = Actions::new(&snapshot, &entry, &offers);
+            assert_eq!(actions.main.len(), 3, "{entry:?}");
+            let main = actions.main.into_iter().filter(|(_, possible)| *possible).map(|(change, _)| change);
+            let types = actions.start_types.into_iter().filter(|(_, possible)| *possible);
+            let shown: Vec<Change> = main.chain(types.map(|(to, _)| Change::SetStartType(to))).collect();
+            assert_eq!(shown.len(), offers.possible.len(), "{entry:?}: nothing possible is left out");
+            assert!(shown.iter().all(|change| offers.possible.contains(change)));
+        }
+    }
+}

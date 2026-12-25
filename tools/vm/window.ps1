@@ -107,6 +107,7 @@ try {
         Push-Button '^Properties'
         [void](Wait-Element '^Properties of .*base')
         Start-Sleep -Milliseconds 700
+        Open-Tab 'If it fails'
         Push-Button '^The first time: Nothing$'
         Push-Button '^Restart it$'
         [void](Wait-Element '^The first time: Restart it$')
@@ -155,8 +156,9 @@ try {
         Wait-Result $base 'Done$'
         if ((Get-Account 'rsvc-test-base') -ne ".\$person") { throw (Get-Account 'rsvc-test-base') }
     }
-    Step 'the service runs as that user' {
-        Push-Button '^Restart$'
+    Step 'the service runs as that user, restarted with the right button' {
+        Select-Entry 'rsvc' $base -Right
+        Push-Button '^Restart$' 'MenuItem'
         Confirm-Preview '^Restart .*base.*\?$' 'Restart'
         Wait-Result $base 'Restart.*Done$'
         $process = Get-CimInstance Win32_Service -Filter "Name='rsvc-test-base'"

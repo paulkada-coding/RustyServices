@@ -1,10 +1,12 @@
 #![windows_subsystem = "windows"]
 
+mod actions;
 #[cfg(feature = "bench")]
 mod bench;
 mod details;
 mod heat;
 mod history;
+mod icons;
 mod link;
 mod look;
 mod preview;
@@ -24,7 +26,7 @@ fn main() {
     // Before the interface, which takes some time to start: the services are read meanwhile.
     let link = Link::to_windows();
 
-    gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
+    gpui_kit::application().with_assets(icons::Assets).run(move |cx| {
         #[cfg(feature = "bench")]
         if let Some(bench) = &mut bench {
             bench.step("GPUI ready");
