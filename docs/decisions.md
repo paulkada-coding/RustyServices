@@ -65,10 +65,10 @@ says so.
 | 58 | 2026-12-25 | One app with two tabs, but a separate switch for each console | Two apps would lose the common search and history. But here tasks cannot be created or edited, so who opens the Task Scheduler for that must be able to keep it |
 | 59 | 2026-12-25 | One window for each user: opening the app again brings it to the front, on the tab that was asked for | A second copy costs about 50 MB and reads everything again, and the two would not know of each other's changes |
 | 60 | 2026-12-25 | Services and tasks are still read together, even if only one tab is open | Reading only one would save some CPU in the first seconds, but complicate search and counts. To be decided after measuring it |
+| 61 | 2026-12-25 | The tests by hand are done by scripts, on Windows 11 in a virtual machine on a computer of GitHub | They took too much time of the user, and the permission prompt can be answered only from outside Windows. It costs nothing and leaves the PC free |
 
 ## Open questions
 
 | Question | Proposal | Needed by |
 |---|---|---|
 | **Code signing**: which certificate, and at what cost | SignPath Foundation, free; otherwise Certum ([comparison](distribution.md#signature)) | M3 |
-| **Virtual machine** for testing changes. Windows Home does not include Hyper-V | VirtualBox or VMware | M3 |

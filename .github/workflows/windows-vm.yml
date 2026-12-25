@@ -1,10 +1,7 @@
 # The tests by hand, without hands: installs Windows 11 in a virtual machine on a computer of GitHub, and uses it from the outside.
 # See docs/vm-tests.md.
 name: Windows 11 in a virtual machine
-on:
-  workflow_dispatch:
-  push:
-    branches: [windows-vm]
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:

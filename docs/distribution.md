@@ -1,8 +1,8 @@
 # Distribution
 
 **Status:** the installer passes its [test](https://github.com/paulkada-coding/RustyServices/actions/runs/51608269990) on Windows Server 2025 (2026-12-24, 7.6 MB). It has
-not been tried on Windows 11, nor by hand with its pages and the permission prompt. Nothing is published: that needs the signature and the end of the
-[tests of the changes](vm-tests.md).
+not been tried by hand with its pages; silently it installs on Windows 11 too. Nothing is published: that needs the signature, and the changes
+turned on: their [tests](vm-tests.md) pass.
 
 ## Installer
 

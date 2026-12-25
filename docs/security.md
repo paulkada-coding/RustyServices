@@ -95,7 +95,7 @@ them.
 The class of a service also counts for those it needs: a change that would stop or block an essential or protected service is
 refused, and a warning names every sensitive service that is reached.
 
-The lists are in `rsvc_core::policy` and still have to be tested in a virtual machine. They are part of the code, not
+The lists are in `rsvc_core::policy` and their effect is [tested in a virtual machine](vm-tests.md) on some of their services. They are part of the code, not
 an editable file: otherwise any program could weaken them.
 
 The history is a file that any program of the user can change. A false record can only make the app propose a preview: the policy
