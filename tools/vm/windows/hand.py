@@ -21,9 +21,11 @@ def test(user: str):
 for _ in range(30):
     machine.press("ret")
     time.sleep(1)
-if machine.serve("ready", 60, picture_every=180) and test("admin"):
+if (machine.serve("ready", 60, picture_every=180) and test("admin")
+        # Off for longer than it takes for the last task of hand.ps1 to be missed.
+        and machine.rest(300) and machine.serve("signed-in tester", 15, picture_every=120) and test("again")):
     # Commands and undo, then another user signs in: see next.ps1.
-    if machine.serve("restarting", 25) and machine.serve("signed-in plain", 15, picture_every=120):
+    if machine.serve("restarting", 40) and machine.serve("signed-in plain", 15, picture_every=120):
         test("standard")
 machine.say(f"TOTAL: {machine.failed} FAILED" if machine.failed else "TOTAL: everything passed")
 sys.exit(1 if machine.failed else 0)

@@ -73,6 +73,23 @@ class Machine:
         self.count += 1
         self.ask("screendump", filename=str(self.pictures / f"{self.count:02}-{name}.png"), format="png")
 
+    def rest(self, seconds: int) -> bool:
+        """Waits until Windows has turned itself off, and turns the machine on again after a while. Its clock goes on."""
+        for _ in range(180):
+            if self.ask("query-status")["status"] == "shutdown":
+                break
+            time.sleep(1)
+        else:
+            self.failed += 1
+            self.say("FAILED  the machine did not turn off")
+            self.picture("still-on")
+            return False
+        self.say(f"off for {seconds} s")
+        time.sleep(seconds)
+        self.ask("system_reset")
+        self.ask("cont")
+        return True
+
     def listen(self) -> str:
         """The next line that a program inside has written to the serial port, or nothing."""
         while b"\n" not in self.heard:

@@ -32,12 +32,6 @@ function Get-History {
     Get-Content $historyFile -Encoding UTF8 | ForEach-Object { $record = $_ | ConvertFrom-Json; $records["$($record.id)"] = $record }
     @($records.Values)
 }
-# Waits for the preview, then presses its button.
-function Confirm-Preview([string]$Title, [string]$Button) {
-    [void](Wait-Element $Title)
-    Start-Sleep -Milliseconds 700 # it slides in
-    Push-Button "^$Button$"
-}
 function Wait-Result([string]$Name, [string]$Result) { Wait-Element "$([regex]::Escape($Name)).*$Result" 90 }
 function Get-Account([string]$Name) { (Get-CimInstance Win32_Service -Filter "Name='$Name'").StartName }
 # From the properties of the selected service to the preview. $User is written after choosing "A user...".
@@ -57,29 +51,6 @@ function Choose-Account([string]$From, [string]$To, [string]$User) {
     Push-Button '^Continue'
     Confirm-Preview '^Change the account of ' 'Change account'
 }
-function Get-Task([string]$Name) { Get-ScheduledTask -TaskPath '\' -TaskName $Name -ErrorAction SilentlyContinue }
-# From the button to the preview. The date is far away, so it never starts by itself.
-function New-Task([string]$Name, [string]$Account) {
-    Push-Button '^New task'
-    [void](Wait-Element '^New task$')
-    Start-Sleep -Milliseconds 700
-    Write-In 'Name' $Name
-    if ($Account) {
-        Push-Button '^Runs as: You(,|$)'
-        Push-Button "^$Account$"
-        [void](Wait-Element "^Runs as: $Account$")
-    }
-    Open-Tab 'Program'
-    Write-In 'Program' "$env:SystemRoot\System32\PING.EXE"
-    Write-In 'Arguments' '-n 1 127.0.0.1'
-    Open-Tab 'Starts'
-    Push-Button '^Add a start$'
-    Write-In 'Day' '2035-03-01'
-    Push-Button '^Continue'
-    Confirm-Preview "^Create .*$Name.*\?$" 'Create'
-}
-function Undo-Change([string]$Name) { Push-Button "^Undo the change to $([regex]::Escape($Name))$" }
-
 if (Test-Path $historyFile) { throw "There is already a history in ${historyFile}: these tests need a new user." }
 & "$PSScriptRoot\run.ps1" -Prepare
 # Made for these tests, on a computer that is thrown away. Letters and digits, which the keyboard of the test can write.
@@ -219,12 +190,7 @@ try {
     Step 'edit it' {
         Select-Entry 'rsvc' $mine
         $script:before = Export-ScheduledTask -TaskPath '\' -TaskName $mine
-        Push-Button '^Edit(?! this)'
-        [void](Wait-Element "^Edit .$mine.$")
-        Start-Sleep -Milliseconds 700
-        Open-Tab 'Program'
-        Write-In 'Arguments' '-n 2 127.0.0.1'
-        Push-Button '^Continue'
+        Edit-Task $mine '-n 2 127.0.0.1'
         Confirm-Preview '^Save the changes to .*\?$' 'Save changes'
         Wait-Result $mine 'Edited.*Done$'
         $found = (Get-Task $mine).Actions[0].Arguments

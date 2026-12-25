@@ -1,10 +1,12 @@
 # Inside the virtual machine: the tests by hand of docs/vm-tests.md, without hands. It runs as a normal program, as the app does.
 # What needs a person in front of the PC, such as answering the permission prompt, is asked to hand.py through host.ps1.
-param([ValidateSet('admin', 'standard')][string]$As)
+param([ValidateSet('admin', 'again', 'standard')][string]$As)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\host.ps1"
 if ((Get-CimInstance Win32_ComputerSystem).Manufacturer -ne 'QEMU') { throw 'This is not the virtual machine: nothing was done.' }
 . "$PSScriptRoot\..\driver.ps1"
+
+Add-Type -Namespace Rsvc -Name Keys -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, System.IntPtr extra);'
 
 $program = "$env:ProgramFiles\RustyServices\rsvc-app.exe"
 $historyFile = "$env:LOCALAPPDATA\RustyServices\history.jsonl"
@@ -67,11 +69,27 @@ function Wait-InFront([string]$What, [scriptblock]$Find, [string]$Picture) {
     if ($Picture) { Ask-Host "picture $Picture" }
     if ([Rsvc.Window]::GetForegroundWindow() -ne $found) { throw "$What is not in front" }
 }
-$question = { $found = [Rsvc.Window]::FindWindow('#32770', 'RustyServices'); if ($found -ne 0) { $found } }
+# A long question is in several windows, one after the other.
+$question = {
+    foreach ($title in 'RustyServices', 'RustyServices - part 1 of 2', 'RustyServices - part 2 of 2') {
+        $found = [Rsvc.Window]::FindWindow('#32770', $title)
+        if ($found -ne 0) { return $found }
+    }
+}
 $request = { $found = [Rsvc.Window]::FindWindow('Credential Dialog Xaml Host', $any); if ($found -ne 0) { $found } }
 function Accept-Question([string]$Picture) {
     Wait-InFront 'the question' $question $Picture
     Ask-Host 'keys alt y'
+    Wait-For 'the question closes' { -not (& $question) } | Out-Null
+}
+# The permission is asked only if the helper is not there any more.
+function Allow-Helper {
+    Wait-For 'something is asked' { (Test-Prompt) -or (& $question) } 60 | Out-Null
+    if (Test-Prompt) { Answer-Prompt $true }
+}
+function Refuse-Question([string]$Keys) {
+    Wait-InFront 'the question' $question
+    Ask-Host "keys $Keys"
     Wait-For 'the question closes' { -not (& $question) } | Out-Null
 }
 function Give-Password([string]$Picture) {
@@ -102,15 +120,10 @@ function Expect-Outcome([string]$Outcome, [scriptblock]$Do) {
     $before = @(Get-History).Count
     & $Do | Out-Null
     Wait-For 'the change ends' { @(Get-History).Count -gt $before -and (Get-LastOutcome) -ne 'pending' } 120 | Out-Null
-    if ((Get-LastOutcome) -ne $Outcome) { throw "the history says $(Get-LastOutcome)" }
+    # Those with a reason have more than one word.
+    if ((Get-LastOutcome) -notmatch "^$Outcome\b") { throw "the history says $(Get-LastOutcome)" }
 }
 function Assert([string]$What, $Found, $Expected) { if ("$Found" -ne "$Expected") { throw "${What}: '$Found' and not '$Expected'" } }
-function Confirm-Preview([string]$Title, [string]$Button) {
-    [void](Wait-Element $Title)
-    Start-Sleep -Milliseconds 700 # it slides in
-    Push-Button "^$Button$"
-}
-function Undo-Change([string]$Name) { Push-Button "^Undo the change to $([regex]::Escape($Name))$" }
 function Choose-Account([string]$From, [string]$To, [string]$User) {
     Push-Button '^Properties'
     [void](Wait-Element '^Properties of ')
@@ -136,6 +149,44 @@ function Switch-Console([string]$Name) {
     Push-Button "^Open in place of Windows $Name$" 'MenuItem'
 }
 
+# ---- Tasks
+
+function Show-Tasks { if ((Get-Tab) -ne 'Scheduled tasks') { Open-Tab 'Scheduled tasks' } }
+function Export-Task([string]$Name, [string]$Folder = '\') { Export-ScheduledTask -TaskPath $Folder -TaskName $Name }
+# What the app writes by itself needs neither the helper nor a permission.
+function Test-Alone { if ((Test-Prompt) -or (Get-Process 'rsvc-helper' -ErrorAction SilentlyContinue)) { throw 'it asked for administrator rights' } }
+function Wait-Run([string]$Name, [datetime]$After, [int]$Seconds) {
+    # The time is kept in whole seconds.
+    $run = Wait-For "$Name runs" { $found = Get-ScheduledTaskInfo -TaskPath '\' -TaskName $Name; if ($found.LastRunTime -ge $After.AddSeconds(-1)) { $found } } $Seconds
+    Wait-For "$Name ends" { (Get-Task $Name).State -eq 'Ready' } 30 | Out-Null
+    Assert "the result of $Name" (Get-ScheduledTaskInfo -TaskPath '\' -TaskName $Name).LastTaskResult 0
+    Ask-Host "log         it ran at $($run.LastRunTime.ToString('HH:mm:ss'))"
+}
+# At the beginning of a minute, because the form has no seconds.
+function Get-NextMinute([int]$Seconds) { $time = (Get-Date).AddSeconds($Seconds + 59); $time.AddSeconds(-$time.Second) }
+function Set-Once([datetime]$When) {
+    Set-Choice 'When' 'At a set time'
+    Write-In 'Day' $When.ToString('yyyy-MM-dd'); Write-In 'Time' $When.ToString('HH:mm')
+}
+# What the keys of the user go to.
+function Get-Focus {
+    $found = [Windows.Automation.AutomationElement]::FocusedElement
+    if ($found -and $found.Current.ProcessId -eq $script:app.Id) { $found.Current }
+}
+# Presses Tab until it is there. Everything on the way must have a name, or who does not see the screen would be lost.
+function Move-To([string]$Pattern) {
+    $way = @()
+    foreach ($attempt in 1..40) {
+        $focus = Get-Focus
+        if ($focus -and $focus.Name -match $Pattern) { return }
+        $way += "$($focus.Name) [$($focus.ControlType.ProgrammaticName -replace 'ControlType.')]"
+        if ($attempt -gt 1 -and -not $focus.Name) { break }
+        Ask-Host 'keys tab'
+        Start-Sleep -Milliseconds 200
+    }
+    throw "Tab does not reach '$Pattern': $($way -join ' > ')"
+}
+
 # After a failure the next step starts from an app without open windows.
 function Step([string]$Name, [scriptblock]$Do) {
     $picture = $Name -replace '[^A-Za-z0-9]+', '-'
@@ -148,7 +199,8 @@ function Step([string]$Name, [scriptblock]$Do) {
         } catch { }
         try {
             foreach ($attempt in 1..3) { if (Test-Prompt) { Ask-Host 'keys alt n'; Start-Sleep 3 } }
-            foreach ($open in $question, $request) { if (& $open) { Ask-Host 'keys esc'; Start-Sleep 2 } }
+            if (& $question) { Ask-Host 'keys alt n'; Start-Sleep 2 }
+            if (& $request) { Ask-Host 'keys esc'; Start-Sleep 2 }
             Get-Process 'rsvc-app' -ErrorAction SilentlyContinue | Stop-Process -Force
             Start-Sleep 3
             Open-App
@@ -179,8 +231,54 @@ try {
             Expect-Outcome 'not_done' { Confirm-Preview '^Stop .*base.*\?$' 'Stop'; Answer-Prompt $false }
             Assert 'the service' (Get-Service 'rsvc-test-base').Status 'Running'
         }
+        Step '11 a user without administrator rights: a new task, without any prompt' {
+            Close-App; Open-App
+            Show-Tasks
+            Expect-Outcome 'done' { New-Task 'rsvc-test-plain' }
+            Test-Alone
+        }
+        Step '14 a task with full rights, with the password of an administrator' {
+            Show-Tasks
+            Expect-Outcome 'done' {
+                New-Task 'rsvc-test-plain-full' 'You, with administrator rights'
+                Answer-Prompt $true
+                Accept-Question 'question-about-a-task-of-a-standard-user'
+            }
+            $found = (Get-Task 'rsvc-test-plain-full').Principal
+            Assert 'the account' "$($found.UserId -replace '.*\\') $($found.RunLevel)" "$env:USERNAME Highest"
+        }
         return
     }
+    # ---- Tasks
+
+    $mine, $full, $soon, $signIn, $startup, $missed = 'mine', 'full', 'soon', 'sign-in', 'startup', 'missed' | ForEach-Object { "rsvc-test-$_" }
+    # Written while the PC was on, and looked at after it was off.
+    $kept = "$env:LOCALAPPDATA\rsvc-other-system.xml"
+    if ($As -eq 'again') {
+        $begin = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime
+        Step '16 a task of Local System ran at the startup' {
+            Wait-Run $startup $begin.AddSeconds(50) 180
+        }
+        Step '15 a task ran at the sign-in' { Wait-Run $signIn $begin 120 }
+        Step '18 a task whose time came while the PC was off runs later' {
+            $due = [datetime](Get-Task $missed).Triggers[0].StartBoundary
+            if ($due -ge $begin) { throw "the PC was on at $due" }
+            # Windows can wait for ten minutes.
+            Wait-Run $missed $begin 960
+        }
+        Step '15 the app says when they ran' {
+            Show-Tasks
+            Push-Button '^Refresh everything'
+            Start-Sleep 3
+            Select-Entry 'rsvc' $signIn
+        }
+        Get-Process 'rsvc-app' -ErrorAction SilentlyContinue | Stop-Process -Force
+        # Whoever asks for permission waits for the answer, so it cannot be this script.
+        Ask-Host "run powershell -w hidden -c `"Start-Process powershell '-w hidden -ep bypass -f $PSScriptRoot\next.ps1' -Verb RunAs`""
+        Answer-Prompt $true
+        return
+    }
+
     Step '1 start two services and accept the prompt' {
         Select-Entry 'rsvc' $user
         Push-Button '^Start$'
@@ -349,10 +447,131 @@ try {
         Wait-For 'the console of Windows opens' { Get-Process 'mmc' -ErrorAction SilentlyContinue } 30 | Out-Null
         Start-Sleep 5
         if (Get-Process 'rsvc-app' -ErrorAction SilentlyContinue) { throw 'the app opened too' }
+        Ask-Host 'keys alt f4'
+    }
+    Step '11 a new task, without any prompt' {
+        Close-App; Open-App
+        Show-Tasks
+        Expect-Outcome 'done' { New-Task $mine }
+        Test-Alone
+        $script:before = Export-Task $mine
+    }
+    Step '11 edit it and undo' {
+        Select-Entry 'rsvc' $mine
+        Expect-Outcome 'done' { Edit-Task $mine '-n 2 127.0.0.1'; Confirm-Preview '^Save the changes to .*\?$' 'Save changes' }
+        Assert 'the arguments' (Get-Task $mine).Actions[0].Arguments '-n 2 127.0.0.1'
+        Expect-Outcome 'done' { Undo-Change $mine; Confirm-Preview '^Save the changes to .*\?$' 'Save changes' }
+        Assert 'the task' (Export-Task $mine) $script:before
+        Test-Alone
+    }
+    Step '21 delete it, close the app, open it and undo' {
+        Select-Entry 'rsvc' $mine
+        Expect-Outcome 'done' { Push-Button '^Delete$'; Confirm-Preview '^Delete .*\?$' 'Delete' }
+        if (Get-Task $mine) { throw 'it is still there' }
+        Close-App; Open-App
+        Show-Tasks
+        Expect-Outcome 'done' { Undo-Change $mine; Confirm-Preview '^Put back .*\?$' 'Put back' }
+        Assert 'the task' (Export-Task $mine) $script:before
+        Test-Alone
+    }
+    Step '22 edit a task of another program: only that is different' {
+        $before = Export-Task 'other-mine' '\rsvc-test\'
+        Select-Entry 'rsvc' 'other-mine'
+        Expect-Outcome 'done' { Edit-Task 'other-mine' '-n 301 127.0.0.1'; Confirm-Preview '^Save the changes to .*\?$' 'Save changes' }
+        $after = Export-Task 'other-mine' '\rsvc-test\'
+        if ($after -eq $before) { throw 'nothing changed' }
+        Assert 'the rest' ($after -replace '-n 301 ', '-n 300 ') $before
+        Test-Alone
+    }
+    Step '15 a task that starts in two minutes' {
+        $when = Get-NextMinute 100
+        Expect-Outcome 'done' { New-Task $soon -Start { Set-Once $when } }
+        Wait-Run $soon $when 200
+        Push-Button '^Refresh everything'
+        Start-Sleep 3
+        Select-Entry 'rsvc' $soon
+    }
+    Step '23 a task from the keyboard, and each thing has a name' {
+        Test-Front
+        Ask-Host 'keys ctrl 2'; Ask-Host 'keys ctrl n'
+        [void](Wait-Element '^New task$')
+        Start-Sleep 1
+        Assert 'where the keys go' (Get-Focus).Name 'Name'
+        Ask-Host 'write rsvc-test-keys'
+        # The pages are one stop, and the arrows go from one to the other.
+        Move-To '^General$'
+        foreach ($page in 'Starts', 'Program') { Ask-Host 'keys right'; Start-Sleep -Milliseconds 500; Assert 'the page' (Get-Focus).Name $page }
+        Ask-Host 'keys ret'; Start-Sleep 1
+        Ask-Host 'keys tab'; Start-Sleep -Milliseconds 300
+        Assert 'the kind of box' (Get-Focus).ControlType.ProgrammaticName 'ControlType.Edit'
+        Assert 'the box' (Get-Focus).Name 'Program'
+        Ask-Host 'write C:\Windows\System32\PING.EXE'
+        Move-To '^Continue'; Ask-Host 'keys ret'
+        [void](Wait-Element '^Create .*rsvc-test-keys.*\?$')
+        Start-Sleep 1
+        Expect-Outcome 'done' { Move-To '^Create$'; Ask-Host 'keys ret' }
+        if (-not (Get-Task 'rsvc-test-keys')) { throw 'it is not there' }
+    }
+    Step '12 a task as Local System: Enter alone creates nothing' {
+        Close-App; Open-App
+        Show-Tasks
+        Expect-Outcome 'refused' { New-Task $full 'Local System'; Answer-Prompt $true 'prompt-for-a-task'; Refuse-Question 'ret' }
+        if (Get-Task $full) { throw 'it was made' }
+    }
+    Step '19 another program cannot press Yes' {
+        Expect-Outcome 'refused' {
+            New-Task $full 'Local System'
+            Allow-Helper
+            Wait-InFront 'the question' $question 'question-about-a-task'
+            $open = & $question
+            # WM_COMMAND with IDYES, then the keys Alt+Y, as a program can send them.
+            if ([Rsvc.Window]::PostMessage($open, 0x111, [IntPtr]6, [IntPtr]0)) { Ask-Host 'log         Windows accepted the message' }
+            foreach ($key in @(0x12, 0), @(0x59, 0), @(0x59, 2), @(0x12, 2)) { [Rsvc.Keys]::keybd_event($key[0], 0, $key[1], [IntPtr]0) }
+            Start-Sleep 3
+            if ((& $question) -ne $open -or (Get-Task $full)) { throw 'the question was answered' }
+            Refuse-Question 'alt n'
+        }
+        if (Get-Task $full) { throw 'it was made' }
+    }
+    Step '12 a task as Local System' {
+        Expect-Outcome 'done' { New-Task $full 'Local System'; Allow-Helper; Accept-Question }
+        Assert 'the account' ((Get-Task $full).Principal.UserId -match 'SYSTEM|S-1-5-18') $true
+    }
+    Step '13 all of a long text can be read' {
+        $long = (((1..80) | ForEach-Object { "word$_" }) -join ' ').Substring(0, 490).Trim()
+        Expect-Outcome 'done' {
+            New-Task 'rsvc-test-long' 'Local System' $long
+            Allow-Helper
+            $part = 0
+            do { $part++; Wait-InFront 'the question' $question "long-question-$part"; Ask-Host 'keys alt y'; Start-Sleep 3 } while ((& $question) -and $part -lt 5)
+            Ask-Host "log         in $part windows"
+        }
+        Assert 'the arguments' (Get-Task 'rsvc-test-long').Actions[0].Arguments $long
+    }
+    Step '20 delete what cannot be put back: it is said first, and asked again' {
+        Export-Task 'other-system' '\rsvc-test\' | Out-File $kept -Encoding Unicode
+        Select-Entry 'rsvc' 'other-system'
+        Push-Button '^Delete$'
+        [void](Wait-Element 'It cannot be undone from here')
+        Ask-Host 'picture cannot-be-undone'
+        Expect-Outcome 'done' { Confirm-Preview '^Delete .*\?$' 'Delete'; Allow-Helper; Accept-Question 'question-about-a-deletion' }
+        if (Get-Task 'other-system' '\rsvc-test\') { throw 'it is still there' }
+        if (Find-All '^Undo the change to other-system$') { throw 'an undo is offered' }
+        Assert 'the copies' @(Get-ChildItem "$env:LOCALAPPDATA\RustyServices\deleted" -Filter '*other-system*.xml').Count 1
+    }
+    Step '16 a task at the startup, one minute later' {
+        Expect-Outcome 'done' { New-Task $startup 'Local System' -Start { Set-Choice 'When' 'At startup'; Set-Choice 'Wait' '1 min' }; Allow-Helper; Accept-Question }
+    }
+    Step '15 a task at the sign-in' {
+        Expect-Outcome 'done' { New-Task $signIn -Start { Set-Choice 'When' 'At sign-in' } }
+    }
+    # The last one: the PC has to be off when its time comes. See hand.py.
+    Step '18 a task for when the PC will be off' {
+        $when = Get-NextMinute 150
+        Expect-Outcome 'done' { New-Task $missed -Start { Set-Once $when } }
+        Ask-Host "log         for $($when.ToString('HH:mm:ss')), and it is $((Get-Date).ToString('HH:mm:ss'))"
     }
     Get-Process 'rsvc-app' -ErrorAction SilentlyContinue | Stop-Process -Force
-    # Whoever asks for permission waits for the answer, so it cannot be this script.
-    Ask-Host "run powershell -w hidden -c `"Start-Process powershell '-w hidden -ep bypass -f $PSScriptRoot\next.ps1' -Verb RunAs`""
-    Answer-Prompt $true
 } catch { Ask-Host "log FAILED  the tests stopped: $_ (line $($_.InvocationInfo.ScriptLineNumber))"; Ask-Host 'picture stopped' }
 finally { Ask-Host "end $As" }
+if ($As -eq 'admin') { shutdown /s /t 0 }

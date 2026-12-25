@@ -5,7 +5,24 @@ $ErrorActionPreference = 'Stop'
 try {
     if ((Get-CimInstance Win32_ComputerSystem).Manufacturer -ne 'QEMU') { throw 'This is not the virtual machine: nothing was done.' }
     $kit = Split-Path $PSScriptRoot
-    powershell -NoProfile -ExecutionPolicy Bypass -File "$kit\run.ps1" | Where-Object { $_ } | ForEach-Object { Ask-Host "log $_" }
+
+    # The end of test 20: Windows takes the copy that the app kept of a task it could not put back.
+    try {
+        $copy = @(Get-ChildItem "$env:LOCALAPPDATA\RustyServices\deleted" -Filter '*other-system*.xml')
+        Register-ScheduledTask -TaskPath '\rsvc-test\' -TaskName 'other-system' -Xml (Get-Content $copy[0].FullName -Raw) | Out-Null
+        # Windows writes the permissions again in its own way.
+        $texts = (Get-Content "$env:LOCALAPPDATA\rsvc-other-system.xml" -Raw), (Export-ScheduledTask -TaskPath '\rsvc-test\' -TaskName 'other-system') |
+            ForEach-Object { ($_ -replace '<SecurityDescriptor>.*?</SecurityDescriptor>').Trim() }
+        if ($texts[0] -ne $texts[1]) { throw "it is different: $($texts[1])" }
+        Ask-Host 'log ok      20 Windows imports the copy of the deleted task'
+    } catch { Ask-Host "log FAILED  20 Windows imports the copy of the deleted task: $_" }
+
+    # Thousands of checks: only what is not usual is said one by one.
+    $script:passed = 0
+    powershell -NoProfile -ExecutionPolicy Bypass -File "$kit\run.ps1" | Where-Object { $_ } | ForEach-Object {
+        if ($_ -match '^ok ') { $script:passed++ } else { Ask-Host "log $_" }
+    }
+    Ask-Host "log         $script:passed automatic checks passed"
     & "$kit\run.ps1" -Prepare | Out-Null
     $signIn = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
     Set-ItemProperty $signIn AutoAdminLogon '1'

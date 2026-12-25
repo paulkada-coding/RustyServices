@@ -152,3 +152,50 @@ function Save-Picture([string]$File) {
     $image.Save($File)
     $canvas.Dispose(); $image.Dispose()
 }
+
+# Waits for the preview, then presses its button.
+function Confirm-Preview([string]$Title, [string]$Button) {
+    [void](Wait-Element $Title)
+    Start-Sleep -Milliseconds 700 # it slides in
+    Push-Button "^$Button$"
+}
+function Undo-Change([string]$Name) { Push-Button "^Undo the change to $([regex]::Escape($Name))$" }
+function Get-Task([string]$Name, [string]$Folder = '\') { Get-ScheduledTask -TaskPath $Folder -TaskName $Name -ErrorAction SilentlyContinue }
+# From the menu with this name.
+function Set-Choice([string]$Menu, [string]$Choice) {
+    Push-Button "^${Menu}: "
+    Push-Button "^$Choice$" 'MenuItem'
+    [void](Wait-Element "^${Menu}: $Choice$")
+    Start-Sleep -Milliseconds 300
+}
+# From the button to the preview, without confirming it. $Start: the choices about its start. The usual date is far away, so it never
+# starts by itself.
+function Write-Task([string]$Name, [string]$Account, [string]$Arguments = '-n 1 127.0.0.1', [scriptblock]$Start = { Write-In 'Day' '2035-03-01' }) {
+    Push-Button '^New task'
+    [void](Wait-Element '^New task$')
+    Start-Sleep -Milliseconds 700
+    Write-In 'Name' $Name
+    if ($Account) { Set-Choice 'Runs as' $Account }
+    Open-Tab 'Program'
+    Write-In 'Program' "$env:SystemRoot\System32\PING.EXE"
+    Write-In 'Arguments' $Arguments
+    Open-Tab 'Starts'
+    Push-Button '^Add a start$'
+    & $Start | Out-Null
+    Push-Button '^Continue'
+    [void](Wait-Element "^Create .*$Name.*\?$")
+}
+function New-Task([string]$Name, [string]$Account, [string]$Arguments = '-n 1 127.0.0.1', [scriptblock]$Start = { Write-In 'Day' '2035-03-01' }) {
+    Write-Task $Name $Account $Arguments $Start
+    Confirm-Preview "^Create .*$Name.*\?$" 'Create'
+}
+# From the selected task to the preview, with other arguments.
+function Edit-Task([string]$Name, [string]$Arguments) {
+    Push-Button '^Edit(?! this)'
+    [void](Wait-Element "^Edit .$Name.$")
+    Start-Sleep -Milliseconds 700
+    Open-Tab 'Program'
+    Write-In 'Arguments' $Arguments
+    Push-Button '^Continue'
+    [void](Wait-Element '^Save the changes to .*\?$')
+}
