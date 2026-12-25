@@ -477,7 +477,9 @@ try {
         if (Get-Task $mine) { throw 'it is still there' }
         Close-App; Open-App
         Show-Tasks
-        Expect-Outcome 'done' { Undo-Change $mine; Confirm-Preview '^Put back .*\?$' 'Put back' }
+        # The line about the last change is not there any more, but the history is.
+        Test-Front
+        Expect-Outcome 'done' { Ask-Host 'keys ctrl z'; Confirm-Preview '^Put back .*\?$' 'Put back' }
         Assert 'the task' (Export-Task $mine) $script:before
         Test-Alone
     }
