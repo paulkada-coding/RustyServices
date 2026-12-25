@@ -71,6 +71,7 @@ impl TaskDraft {
                 arguments: text(&self.program.arguments),
                 folder: text(&self.program.folder),
             },
+            starts: self.starts.iter().map(Start::as_kept).collect(),
             ..self.clone()
         }
     }
@@ -252,6 +253,11 @@ pub struct Start {
 }
 
 impl Start {
+    fn as_kept(&self) -> Self {
+        let moment = |moment: Option<Moment>| moment.map(Moment::in_utc);
+        Self { from: moment(self.from), until: moment(self.until), ..self.clone() }
+    }
+
     fn check(&self, run_as: RunAs) -> Result<(), Flaw> {
         match self.schedule {
             Schedule::Startup | Schedule::SignIn { anyone: true } if !run_as.has_full_rights() => {
@@ -447,6 +453,16 @@ impl Moment {
             && minute < 60
             && self.second < 60
             && self.zone.is_none_or(|zone| (-14 * 60..=14 * 60).contains(&zone))
+    }
+
+    /// The same instant. Windows writes a time that has a zone again with the zone of the PC.
+    fn in_utc(self) -> Self {
+        match self.zone {
+            Some(zone) if self.exists() => {
+                Self { time: self.time.plus_minutes(-zone), zone: Some(0), ..self }
+            }
+            _ => self,
+        }
     }
 
     /// Whether it is after `other`. A time with a zone and one without cannot be compared here: they are accepted.

@@ -291,6 +291,24 @@ fn what_windows_does_not_keep_is_not_a_difference() {
 }
 
 #[test]
+fn a_time_in_another_zone_can_be_the_same_time() {
+    let at = |text: &str| {
+        let start = Start { from: moment(text), until: moment(text), ..start(Schedule::Once) };
+        TaskDraft { starts: vec![start], ..draft(RunAs::Me) }
+    };
+    let one = at("2035-03-01T01:30:15+05:30");
+    assert!(one.is_same(&at("2035-02-28T20:00:15Z")) && one.is_same(&at("2035-02-28T12:00:15-08:00")));
+    // Without a zone it is the time of the PC, which is not known here.
+    for other in ["2035-03-01T01:30:15", "2035-03-01T01:30:15Z", "2035-02-28T20:00:16Z"] {
+        assert!(!one.is_same(&at(other)), "{other}");
+    }
+    let strange = Moment { zone: Some(i32::MIN), ..Moment::parse("2035-03-01T01:30:15Z").unwrap() };
+    let mut wrong = one.clone();
+    wrong.starts[0].from = Some(strange);
+    assert!(wrong.is_same(&wrong) && !wrong.is_same(&one));
+}
+
+#[test]
 fn a_draft_is_written_and_read_again() {
     let starts = [
         Start {

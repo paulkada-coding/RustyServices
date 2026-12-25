@@ -85,6 +85,19 @@ struct Look {
     permissions: String,
 }
 
+/// Who can do what, from permissions such as `D:AI(A;ID;FA;;;BA)`. When Windows makes a task it can add a line that lets its
+/// user read it: it says nothing new if that user already has full control (`FA`).
+fn rights(permissions: &str) -> Vec<&str> {
+    let mut entries: Vec<&str> =
+        permissions.split(['(', ')']).skip(1).filter(|part| !part.is_empty()).collect();
+    let account = |entry: &str| entry.rsplit(';').next().unwrap_or_default().to_owned();
+    let full: Vec<String> =
+        entries.iter().filter(|entry| entry.starts_with("A;;FA;")).map(|entry| account(entry)).collect();
+    entries.retain(|entry| !(entry.starts_with("A;;FR;") && full.contains(&account(entry))));
+    entries.sort_unstable();
+    entries
+}
+
 /// Everything, as an administrator. Returns the number of failed checks.
 pub fn run() -> usize {
     assert!(is_virtual_machine(), "these tests change the PC: they run only in a virtual machine");
@@ -404,11 +417,17 @@ impl<H: ChangeSource> Test<H> {
     /// Both according to Windows and to the app, which must not find anything that it does not understand.
     fn is_as(&mut self, path: &TaskPath, wanted: &TaskDraft) {
         let found = self.windows.draft(path);
-        let is_same = found.as_ref().is_ok_and(|found| found == wanted);
+        // Windows writes a time with a zone again with that of the PC: it is the same time.
+        let is_same = found.as_ref().is_ok_and(|found| found.is_same(wanted));
         self.check("  Windows says the same", is_same, (&found, wanted));
         let read = self.tasks.definition(path).map(|definition| (definition.draft, definition.is_ordinary));
-        let expected = Ok((Ok(wanted.clone()), wanted.run_as == RunAs::Me));
-        self.check("  the app reads the same", read == expected, (&read, &expected));
+        let is_same = match &read {
+            Ok((Ok(draft), is_ordinary)) => {
+                draft.is_same(wanted) && *is_ordinary == (wanted.run_as == RunAs::Me)
+            }
+            _ => false,
+        };
+        self.check("  the app reads the same", is_same, (&read, wanted));
         let state = self.tasks.status(path).map(|status| status.state != TaskState::Disabled);
         self.check("  it is enabled or not, as asked", state == Ok(wanted.enabled), &state);
     }
@@ -588,7 +607,17 @@ impl<H: ChangeSource> Test<H> {
         self.delete(&elsewhere);
         // It comes back from its whole definition, also with what the app does not know.
         let mine = TaskPath(OTHER_MINE.into());
-        self.there_and_back("delete an ordinary task of another program", &mine, &Change::DeleteTask, false);
+        let before = self.look(&mine);
+        let commands = self.change("delete a task of another program", &mine, &Change::DeleteTask, false);
+        self.undo(&mine, &commands, false);
+        let after = self.look(&mine);
+        let is_same = match (&before, &after) {
+            (Ok(before), Ok(after)) => {
+                before.xml == after.xml && rights(&before.permissions) == rights(&after.permissions)
+            }
+            _ => false,
+        };
+        self.check("  as before, and the same accounts can do the same", is_same, (&before, &after));
         // Those with full rights come back only from what the app knows, and here it is not enough.
         for path in [OTHER_SYSTEM, OTHER_IDLE] {
             let path = TaskPath(path.into());
@@ -954,7 +983,10 @@ impl<H: ChangeSource> Test<H> {
             let disabled = self.tasks.set_enabled(&path, false);
             self.check("  nor disable it", disabled.is_err(), &disabled);
             let run = self.tasks.run(&path);
-            self.check("  nor start it", run.is_err(), &run);
+            // Windows lets who can read a task start it, if it runs as them. It does only what was accepted: a task that takes
+            // something from who starts it is refused (`$(Arg0)`).
+            let is_expected = run.is_ok() == (run_as == RunAs::MeWithFullRights);
+            self.check("  they can start it only if it runs as them", is_expected, &run);
             let made = self.tasks.create(&path, &draft(RunAs::Me));
             self.check("  nor make another in its place", made.is_err(), &made);
             let deleted = self.tasks.delete(&path);
