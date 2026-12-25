@@ -462,6 +462,7 @@ try {
         $script:before = Export-Task $mine
     }
     Step '11 edit it and undo' {
+        Show-Tasks
         Select-Entry 'rsvc' $mine
         Expect-Outcome 'done' { Edit-Task $mine '-n 2 127.0.0.1'; Confirm-Preview '^Save the changes to .*\?$' 'Save changes' }
         Assert 'the arguments' (Get-Task $mine).Actions[0].Arguments '-n 2 127.0.0.1'
@@ -470,6 +471,7 @@ try {
         Test-Alone
     }
     Step '21 delete it, close the app, open it and undo' {
+        Show-Tasks
         Select-Entry 'rsvc' $mine
         Expect-Outcome 'done' { Push-Button '^Delete$'; Confirm-Preview '^Delete .*\?$' 'Delete' }
         if (Get-Task $mine) { throw 'it is still there' }
@@ -480,6 +482,7 @@ try {
         Test-Alone
     }
     Step '22 edit a task of another program: only that is different' {
+        Show-Tasks
         $before = Export-Task 'other-mine' '\rsvc-test\'
         Select-Entry 'rsvc' 'other-mine'
         Expect-Outcome 'done' { Edit-Task 'other-mine' '-n 301 127.0.0.1'; Confirm-Preview '^Save the changes to .*\?$' 'Save changes' }
@@ -489,6 +492,7 @@ try {
         Test-Alone
     }
     Step '15 a task that starts in two minutes' {
+        Show-Tasks
         $when = Get-NextMinute 100
         Expect-Outcome 'done' { New-Task $soon -Start { Set-Once $when } }
         Wait-Run $soon $when 200
@@ -524,6 +528,7 @@ try {
         if (Get-Task $full) { throw 'it was made' }
     }
     Step '19 another program cannot press Yes' {
+        Show-Tasks
         Expect-Outcome 'refused' {
             New-Task $full 'Local System'
             Allow-Helper
@@ -539,10 +544,12 @@ try {
         if (Get-Task $full) { throw 'it was made' }
     }
     Step '12 a task as Local System' {
+        Show-Tasks
         Expect-Outcome 'done' { New-Task $full 'Local System'; Allow-Helper; Accept-Question }
         Assert 'the account' ((Get-Task $full).Principal.UserId -match 'SYSTEM|S-1-5-18') $true
     }
     Step '13 all of a long text can be read' {
+        Show-Tasks
         $long = (((1..80) | ForEach-Object { "word$_" }) -join ' ').Substring(0, 490).Trim()
         Expect-Outcome 'done' {
             New-Task 'rsvc-test-long' 'Local System' $long
@@ -554,6 +561,7 @@ try {
         Assert 'the arguments' (Get-Task 'rsvc-test-long').Actions[0].Arguments $long
     }
     Step '20 delete what cannot be put back: it is said first, and asked again' {
+        Show-Tasks
         Export-Task 'other-system' '\rsvc-test\' | Out-File $kept -Encoding Unicode
         Select-Entry 'rsvc' 'other-system'
         Push-Button '^Delete$'
@@ -565,13 +573,16 @@ try {
         Assert 'the copies' @(Get-ChildItem "$env:LOCALAPPDATA\RustyServices\deleted" -Filter '*other-system*.xml').Count 1
     }
     Step '16 a task at the startup, one minute later' {
+        Show-Tasks
         Expect-Outcome 'done' { New-Task $startup 'Local System' -Start { Set-Choice 'When' 'At startup'; Set-Choice 'Wait' '1 min' }; Allow-Helper; Accept-Question }
     }
     Step '15 a task at the sign-in' {
+        Show-Tasks
         Expect-Outcome 'done' { New-Task $signIn -Start { Set-Choice 'When' 'At sign-in' } }
     }
     # The last one: the PC has to be off when its time comes. See hand.py.
     Step '18 a task for when the PC will be off' {
+        Show-Tasks
         $when = Get-NextMinute 150
         Expect-Outcome 'done' { New-Task $missed -Start { Set-Once $when } }
         Ask-Host "log         for $($when.ToString('HH:mm:ss')), and it is $((Get-Date).ToString('HH:mm:ss'))"

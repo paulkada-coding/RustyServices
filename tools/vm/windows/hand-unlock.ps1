@@ -10,6 +10,8 @@ function Unlock-App([string]$Picture) {
     [void](Wait-Element $isUnlocked)
     Assert 'the helpers' (Get-Helper).Count 1
 }
+# It is, unless the step before failed.
+function Confirm-Unlocked { if (-not (Find-All $isUnlocked)) { Unlock-App } }
 function Lock-App {
     Push-Button '^Administrator\.'
     [void](Wait-Element $isLocked)
@@ -54,6 +56,7 @@ Step '24 unlock, and two changes without another prompt' {
     Test-WithoutPrompt
 }
 Step '30 the question about an account is asked also while unlocked' {
+    Confirm-Unlocked
     Select-Entry 'rsvc' $base
     Choose-Account 'Local System' 'Local Service'
     Wait-InFront 'the question' $question 'question-while-unlocked'
@@ -63,6 +66,7 @@ Step '30 the question about an account is asked also while unlocked' {
     [void](Wait-Element $isUnlocked)
 }
 Step '29 lock while a service is stopping' {
+    Confirm-Unlocked
     $helper = (Get-Helper).Id
     Select-Entry 'rsvc' $slow
     Push-Button '^Start$'

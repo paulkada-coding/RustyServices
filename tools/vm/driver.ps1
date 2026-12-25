@@ -99,9 +99,18 @@ function Open-Tab([string]$Name) {
 # Searches for some words in the open tab and selects the entry with this name.
 function Select-Entry([string]$Words, [string]$Name, [switch]$Right) {
     # Not with Esc: when there is nothing to clear, it closes the details.
-    if (Find-All '^Clear$') { Push-Button '^Clear$'; Start-Sleep -Milliseconds 300 }
+    if (Find-All '^Clear$') { Push-Button '^Clear$'; Wait-For 'the search is empty' { -not (Find-All '^Clear$') } | Out-Null }
     foreach ($letter in $Words.ToUpper().ToCharArray()) { Send-Key ([int]$letter) }
-    $row = Wait-For "'$Name' is in the list" { Find-All "^$([regex]::Escape($Name))$" | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'DataItem' } | Select-Object -First 1 }
+    $find = { Find-All "^$([regex]::Escape($Name))$" | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'DataItem' } | Select-Object -First 1 }
+    # The rows move while the list is being filtered, and the mouse would press another one.
+    $row = Wait-For "'$Name' is in the list, and does not move" {
+        $first = & $find
+        if (-not $first) { return }
+        $place = $first.Current.BoundingRectangle
+        Start-Sleep -Milliseconds 600
+        $second = & $find
+        if ($second -and $second.Current.BoundingRectangle -eq $place) { $second }
+    }
     Push-Mouse $row -Right:$Right
     Start-Sleep -Milliseconds 500
 }
