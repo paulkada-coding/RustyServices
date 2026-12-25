@@ -4,8 +4,10 @@
 param([string]$Cargo = "$env:USERPROFILE\.cargo\bin\cargo.exe")
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot\..\..").Path
-$compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-if (-not (Test-Path $compiler)) { throw 'Inno Setup 6 is missing.' }
+# For every user, or only for this one, as winget does.
+$compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $compiler) { throw 'Inno Setup 6 is missing.' }
 $version = [regex]::Match((Get-Content "$root\Cargo.toml" -Raw), '(?ms)^\[workspace\.package\].*?^version = "([\d.]+)"').Groups[1].Value
 if (-not $version) { throw 'The version was not found in Cargo.toml.' }
 

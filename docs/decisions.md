@@ -73,6 +73,7 @@ says so.
 | 84 | 2026-12-25 | The startup entries of packaged apps are only shown, with a link to the Settings of Windows | Their state is in a place that is not documented, and no function changes it for another app. To be seen again after the others work |
 | 85 | 2026-12-25 | A startup entry can be turned off and on, not added, removed or edited | Turning off has the same effect as removing, and can always be undone |
 | 86 | 2026-12-25 | The tasks that run at sign-in are counted in the new tab, not repeated | The same entry in two tabs would confuse selection, numbers and history |
+| 96 | 2026-12-25 | The tests on Windows 11 can run also on the PC of who develops, in a virtual machine inside Docker. GitHub stays the condition for `main` | Installing Windows again for each attempt takes too long, and after a failure one can look inside. GitHub starts from nothing and its result is public |
 
 Numbers 63 to 80 are kept for the branch `task-editor`.
 
