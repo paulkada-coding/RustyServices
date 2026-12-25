@@ -167,6 +167,7 @@ function Confirm-Preview([string]$Title, [string]$Button) {
     [void](Wait-Element $Title)
     Start-Sleep -Milliseconds 700 # it slides in
     Push-Button "^$Button$"
+    Start-Sleep -Milliseconds 800 # it fades out, and until then it takes what is pressed behind it
 }
 function Undo-Change([string]$Name) { Push-Button "^Undo the change to $([regex]::Escape($Name))$" }
 function Get-Task([string]$Name, [string]$Folder = '\') { Get-ScheduledTask -TaskPath $Folder -TaskName $Name -ErrorAction SilentlyContinue }

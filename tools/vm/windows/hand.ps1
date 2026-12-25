@@ -483,6 +483,21 @@ try {
         Assert 'the task' (Export-Task $mine) $script:before
         Test-Alone
     }
+    Step '21 the same with the mouse, from the history' {
+        Show-Tasks
+        Select-Entry 'rsvc' $mine
+        Expect-Outcome 'done' { Push-Button '^Delete$'; Confirm-Preview '^Delete .*\?$' 'Delete' }
+        Close-App; Open-App
+        Push-Button '^History of changes$'
+        Start-Sleep -Milliseconds 700
+        # The newest change comes first.
+        Push-Mouse (Wait-For 'the undo in the history' { Find-All "^Undo the change to $mine$" | Select-Object -First 1 })
+        Expect-Outcome 'done' { Confirm-Preview '^Put back .*\?$' 'Put back' }
+        Assert 'the task' (Export-Task $mine) $script:before
+        Test-Alone
+        # The history stays open.
+        Close-App; Open-App
+    }
     Step '22 edit a task of another program: only that is different' {
         Show-Tasks
         $before = Export-Task 'other-mine' '\rsvc-test\'
