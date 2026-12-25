@@ -32,6 +32,7 @@ impl Demo {
             services_progress: done.clone(),
             tasks_progress: done,
             changes: Changes::default(),
+            own: Own::default(),
         };
         Self { snapshot, random }
     }

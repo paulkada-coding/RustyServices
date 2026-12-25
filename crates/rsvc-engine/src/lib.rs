@@ -29,7 +29,10 @@ use rsvc_core::{
     history::Record,
     model::{Snapshot, TaskPath},
     row::EntryId,
-    source::{ChangeSource, HistoryStore, OriginSource, ProcessSource, ServiceSource, TaskSource},
+    source::{
+        Announce, ChangeSource, HelperEvent, HistoryStore, OriginSource, ProcessSource, ServiceSource,
+        TaskSource,
+    },
     time::LocalTime,
 };
 use std::{
@@ -47,7 +50,7 @@ pub struct Sources {
     /// Used by the same thread as the services.
     pub processes: Box<dyn FnOnce() -> Box<dyn ProcessSource> + Send>,
     pub origins: Box<dyn FnOnce() -> Box<dyn OriginSource> + Send>,
-    pub changes: Box<dyn FnOnce() -> Box<dyn ChangeSource> + Send>,
+    pub changes: Box<dyn FnOnce(Announce) -> Box<dyn ChangeSource> + Send>,
     /// Used by the same thread as the changes.
     pub history: Box<dyn FnOnce() -> Box<dyn HistoryStore> + Send>,
     /// The local time, written in the history.
@@ -99,6 +102,10 @@ pub enum Request {
     Active(bool),
     /// Makes a change that the user has confirmed. Ignored while another one is being made.
     Change(ChangeRequest),
+    /// Asks for administrator rights now, and keeps them for the changes to come.
+    Unlock,
+    /// Gives them back, as soon as the change in progress ends.
+    Lock,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,6 +125,7 @@ enum Event {
     Task(usize, TaskReply),
     Origin(OriginReply),
     Change(ChangeReply),
+    Helper(HelperEvent),
     Stop,
 }
 
@@ -164,7 +172,7 @@ fn run(
     let task_workers: Vec<Sender<TaskJob>> = (0..sources.task_workers)
         .map(|ix| start_task_worker(ix, sources.tasks.clone(), events.clone()))
         .collect();
-    let mut plan = Plan::new(timing, task_workers.len(), Instant::now());
+    let mut plan = Plan::new(timing, task_workers.len(), std::process::id(), Instant::now());
     loop {
         let now = Instant::now();
         while let Some(job) = plan.next_service_job(now) {
@@ -201,6 +209,7 @@ fn run(
                 Event::Task(worker, reply) => plan.task_reply(worker, reply, now),
                 Event::Origin(reply) => plan.origin_reply(reply),
                 Event::Change(reply) => plan.change_reply(reply, now),
+                Event::Helper(event) => plan.helper_event(event),
                 Event::Stop => return,
             }
             next = inbox.try_recv().ok();
@@ -264,14 +273,20 @@ fn start_origin_worker(
 }
 
 fn start_change_worker(
-    source: Box<dyn FnOnce() -> Box<dyn ChangeSource> + Send>,
+    source: Box<dyn FnOnce(Announce) -> Box<dyn ChangeSource> + Send>,
     store: Box<dyn FnOnce() -> Box<dyn HistoryStore> + Send>,
     clock: fn() -> LocalTime,
     events: Sender<Event>,
 ) -> Sender<ChangeJob> {
     let (jobs, inbox) = channel();
     spawn("changes", move || {
-        let mut source = source();
+        let announce: Announce = {
+            let events = events.clone();
+            Arc::new(move |event| {
+                let _ = events.send(Event::Helper(event));
+            })
+        };
+        let mut source = source(announce);
         let mut store = store();
         let send = |reply| events.send(Event::Change(reply)).is_ok();
         for job in inbox {
@@ -281,6 +296,8 @@ fn start_change_worker(
                     let result = store.add(&record);
                     send(ChangeReply::Saved(record, result))
                 }
+                ChangeJob::Unlock => send(ChangeReply::Unlocked(source.unlock())),
+                ChangeJob::Lock => send(ChangeReply::Locked(source.lock())),
                 ChangeJob::Make(request) => {
                     let pending = |record: &Record| {
                         let _ = events.send(Event::Change(ChangeReply::Started(record.clone())));

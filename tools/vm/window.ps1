@@ -295,6 +295,46 @@ try {
         Start-Sleep 2
         if ((Get-Service 'rsvc-test-base').Status -ne 'Running' -or (Get-History).Count -ne $before) { throw 'something changed' }
     }
+    # The names of the button go on with its hint. In these tests Windows shows no prompt: the app already has the rights.
+    function Get-Helper { @(Get-Process 'rsvc-helper' -ErrorAction SilentlyContinue) }
+    Step 'lock what the last change had started' {
+        if (-not (Find-All '^Administrator\. .*5 minutes')) {
+            # More than 5 minutes ago: another one.
+            Push-Button '^Standard\.'
+        }
+        Push-Button '^Administrator\.'
+        [void](Wait-Element '^Standard\.')
+        if (Get-Helper) { throw 'the helper is still there' }
+    }
+    Step 'unlock' {
+        Push-Button '^Standard\.'
+        [void](Wait-Element '^Administrator\. .*or close the app')
+        if ((Get-Helper).Count -ne 1) { throw "$((Get-Helper).Count) helpers" }
+        [void](Wait-Element '^Used by RustyServices itself: .*CPU of this PC\. Apart, .*CPU of this PC\.$')
+    }
+    Step 'lock while a service is stopping: only when the change ends' {
+        $helper = (Get-Helper)[0].Id
+        Select-Entry 'rsvc' $slow
+        Push-Button '^Start$'
+        Confirm-Preview '^Start .*slow.*\?$' 'Start'
+        Wait-Service 'rsvc-test-slow' 'Running'
+        Wait-Result $slow 'Done$'
+        Push-Button '^Stop$'
+        Confirm-Preview '^Stop .*slow.*\?$' 'Stop'
+        Wait-Service 'rsvc-test-slow' 'StopPending'
+        Push-Button '^Administrator\.'
+        [void](Wait-Element '^Administrator\. .*as soon as the change')
+        Start-Sleep 3
+        if ((Get-Helper).Id -ne $helper) { throw 'the change was left half done' }
+        Wait-Result $slow 'accepted it'
+        [void](Wait-Element '^Standard\.')
+        if (Get-Helper) { throw 'the helper is still there' }
+        Wait-Service 'rsvc-test-slow' 'Stopped' 100
+    }
+    Step 'unlock again: the next test closes the app' {
+        Push-Button '^Standard\.'
+        [void](Wait-Element '^Administrator\. .*or close the app')
+    }
     Step 'close the app while a service is stopping' {
         Select-Entry 'rsvc' $slow
         Push-Button '^Start$'
@@ -321,7 +361,7 @@ try {
     Step 'the history is complete' {
         # Those with a reason are not simple texts.
         $outcomes = (Get-History | ForEach-Object { if ($_.outcome -is [string]) { $_.outcome } else { $_.outcome.PSObject.Properties.Name } }) -join ' '
-        $expected = @('done') * 6 + 'refused', 'done', 'done', 'refused' + @('done') * 9 + 'refused' + @('done') * 4 + 'interrupted'
+        $expected = @('done') * 6 + 'refused', 'done', 'done', 'refused' + @('done') * 9 + 'refused' + @('done') * 4 + 'unfinished', 'done', 'interrupted'
         if ($outcomes -ne ($expected -join ' ')) { throw $outcomes }
         if (@(Get-History | Where-Object { $_.PSObject.Properties['undoes'] }).Count -ne 8) { throw 'the undos are not eight' }
     }

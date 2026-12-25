@@ -39,7 +39,9 @@ impl Link {
             services: Box::new(|| Box::new(rsvc_services::WindowsServices::default())),
             processes: Box::new(|| Box::new(rsvc_platform::process::WindowsProcesses::default())),
             origins: Box::new(|| Box::new(rsvc_platform::origin::WindowsOrigins::default())),
-            changes: Box::new(|| Box::new(Router::new(WindowsTasks::default(), Helper::default()))),
+            changes: Box::new(|announce| {
+                Box::new(Router::new(WindowsTasks::default(), Helper::new(announce)))
+            }),
             history: Box::new(|| Box::new(HistoryFile::new(&data_folder()))),
             clock: rsvc_platform::clock::now,
             tasks: Arc::new(|| Box::new(WindowsTasks::default())),

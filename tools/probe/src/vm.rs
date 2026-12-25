@@ -3,14 +3,14 @@
 
 use rsvc_core::{
     change::{self, Change, Command, Refusal},
-    model::*,
+    model::{self, *},
     protocol::{self, Answer, Hello},
     row::EntryId,
-    source::{ChangeSource, ServiceSource, TaskSource},
+    source::{ChangeSource, HelperEvent, ServiceSource, TaskSource},
 };
 use rsvc_platform::{
     approval,
-    helper::{self, HELPER_FILE, Helper},
+    helper::{self, HELPER_FILE, Helper, UNTIL_LOCKED},
     pipe::Listener,
 };
 use std::{
@@ -148,6 +148,41 @@ struct Test {
     failed: usize,
 }
 
+/// With what happens to its process, and when.
+struct Watched {
+    helper: Helper,
+    events: Arc<Mutex<Vec<(Instant, HelperEvent)>>>,
+}
+
+impl Watched {
+    fn new() -> Self {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let seen = events.clone();
+        let helper = Helper::new(Arc::new(move |event| seen.lock().unwrap().push((Instant::now(), event))));
+        Self { helper, events }
+    }
+
+    fn events(&self) -> Vec<(Instant, HelperEvent)> {
+        self.events.lock().unwrap().clone()
+    }
+
+    /// The one that was started last, if it has not ended.
+    fn running(&self) -> Option<model::Helper> {
+        self.events().into_iter().fold(None, |running, (_, event)| match event {
+            HelperEvent::Started(helper) => Some(helper),
+            HelperEvent::Ended(process) => running.filter(|helper: &model::Helper| helper.process != process),
+        })
+    }
+
+    fn ends_soon(&self) -> bool {
+        let end = Instant::now() + Duration::from_secs(5);
+        while self.running().is_some() && Instant::now() < end {
+            thread::sleep(Duration::from_millis(20));
+        }
+        self.running().is_none()
+    }
+}
+
 fn service(name: &str) -> EntryId {
     EntryId::Service(ServiceName(name.into()))
 }
@@ -162,9 +197,14 @@ pub fn run() -> usize {
         failed: 0,
     };
     thread::spawn(answer_questions);
+    // They wait while the others work.
+    let idle = [Watched::new(), Watched::new()];
+    let idle = test.start_idle(idle);
     test.commands();
+    test.rights();
     test.hostile_requests();
     test.hostile_messages();
+    test.end_idle(idle);
     println!("{} failed", test.failed);
     test.failed
 }
@@ -374,6 +414,84 @@ impl Test {
         self.check("  nothing changed", after == before, (&before, &after));
     }
 
+    /// One started by a change, and one that the user unlocked: only the first has to end when nobody needs it.
+    fn start_idle(&mut self, [mut changed, mut unlocked]: [Watched; 2]) -> [Watched; 2] {
+        // It is refused, but only after the program has started.
+        let answer = changed.helper.execute(&[]);
+        self.check("idle: a change starts it", answer == Ok(Answer::Refused(Refusal::Invalid)), &answer);
+        let answer = unlocked.helper.unlock();
+        self.check("idle: the user unlocks", answer == Ok(()), &answer);
+        [changed, unlocked]
+    }
+
+    fn end_idle(&mut self, [changed, mut unlocked]: [Watched; 2]) {
+        println!("        (this one waits until the two have been idle for more than 5 minutes)");
+        let started = changed.events()[0].0;
+        thread::sleep((started + Duration::from_secs(330)).saturating_duration_since(Instant::now()));
+        let events = changed.events();
+        let lasted = events.get(1).map(|(time, _)| (*time - started).as_secs());
+        let as_expected = lasted.is_some_and(|lasted| (299..330).contains(&lasted));
+        self.check("the one started by a change ended after 5 minutes", as_expected, &events);
+        let events = unlocked.events();
+        self.check("the unlocked one is still there", events.len() == 1, &events);
+        let answer = unlocked.helper.execute(&[]);
+        self.check("  and answers", answer == Ok(Answer::Refused(Refusal::Invalid)), &answer);
+        let has_ended = unlocked.helper.lock();
+        self.check("  until it is locked", has_ended && unlocked.running().is_none(), unlocked.events());
+    }
+
+    /// Unlocking and locking. The permission prompt is not here: these tests already have administrator rights.
+    fn rights(&mut self) {
+        let base = service("rsvc-test-base");
+        let mut watched = Watched::new();
+        let answer = watched.helper.unlock();
+        self.check("unlock", answer == Ok(()), &answer);
+        let first = watched.running();
+        self.check("  it is there", first.as_ref().is_some_and(|helper| helper.until_locked), &first);
+
+        // With the same program, one after the other.
+        std::mem::swap(&mut self.helper, &mut watched.helper);
+        self.there_and_back(&base, &[Change::Start]);
+        self.there_and_back(&base, &[Change::SetStartType(StartType::Disabled)]);
+        let asked = QUESTIONS.load(Ordering::SeqCst);
+        self.there_and_back(&base, &[Change::SetAccount(r"NT AUTHORITY\LocalService".into())]);
+        let asked = QUESTIONS.load(Ordering::SeqCst) - asked;
+        self.check("  the questions about accounts are still there", asked == 2, asked);
+        let stop = Command::StopService { name: ServiceName("RpcSs".into()), dependents: Vec::new() };
+        let answer = self.ask(&[stop]);
+        self.check("  so are the rules", answer == Answer::Refused(Refusal::Essential), &answer);
+        std::mem::swap(&mut self.helper, &mut watched.helper);
+        self.check("  always the same program", watched.events().len() == 1, watched.events());
+
+        let has_ended = watched.helper.lock();
+        self.check("lock", has_ended && watched.running().is_none(), watched.events());
+        let answer = watched.helper.execute(&[]);
+        let next = watched.running();
+        let for_a_while = answer.is_ok() && next.as_ref().is_some_and(|helper| !helper.until_locked);
+        self.check("  the next change starts another one, for a while", for_a_while, (&answer, &next));
+        let answer = watched.helper.unlock();
+        let stays = watched.running();
+        let replaced = answer.is_ok() && stays.as_ref().is_some_and(|helper| helper.until_locked);
+        self.check("  which cannot be told to stay: a new one takes its place", replaced, watched.events());
+
+        if let Some(helper) = stays {
+            let killed = std::process::Command::new("taskkill")
+                .args(["/F", "/PID", &helper.process.to_string()])
+                .stdout(std::process::Stdio::null())
+                .status();
+            let is_known = watched.ends_soon();
+            self.check("closed by somebody else: it is known", is_known, (&killed, watched.events()));
+            let answer = watched.helper.execute(&[]);
+            self.check("  and the next change works", answer.is_ok(), &answer);
+        }
+
+        let mut closing = Watched::new();
+        let answer = closing.helper.unlock();
+        closing.helper = Helper::default();
+        let has_ended = closing.ends_soon();
+        self.check("unlocked, and the app closes: it ends", answer.is_ok() && has_ended, closing.events());
+    }
+
     /// Well written, but not something that the app would ask.
     fn hostile_requests(&mut self) {
         let name = |name: &str| ServiceName(name.into());
@@ -463,7 +581,7 @@ impl Test {
     /// Not even written well. The helper has to close without an answer.
     fn hostile_messages(&mut self) {
         let framed = |text: &str| [&(text.len() as u32).to_le_bytes(), text.as_bytes()].concat();
-        for (what, greeting, message) in [
+        let messages = [
             ("a huge message", protocol::VERSION, u32::MAX.to_le_bytes().to_vec()),
             ("not JSON", protocol::VERSION, framed("hello")),
             (
@@ -477,8 +595,11 @@ impl Test {
                 framed(r#"{"commands":[{"CreateTask":{"path":"\\rsvc-test-hostile","xml":"<Task/>"}}]}"#),
             ),
             ("another version", protocol::VERSION + 1, Vec::new()),
-        ] {
-            let mut pipe = helper::start().expect("the helper starts");
+        ];
+        let both = messages.iter().flat_map(|message| [(false, message.clone()), (true, message.clone())]);
+        for (until_locked, (what, greeting, message)) in both {
+            // The one that stays is not more patient than the other.
+            let (mut pipe, _) = helper::start(until_locked).expect("the helper starts");
             protocol::send(&mut pipe, &Hello { version: greeting }).unwrap();
             let hello = protocol::receive::<Hello>(&mut pipe);
             self.check(&format!("{what}: the helper is there"), hello.is_ok(), &hello);
@@ -492,6 +613,10 @@ impl Test {
         for (arguments, code) in [
             (vec![], 2),
             (vec!["a", "b"], 2),
+            (vec!["rsvc-00000000000000000000000000000000", "--stay"], 2),
+            (vec!["rsvc-00000000000000000000000000000000", UNTIL_LOCKED, "b"], 2),
+            (vec!["--consoles=none", UNTIL_LOCKED], 2),
+            (vec!["rsvc-00000000000000000000000000000000", UNTIL_LOCKED], 3),
             (vec![r"C:\Windows\win.ini"], 3),
             (vec!["rsvc-00000000000000000000000000000000"], 3),
         ] {

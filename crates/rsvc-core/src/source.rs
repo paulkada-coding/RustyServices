@@ -5,8 +5,8 @@ use crate::{
     change::Command,
     history::Record,
     model::{
-        Action, OnFailure, Processes, Provenance, ServiceConfig, ServiceName, ServiceStatus, StartType,
-        TaskDefinition, TaskPath, TaskStatus,
+        Action, Helper, OnFailure, Processes, Provenance, ServiceConfig, ServiceName, ServiceStatus,
+        StartType, TaskDefinition, TaskPath, TaskStatus,
     },
     protocol::Answer,
     task_draft::{Program, TaskDraft},
@@ -162,7 +162,23 @@ pub enum ChangeError {
 /// Has the changes made by the program with administrator rights, and waits for the answer.
 pub trait ChangeSource {
     fn execute(&mut self, commands: &[Command]) -> Result<Answer, ChangeError>;
+    /// Starts that program, which then stays until `lock`. It waits for the user to answer the permission prompt.
+    fn unlock(&mut self) -> Result<(), ChangeError>;
+    /// Has that program end, and waits for it. `false`: it is still there.
+    fn lock(&mut self) -> bool;
 }
+
+/// What happens to the program with administrator rights, whoever caused it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HelperEvent {
+    /// It answered: from now on it can make changes.
+    Started(Helper),
+    /// The number of its process. It can be told more than once.
+    Ended(u32),
+}
+
+/// Tells what happens to that program, from any thread.
+pub type Announce = Arc<dyn Fn(HelperEvent) + Send + Sync>;
 
 /// Where the history of the changes is kept.
 pub trait HistoryStore {

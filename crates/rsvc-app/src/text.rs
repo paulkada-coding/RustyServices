@@ -5,7 +5,7 @@ use rsvc_core::{
     account::AccountKind,
     change::{Change, Refusal},
     history::Outcome,
-    model::{Loadable, Progress, TriggerKind},
+    model::{Loadable, Own, Progress, SwitchProblem, TriggerKind, Usage},
     outline::{Branch, Section, View},
     row::{EntryKind, Load},
     source::{Problem, SourceError},
@@ -150,6 +150,18 @@ pub const BUSY: &str = "Another change is being made. Wait for it to end.";
 pub const NEEDS_PERMISSION: &str = "Windows will ask for administrator permission.";
 pub const NO_PERMISSION: &str =
     "It is a task of yours, with normal rights: usually Windows does not ask for administrator permission.";
+pub const PERMISSION_GIVEN: &str = "You already gave administrator permission: Windows will not ask again.";
+pub const STANDARD: &str = "Standard";
+pub const STANDARD_HINT: &str = "Windows asks for permission when a change needs it. Press to give it once for all, until you lock or close the app.";
+pub const UNLOCKING: &str = "Asking…";
+pub const UNLOCKING_HINT: &str = "Windows is asking for administrator permission.";
+pub const ADMINISTRATOR: &str = "Administrator";
+pub const ADMINISTRATOR_HINT: &str =
+    "Changes need no other permission from Windows, until you press here or close the app.";
+pub const FOR_A_WHILE_HINT: &str = "The permission given for a change is still valid. It ends after 5 minutes without changes, or if you press here.";
+pub const LOCKING_HINT: &str = "It will be locked as soon as the change in progress ends.";
+pub const NO_RIGHTS_NEEDED: &str =
+    "This version only shows what would happen: it needs no administrator rights.";
 pub const ONLY_PREVIEW: &str = "This version only shows what would happen: it cannot change anything yet.";
 
 pub const PENDING: &str = "…";
@@ -487,6 +499,47 @@ pub fn load_in_words(load: &Loadable<Option<Load>>, show: impl FnOnce(&Load) -> 
     })
 }
 
+/// For the status bar: "CPU 0.1% · 48 MB".
+pub fn own_usage(usage: &Loadable<Usage>) -> String {
+    match usage {
+        Loadable::Pending => format!("CPU {PENDING} · {PENDING}"),
+        Loadable::Ready(usage) => format!("CPU {} · {}", cpu(usage.cpu), memory(usage.memory)),
+        Loadable::Denied | Loadable::Failed(_) => "CPU and memory not known".into(),
+    }
+}
+
+/// The two programs are never added together: the other one is there only at times.
+pub fn own_usage_in_words(own: &Own) -> String {
+    let uses = |usage: &Loadable<Usage>| match usage {
+        Loadable::Pending => "not known yet".into(),
+        Loadable::Ready(Usage { memory, cpu: None }) => {
+            format!("{} of memory, CPU not known yet", self::memory(*memory))
+        }
+        Loadable::Ready(Usage { memory, cpu }) => {
+            format!("{} of memory, {} of the CPU of this PC", self::memory(*memory), self::cpu(*cpu))
+        }
+        Loadable::Denied => DENIED.into(),
+        Loadable::Failed(problem) => failed(problem),
+    };
+    let app = format!("Used by {APP_NAME} itself: {}.", uses(&own.usage));
+    if own.helper.is_none() {
+        return app;
+    }
+    format!("{app} Apart, its program with administrator rights: {}.", uses(&own.helper_usage))
+}
+
+pub fn switch_problem(problem: &SwitchProblem) -> String {
+    match problem {
+        SwitchProblem::NotUnlocked(problem) => format!("Administrator rights were not obtained: {problem}"),
+        SwitchProblem::NotLocked => {
+            "The program with administrator rights has not ended yet. Try again, or close the app".into()
+        }
+        SwitchProblem::Ended => {
+            "The program with administrator rights has ended: the next change will ask for permission".into()
+        }
+    }
+}
+
 pub fn hidden(count: usize) -> String {
     format!("{count} of Windows hidden")
 }
@@ -619,6 +672,26 @@ mod tests {
         assert_eq!(super::load(&load(0), |load| cpu(load.cpu)), "1.3%");
         assert_eq!(super::load(&Loadable::Ready(None), show), NOTHING);
         assert_eq!(super::load(&Loadable::Denied, show), DENIED);
+    }
+
+    #[test]
+    fn what_the_app_uses() {
+        use rsvc_core::model::Helper;
+        let usage = |cpu| Loadable::Ready(Usage { memory: 48 << 20, cpu });
+        assert_eq!(own_usage(&usage(Some(0.14))), "CPU 0.1% · 48 MB");
+        assert_eq!(own_usage(&usage(None)), "CPU … · 48 MB");
+        for unknown in [Loadable::Pending, Loadable::Denied] {
+            let text = own_usage(&unknown);
+            assert!(!text.contains('0'), "never a zero: {text}");
+        }
+        let mut own = Own { usage: usage(Some(0.14)), ..Default::default() };
+        let alone = own_usage_in_words(&own);
+        assert_eq!(alone, "Used by RustyServices itself: 48 MB of memory, 0.1% of the CPU of this PC.");
+        own.helper = Some(Helper { process: 7, until_locked: true });
+        own.helper_usage = Loadable::Ready(Usage { memory: 3 << 20, cpu: Some(0.) });
+        let both = own_usage_in_words(&own);
+        assert!(both.starts_with(&alone), "its numbers are not added: {both}");
+        assert!(both.ends_with("3.0 MB of memory, 0.0% of the CPU of this PC."), "{both}");
     }
 
     #[test]

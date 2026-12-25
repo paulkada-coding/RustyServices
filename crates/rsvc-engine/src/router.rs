@@ -60,6 +60,14 @@ impl<T: TaskControl, H: ChangeSource> ChangeSource for Router<T, H> {
             other => Ok(other),
         }
     }
+
+    fn unlock(&mut self) -> Result<(), ChangeError> {
+        self.helper.unlock()
+    }
+
+    fn lock(&mut self) -> bool {
+        self.helper.lock()
+    }
 }
 
 /// An old task of the user can belong to the administrators, for example if it was made by a program with their rights.

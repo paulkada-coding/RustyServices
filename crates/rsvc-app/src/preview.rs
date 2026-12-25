@@ -9,7 +9,7 @@ use gpui_kit::*;
 use rsvc_core::{
     change::{self, Change, Command, Plan, Refusal},
     history::Record,
-    model::Snapshot,
+    model::{Access, Snapshot},
     row::EntryId,
 };
 use rsvc_engine::ChangeRequest;
@@ -36,6 +36,8 @@ pub struct Preview {
     plan: Result<Plan, Refusal>,
     /// The app makes it by itself: usually Windows asks nothing.
     is_ordinary: bool,
+    /// The program with administrator rights is already there.
+    has_permission: bool,
 }
 
 /// Whether it is about a task of the user with normal rights, which needs no administrator permission.
@@ -60,7 +62,15 @@ impl Preview {
 
     fn new(snapshot: &Snapshot, goal: Goal) -> Self {
         let plan = Err(Refusal::StillReading);
-        let mut preview = Self { goal, busy: false, with_also: false, also: None, plan, is_ordinary: false };
+        let mut preview = Self {
+            goal,
+            busy: false,
+            with_also: false,
+            also: None,
+            plan,
+            is_ordinary: false,
+            has_permission: false,
+        };
         preview.update(snapshot);
         preview
     }
@@ -68,6 +78,7 @@ impl Preview {
     /// The services can change while the preview is open: it always shows what would happen now.
     pub fn update(&mut self, snapshot: &Snapshot) {
         self.busy = snapshot.changes.running.is_some();
+        self.has_permission = matches!(snapshot.own.access(), Access::Administrator { .. });
         match &self.goal {
             Goal::Change(entry, changes) => {
                 self.plan = change::plan(snapshot, entry, changes);
@@ -84,6 +95,17 @@ impl Preview {
         }
         let plan = self.plan.as_ref();
         self.is_ordinary = plan.is_ok_and(|plan| plan.commands.iter().all(|it| is_ordinary(snapshot, it)));
+    }
+
+    /// Whether Windows will ask for administrator rights.
+    pub fn permission(&self) -> &'static str {
+        if self.is_ordinary {
+            text::NO_PERMISSION
+        } else if self.has_permission {
+            text::PERMISSION_GIVEN
+        } else {
+            text::NEEDS_PERMISSION
+        }
     }
 
     fn title(&self) -> String {
@@ -231,7 +253,6 @@ fn content(
     } else if preview.busy {
         look::notice("busy", text::BUSY, true, cx)
     } else {
-        let permission = if preview.is_ordinary { text::NO_PERMISSION } else { text::NEEDS_PERMISSION };
-        look::notice("permission", permission, false, cx)
+        look::notice("permission", preview.permission(), false, cx)
     })
 }
