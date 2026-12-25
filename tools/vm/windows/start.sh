@@ -12,7 +12,12 @@ url='https://go.microsoft.com/fwlink/?LinkId=2382600&clcid=0x409&culture=en-us&c
 final=$(curl -sIL -o /dev/null -w '%{url_effective}' "$url")
 [[ "$final" =~ ^https://[a-z0-9.-]+\.microsoft\.com/ ]] || { echo "Not from Microsoft: $final"; exit 1; }
 echo "Downloading ${final##*/}"
-curl -fsSL --retry 3 -o windows.iso "$final"
+# Sometimes it stops half-way: then it goes on from there.
+for attempt in 1 2 3 4 5; do
+  curl -fsSL -C - -o windows.iso "$final" && break
+  [ "$attempt" -lt 5 ] || { echo 'The download does not end'; exit 1; }
+  echo "Stopped at $(stat -c %s windows.iso 2>/dev/null || echo 0) bytes"; sleep 10
+done
 ls -l windows.iso
 
 mkdir answers
