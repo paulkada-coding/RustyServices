@@ -119,7 +119,7 @@ Warnings for the user, in the preview: a shell, Local System, administrator righ
 The arguments of a task can be read by every program of its user and stay in the history of this app: the form says not to write
 passwords there. Tasks with a saved password are never edited: nobody can read it back, so it would be lost.
 
-All this is written, and its tests in a virtual machine have not run yet ([what they cover](vm-tests.md)).
+The automatic tests of all this pass in a virtual machine ([what they cover](vm-tests.md)). Those by hand are missing.
 
 ## Policy
 
@@ -159,6 +159,8 @@ applies to an undo as to any other change, and the user has to confirm it.
   of commands limit the damage.
 - **An ordinary task** can be changed by every program of the same user, before and after this app writes it. It has no more rights than
   that program already has, but it starts again after a restart.
+- **A task with administrator rights that runs as the user** can be started by every program of that user, at any time, because Windows
+  lets who can read such a task start it. It does only what was accepted in the window of the helper. One of Local System cannot be started.
 - **A yes given without reading.** The window of the helper says everything, but nobody can make a person read it. This is why it opens
   only when something is written with full rights, or lost.
 - **A yes on a PC with the permission prompt switched off**, or in a session where every program has administrator rights: the programs of the

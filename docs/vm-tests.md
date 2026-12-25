@@ -5,8 +5,8 @@ previews but does not let the user confirm them.
 
 **Status:** the automatic tests pass on Windows Server 2025 and on Windows 11 for ARM, where the programs run emulated. The tests by
 hand have not been done, and nothing has been tried on Windows 11 for ordinary (x64) PCs.
-The tests about creating, editing and deleting tasks are **written and have not run yet**: until they do, what this page says about them
-is what they are meant to check.
+The tests about creating, editing and deleting tasks pass since 2026-12-25 on Windows Server 2025 and on Windows 11 for ARM
+([run](https://github.com/paulkada-coding/RustyServices/actions/runs/51810056456)). Those by hand, from 11 on, have not been done.
 
 | Date | Where | Result |
 |---|---|---|
@@ -67,14 +67,14 @@ and tests refuse to run if the firmware does not say that this is a virtual mach
 | Wrong ways to start the helper | Without a name, with a path instead of a name, with a pipe made by another program |
 | From the window | Start, disable, properties and their undo, for services and a task; the menu of the right button; a preview without confirming; the history |
 | A user as the account, from the window | Password not given, wrong, then right; each request comes in front of the app; the service really runs as that user; the password is not in the history |
-| New tasks *(not run yet)* | Every kind of start with every account, disabled too: Windows, asked through its own objects, says the same as the form; then undo. Local System, Local Service and Network Service also run it |
-| Edited tasks *(not run yet)* | Each field alone and all together, with every account, and the undo: the definition is then the same text, with the same permissions. A disabled task stays disabled |
-| Tasks of other programs *(not run yet)* | With an author, a version, a priority, a network, an idle PC, a restart after a failure and permissions of their own: all this stays the same after every edit. One with a start that the app does not offer cannot be edited |
-| Deleted tasks *(not run yet)* | Put back as they were, enabled or not, also in a folder. One that the app cannot make again: the preview says so, and there is no undo |
-| Requests that the app would not make, about tasks *(not run yet)* | A whole definition, a name that exists or a strange one, a task of Windows, full rights with a program, a folder or a script that the user can replace, also through a link; variables, hidden characters, new lines, long texts; another starting point; an ordinary task that gets full rights. Nothing changes and nobody is asked |
-| The question of the helper *(not run yet)* | It has the name, the program, all the arguments, the folder, the account and the start; a shell has a stronger one; answering no changes nothing |
-| A user without administrator rights *(not run yet)* | Creates, edits and deletes their own tasks without the helper. Windows refuses the others whatever the app asks, and refuses to edit, disable, start or delete a task with full rights made by the helper for that user, and to touch its file |
-| Tasks from the window *(not run yet)* | New task, edit, delete and their undo; the copy of what was deleted; with full rights, answering no and then yes |
+| New tasks | Every kind of start with every account, disabled too: Windows, asked through its own objects, says the same as the form; then undo. Local System, Local Service and Network Service also run it |
+| Edited tasks | Each field alone and all together, with every account, and the undo: the definition is then the same text, with the same permissions. A disabled task stays disabled |
+| Tasks of other programs | With an author, a version, a priority, a network, an idle PC, a restart after a failure and permissions of their own: all this stays the same after every edit. One with a start that the app does not offer cannot be edited |
+| Deleted tasks | Put back as they were, enabled or not, also in a folder. One that the app cannot make again: the preview says so, and there is no undo |
+| Requests that the app would not make, about tasks | A whole definition, a name that exists or a strange one, a task of Windows, full rights with a program, a folder or a script that the user can replace, also through a link; variables, hidden characters, new lines, long texts; another starting point; an ordinary task that gets full rights. Nothing changes and nobody is asked |
+| The question of the helper | It has the name, the program, all the arguments, the folder, the account and the start; a shell has a stronger one; answering no changes nothing |
+| A user without administrator rights | Creates, edits and deletes their own tasks without the helper. Windows refuses the others whatever the app asks, and refuses to edit, disable or delete a task with full rights made by the helper for that user, and to touch its file. The user can start it only if it runs as them |
+| Tasks from the window | New task, edit, delete and their undo; the copy of what was deleted; with full rights, answering no and then yes |
 | Closing the app while a service is stopping | The app closes at once, the helper completes the change and ends, and the next start says that the result is not known |
 
 ## Tests by hand

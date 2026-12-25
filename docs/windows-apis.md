@@ -184,7 +184,11 @@ Read on the PC on 2026-12-25, without changing anything:
 | `MultipleInstancesPolicy` | `IgnoreNew`: if it is already running, it does not start again |
 
 - `IdleSettings` is in every definition, also if nobody wrote it. It has an effect only if the task waits for the PC to be idle.
-- With `TASK_UPDATE` and no `sddl` the permissions stay as they are. With `TASK_CREATE` they come from the folder.
+- With `TASK_UPDATE` and no `sddl` the permissions stay as they are. With `TASK_CREATE` they come from the folder,
+  together with those in the `SecurityDescriptor` of the definition, if there is one.
+- A time with a zone comes back as the same instant in the zone of the PC: `09:30:00+05:30` becomes `05:00:00+01:00` in Italy. Without a
+  zone it stays as it is.
+- Who can read a task can also start it, if it runs as them. For a task of Local System a normal user is refused.
 - Whether a definition is accepted is known only by registering it: `TASK_VALIDATE_ONLY` checks the text, not the rights.
 - The order of the elements in a trigger matters: first what is common to all the kinds, then what belongs to one.
 
@@ -213,7 +217,6 @@ with the `CryptCATAdmin` functions.
 |---|---|
 | How many more tasks does an administrator see? | M3 |
 | If `Duration` is missing in a repetition, does it last forever, as this app says, or one day, as MS-TSCH seems to say? | M3 |
-| Does a definition that is put back take its permissions from its own `SecurityDescriptor`, or from the folder? | M3 |
 
 ## Libraries
 
