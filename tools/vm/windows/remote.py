@@ -18,6 +18,8 @@ class Machine:
         self.folder = pathlib.Path(folder)
         self.pictures = pathlib.Path(pictures).resolve()
         self.pictures.mkdir(parents=True, exist_ok=True)
+        self.password = (self.folder / "password").read_text().strip()
+        self.failed = 0
         self.count = 0
         self.begin = time.monotonic()
         self.socket = socket.socket(socket.AF_UNIX)
@@ -26,10 +28,14 @@ class Machine:
         self.stream = self.socket.makefile("rw", encoding="utf-8")
         json.loads(self.stream.readline())
         self.ask("qmp_capabilities")
+        self.heard = b""
+        self.serial = socket.socket(socket.AF_UNIX)
+        self.serial.connect(str(self.folder / "com1.sock"))
+        self.serial.settimeout(0.2)
 
     def say(self, text: str):
         minutes, seconds = divmod(int(time.monotonic() - self.begin), 60)
-        print(f"{minutes:3}:{seconds:02} {text}", flush=True)
+        print(f"{minutes:3}:{seconds:02} {text}".replace(self.password, "***"), flush=True)
 
     def ask(self, command: str, **arguments):
         self.stream.write(json.dumps({"execute": command, "arguments": arguments}) + "\n")
@@ -67,19 +73,58 @@ class Machine:
         self.count += 1
         self.ask("screendump", filename=str(self.pictures / f"{self.count:02}-{name}.png"), format="png")
 
-    def told(self) -> str:
-        """What programs inside have written to the serial port."""
-        return (self.folder / "serial.log").read_text(errors="replace")
+    def listen(self) -> str:
+        """The next line that a program inside has written to the serial port, or nothing."""
+        while b"\n" not in self.heard:
+            try:
+                heard = self.serial.recv(65536)
+            except (BlockingIOError, TimeoutError):
+                return ""
+            if not heard:
+                raise RuntimeError("the machine has closed")
+            self.heard += heard
+        line, self.heard = self.heard.split(b"\n", 1)
+        return line.decode(errors="replace").strip()
 
-    def wait_for(self, text: str, seconds: int, picture_every: int = 0) -> bool:
-        end = time.monotonic() + seconds
+    def obey(self, line: str):
+        """What host.ps1 can ask. The password is never printed."""
+        what, _, rest = line.partition(" ")
+        if what == "log":
+            self.failed += rest.startswith("FAILED")
+            self.say(rest)
+        elif what == "picture":
+            self.picture(rest)
+        elif what == "keys":
+            self.press(*rest.split())
+        elif what == "write":
+            self.write(rest)
+        elif what == "password":
+            self.write(self.password)
+        elif what == "run":
+            self.run(rest)
+        else:
+            self.say(line)
+
+    def serve(self, until: str, minutes: float, picture_every: int = 0) -> bool:
+        """Does what the programs inside ask, until one of them says these words."""
+        end = time.monotonic() + minutes * 60
         next_picture = time.monotonic() + picture_every
         while time.monotonic() < end:
-            if text in self.told():
-                return True
+            line = self.listen()
+            if "RSVC " in line:
+                line = line.split("RSVC ", 1)[1]
+                self.obey(line)
+                self.serial.sendall(b"ok\n")
+                if line == until:
+                    return True
+                if line == "not-ready":
+                    return False
+            elif not line:
+                time.sleep(0.2)
             if picture_every and time.monotonic() >= next_picture:
                 self.picture("waiting")
-                self.say(f"waiting, {self.ask('query-status')['status']}")
                 next_picture += picture_every
-            time.sleep(1)
+        self.failed += 1
+        self.say(f"FAILED  nobody said '{until}' in {minutes} minutes")
+        self.picture("too-late")
         return False

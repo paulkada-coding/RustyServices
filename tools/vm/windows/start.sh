@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Installs the evaluation version of Windows 11 Enterprise in a virtual machine, on a computer of GitHub that is thrown away.
-# The machine has no network. Usage: start.sh <empty folder with at least 30 GB>. See docs/vm-tests.md.
+# The machine has no network. Usage: start.sh <empty folder with at least 30 GB> <folder made by build-kit.ps1>. See docs/vm-tests.md.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 [ "${GITHUB_ACTIONS:-}" = true ] || { echo 'Only for GitHub Actions: nothing was done.'; exit 1; }
+kit=$(cd "$2" && pwd)
 cd "$1"
 
 # From https://www.microsoft.com/evalcenter/download-windows-11-enterprise: 64-bit, English (United States).
@@ -15,7 +16,12 @@ curl -fsSL --retry 3 -o windows.iso "$final"
 ls -l windows.iso
 
 mkdir answers
-sed "s/@PASSWORD@/Aa1$(openssl rand -hex 12)/" "$here/autounattend.xml" > answers/autounattend.xml
+cp -r "$kit" answers/kit
+mkdir answers/kit/windows
+cp "$here"/*.ps1 answers/kit/windows
+(umask 077; echo "Aa1$(openssl rand -hex 12)" > password)
+cp password answers/kit/password.txt
+sed "s/@PASSWORD@/$(cat password)/" "$here/autounattend.xml" > answers/autounattend.xml
 genisoimage -quiet -J -r -V ANSWERS -o answers.iso answers
 qemu-img create -q -f qcow2 disk.qcow2 64G
 cp /usr/share/OVMF/OVMF_VARS_4M.fd vars.fd
@@ -28,5 +34,5 @@ qemu-system-x86_64 -name windows -daemonize -pidfile qemu.pid \
   -drive id=windows,if=none,media=cdrom,readonly=on,file=windows.iso -device ide-cd,bus=ide.0,drive=windows,bootindex=1 \
   -drive id=answers,if=none,media=cdrom,readonly=on,file=answers.iso -device ide-cd,bus=ide.1,drive=answers \
   -device qemu-xhci -device usb-kbd -device usb-tablet -nic none -vga std -display none \
-  -serial file:serial.log -qmp unix:qmp.sock,server=on,wait=off
+  -chardev socket,id=com1,path=com1.sock,server=on,wait=off,logfile=serial.log -serial chardev:com1 -qmp unix:qmp.sock,server=on,wait=off
 echo 'Started'

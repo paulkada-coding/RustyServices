@@ -1,16 +1,42 @@
-# A trial: can Windows 11 be installed and used from the outside on a computer of GitHub? See docs/vm-tests.md.
+# The tests by hand, without hands: installs Windows 11 in a virtual machine on a computer of GitHub, and uses it from the outside.
+# See docs/vm-tests.md.
 name: Windows 11 in a virtual machine
 on:
+  workflow_dispatch:
   push:
     branches: [windows-vm]
 permissions:
   contents: read
 jobs:
-  windows:
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - name: Build the app, the tests and the installer
+        shell: powershell
+        run: |
+          .\tools\vm\build-kit.ps1
+          .\tools\installer\build.ps1 -ForVm
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vm-kit
+          path: target/vm-kit
+          retention-days: 3
+  windows:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: vm-kit
+          path: vm-kit
       - name: What this computer has
         run: |
           lscpu | grep -E 'Model name|Virtualization|^CPU\(s\)'; free -g | head -2; df -h / /mnt; ls -l /dev/kvm
@@ -29,12 +55,12 @@ jobs:
           sudo mkdir -p "${folder%/}/vm" && sudo chown "$USER" "${folder%/}/vm"
           echo "VM=${folder%/}/vm" >> "$GITHUB_ENV"; df -h "$folder"
       - name: Start the installation
-        run: bash tools/vm/windows/start.sh "$VM"
-      - name: Install Windows and answer the permission prompt
-        run: python3 tools/vm/windows/try.py "$VM" pictures
+        run: bash tools/vm/windows/start.sh "$VM" vm-kit
+      - name: Install Windows and do the tests
+        run: python3 tools/vm/windows/hand.py "$VM" pictures
       - name: At the end
         if: always()
-        run: ls -lsh "$VM" || true; df -h "$VM" || true; cat "$VM/serial.log" || true
+        run: ls -lsh "$VM" || true; df -h "$VM" || true
       - uses: actions/upload-artifact@v7
         if: always()
         with:

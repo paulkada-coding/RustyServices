@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Installs Windows by itself on an empty virtual disk, and tells the serial port when the desktop is there. Only for the
+<!-- Installs Windows by itself on an empty virtual disk, and then starts setup.ps1 from the same CD. Only for the
      virtual machine of start.sh, which writes a random password in place of the marker and is thrown away. -->
 <unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
   <settings pass="windowsPE">
@@ -81,7 +81,7 @@
       <FirstLogonCommands>
         <SynchronousCommand wcm:action="add">
           <Order>1</Order>
-          <CommandLine>cmd /c "ver &gt; COM1 &amp; echo RSVC-READY &gt; COM1"</CommandLine>
+          <CommandLine>cmd /c for %d in (D E F G) do @if exist %d:\kit\windows\setup.ps1 powershell -NoProfile -ExecutionPolicy Bypass -File %d:\kit\windows\setup.ps1</CommandLine>
         </SynchronousCommand>
       </FirstLogonCommands>
     </component>
