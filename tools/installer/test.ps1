@@ -79,6 +79,9 @@ function Get-Opened([string]$File, [string[]]$Arguments) {
         Start-Sleep -Milliseconds 500
         $found = @(Get-Process 'rsvc-app', 'mmc' -ErrorAction SilentlyContinue)
     } while (((Get-Date) -lt $end) -and (-not $found -or (Get-Process 'rsvc-launcher' -ErrorAction SilentlyContinue)))
+    # What the launcher tried first may have ended in the meantime.
+    Start-Sleep 1
+    $found = @(Get-Process 'rsvc-app', 'mmc' -ErrorAction SilentlyContinue)
     $lines = @($found | ForEach-Object { (Get-CimInstance Win32_Process -Filter "ProcessId=$($_.Id)").CommandLine })
     $found | Stop-Process -Force -ErrorAction SilentlyContinue
     $found | ForEach-Object { [void]$_.WaitForExit(10000) }
@@ -116,6 +119,17 @@ $opened = Get-Opened 'services.msc'
 Check "  without the folder too, as in Win+R" ($opened.Name -eq $expected) $opened
 $opened = Get-Opened "$system\services.msc" '/computer=localhost'
 Check '  the services of another computer stay to Windows' ($opened.Name -eq 'mmc' -and $opened.Line -match '/computer=localhost') $opened
+if (-not $raised) {
+    $first = Start-Process "$folder\rsvc-app.exe" -PassThru
+    Start-Sleep 8
+    foreach ($file in 'services.msc', 'taskschd.msc') {
+        Start-Process "$system\$file"
+        Start-Sleep 7 # longer than the second copy waits for an answer
+    }
+    $open = @(Get-Process 'rsvc-app', 'mmc' -ErrorAction SilentlyContinue)
+    Check '  with the app already open there is still one window' ($open.Count -eq 1 -and $open[0].Id -eq $first.Id) ($open | ForEach-Object { "$($_.Name) $($_.Id)" })
+    $open | Stop-Process -Force
+}
 # One at a time they would take too long, and what matters is that each gets its own file.
 $others = @(Get-ChildItem $system -Filter *.msc -File | Where-Object { $_.Name -notin 'services.msc', 'taskschd.msc' })
 $others | ForEach-Object { Start-Process $_.FullName '/s' }

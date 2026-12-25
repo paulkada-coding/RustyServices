@@ -36,6 +36,7 @@ use rsvc_platform::{
     approval::let_others_come_forward,
     clock, console,
     console::Console,
+    instance::Show,
     replacement::{Consoles, Replacement},
 };
 use std::rc::Rc;
@@ -279,8 +280,17 @@ impl MainWindow {
         self.table.read(cx).delegate().query().kind
     }
 
+    /// The tab that was asked for by who opened the app.
+    pub fn show_kind(&mut self, show: Show, cx: &mut Context<Self>) {
+        match show {
+            Show::Window => {}
+            Show::Services => self.set_kind(EntryKind::Service, cx),
+            Show::Tasks => self.set_kind(EntryKind::Task, cx),
+        }
+    }
+
     /// Each tab finds again the entry that was selected there.
-    pub fn set_kind(&mut self, kind: EntryKind, cx: &mut Context<Self>) {
+    fn set_kind(&mut self, kind: EntryKind, cx: &mut Context<Self>) {
         if self.kind(cx) == kind {
             return;
         }
@@ -1062,6 +1072,7 @@ mod tests {
     use rsvc_engine::ChangeRequest;
     use rsvc_platform::{
         console::Console,
+        instance::Show,
         replacement::{Consoles, Replacement},
     };
     use std::{
@@ -1343,6 +1354,20 @@ mod tests {
         cx.simulate_keystrokes("ctrl-tab");
         draw(cx);
         assert_eq!(test.ids(cx), ids);
+    }
+
+    #[gpui_kit::test]
+    fn who_opens_the_app_again_chooses_the_tab(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        let mut kind_after = |show| {
+            test.view.update(cx, |view, cx| {
+                view.show_kind(show, cx);
+                view.kind(cx)
+            })
+        };
+        assert_eq!(kind_after(Show::Tasks), EntryKind::Task);
+        assert_eq!(kind_after(Show::Window), EntryKind::Task, "it stays as it was");
+        assert_eq!(kind_after(Show::Services), EntryKind::Service);
     }
 
     #[gpui_kit::test]

@@ -49,6 +49,8 @@ This is the complete design. The buttons open a preview, but in the normal versi
   Windows Task Scheduler", then settings and about.
   The last two have a mark when they are on, and ask for permission. When one cannot be chosen it says why. While they are on,
   `services.msc` opens the app on the services and `taskschd.msc` on the tasks; the first two still open those of Windows.
+- **There is one window.** Opening the app again brings it to the front, on the tab that was asked for. If it does not answer within 5
+  seconds, a new one opens.
 
 ## Menu of the right mouse button
 

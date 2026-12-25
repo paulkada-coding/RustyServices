@@ -7,6 +7,7 @@ use rsvc_platform::{
     approval::let_others_come_forward,
     console::{self, Console},
     helper::APP_FILE,
+    instance::Show,
     privilege::is_raised,
     replacement::Consoles,
 };
@@ -35,12 +36,14 @@ fn main() {
     }
 }
 
-/// Whether the app is there to stay, or was closed by the user.
+/// Whether the app is there to stay, was closed by the user, or has shown the window that was already open.
 fn open_app(console: Console) -> io::Result<bool> {
     let mut command = Command::new(std::env::current_exe()?.with_file_name(APP_FILE));
-    if console == Console::TaskScheduler {
-        command.arg("--tasks");
-    }
+    let show = match console {
+        Console::Services => Show::Services,
+        Console::TaskScheduler => Show::Tasks,
+    };
+    command.args(show.argument());
     let_others_come_forward();
     let mut app = command.spawn()?;
     let end = Instant::now() + TRIAL;

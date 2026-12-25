@@ -133,6 +133,8 @@ to `rsvc-launcher`, which opens the app or passes the request on. Written, not y
 - Who already has administrator rights given by the prompt gets the Windows console: the app never runs elevated.
 - If the app is missing, or ends with an error in the first 5 seconds, the launcher opens `mmc.exe`. A bug of ours must not block other
   consoles.
+- The copies of the app talk through named events, which carry no data: another program could at most bring the window to the front, or keep
+  a new one from opening.
 - Uninstalling puts the Windows command back first. If that fails, nothing is removed.
 - No system file is modified, and `mmc.exe` is not redirected with "Image File Execution Options", as HyperTask does with
   `taskmgr.exe`: that program is only the Task Manager, while `mmc.exe` opens every console.

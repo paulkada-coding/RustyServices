@@ -63,6 +63,8 @@ says so.
 | 56 | 2026-12-25 | `rsvc-helper` turns it on and off with an argument, outside the changes and their history | It is about the app and not about an entry. The uninstaller can use it too |
 | 57 | 2026-12-25 | It can be turned on only from the installed app, and only where changes can be confirmed. Turning it off is always possible | An app that cannot act is not a replacement, and the launcher must not be replaceable by a normal program |
 | 58 | 2026-12-25 | One app with two tabs, but a separate switch for each console | Two apps would lose the common search and history. But here tasks cannot be created or edited, so who opens the Task Scheduler for that must be able to keep it |
+| 59 | 2026-12-25 | One window for each user: opening the app again brings it to the front, on the tab that was asked for | A second copy costs about 50 MB and reads everything again, and the two would not know of each other's changes |
+| 60 | 2026-12-25 | Services and tasks are still read together, even if only one tab is open | Reading only one would save some CPU in the first seconds, but complicate search and counts. To be decided after measuring it |
 
 ## Open questions
 

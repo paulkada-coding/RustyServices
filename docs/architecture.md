@@ -31,7 +31,7 @@ Three rules hold everywhere:
 | `rsvc-core` | Types, filters, search, commands, policy, undo rules. No Windows code | denied |
 | `rsvc-services` | Reads and changes services through the Service Control Manager | allowed |
 | `rsvc-tasks` | Reads and changes tasks through the Task Scheduler COM API | allowed |
-| `rsvc-platform` | Error messages, clock, account names, opening the Windows consoles, memory and CPU of the processes, what opens in place of the consoles, file signatures, named pipe, elevation, the questions of the helper to the user | allowed |
+| `rsvc-platform` | Error messages, clock, account names, opening the Windows consoles, memory and CPU of the processes, what opens in place of the consoles, the only window, file signatures, named pipe, elevation, the questions of the helper to the user | allowed |
 | `rsvc-engine` | Workers, refresh schedule, snapshots, change history | denied |
 | `rsvc-helper` | Elevated executable: receives, checks and executes commands | denied |
 | `rsvc-app` | GPUI interface | denied |

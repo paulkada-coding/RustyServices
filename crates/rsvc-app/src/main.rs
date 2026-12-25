@@ -17,15 +17,21 @@ mod window;
 
 use gpui_kit::{component::TitleBar, *};
 use link::Link;
-use rsvc_core::row::EntryKind;
+use rsvc_platform::instance::{self, Instance, Show};
 use window::MainWindow;
 
 fn main() {
     #[cfg(feature = "bench")]
     let mut bench = bench::Options::from_args();
 
-    // From `rsvc-launcher`, in place of the Task Scheduler.
-    let shows_tasks = std::env::args_os().nth(1).is_some_and(|argument| argument == "--tasks");
+    // The argument comes from `rsvc-launcher`, in place of a console of Windows.
+    let show = Show::from_argument(std::env::args_os().nth(1).as_deref());
+    let instance = match instance::start(show) {
+        Ok(None) => return,
+        Ok(instance) => instance,
+        // One window more is better than none.
+        Err(_) => None,
+    };
     // Before the interface, which takes some time to start: the services are read meanwhile.
     let link = Link::to_windows();
 
@@ -60,8 +66,9 @@ fn main() {
         };
         gpui_kit::open_window(options, cx, move |window, cx| {
             let view = cx.new(|cx| MainWindow::new(link, window, cx));
-            if shows_tasks {
-                view.update(cx, |view, cx| view.set_kind(EntryKind::Task, cx));
+            view.update(cx, |view, cx| view.show_kind(show, cx));
+            if let Some(instance) = instance {
+                come_forward_when_asked(instance, view.downgrade(), window, cx);
             }
             #[cfg(feature = "bench")]
             if let Some(mut options) = bench {
@@ -72,4 +79,27 @@ fn main() {
         })
         .detach_and_log_err(cx);
     });
+}
+
+/// The app was opened again: this window takes the place of a second one.
+fn come_forward_when_asked(instance: Instance, view: WeakEntity<MainWindow>, window: &Window, cx: &App) {
+    let (sender, requests) = async_channel::unbounded();
+    instance.listen(move |show| {
+        // It fails only when the window is already closed.
+        let _ = sender.try_send(show);
+    });
+    window
+        .spawn(cx, async move |cx| {
+            while let Ok(show) = requests.recv().await {
+                let is_shown = cx.update(|window, cx| {
+                    window.activate_window();
+                    view.update(cx, |view, cx| view.show_kind(show, cx)).is_ok()
+                });
+                if !is_shown.unwrap_or(false) {
+                    break;
+                }
+                instance.shown();
+            }
+        })
+        .detach();
 }
