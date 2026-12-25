@@ -4,6 +4,7 @@ permission prompt of Windows, which no program inside can press. Only the standa
 import json
 import pathlib
 import socket
+import subprocess
 import time
 
 PLAIN = {" ": "spc", "-": "minus", "=": "equal", "[": "bracket_left", "]": "bracket_right", ";": "semicolon", "'": "apostrophe",
@@ -22,6 +23,10 @@ class Machine:
         self.failed = 0
         self.count = 0
         self.begin = time.monotonic()
+        self.is_late = False
+        self.connect()
+
+    def connect(self):
         self.socket = socket.socket(socket.AF_UNIX)
         self.socket.settimeout(60)
         self.socket.connect(str(self.folder / "qmp.sock"))
@@ -72,6 +77,33 @@ class Machine:
     def picture(self, name: str):
         self.count += 1
         self.ask("screendump", filename=str(self.pictures / f"{self.count:02}-{name}.png"), format="png")
+
+    def begin_again(self):
+        """With an empty disk. It has no effect on the count of the failures."""
+        self.say(f"beginning again: the machine was '{self.ask('query-status')['status']}'")
+        self.ask("quit")
+        self.socket.close()
+        self.serial.close()
+        time.sleep(5)
+        subprocess.run(["bash", str(pathlib.Path(__file__).with_name("machine.sh")), str(self.folder)], check=True)
+        self.connect()
+
+    def install(self, times: int, minutes: float) -> bool:
+        """Sometimes the machine stops for ever while Windows is being installed, before anything of ours has started."""
+        for left in reversed(range(times)):
+            # "Press any key to boot from CD". Afterwards nobody listens.
+            for _ in range(30):
+                self.press("ret")
+                time.sleep(1)
+            if self.serve("ready", minutes, picture_every=180):
+                # From now on, when Windows turns itself off the machine waits to be turned on again: see "rest".
+                self.ask("set-action", shutdown="pause")
+                return True
+            if not self.is_late or not left:
+                return False
+            self.failed -= 1
+            self.begin_again()
+        return False
 
     def rest(self, seconds: int) -> bool:
         """Waits until Windows has turned itself off, and turns the machine on again after a while. Its clock goes on."""
@@ -141,6 +173,7 @@ class Machine:
             if picture_every and time.monotonic() >= next_picture:
                 self.picture("waiting")
                 next_picture += picture_every
+        self.is_late = True
         self.failed += 1
         self.say(f"FAILED  nobody said '{until}' in {minutes} minutes")
         self.picture("too-late")

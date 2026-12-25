@@ -17,11 +17,7 @@ def test(user: str):
     return machine.serve(f"end {user}", 50)
 
 
-# "Press any key to boot from CD". Afterwards nobody listens.
-for _ in range(30):
-    machine.press("ret")
-    time.sleep(1)
-if (machine.serve("ready", 60, picture_every=180) and test("admin")
+if (machine.install(times=3, minutes=25) and test("admin")
         # Off for longer than it takes for the last task of hand.ps1 to be missed.
         and machine.rest(300) and machine.serve("signed-in tester", 15, picture_every=120) and test("again")):
     # Commands and undo, then another user signs in: see next.ps1.
