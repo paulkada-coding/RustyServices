@@ -58,48 +58,78 @@ On Windows 11, with the permission prompt, `Win+R` and the Start menu, [they pas
 console in `System32` still opens as before, and turning the options off or uninstalling restores the original association
 exactly.
 
+## The next tools
+
+Each of the milestones from M5 on brings a tool of Windows into the app. The rule is the same for all: **at least the changes that the Windows
+one offers** ([decisions](decisions.md) 92 to 95). Each comes in two parts, first read-only and then with the changes, and is done only with both.
+
+| Milestone | Compared with | Changes to offer |
+|---|---|---|
+| M5 | Startup apps in Task Manager and in Settings | Turn on and off, packaged apps too |
+| M6 | Event Viewer, and the history in the Task Scheduler | Turn a log on and off, its size and what happens when it is full, save it, clear it, start a task when an event happens |
+| M7 | Windows Defender Firewall with Advanced Security, and the ports in Resource Monitor | Turn a rule on and off, create, edit and delete it; turn the firewall on and off for each kind of network |
+| M8 | Device Manager | Turn a device on and off, update its driver, go back to the previous one, uninstall it |
+
+Before the code, each has a design like that of the [startup apps](startup.md), which starts from the complete list of what the Windows tool can
+do, says what is offered and why the rest is not, and adds its threats to the [security](security.md) rules. As for every change, the tests are in a
+virtual machine.
+
 ## M5: Startup apps
 
 The programs that start when the user signs in, in a third tab ([design](startup.md)), in four parts: measurements (done),
 a third kind of entry in the code, the read-only tab, the changes. The last three wait for the branch `task-editor` to be in `main`.
 
-**Done when** the tab shows the same entries and states as Windows Settings and, in a virtual machine, an entry turned off here does not start at
+**Done when** the tab shows the same entries and states as Windows Settings and, in a virtual machine, an entry of any kind turned off here does not start at
 the next sign-in, and starts again after the undo.
 
 ## M6: Why it failed
 
-The errors that Windows recorded about a service or a task, in its details: when, how many times and in words, instead of a code to
-look up in the Event Viewer. Only to be read.
+What Windows recorded about a service or a task, in its details: when, how many times and in words, instead of a code to look up in the
+Event Viewer.
 
 - For services, what the service manager writes in the `System` log: did not start, stopped by itself, wrong account.
-- For tasks, the history of the Task Scheduler. Windows can keep it turned off: then the details say so, and do not say "no errors".
+- For tasks, the history of the Task Scheduler. Windows can keep it turned off: then the details say so, do not say "no errors", and offer
+  to turn it on.
 - Read only for the selected entry, and never on a timer.
+- Clearing a log cannot be undone, and is also a way to hide what was done. So a copy is saved first, without which nothing is cleared, and
+  the helper always asks for a yes.
+- Starting a task when an event happens needs a new kind of start in the form of the tasks.
 - First, measure how long the logs take to read and what a normal user can see.
 
-**Done when**, in a virtual machine, a service and a task made to fail show the same errors as the Event Viewer, and a log that is off or cannot be
-read is shown as such.
+**Done when**, in a virtual machine, a service and a task made to fail show the same errors as the Event Viewer, a log that is off or cannot be
+read is shown as such, and every change in the table above gives the same result as the one made with Windows.
 
 ## M7: Who uses the network
 
-The ports on which a service waits for connections, in its details, with a filter for the services that have any. Only to be read: the rules of the
-firewall are not changed from here.
+The ports on which a service waits for connections, and the rules of the firewall about it, in its details, with a filter for the services that
+have any.
 
 - Says whether a port can be reached from the network or only from this PC. Whether the firewall lets it through is shown only if it can be
   known for certain.
 - When several services share a process, the port belongs to the process, unless Windows says which service opened it.
+- An edit writes only what differs. A rule that holds something the app does not know is not edited, as for the tasks. The rules set by an
+  administrator of a company are only shown.
+- The undo of a deletion makes the same rule again.
+- Opening the PC to the network, or turning the firewall off, needs a yes in the window of the helper: a program that controls the app must
+  not be able to do it by itself.
 - First, measure how often Windows can name the service, and without administrator rights.
 
-**Done when** the ports are the same as those of `netstat -abno` on the test PCs, and no port is given to a service without being sure.
+**Done when** the ports are the same as those of `netstat -abno` on the test PCs, no port is given to a service without being sure and, in a
+virtual machine, every change in the table and its undo give the same rules as those made with Windows.
 
-## M8: Drivers
+## M8: Devices and drivers
 
-The drivers that Windows loads, with file, publisher and state, to find those left behind by programs that are no longer there. Only to be read, also
-later: a wrong change can stop the PC from starting, and then nothing here could undo it.
+The devices of the PC and the drivers that Windows loads, with file, publisher and state, also to find those left behind by programs that
+are no longer there.
 
-- Hidden by default, or in a place of their own: they must not make the list of the services longer.
-- To be decided before starting: where they are shown.
+- Hidden by default, or in a place of their own: they must not make the list of the services longer. To be decided before starting.
+- It is the riskiest: a wrong change can stop the PC from starting, and then the undo of this app cannot run. So it comes last. A device can be
+  turned off only if Windows says that it can, and the preview says what would stop working: the screen, the keyboard, the disk, the network.
+- Before a driver is uninstalled or replaced, a copy of it is kept.
+- A driver runs with more rights than an administrator. Only those that Windows accepts by itself are installed, and the helper asks for a yes.
 
-**Done when** the list is the same as that of `driverquery` on the test PCs, and nothing in the app can change a driver.
+**Done when** the list is the same as those of Device Manager and `driverquery` on the test PCs and, in a virtual machine, every change in the
+table and its undo work, also after a restart.
 
 ## Later, if useful
 
@@ -108,5 +138,5 @@ ARM64.
 
 ## Left out
 
-Disks, registry editor, devices, certificates, users and policies: they do not help to understand what starts by itself, or their changes
-cannot be undone (the rule is among the [decisions](decisions.md)).
+Disks, registry editor, certificates, users and policies: they do not help to understand what starts by itself, what it does or why it failed (the
+rule is among the [decisions](decisions.md)).

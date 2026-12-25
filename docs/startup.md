@@ -20,7 +20,7 @@ other changes.
 | `HKLM\...\Run`, and the one of 32-bit programs in `WOW6432Node` | Every user | Listed, can be changed |
 | Startup folder of the user | The user | Listed, can be changed |
 | Startup folder of all users | Every user | Listed, can be changed |
-| Store apps and other packaged apps | The user | Listed only |
+| Store apps and other packaged apps | The user | Listed, can be changed ([once proved](#packaged-apps)) |
 | `RunOnce`, of the user and of the PC | Once, at the next sign-in | Listed only |
 | `Policies\Explorer\Run`, of the user and of the PC | Set by an administrator | Listed only |
 
@@ -77,8 +77,14 @@ by policy, on by policy. But the documented functions work only for the app that
 anything: on the reference PC there is one, marked as on, that starts nothing. It would be wrong to show it. If an entry is declared but has
 no state, its state is not known. A package whose manifest cannot be read (1 here, a part of Windows) is counted among what could not be read.
 
-So in the first version these entries are read and not changed. Their action is "Open Windows Settings", at the
-[documented address](https://learn.microsoft.com/windows/apps/develop/launch/launch-settings) `ms-settings:startupapps`.
+Task Manager and Settings turn these entries off and on, so the app does it too, with rules of its own:
+
+1. Only the value `State` of an entry that the manifest declares is written: "off by the user" to turn off, "on" to turn on. Nothing is created: an
+   entry without a state cannot be changed.
+2. "Off by policy", "on by policy" and any number that is not known are only shown.
+3. It is offered only after a [test](#tests) proves that Windows obeys, and that Settings and Task Manager show the same. If it does not, the action
+   stays "Open Windows Settings", at the [documented address](https://learn.microsoft.com/windows/apps/develop/launch/launch-settings)
+   `ms-settings:startupapps`, and the app says why.
 
 ### Policies
 
@@ -152,7 +158,7 @@ done.
 
 | Entry | Who writes | Permission |
 |---|---|---|
-| Of the user | The app | None |
+| Of the user, packaged apps too | The app | None |
 | Of every user | `rsvc-helper` | The permission prompt |
 
 An entry of the user is **never** sent to the helper: on a standard account the prompt is answered by another person, and `HKCU` in the
@@ -171,7 +177,8 @@ the same choice, not another mechanism.
 before (`02` instead of no value), with the same meaning. A change interrupted by a crash is checked by reading the value: it proves what
 happened.
 
-**Not offered**: adding and removing entries, and changing what they run. Turning off is enough, and can always be undone.
+**Not offered**: adding and removing entries, and changing what they run. Task Manager and Settings do not do it either. Turning off is
+enough, and can always be undone.
 
 ## Security
 
@@ -238,6 +245,7 @@ its name, the user and the time, and are removed at the end.
 | Windows sees what we write | Settings and Task Manager show the same state |
 | We see what Windows writes | Turn off and on from both; the app shows it, and the bytes are kept in the results |
 | Undo | On to off, off to on, starting from every form of the value, also when it is missing |
+| Packaged apps | A package of ours that declares an entry: on and off from the app, from Settings and from Task Manager; sign out, sign in, read the file |
 | Two users | The user without administrator rights changes their own entries without a prompt; an entry of the PC changes for both |
 | Prompt answered by another person | The entries of the administrator do not change |
 | Requests that the app would not make | Place of the user, missing entry, another command, wrong starting point, strange names: refused |
@@ -254,18 +262,19 @@ machine".
 | Without administrator rights, does Task Manager turn off an entry of the PC by writing in `HKCU`? If so, which of the two values counts? | 3 |
 | Does Settings obey, and keep, the form written by Task Manager? | 3 |
 | Does Windows start an entry with `04`, and not one with `05`? | 3 |
+| For a packaged app, does Windows obey a `State` written by another program? Does Task Manager write anything else with it? | 3 |
 
 The first one matters most: until it has an answer the app could show an entry of the PC as on when it is off. Part 2 shows as unknown an entry
 that has a value in both places with different answers.
 
 ## Choices
 
-Confirmed by the user on 2026-12-25 ([decisions](decisions.md) 87 to 91).
+Confirmed by the user on 2026-12-25 ([decisions](decisions.md) 87 to 91). The one on packaged apps was changed on the same day (92 and 94).
 
 | About | Choice | Why |
 |---|---|---|
 | Name of the tab | "Startup apps" | The one Windows uses in English |
 | Entries of every user | Can be changed, with the permission prompt | Many programs write there; without them the tab would be half useful |
-| Packaged apps | Only listed, with the link to Settings | Writing a second undocumented place adds risk. To be seen again after part 3 |
-| Removing an entry | Not offered | Turning off does the same, and can be undone |
+| Packaged apps | Can be changed, once a test proves that Windows obeys | Windows does it, and this app must not offer less |
+| Removing an entry | Not offered | Windows does not offer it in these places. Turning off does the same, and can be undone |
 | Tasks that run at sign-in | Not repeated, only counted | The same entry in two tabs would confuse selection, numbers and history |

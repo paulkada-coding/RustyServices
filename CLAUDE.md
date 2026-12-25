@@ -29,6 +29,7 @@ M5 (startup apps) is [designed](docs/startup.md) and measured, the tab is not wr
 - Never start, stop or reconfigure real services or tasks on the user's PC. Changes are tested only in a virtual machine.
 - `unsafe` only in `rsvc-services`, `rsvc-tasks`, `rsvc-platform` and `tools/probe`.
 - The UI thread never calls Windows services or COM. The app never runs elevated.
+- A tool of Windows brought into the app offers at least the changes that the Windows one offers (decisions 92 to 95).
 - A failed read is shown as unknown, never as zero or empty.
 - Do not put a full read of the scheduled tasks on a short timer: it takes from 0.4 to 6 s.
 

@@ -93,6 +93,10 @@ says so.
 | 89 | 2026-12-25 | The startup entries of packaged apps are only shown, with a link to the Settings of Windows | Their state is in a place that is not documented, and no function changes it for another app. To be seen again after the others work |
 | 90 | 2026-12-25 | A startup entry can be turned off and on, not added, removed or edited | Turning off has the same effect as removing, and can always be undone |
 | 91 | 2026-12-25 | The tasks that run at sign-in are counted in the new tab, not repeated | The same entry in two tabs would confuse selection, numbers and history |
+| 92 | 2026-12-25 | A tool of Windows that enters this app offers at least the changes that the Windows one offers. It replaces the second half of 86: a change that cannot be undone is no longer a reason to leave a tool out | Asked by the user: who has to go back to Windows for half of the work has two tools instead of one |
+| 93 | 2026-12-25 | A change that cannot be undone says so in the preview, keeps a copy first when one is possible, and needs a yes in the window of the helper | It is what 70 and 76 already do for the deletion of a task. Offering it like any other change would break the promise of the undo |
+| 94 | 2026-12-25 | The startup entries of packaged apps can be turned off and on too, once a virtual machine proves that Windows obeys (replaces 89) | Task Manager and Settings do it. The place is not documented, so without the proof the link to Settings stays |
+| 95 | 2026-12-25 | Each new tool comes first read-only, then with its changes, and is finished only with both | As for services and tasks (3): reading is useful early and cannot do damage |
 
 ## Open questions
 
