@@ -28,7 +28,8 @@ const MAX_PASSWORD: usize = 256;
 /// How many times a wrong password can be corrected.
 const ATTEMPTS: usize = 3;
 
-/// For the app, just before a request that opens one of these windows: otherwise it could stay behind the others.
+/// For the app, just before a request that opens one of these windows, and when it is in front again while the request is not
+/// over: otherwise the window could stay behind the others.
 pub fn let_others_come_forward() {
     // SAFETY: no pointers. If the app is not the one in front, there is nothing to allow.
     let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };

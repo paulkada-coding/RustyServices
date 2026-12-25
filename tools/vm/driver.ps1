@@ -111,10 +111,13 @@ function Answer-Password([string]$Password, [string]$Picture) {
     $request = Wait-For 'Windows asks for the password' { $found = [Rsvc.Window]::FindWindow('Credential Dialog Xaml Host', $any); if ($found -ne 0) { $found } } 30
     Start-Sleep 2 # it slides in
     if ($Picture) { Save-Screen $Picture }
+    # The user would not see it. It is answered anyway, to go on with the other tests.
+    $hidden = [Rsvc.Window]::GetForegroundWindow() -eq $script:window
     [void][Rsvc.Window]::SetForegroundWindow($request)
     Wait-For 'the request is in front' { [Rsvc.Window]::GetForegroundWindow() -eq $request } | Out-Null
     [Windows.Forms.SendKeys]::SendWait($(if ($Password) { "$Password{ENTER}" } else { '{ESC}' }))
     Wait-For 'the request closes' { [Rsvc.Window]::FindWindow('Credential Dialog Xaml Host', $any) -ne $request } | Out-Null
+    if ($hidden) { $script:hiddenRequests++ }
 }
 
 # What the user sees, with every window.

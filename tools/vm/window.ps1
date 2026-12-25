@@ -165,6 +165,9 @@ try {
         $owner = (Get-CimInstance Win32_Process -Filter "ProcessId=$($process.ProcessId)" | Invoke-CimMethod -MethodName GetOwner).User
         if ($owner -ne $person) { throw $owner }
     }
+    Step 'every request for the password came in front of the app' {
+        if ($script:hiddenRequests) { throw "$script:hiddenRequests stayed behind" }
+    }
     Step 'the password is not in the history' {
         if (Select-String -Path $historyFile -SimpleMatch $password -Quiet) { throw 'it is there' }
     }

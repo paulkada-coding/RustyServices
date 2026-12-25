@@ -32,7 +32,7 @@ use rsvc_core::{
     view::{Filter, Query},
 };
 use rsvc_engine::Request;
-use rsvc_platform::{clock, console, console::Console};
+use rsvc_platform::{approval::let_others_come_forward, clock, console, console::Console};
 use std::rc::Rc;
 
 /// Above the dialogs, which have less than this: the window can be moved and closed while one is open.
@@ -147,7 +147,12 @@ impl MainWindow {
                 (this.send)(Request::Visible(visibility.is_visible()));
             }),
             cx.observe_window_activation(window, |this, window, _| {
-                (this.send)(Request::Active(window.is_window_active()));
+                let is_active = window.is_window_active();
+                // The request for a password closed, but another one follows if the password was wrong.
+                if is_active && this.snapshot.changes.running.is_some() {
+                    let_others_come_forward();
+                }
+                (this.send)(Request::Active(is_active));
             }),
         ];
         let early = snapshots.try_recv().ok();

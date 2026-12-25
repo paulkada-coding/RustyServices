@@ -41,7 +41,7 @@ test PCs.
 1. **Plans and previews (done)**: policy, effects of every change, history file, undo. The app shows the preview and cannot confirm it.
 2. **Real changes (automatic tests passed, those by hand missing)**: `rsvc-helper`, the pipe, reading the state back, the History view. The confirm button stays off
    until the [tests in a virtual machine](vm-tests.md) pass. The [properties of a service](ui.md#properties-of-a-service) were added
-   later: start type and what happens if it fails pass their tests; those for the account pass without the window, but the one with a password, from the window, still has to pass.
+   later: start type, account and what happens if it fails. All pass their automatic tests.
 3. **[Distribution](distribution.md)**: installer in `Program Files` (automatic test passed), code signing (to be chosen).
 
 **Done when**, in a virtual machine, every command and its undo work on the test service and task, all hostile requests to
