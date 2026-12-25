@@ -56,7 +56,55 @@ On Windows 11, with the permission prompt, `Win+R` and the Start menu, [they pas
 console in `System32` still opens as before, and turning the options off or uninstalling restores the original association
 exactly.
 
+## M5: Startup apps
+
+The programs that start when the user signs in, in a third tab ([design](startup.md)), in four parts: measurements (done),
+a third kind of entry in the code, the read-only tab, the changes. The last three wait for the branch `task-editor` to be in `main`.
+
+**Done when** the tab shows the same entries and states as Windows Settings and, in a virtual machine, an entry turned off here does not start at
+the next sign-in, and starts again after the undo.
+
+## M6: Why it failed
+
+The errors that Windows recorded about a service or a task, in its details: when, how many times and in words, instead of a code to
+look up in the Event Viewer. Only to be read.
+
+- For services, what the service manager writes in the `System` log: did not start, stopped by itself, wrong account.
+- For tasks, the history of the Task Scheduler. Windows can keep it turned off: then the details say so, and do not say "no errors".
+- Read only for the selected entry, and never on a timer.
+- First, measure how long the logs take to read and what a normal user can see.
+
+**Done when**, in a virtual machine, a service and a task made to fail show the same errors as the Event Viewer, and a log that is off or cannot be
+read is shown as such.
+
+## M7: Who uses the network
+
+The ports on which a service waits for connections, in its details, with a filter for the services that have any. Only to be read: the rules of the
+firewall are not changed from here.
+
+- Says whether a port can be reached from the network or only from this PC. Whether the firewall lets it through is shown only if it can be
+  known for certain.
+- When several services share a process, the port belongs to the process, unless Windows says which service opened it.
+- First, measure how often Windows can name the service, and without administrator rights.
+
+**Done when** the ports are the same as those of `netstat -abno` on the test PCs, and no port is given to a service without being sure.
+
+## M8: Drivers
+
+The drivers that Windows loads, with file, publisher and state, to find those left behind by programs that are no longer there. Only to be read, also
+later: a wrong change can stop the PC from starting, and then nothing here could undo it.
+
+- Hidden by default, or in a place of their own: they must not make the list of the services longer.
+- To be decided before starting: where they are shown.
+
+**Done when** the list is the same as that of `driverquery` on the test PCs, and nothing in the app can change a driver.
+
 ## Later, if useful
 
-Creating and deleting tasks, comparison between two moments ("what was added since yesterday?"), startup programs from the
-registry and the Startup folder, translations, ARM64.
+Creating and deleting tasks, comparison between two moments ("what was added since yesterday?"), translations,
+ARM64.
+
+## Left out
+
+Disks, registry editor, devices, certificates, users and policies: they do not help to understand what starts by itself, or their changes
+cannot be undone (the rule is among the [decisions](decisions.md)).

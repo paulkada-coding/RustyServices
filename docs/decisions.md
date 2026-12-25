@@ -67,6 +67,15 @@ says so.
 | 60 | 2026-12-25 | Services and tasks are still read together, even if only one tab is open | Reading only one would save some CPU in the first seconds, but complicate search and counts. To be decided after measuring it |
 | 61 | 2026-12-25 | The tests by hand are done by scripts, on Windows 11 in a virtual machine on a computer of GitHub | They took too much time of the user, and the permission prompt can be answered only from outside Windows. It costs nothing and leaves the PC free |
 | 62 | 2026-12-25 | The normal version can confirm changes (replaces 34). The feature `changes` stays, on by default | The tests in a virtual machine pass, also with the permission prompt. New commands stay out of `main` until they pass too |
+| 81 | 2026-12-25 | Another tool of Windows enters this app only if it helps to answer "what starts by itself, what does it do, why did it fail?", and if its changes can be undone. The first is that of the startup apps ([design](startup.md)) | A copy of every console would have no purpose of its own, and could not promise an undo: disks and registry stay out |
+| 82 | 2026-12-25 | The programs that start at sign-in are in a third tab, "Startup apps" | It is the name that Windows uses |
+| 83 | 2026-12-25 | The entries of every user can be changed too, with the permission prompt. Those of the user are changed by the app, never by the helper | Many programs write there. On a standard account the helper runs as another person, and would change their entries |
+| 84 | 2026-12-25 | The startup entries of packaged apps are only shown, with a link to the Settings of Windows | Their state is in a place that is not documented, and no function changes it for another app. To be seen again after the others work |
+| 85 | 2026-12-25 | A startup entry can be turned off and on, not added, removed or edited | Turning off has the same effect as removing, and can always be undone |
+| 86 | 2026-12-25 | The tasks that run at sign-in are counted in the new tab, not repeated | The same entry in two tabs would confuse selection, numbers and history |
+| 96 | 2026-12-25 | The tests on Windows 11 can run also on the PC of who develops, in a virtual machine inside Docker. GitHub stays the condition for `main` | Installing Windows again for each attempt takes too long, and after a failure one can look inside. GitHub starts from nothing and its result is public |
+
+Numbers 63 to 80 are kept for the branch `task-editor`.
 
 ## Open questions
 

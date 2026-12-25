@@ -16,13 +16,18 @@ rsvc-platform.workspace = true
 rsvc-services.workspace = true
 rsvc-tasks.workspace = true
 windows = { workspace = true, features = [
+    "ApplicationModel",
+    "Management_Deployment",
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_Ole",
     "Win32_System_Registry",
     "Win32_System_Services",
     "Win32_System_TaskScheduler",
     "Win32_System_Variant",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+windows-registry.workspace = true
