@@ -1,0 +1,54 @@
+//! What Windows starts to open any `.msc` file while the app replaces a console. It opens the app for the services and the
+//! scheduled tasks, if the user chose so; everything else goes to `mmc.exe`, and so does everything if something here does not work.
+
+#![windows_subsystem = "windows"]
+
+use rsvc_platform::{
+    approval::let_others_come_forward,
+    console::{self, Console},
+    helper::APP_FILE,
+    privilege::is_raised,
+    replacement::Consoles,
+};
+use std::{
+    ffi::OsString,
+    io,
+    process::Command,
+    thread,
+    time::{Duration, Instant},
+};
+
+/// An app that cannot start, for example because of the graphics, ends sooner than this.
+const TRIAL: Duration = Duration::from_secs(5);
+
+fn main() {
+    let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
+    // The first word is ours, and says which consoles the user wants to replace. The others are for who opens the file.
+    let replaced = arguments.first().and_then(|first| Consoles::from_argument(first)).unwrap_or_default();
+    let rest = arguments.get(1..).unwrap_or_default();
+    // The app never runs with full rights: if who asks has them, they get the console of Windows, as before.
+    let console =
+        console::replaceable(rest).filter(|console| replaced.has(*console) && is_raised() == Ok(false));
+    if !console.is_some_and(|console| open_app(console).unwrap_or(false)) {
+        // There is nobody to tell: whoever asked for the file sees that nothing opened.
+        let _ = console::pass_on();
+    }
+}
+
+/// Whether the app is there to stay, or was closed by the user.
+fn open_app(console: Console) -> io::Result<bool> {
+    let mut command = Command::new(std::env::current_exe()?.with_file_name(APP_FILE));
+    if console == Console::TaskScheduler {
+        command.arg("--tasks");
+    }
+    let_others_come_forward();
+    let mut app = command.spawn()?;
+    let end = Instant::now() + TRIAL;
+    while Instant::now() < end {
+        if let Some(status) = app.try_wait()? {
+            return Ok(status.success());
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Ok(true)
+}

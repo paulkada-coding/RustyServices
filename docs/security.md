@@ -28,7 +28,8 @@ What the app shows was written by others: any program can create a task with the
 ## The helper
 
 It starts at the first change, through the normal Windows permission prompt (UAC). It exits when the app closes
-or after 5 minutes without commands. It has no window, and its only argument is the name of the pipe.
+or after 5 minutes without commands. It has no window, and its only argument is the name of the pipe, or the choice
+of [the consoles](#replacing-the-windows-consoles).
 
 ### Channel
 
@@ -112,17 +113,29 @@ applies to an undo as to any other change, and the user has to confirm it.
 - **Unsigned releases**: SmartScreen and antivirus programs may warn. Code signing should be in place before M3 is
   distributed, and is a requirement for M4.
 
-## Replacing the Windows consoles (M4)
+## Replacing the Windows consoles
 
-`.msc` files are opened by `mmc.exe` through the `MSCFile` association. The replacement changes that association
-to `rsvc-launcher`.
+`.msc` files are opened by `mmc.exe` through the `MSCFile` association. The replacement changes the command of that association
+to `rsvc-launcher`, which opens the app or passes the request on. Written, not yet tried in a virtual machine.
 
-- Opt-in, done by the helper with a command of its own, for the whole PC (`HKLM`). **Never through `HKCU`**: a normal program can write there,
+- Opt-in, for the whole PC (`HKLM`). **Never through `HKCU`**: a normal program can write there,
   and malware has used exactly that association to gain administrator rights.
-- The previous value is saved, and restored when the option is turned off or the app is uninstalled.
-- The launcher reacts only to the full paths of `services.msc` and `taskschd.msc` in `System32`. Everything else goes to
-  the real `mmc.exe`, by full path, with the arguments unchanged.
-- If anything goes wrong in the launcher, it opens `mmc.exe`. A bug of ours must not block other consoles.
-- No system file is modified, and `mmc.exe` is not redirected with "Image File Execution Options".
+- `rsvc-helper` does it, started through the permission prompt with `--consoles=services`, `tasks`, `both` or
+  `none`, and nothing else. Any
+  program could ask for the same, but it could only get this choice, after a yes of the user.
+- Only the installed copy, in `Program Files`, can turn it on. Windows starts the launcher also for programs with full rights: it
+  must not be a file that a normal program can replace.
+- It starts only from the command that every Windows has, and going back writes that one. If there is another command, somebody chose
+  it: it is left alone. So there is no saved value that could be lost or changed.
+- The two consoles are chosen separately. The choice is in the command itself, before the file, so only an administrator can change it.
+- The launcher reacts only to the full path in `System32` of a chosen one, alone or with `/s`. Everything else,
+  such as the services of another computer, goes to the real `mmc.exe`, by full path, with the arguments unchanged.
+- Who already has administrator rights given by the prompt gets the Windows console: the app never runs elevated.
+- If the app is missing, or ends with an error in the first 5 seconds, the launcher opens `mmc.exe`. A bug of ours must not block other
+  consoles.
+- Uninstalling puts the Windows command back first. If that fails, nothing is removed.
+- No system file is modified, and `mmc.exe` is not redirected with "Image File Execution Options", as HyperTask does with
+  `taskmgr.exe`: that program is only the Task Manager, while `mmc.exe` opens every console.
 
-Not covered: programs that start `mmc.exe services.msc` directly, and Services inside Computer Management.
+Not covered: programs that start `mmc.exe services.msc` directly, "Run as administrator" on the file, and Services inside Computer
+Management.

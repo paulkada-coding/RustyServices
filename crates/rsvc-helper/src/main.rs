@@ -1,10 +1,14 @@
 //! Started by the app through the permission prompt of Windows. It has no window, and ends with the app or after some
-//! time without requests.
+//! time without requests. Started with `--consoles=...` it only chooses in place of which consoles the app opens.
 
 #![windows_subsystem = "windows"]
 
 use rsvc_helper::{Activity, Executor, serve};
-use rsvc_platform::{helper::is_our_app, pipe::connect};
+use rsvc_platform::{
+    helper::is_our_app,
+    pipe::connect,
+    replacement::{self, Consoles},
+};
 use std::{process::exit, sync::Arc, thread, time::Duration};
 
 const IDLE: Duration = Duration::from_secs(5 * 60);
@@ -12,6 +16,9 @@ const IDLE: Duration = Duration::from_secs(5 * 60);
 fn main() {
     let mut arguments = std::env::args().skip(1);
     let (Some(name), None) = (arguments.next(), arguments.next()) else { exit(2) };
+    if let Some(consoles) = Consoles::from_argument(name.as_ref()) {
+        exit(replacement::replace(consoles) as i32);
+    }
     let Ok(mut pipe) = connect(&name, is_our_app) else { exit(3) };
 
     let activity = Arc::new(Activity::default());

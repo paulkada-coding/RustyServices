@@ -20,7 +20,7 @@
 | R8 | Start, stop, restart a service; change its start type, its account and what happens if it fails | M3 |
 | R9 | Enable, disable, run and stop a task | M3 |
 | R10 | Preview before every change, history and undo after it | M3 |
-| R11 | Optional replacement of `services.msc` and `taskschd.msc`, reversible with one switch | M4 |
+| R11 | Optional replacement of `services.msc` and `taskschd.msc`, each with its own switch, reversible | M4 |
 | R12 | "Open the Windows version" is always available | M1 |
 
 ## Out of scope for the first release

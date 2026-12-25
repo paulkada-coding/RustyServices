@@ -1,13 +1,18 @@
 //! What connects the window to the engine. The tests replace it with invented data.
 
 use async_channel::Receiver;
-use rsvc_core::model::Snapshot;
+use rsvc_core::{model::Snapshot, source::Problem};
 use rsvc_engine::{Engine, Request, Sources, Timing, history::HistoryFile};
+use rsvc_platform::replacement::{self, Consoles, Replacement};
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 /// Reading several tasks at the same time takes about half the time; more than this gains little
 /// (`docs/windows-apis.md`). One of them is busy with the names at first.
 const TASK_WORKERS: usize = 3;
+
+/// Reads whether the app opens in place of the Windows consoles, after changing it if the argument says which. It may wait
+/// for the user.
+pub type Replace = Arc<dyn Fn(Option<Consoles>) -> Result<Replacement, Problem> + Send + Sync>;
 
 pub struct Link {
     pub snapshots: Receiver<Snapshot>,
@@ -15,6 +20,7 @@ pub struct Link {
     pub send: Rc<dyn Fn(Request)>,
     /// Otherwise the changes can only be previewed.
     pub can_change: bool,
+    pub replace: Replace,
 }
 
 /// `%LOCALAPPDATA%\RustyServices`. Without that variable the path is not valid, and the history says so.
@@ -43,6 +49,7 @@ impl Link {
             snapshots,
             send: Rc::new(move |request| engine.send(request)),
             can_change: cfg!(feature = "changes"),
+            replace: Arc::new(|wanted| wanted.map_or_else(replacement::read, replacement::ask)),
         }
     }
 }

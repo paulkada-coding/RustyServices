@@ -45,7 +45,10 @@ This is the complete design. The buttons open a preview, but in the normal versi
 - **Memory and CPU** are those of the process. If it hosts several services the number has a star, and the details name the others.
   CPU is a percentage of the whole PC, like in Task Manager.
 - **Clicking a column** sorts by it; again, reverses the order. Numbers start from the largest.
-- `⋯` holds "Open Windows Services", "Open Windows Task Scheduler", settings and about.
+- `⋯` holds "Open Windows Services", "Open Windows Task Scheduler", "Open in place of Windows Services" and "Open in place of
+  Windows Task Scheduler", then settings and about.
+  The last two have a mark when they are on, and ask for permission. When one cannot be chosen it says why. While they are on,
+  `services.msc` opens the app on the services and `taskschd.msc` on the tasks; the first two still open those of Windows.
 
 ## Menu of the right mouse button
 

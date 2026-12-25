@@ -41,6 +41,7 @@ Name: "it"; MessagesFile: "compiler:Languages\Italian.isl"
 [Files]
 Source: "{#Source}\rsvc-app.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Source}\rsvc-helper.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Source}\rsvc-launcher.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "{#Output}\THIRD-PARTY.txt"; DestDir: "{app}"; Flags: ignoreversion
 
@@ -57,4 +58,19 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   if CompareText(RemoveBackslashUnlessRoot(WizardDirValue), ExpandConstant('{commonpf64}\{#Name}')) <> 0 then
     Result := '{#Name} can be installed only in Program Files.';
+end;
+
+{ Before any file is removed: otherwise Windows would open its consoles with a program that is not there any more. If the
+  consoles of Windows cannot be put back, nothing is removed. }
+procedure CurUninstallStepChanged(Step: TUninstallStep);
+var
+  Code: Integer;
+begin
+  if Step <> usUninstall then
+    Exit;
+  if not Exec(ExpandConstant('{app}\rsvc-helper.exe'), '--consoles=none', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+  begin
+    SuppressibleMsgBox('The consoles of Windows could not be put back, so {#Name} was not removed. Try again after restarting the PC.', mbError, MB_OK, IDOK);
+    Abort;
+  end;
 end;

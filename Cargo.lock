@@ -6190,11 +6190,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rsvc-launcher"
+version = "0.0.1"
+dependencies = [
+ "rsvc-platform",
+ "winresource",
+]
+
+[[package]]
 name = "rsvc-platform"
 version = "0.0.1"
 dependencies = [
  "rsvc-core",
  "windows 0.101.0",
+ "windows-registry 0.101.0",
 ]
 
 [[package]]

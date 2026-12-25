@@ -31,11 +31,11 @@ Three rules hold everywhere:
 | `rsvc-core` | Types, filters, search, commands, policy, undo rules. No Windows code | denied |
 | `rsvc-services` | Reads and changes services through the Service Control Manager | allowed |
 | `rsvc-tasks` | Reads and changes tasks through the Task Scheduler COM API | allowed |
-| `rsvc-platform` | Error messages, clock, account names, opening the Windows consoles, memory and CPU of the processes, file signatures, named pipe, elevation, the questions of the helper to the user | allowed |
+| `rsvc-platform` | Error messages, clock, account names, opening the Windows consoles, memory and CPU of the processes, what opens in place of the consoles, file signatures, named pipe, elevation, the questions of the helper to the user | allowed |
 | `rsvc-engine` | Workers, refresh schedule, snapshots, change history | denied |
 | `rsvc-helper` | Elevated executable: receives, checks and executes commands | denied |
 | `rsvc-app` | GPUI interface | denied |
-| `rsvc-launcher` | M4 only: opens the app or passes the request to `mmc.exe` | denied |
+| `rsvc-launcher` | Started by Windows instead of `mmc.exe`, [if the user wants](security.md#replacing-the-windows-consoles): opens the app or passes the request on | denied |
 
 Dependencies point one way: everything may use `rsvc-core`, which uses none of the others, and
 `rsvc-services` and `rsvc-tasks` also use `rsvc-platform`. Only `rsvc-app` puts the engine and the real sources together. The names

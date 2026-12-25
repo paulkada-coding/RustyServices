@@ -12,4 +12,5 @@ pub mod origin;
 pub mod pipe;
 pub mod privilege;
 pub mod process;
+pub mod replacement;
 pub mod signature;

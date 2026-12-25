@@ -13,6 +13,7 @@ use rsvc_core::{
     view::Filter,
     words,
 };
+use rsvc_platform::{console::Console, replacement::Replacement};
 
 pub const APP_NAME: &str = "RustyServices";
 pub const SEARCH: &str = "Search services and tasks...";
@@ -24,6 +25,8 @@ pub const MORE: &str = "More";
 pub const CLOSE_DETAILS: &str = "Close the details (Esc)";
 pub const OPEN_SERVICES: &str = "Open Windows Services";
 pub const OPEN_TASKS: &str = "Open Windows Task Scheduler";
+pub const REPLACE_SERVICES: &str = "Open in place of Windows Services";
+pub const REPLACE_TASKS: &str = "Open in place of Windows Task Scheduler";
 
 pub const COLUMN_NAME: &str = "Name";
 pub const COLUMN_STATE: &str = "State";
@@ -388,9 +391,31 @@ pub fn cannot_open(problem: &Problem) -> String {
     format!("Windows could not open it: {problem}")
 }
 
+pub fn cannot_replace(problem: &Problem) -> String {
+    format!("What opens in place of the Windows consoles was not changed: {problem}")
+}
+
+/// With the reason, when it cannot be chosen. `None`: not read, or not yet.
+pub fn replace_console(console: Console, state: Option<Replacement>, can_change: bool) -> String {
+    let name = match console {
+        Console::Services => REPLACE_SERVICES,
+        Console::TaskScheduler => REPLACE_TASKS,
+    };
+    let reason = match state {
+        Some(Replacement::On(now)) if now.has(console) => return name.into(),
+        None => "not known",
+        Some(Replacement::Other) => "another program does",
+        _ if !can_change => "not in this version",
+        Some(Replacement::NotInstalled) => "only if installed",
+        Some(Replacement::Off | Replacement::On(_)) => return name.into(),
+    };
+    format!("{name} ({reason})")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rsvc_platform::replacement::Consoles;
 
     #[test]
     fn suggested_changes() {
@@ -430,6 +455,25 @@ mod tests {
         assert_eq!(super::load(&load(0), |load| cpu(load.cpu)), "1.3%");
         assert_eq!(super::load(&Loadable::Ready(None), show), NOTHING);
         assert_eq!(super::load(&Loadable::Denied, show), DENIED);
+    }
+
+    #[test]
+    fn why_the_consoles_cannot_be_replaced() {
+        let state = |state, can_change| {
+            replace_console(Console::Services, state, can_change)
+                .strip_prefix(REPLACE_SERVICES)
+                .unwrap()
+                .to_owned()
+        };
+        assert_eq!(state(Some(Replacement::Off), true), "");
+        let on = |console| Some(Replacement::On(Consoles::NONE.with(console, true)));
+        assert_eq!(state(on(Console::Services), false), "", "it can be turned off");
+        assert_eq!(state(on(Console::TaskScheduler), true), "");
+        assert_eq!(state(on(Console::TaskScheduler), false), " (not in this version)");
+        assert_eq!(state(Some(Replacement::Off), false), " (not in this version)");
+        assert_eq!(state(Some(Replacement::NotInstalled), true), " (only if installed)");
+        assert_eq!(state(Some(Replacement::Other), true), " (another program does)");
+        assert_eq!(state(None, true), " (not known)");
     }
 
     #[test]

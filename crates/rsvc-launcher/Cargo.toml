@@ -1,0 +1,17 @@
+[package]
+name = "rsvc-launcher"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rsvc-platform.workspace = true
+
+[build-dependencies]
+winresource.workspace = true

@@ -49,10 +49,10 @@ the helper are refused, and closing the app halfway through a change leaves a co
 
 ## M4: Replacement of the consoles
 
-- `rsvc-launcher` and the switch in settings.
+`rsvc-launcher` and the two switches in the `⋯` menu are written, together with their [test](distribution.md#installer), which has not run yet.
 
 **Done when**, in a virtual machine, `services.msc` and `taskschd.msc` open the app from Start and from `Win+R`, every other
-console in `System32` still opens as before, and turning the option off or uninstalling restores the original association
+console in `System32` still opens as before, and turning the options off or uninstalling restores the original association
 exactly.
 
 ## Later, if useful

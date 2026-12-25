@@ -11,7 +11,7 @@ if (-not $version) { throw 'The version was not found in Cargo.toml.' }
 
 Push-Location $root
 try {
-    & $Cargo build --release --locked -p rsvc-app -p rsvc-helper
+    & $Cargo build --release --locked -p rsvc-app -p rsvc-helper -p rsvc-launcher
     if ($LASTEXITCODE -ne 0) { throw 'The build failed.' }
 } finally { Pop-Location }
 New-Item -ItemType Directory -Force "$root\target\installer" | Out-Null

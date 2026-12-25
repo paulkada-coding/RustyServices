@@ -58,6 +58,11 @@ says so.
 | 51 | 2026-12-24 | The actions of an entry are icons, always in the same places, switched off when not possible. They replace the buttons with text, which were there only when possible | Asked by the user. An icon is found by its place, so the place must not change |
 | 52 | 2026-12-24 | The right mouse button opens a menu with the same actions, each with its preview | Asked by the user: it is what people who use the Windows console expect. The menu and the details share one list of actions |
 | 53 | 2026-12-24 | "Pause" is not among the actions | Few services accept it, and it would be one more command for the program with administrator rights |
+| 54 | 2026-12-25 | The replacement of the consoles changes the command that opens `.msc` files, as RustyFiles does for folders, and not the start of the program, as HyperTask does for `taskmgr.exe` | `mmc.exe` opens every console: redirecting it would catch them all |
+| 55 | 2026-12-25 | It starts only from the command of Windows, and going back writes that one, instead of saving the previous value | Nothing to lose or to tamper with. Who had another command keeps it |
+| 56 | 2026-12-25 | `rsvc-helper` turns it on and off with an argument, outside the changes and their history | It is about the app and not about an entry. The uninstaller can use it too |
+| 57 | 2026-12-25 | It can be turned on only from the installed app, and only where changes can be confirmed. Turning it off is always possible | An app that cannot act is not a replacement, and the launcher must not be replaceable by a normal program |
+| 58 | 2026-12-25 | One app with two tabs, but a separate switch for each console | Two apps would lose the common search and history. But here tasks cannot be created or edited, so who opens the Task Scheduler for that must be able to keep it |
 
 ## Open questions
 

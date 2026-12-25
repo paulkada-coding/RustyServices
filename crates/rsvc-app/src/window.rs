@@ -4,7 +4,7 @@ use crate::{
     actions::{self, Action, Actions, Actor},
     details::Details,
     history, icons,
-    link::Link,
+    link::{Link, Replace},
     look,
     preview::{self, Goal, Preview},
     properties::{self, Properties},
@@ -17,7 +17,7 @@ use gpui_kit::component::{
     h_flex,
     input::{Input, InputEvent, InputState},
     label::Label,
-    menu::{DropdownMenu as _, PopupMenuItem},
+    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
     tab::{Tab, TabBar},
     table::{DataTable, TableEvent, TableState},
     v_flex,
@@ -32,7 +32,12 @@ use rsvc_core::{
     view::{Filter, Query},
 };
 use rsvc_engine::Request;
-use rsvc_platform::{approval::let_others_come_forward, clock, console, console::Console};
+use rsvc_platform::{
+    approval::let_others_come_forward,
+    clock, console,
+    console::Console,
+    replacement::{Consoles, Replacement},
+};
 use std::rc::Rc;
 
 /// Above the dialogs, which have less than this: the window can be moved and closed while one is open.
@@ -107,6 +112,9 @@ pub struct MainWindow {
     send: Rc<dyn Fn(Request)>,
     /// Otherwise the changes can only be previewed.
     can_change: bool,
+    replace: Replace,
+    /// Whether the app opens in place of the Windows consoles. `None`: not known.
+    replacement: Option<Replacement>,
     /// The last change whose result the user has closed.
     closed_change: Option<u64>,
     _receiver: Task<()>,
@@ -116,7 +124,7 @@ pub struct MainWindow {
 impl MainWindow {
     pub fn new(link: Link, window: &mut Window, cx: &mut Context<Self>) -> Self {
         look::apply(window, cx);
-        let Link { snapshots, send, can_change } = link;
+        let Link { snapshots, send, can_change, replace } = link;
         let mut list = EntryList::new(send.clone());
         let view = cx.weak_entity();
         list.menu = Some(Rc::new(move |entry, menu, cx| match view.upgrade() {
@@ -180,6 +188,8 @@ impl MainWindow {
             properties: None,
             send,
             can_change,
+            replace,
+            replacement: None,
             closed_change: None,
             _receiver: receiver,
             _subscriptions: subscriptions,
@@ -188,6 +198,7 @@ impl MainWindow {
         if let Some(snapshot) = early {
             this.show(snapshot, cx);
         }
+        this.replace_consoles(None, cx);
         this
     }
 
@@ -269,7 +280,7 @@ impl MainWindow {
     }
 
     /// Each tab finds again the entry that was selected there.
-    fn set_kind(&mut self, kind: EntryKind, cx: &mut Context<Self>) {
+    pub fn set_kind(&mut self, kind: EntryKind, cx: &mut Context<Self>) {
         if self.kind(cx) == kind {
             return;
         }
@@ -580,6 +591,56 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// With `None` it only reads whether it is so.
+    fn replace_consoles(&mut self, wanted: Option<Consoles>, cx: &mut Context<Self>) {
+        if wanted.is_some() {
+            self.notice = None;
+            // Switched off until the answer to the permission prompt.
+            self.replacement = None;
+        }
+        let replace = self.replace.clone();
+        let result = cx.background_spawn(async move {
+            let result = replace(wanted);
+            let state = if result.is_err() && wanted.is_some() { replace(None) } else { result.clone() };
+            (state.ok(), result.err().filter(|_| wanted.is_some()))
+        });
+        cx.spawn(async move |this, cx| {
+            let (state, problem) = result.await;
+            this.update(cx, |this, cx| {
+                this.replacement = state;
+                if let Some(problem) = problem {
+                    this.notice = Some(text::cannot_replace(&problem));
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// What choosing one in the menu asks: the other stays as it is. Turning one off is always possible.
+    fn can_replace(&self, console: Console) -> Option<Consoles> {
+        let now = match self.replacement? {
+            Replacement::On(now) => now,
+            Replacement::Off => Consoles::NONE,
+            Replacement::Other | Replacement::NotInstalled => return None,
+        };
+        let is_on = now.has(console);
+        (is_on || self.can_change).then(|| now.with(console, !is_on))
+    }
+
+    fn replace_item(&self, console: Console, view: WeakEntity<Self>) -> PopupMenuItem {
+        let wanted = self.can_replace(console);
+        let is_on = matches!(self.replacement, Some(Replacement::On(now)) if now.has(console));
+        PopupMenuItem::new(text::replace_console(console, self.replacement, self.can_change))
+            .checked(is_on)
+            .disabled(wanted.is_none())
+            .on_click(move |_, _, cx| {
+                view.update(cx, |this, cx| this.replace_consoles(wanted, cx)).ok();
+            })
+    }
+
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.weak_entity();
         let hide_windows = self.table.read(cx).delegate().query().hide_windows;
@@ -621,20 +682,32 @@ impl MainWindow {
             )
             .child(
                 Button::new("more")
+                    .debug_selector(|| "more".into())
                     .ghost()
                     .icon(IconName::Ellipsis)
                     .tooltip(text::MORE)
-                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                        [(text::OPEN_SERVICES, Console::Services), (text::OPEN_TASKS, Console::TaskScheduler)]
-                            .into_iter()
-                            .fold(menu, |menu, (label, console)| {
-                                let view = view.clone();
-                                menu.item(PopupMenuItem::new(label).icon(IconName::ExternalLink).on_click(
-                                    move |_, _, cx| {
-                                        view.update(cx, |this, cx| this.open_console(console, cx)).ok();
-                                    },
-                                ))
-                            })
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+                        let replace = view.upgrade().map(|this| {
+                            [Console::Services, Console::TaskScheduler]
+                                .map(|console| this.read(cx).replace_item(console, view.clone()))
+                        });
+                        let menu = [
+                            (text::OPEN_SERVICES, Console::Services),
+                            (text::OPEN_TASKS, Console::TaskScheduler),
+                        ]
+                        .into_iter()
+                        .fold(menu, |menu, (label, console)| {
+                            let view = view.clone();
+                            menu.item(PopupMenuItem::new(label).icon(IconName::ExternalLink).on_click(
+                                move |_, _, cx| {
+                                    view.update(cx, |this, cx| this.open_console(console, cx)).ok();
+                                },
+                            ))
+                        });
+                        match replace {
+                            Some(items) => items.into_iter().fold(menu.separator(), PopupMenu::item),
+                            None => menu,
+                        }
                     }),
             )
     }
@@ -976,6 +1049,7 @@ mod tests {
         App, AppContext as _, Entity, Focusable as _, Modifiers, MouseButton, TestAppContext,
         VisualTestContext, base::Root, point, px,
     };
+    use rsvc_core::source::Problem;
     use rsvc_core::{
         account::AccountKind,
         change::{self, Change, Command, Refusal},
@@ -986,11 +1060,21 @@ mod tests {
         time::LocalTime,
     };
     use rsvc_engine::ChangeRequest;
-    use std::{cell::RefCell, rc::Rc};
+    use rsvc_platform::{
+        console::Console,
+        replacement::{Consoles, Replacement},
+    };
+    use std::{
+        cell::RefCell,
+        rc::Rc,
+        sync::{Arc, Mutex},
+    };
 
     const STATE_COLUMN: usize = 1;
     const SERVICES: usize = 60;
     const TASKS: usize = 40;
+
+    type Replaced = (Vec<Consoles>, Result<Replacement, Problem>);
 
     struct Test {
         view: Entity<MainWindow>,
@@ -998,6 +1082,8 @@ mod tests {
         snapshots: async_channel::Sender<Snapshot>,
         requests: Rc<RefCell<Vec<Request>>>,
         demo: Demo,
+        /// What was asked about the consoles, and what is answered.
+        replace: Arc<Mutex<Replaced>>,
     }
 
     fn open(cx: &mut TestAppContext) -> (Test, &mut VisualTestContext) {
@@ -1017,7 +1103,20 @@ mod tests {
             let requests = requests.clone();
             Rc::new(move |request| requests.borrow_mut().push(request))
         };
-        let link = Link { snapshots: receiver, send, can_change };
+        let replace = Arc::new(Mutex::new((Vec::new(), Ok(Replacement::Off))));
+        let answer = {
+            let replace = replace.clone();
+            Arc::new(move |wanted: Option<Consoles>| {
+                let mut replace = replace.lock().unwrap();
+                replace.0.extend(wanted);
+                match wanted {
+                    // A problem is about the change: the state can still be read.
+                    None => Ok(replace.1.clone().unwrap_or(Replacement::Off)),
+                    Some(_) => replace.1.clone(),
+                }
+            })
+        };
+        let link = Link { snapshots: receiver, send, can_change, replace: answer };
         // As in the real app: the dialogs live in the root of the window.
         let mut view = None;
         let (_, cx) = cx.add_window_view(|window, cx| {
@@ -1028,7 +1127,7 @@ mod tests {
         let view = view.unwrap();
         let table = view.read_with(cx, |view, _| view.table().clone());
         draw(cx);
-        (Test { view, table, snapshots, requests, demo }, cx)
+        (Test { view, table, snapshots, requests, demo, replace }, cx)
     }
 
     fn draw(cx: &mut VisualTestContext) {
@@ -1549,6 +1648,70 @@ mod tests {
         cx.simulate_keystrokes("up enter");
         draw(cx);
         assert!(test.view.read_with(cx, |view, _| view.properties.is_some()));
+    }
+
+    const SERVICES_ONLY: Consoles = Consoles { services: true, tasks: false };
+    const TASKS_ONLY: Consoles = Consoles { services: false, tasks: true };
+    const BOTH: Consoles = Consoles { services: true, tasks: true };
+
+    fn asked_to_replace(test: &Test) -> Vec<Consoles> {
+        test.replace.lock().unwrap().0.clone()
+    }
+
+    /// Only while both lines at the end of the menu can be chosen: those before open a real console.
+    fn choose_replace(test: &Test, console: Console, cx: &mut VisualTestContext) {
+        let is_possible = |console| test.view.read_with(cx, |view, _| view.can_replace(console).is_some());
+        assert!(is_possible(Console::Services) && is_possible(Console::TaskScheduler));
+        click("more".into(), cx);
+        cx.simulate_keystrokes(if console == Console::Services { "up up enter" } else { "up enter" });
+        draw(cx);
+    }
+
+    #[gpui_kit::test]
+    fn each_console_is_replaced_and_restored_from_the_menu(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        let state = |cx: &mut VisualTestContext| test.view.read_with(cx, |view, _| view.replacement);
+        assert_eq!(state(cx), Some(Replacement::Off));
+        assert!(asked_to_replace(&test).is_empty(), "opening the app only reads");
+
+        let steps = [
+            (Console::Services, SERVICES_ONLY),
+            (Console::TaskScheduler, BOTH),
+            (Console::Services, TASKS_ONLY),
+            (Console::TaskScheduler, Consoles::NONE),
+        ];
+        for (console, wanted) in steps {
+            let after = if wanted == Consoles::NONE { Replacement::Off } else { Replacement::On(wanted) };
+            test.replace.lock().unwrap().1 = Ok(after);
+            choose_replace(&test, console, cx);
+            assert_eq!(asked_to_replace(&test).last(), Some(&wanted), "the other stays as it was");
+            assert_eq!(state(cx), Some(after));
+        }
+        assert_eq!(asked_to_replace(&test).len(), steps.len());
+
+        test.replace.lock().unwrap().1 = Err(Problem { code: 5, message: "Access denied".into() });
+        choose_replace(&test, Console::Services, cx);
+        assert_eq!(state(cx), Some(Replacement::Off), "read again");
+        let notice = test.view.read_with(cx, |view, _| view.notice.clone().unwrap());
+        assert!(notice.contains("was not changed: Access denied"), "{notice}");
+    }
+
+    #[gpui_kit::test]
+    fn the_consoles_are_replaced_only_when_it_is_possible(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        let mut can_replace = |can_change, state| {
+            test.view.update(cx, |view, _| {
+                (view.can_change, view.replacement) = (can_change, state);
+                [Console::Services, Console::TaskScheduler].map(|console| view.can_replace(console))
+            })
+        };
+        assert_eq!(can_replace(true, Some(Replacement::Off)), [Some(SERVICES_ONLY), Some(TASKS_ONLY)]);
+        assert_eq!(can_replace(false, Some(Replacement::Off)), [None; 2], "it only shows previews");
+        for state in [Some(Replacement::Other), Some(Replacement::NotInstalled), None] {
+            assert_eq!(can_replace(true, state), [None; 2], "{state:?}");
+        }
+        let restored = [Some(Consoles::NONE), None];
+        assert_eq!(can_replace(false, Some(Replacement::On(SERVICES_ONLY))), restored, "always possible");
     }
 
     #[gpui_kit::test]

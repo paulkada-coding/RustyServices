@@ -10,10 +10,11 @@ Made with [Inno Setup](https://jrsoftware.org/isinfo.php): `tools/installer`.
 
 - **Only in `Program Files`**, for all the users of the PC. Another folder is refused, on the command line too: where a normal program
   can write, it could replace the helper that runs with administrator rights. For the same reason there is no portable version.
-- Two programs (`rsvc-app.exe` and `rsvc-helper.exe`), the license, and the licenses of the libraries that are inside them. Nothing
+- Three programs (`rsvc-app.exe`, `rsvc-helper.exe` and `rsvc-launcher.exe`), the license, and the licenses of the libraries that are inside them. Nothing
   starts by itself: no service, no task, no startup entry.
 - The programs hold the C library they need (`.cargo/config.toml`), so a new Windows needs nothing else.
 - A new version installs over the old one, closing the app if it is open.
+- Uninstalling first gives the [consoles](security.md#replacing-the-windows-consoles) back to Windows, if the app was in their place.
 - Uninstalling removes everything except the history of the changes (`%LOCALAPPDATA%\RustyServices`), which belongs to each user and is
   needed to know what was changed.
 
@@ -24,7 +25,9 @@ powershell -ExecutionPolicy Bypass -File tools\installer\build.ps1
 ```
 
 On GitHub, Actions > Installer > Run workflow builds it, and on that disposable virtual machine installs it, checks that a normal
-user cannot replace its files, installs it again over itself with the app open, and removes it.
+user cannot replace its files, installs it again over itself with the app open, and removes it. It also puts the app in place of the
+Windows consoles, opens every console, breaks the app on purpose, and checks that at the end everything is as before. This part has not
+run yet.
 
 ## Signature
 

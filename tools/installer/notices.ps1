@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 $target = 'x86_64-pc-windows-msvc'
 Push-Location "$PSScriptRoot\..\.."
 try {
-    $used = & $Cargo tree --locked -p rsvc-app -p rsvc-helper -e normal --prefix none --target $target -f '{p}'
+    $used = & $Cargo tree --locked -p rsvc-app -p rsvc-helper -p rsvc-launcher -e normal --prefix none --target $target -f '{p}'
     if ($LASTEXITCODE -ne 0) { throw 'cargo tree failed.' }
     $all = (& $Cargo metadata --locked --format-version 1 --filter-platform $target | Out-String)
     if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed.' }

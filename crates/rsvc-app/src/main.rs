@@ -17,12 +17,15 @@ mod window;
 
 use gpui_kit::{component::TitleBar, *};
 use link::Link;
+use rsvc_core::row::EntryKind;
 use window::MainWindow;
 
 fn main() {
     #[cfg(feature = "bench")]
     let mut bench = bench::Options::from_args();
 
+    // From `rsvc-launcher`, in place of the Task Scheduler.
+    let shows_tasks = std::env::args_os().nth(1).is_some_and(|argument| argument == "--tasks");
     // Before the interface, which takes some time to start: the services are read meanwhile.
     let link = Link::to_windows();
 
@@ -57,6 +60,9 @@ fn main() {
         };
         gpui_kit::open_window(options, cx, move |window, cx| {
             let view = cx.new(|cx| MainWindow::new(link, window, cx));
+            if shows_tasks {
+                view.update(cx, |view, cx| view.set_kind(EntryKind::Task, cx));
+            }
             #[cfg(feature = "bench")]
             if let Some(mut options) = bench {
                 options.step("window created");

@@ -18,7 +18,7 @@ use windows::{
         Foundation::{ERROR_CANCELLED, HANDLE, WAIT_TIMEOUT},
         System::{
             Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
-            Threading::{GetProcessId, WaitForSingleObject},
+            Threading::{GetExitCodeProcess, GetProcessId, INFINITE, WaitForSingleObject},
         },
         UI::{
             Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW},
@@ -75,17 +75,22 @@ fn not_sent(error: io::Error) -> ChangeError {
     ChangeError::NotSent(error.raw_os_error().map_or_else(explained, |code| problem(code as u32)))
 }
 
-/// A new helper, to which nothing has been said yet. It returns when the user has answered the prompt.
-pub fn start() -> Result<File, ChangeError> {
-    let program = helper_path().map_err(not_sent)?;
-    let listener = Listener::new().map_err(not_sent)?;
-    let (file, name) = (HSTRING::from(program.as_path()), HSTRING::from(&listener.name));
+/// What the user answered to the permission prompt.
+pub enum Prompt {
+    Accepted(OwnedHandle),
+    Declined,
+}
+
+/// Starts the helper through the permission prompt, and returns when the user has answered.
+pub fn ask_elevated(argument: &str) -> io::Result<Prompt> {
+    let program = helper_path()?;
+    let (file, argument) = (HSTRING::from(program.as_path()), HSTRING::from(argument));
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
         lpVerb: w!("runas"),
         lpFile: PCWSTR(file.as_ptr()),
-        lpParameters: PCWSTR(name.as_ptr()),
+        lpParameters: PCWSTR(argument.as_ptr()),
         nShow: SW_HIDE.0,
         ..Default::default()
     };
@@ -99,13 +104,33 @@ pub fn start() -> Result<File, ChangeError> {
         result
     };
     match result {
-        Err(error) if error.code() == ERROR_CANCELLED.to_hresult() => return Err(ChangeError::Declined),
-        Err(error) => return Err(not_sent(error.into())),
-        Ok(()) if info.hProcess.is_invalid() => return Err(not_sent(io::Error::other("no process"))),
-        Ok(()) => {}
+        Err(error) if error.code() == ERROR_CANCELLED.to_hresult() => Ok(Prompt::Declined),
+        Err(error) => Err(error.into()),
+        Ok(()) if info.hProcess.is_invalid() => Err(io::Error::other("no process")),
+        // SAFETY: the handle is ours and nobody else closes it.
+        Ok(()) => Ok(Prompt::Accepted(unsafe { OwnedHandle::from_raw_handle(info.hProcess.0) })),
     }
-    // SAFETY: the handle is ours and nobody else closes it.
-    let process = unsafe { OwnedHandle::from_raw_handle(info.hProcess.0) };
+}
+
+/// Waits for the end of a program, and says what it ended with.
+pub fn wait(process: &OwnedHandle) -> io::Result<u32> {
+    let handle = HANDLE(process.as_raw_handle());
+    let mut code = 0;
+    // SAFETY: the process handle is open, and the number lives until the end of the call.
+    unsafe {
+        WaitForSingleObject(handle, INFINITE);
+        GetExitCodeProcess(handle, &mut code)?;
+    }
+    Ok(code)
+}
+
+/// A new helper, to which nothing has been said yet. It returns when the user has answered the prompt.
+pub fn start() -> Result<File, ChangeError> {
+    let listener = Listener::new().map_err(not_sent)?;
+    let process = match ask_elevated(&listener.name).map_err(not_sent)? {
+        Prompt::Accepted(process) => process,
+        Prompt::Declined => return Err(ChangeError::Declined),
+    };
     let handle = HANDLE(process.as_raw_handle());
     // SAFETY: the process handle is open.
     let (id, is_alive) = unsafe { (GetProcessId(handle), || WaitForSingleObject(handle, 0) == WAIT_TIMEOUT) };
