@@ -1,8 +1,7 @@
 # Distribution
 
 **Status:** the installer passes its [test](https://github.com/paulkada-coding/RustyServices/actions/runs/51608269990) on Windows Server 2025 (2026-12-24, 7.6 MB). It has
-not been tried on Windows 11, nor by hand with its pages and the permission prompt. Nothing is published: that needs the signature and the end of the
-[tests of the changes](vm-tests.md).
+not been tried by hand with its pages; silently it installs on Windows 11 too. Nothing is published: that needs the signature.
 
 ## Installer
 
@@ -26,8 +25,8 @@ powershell -ExecutionPolicy Bypass -File tools\installer\build.ps1
 
 On GitHub, Actions > Installer > Run workflow builds it, and on that disposable virtual machine installs it, checks that a normal
 user cannot replace its files, installs it again over itself with the app open, and removes it. It also puts the app in place of the
-Windows consoles, opens every console, breaks the app on purpose, and checks that at the end everything is as before. This part has not
-run yet.
+Windows consoles, opens every console, breaks the app on purpose, and checks that at the end everything is as before. All of it
+[passed](https://github.com/paulkada-coding/RustyServices/actions/runs/51776109123) on 2026-12-25, on Windows Server 2025, where there is no permission prompt.
 
 ## Signature
 

@@ -144,7 +144,7 @@ For tasks the folder decides, because only administrators can write in those of 
 | The rest of `\Microsoft\` | Normal preview | Strong warning |
 | Elsewhere | Normal preview | Normal preview, with a warning if it runs a program of somebody else and was not made with this app |
 
-The lists are in `rsvc_core::policy` and still have to be tested in a virtual machine. They are part of the code, not
+The lists are in `rsvc_core::policy` and their effect is [tested in a virtual machine](vm-tests.md) on some of their services. They are part of the code, not
 an editable file: otherwise any program could weaken them.
 
 The history is a file that any program of the user can change. A false record can only make the app propose a preview: the policy
@@ -180,7 +180,8 @@ applies to an undo as to any other change, and the user has to confirm it.
 ## Replacing the Windows consoles
 
 `.msc` files are opened by `mmc.exe` through the `MSCFile` association. The replacement changes the command of that association
-to `rsvc-launcher`, which opens the app or passes the request on. Written, not yet tried in a virtual machine.
+to `rsvc-launcher`, which opens the app or passes the request on. It passes its
+[test](distribution.md#installer) in a virtual machine.
 
 - Opt-in, for the whole PC (`HKLM`). **Never through `HKCU`**: a normal program can write there,
   and malware has used exactly that association to gain administrator rights.

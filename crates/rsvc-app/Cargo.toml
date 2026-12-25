@@ -11,9 +11,11 @@ publish.workspace = true
 workspace = true
 
 [features]
+default = ["changes"]
 # Adds `--bench <file>`: scrolls by itself and writes frame times. Not for normal builds.
 bench = ["gpui-kit/profiler"]
-# Lets the user confirm a change. Off until every command is tested in a virtual machine (`docs/roadmap.md`).
+# Lets the user confirm a change. Without it the app only shows previews: for commands not yet tested in a virtual machine
+# (`docs/vm-tests.md`).
 changes = []
 
 [dependencies]

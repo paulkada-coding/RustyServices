@@ -65,6 +65,8 @@ says so.
 | 58 | 2026-12-25 | One app with two tabs, but a separate switch for each console | Two apps would lose the common search and history. But here tasks cannot be created or edited, so who opens the Task Scheduler for that must be able to keep it |
 | 59 | 2026-12-25 | One window for each user: opening the app again brings it to the front, on the tab that was asked for | A second copy costs about 50 MB and reads everything again, and the two would not know of each other's changes |
 | 60 | 2026-12-25 | Services and tasks are still read together, even if only one tab is open | Reading only one would save some CPU in the first seconds, but complicate search and counts. To be decided after measuring it |
+| 61 | 2026-12-25 | The tests by hand are done by scripts, on Windows 11 in a virtual machine on a computer of GitHub | They took too much time of the user, and the permission prompt can be answered only from outside Windows. It costs nothing and leaves the PC free |
+| 62 | 2026-12-25 | The normal version can confirm changes (replaces 34). The feature `changes` stays, on by default | The tests in a virtual machine pass, also with the permission prompt. New commands stay out of `main` until they pass too |
 | 66 | 2026-12-25 | Tasks can be created, edited and deleted. It replaces decision 11 for the tasks: services are still neither created nor deleted, and their program is not changed | Asked by the user: who opens the Task Scheduler does it mostly for this. A preview, a copy of what is deleted and an undo answer to the reason of that decision |
 | 67 | 2026-12-25 | The app itself writes the ordinary tasks of its user, without administrator rights. The helper writes all the others | Windows lets every program of the user do the same: a permission prompt would protect nothing, and would teach to accept it without reading |
 | 68 | 2026-12-25 | An ordinary task runs as the user, only while signed in, with normal rights and without a password. Any other is a task with full rights, also as Local Service | These are the tasks that Windows lets a normal user make, so the line is the one that Windows already draws |
@@ -86,4 +88,3 @@ says so.
 | Question | Proposal | Needed by |
 |---|---|---|
 | **Code signing**: which certificate, and at what cost | SignPath Foundation, free; otherwise Certum ([comparison](distribution.md#signature)) | M3 |
-| **Virtual machine** for testing changes. Windows Home does not include Hyper-V | VirtualBox or VMware | M3 |

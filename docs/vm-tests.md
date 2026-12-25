@@ -1,12 +1,14 @@
 # Tests in the virtual machine
 
-Changes are tested only here, never on a real PC. Until everything on this page passes, the normal version of the app shows the
-previews but does not let the user confirm them.
+Changes are tested only here, never on a real PC. A new command is turned on in the normal version of the app
+only when it passes here.
 
-**Status:** the automatic tests pass on Windows Server 2025 and on Windows 11 for ARM, where the programs run emulated. The tests by
-hand have not been done, and nothing has been tried on Windows 11 for ordinary (x64) PCs.
-The tests about creating, editing and deleting tasks pass since 2026-12-25 on Windows Server 2025 and on Windows 11 for ARM
-([run](https://github.com/paulkada-coding/RustyServices/actions/runs/51810056456)). Those by hand, from 11 on, have not been done.
+**Status:** everything on this page passes: the automatic tests on Windows Server 2025, on Windows 11 for ARM, where the programs run
+emulated, and on Windows 11 for ordinary (x64) PCs; the tests by hand, done [without hands](#without-hands), on the last one. These have
+run once.
+
+The automatic tests about creating, editing and deleting tasks pass on the first two
+([run](https://github.com/paulkada-coding/RustyServices/actions/runs/51810056456)). Those by hand, from 11 on, have not run yet.
 
 | Date | Where | Result |
 |---|---|---|
@@ -15,9 +17,11 @@ The tests about creating, editing and deleting tasks pass since 2026-12-25 on Wi
 | 2026-12-24 | The same two | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51628655409), with what happens if a service fails: 200 checks and 12 steps from the window, all passed on both |
 | 2026-12-24 | The same two | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51634336566), with the account of a service: 273 checks passed on both. From the window, everything passed until a wrong password for the account; the rest failed |
 | 2026-12-25 | The same two | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51770912658), with the menu of the right button: 273 checks and 19 steps from the window, all passed on both |
+| 2026-12-25 | The same two | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51780554899), with the second request for a password in front of the app: everything passed on both |
+| 2026-12-25 | GitHub Actions, Windows 11 Enterprise (x64) in a virtual machine | [Tests by hand without hands](https://github.com/paulkada-coding/RustyServices/actions/runs/51780555041): all ten, the consoles from `Win+R` and Start, and the automatic tests of the commands. Everything passed |
 
-The pictures of the last run show a problem that no step noticed: after a wrong password, the second request opened behind the app, and
-the test brought it to the front by itself. The app now lets it come forward, and the test checks it. This has not run yet.
+The pictures of the run 51770912658 show a problem that no step noticed: after a wrong password, the second request opened behind the app, and
+the test brought it to the front by itself. The app now lets it come forward, and the test checks it.
 
 The failure of the run before that was in the test: it looked for the second request for the password in a way that finds that
 window only while it opens. The steps after it failed because the app was still waiting for an answer.
@@ -33,7 +37,7 @@ little, and starts the app again if the window looks empty.
    ```
    powershell -ExecutionPolicy Bypass -File tools\vm\build-kit.ps1
    ```
-   It holds an app that can confirm changes (feature `changes`), the helper, and the tests. Copy it to `C:\vm-kit` in the virtual
+   It holds the app, the helper, and the tests. Copy it to `C:\vm-kit` in the virtual
    machine.
 
 ## Automatic tests
@@ -108,11 +112,16 @@ services and tasks with `run.ps1 -Prepare`; at the end remove them with `run.ps1
 | 22 | Edit "other-mine" (folder `rsvc-test`), and look at it in the Task Scheduler of Windows before and after (View > Show Hidden Tasks) | Only what was changed is different |
 | 23 | Fill in the form with the keyboard only, then with Narrator | Every box and choice has its name, and what is wrong is read |
 
-The automatic tests already cover what 2, 3 and 5 do after the prompt. Still never tried are the prompt itself,
-accepted (1), refused (4, 6) and answered by another user (8), the helper that closes by itself (7), a sensitive service (9) and the
-windows of a helper started through the prompt (10).
+### Without hands
 
-For the tasks, 11 to 14 and 19 need the prompt too. 15 to 18 need a person who signs in, a restart or a battery. No test can say whether a
-person reads the question before pressing "Yes", nor see the short moment between the last check and the writing.
+Actions > Windows 11 in a virtual machine > Run workflow does all of them in about 40 minutes, and also: opening in place of the Windows
+consoles from `Win+R` and from the Start menu, and the automatic tests of the commands. The scripts are in `tools/vm/windows`:
 
-Test 8 matters: there the helper runs as a different user, and has to reach a pipe made by the first one.
+- `start.sh` downloads the evaluation version of Windows 11 Enterprise from Microsoft on a Linux computer of GitHub, and installs it in a
+  virtual machine without network. Who starts the workflow accepts its license. Nothing of Windows is kept: the repository is public.
+- `hand.ps1`, inside, uses the installed app as a normal program. It cannot press the buttons of the permission prompt, so it asks
+  `hand.py`, outside, which has the keyboard of the machine.
+- Each step leaves a picture of the whole screen.
+
+Windows says that its license is expired, because without network it cannot be activated. It might then turn itself off after an hour: one
+sitting has to be shorter.

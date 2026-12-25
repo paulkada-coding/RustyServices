@@ -8,8 +8,8 @@ It answers a question Windows splits across two tools (`services.msc` and `tasks
 services, here every change shows its effects first and can be undone.
 
 > **Status: early development (M3).** The app lists the real services and scheduled tasks with their memory, CPU, origin and
-> details, and can hide what belongs to Windows. It previews changes, but does not let you
-> confirm them until they are [fully tested](docs/vm-tests.md). There is nothing to download.
+> details, and can hide what belongs to Windows. It previews changes, makes them after a
+> confirmation, and undoes them ([tests](docs/vm-tests.md)). There is nothing to download yet.
 
 ## What it will do
 
