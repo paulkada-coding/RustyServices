@@ -56,7 +56,16 @@ On Windows 11, with the permission prompt, `Win+R` and the Start menu, [they pas
 console in `System32` still opens as before, and turning the options off or uninstalling restores the original association
 exactly.
 
+## M5: Startup apps
+
+The programs that start when the user signs in, in a third tab ([design](startup.md)), in four parts: measurements (done),
+a third kind of entry in the code, the read-only tab, the changes. The last three wait for the branch `task-editor` to be in `main`.
+
+**Done when** the tab shows the same entries and states as Windows Settings and, in a virtual machine, an entry turned off here does not start at
+the next sign-in, and starts again after the undo.
+
 ## Later, if useful
 
-Creating and deleting tasks, comparison between two moments ("what was added since yesterday?"), startup programs from the
-registry and the Startup folder, translations, ARM64.
+Creating and deleting tasks, comparison between two moments ("what was added since yesterday?"), translations,
+ARM64. Also the errors of the Windows event log in the details of a service, the network ports that a service listens on, and drivers, only
+to be read.

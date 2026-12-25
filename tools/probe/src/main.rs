@@ -6,12 +6,14 @@
 //! virtual machine.
 //!
 //! With `--entries`, `--plans`, `--processes` or `--origins` it prints instead what the app would show, for `tools/compare.ps1`.
+//! With `--startup` it measures only the programs that start at sign-in, and prints them.
 
 #![allow(unsafe_code)] // it exists to call Windows directly
 
 mod entries;
 mod origins;
 mod services;
+mod startup;
 mod tasks;
 mod testbed;
 mod vm;
@@ -71,8 +73,13 @@ fn main() -> windows::core::Result<()> {
         origins::measure(true);
         return Ok(());
     }
+    if std::env::args().any(|argument| argument == "--startup") {
+        startup::measure(true);
+        return Ok(());
+    }
     services::measure()?;
     tasks::measure()?;
     origins::measure(false);
+    startup::measure(false);
     Ok(())
 }

@@ -6215,6 +6215,7 @@ dependencies = [
  "rsvc-services",
  "rsvc-tasks",
  "windows 0.101.0",
+ "windows-registry 0.101.0",
 ]
 
 [[package]]
