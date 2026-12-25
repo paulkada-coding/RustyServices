@@ -1,0 +1,43 @@
+# A trial: can Windows 11 be installed and used from the outside on a computer of GitHub? See docs/vm-tests.md.
+name: Windows 11 in a virtual machine
+on:
+  push:
+    branches: [windows-vm]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - name: What this computer has
+        run: |
+          lscpu | grep -E 'Model name|Virtualization|^CPU\(s\)'; free -g | head -2; df -h / /mnt; ls -l /dev/kvm
+      - name: Virtual machines
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils ovmf genisoimage > /dev/null
+          qemu-system-x86_64 --version | head -1
+      - name: Room for the disk
+        run: |
+          # Large tools that are not needed here. The computer is thrown away.
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet /opt/hostedtoolcache/CodeQL
+          folder=$(df --output=avail,target / /mnt | tail -n +2 | sort -n | tail -1 | awk '{print $2}')
+          sudo mkdir -p "${folder%/}/vm" && sudo chown "$USER" "${folder%/}/vm"
+          echo "VM=${folder%/}/vm" >> "$GITHUB_ENV"; df -h "$folder"
+      - name: Start the installation
+        run: bash tools/vm/windows/start.sh "$VM"
+      - name: Install Windows and answer the permission prompt
+        run: python3 tools/vm/windows/try.py "$VM" pictures
+      - name: At the end
+        if: always()
+        run: ls -lsh "$VM" || true; df -h "$VM" || true; cat "$VM/serial.log" || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures
+          path: pictures
+          retention-days: 14
