@@ -102,7 +102,7 @@ read is shown as such, and every change in the table above gives the same result
 ## M7: Who uses the network
 
 The ports on which a service waits for connections, and the rules of the firewall about it, in its details, with a filter for the services that
-have any.
+have any. The [design](network.md) and the measurements are done; the code is not written.
 
 - Says whether a port can be reached from the network or only from this PC. Whether the firewall lets it through is shown only if it can be
   known for certain.
