@@ -1,7 +1,12 @@
 # The tests by hand, without hands: installs Windows 11 in a virtual machine on a computer of GitHub, and uses it from the outside.
 # See docs/vm-tests.md.
 name: Windows 11 in a virtual machine
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'Only some parts, while writing: services, unlocking, consoles, tasks, restart, commands, standard (separated by commas)'
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -28,7 +33,12 @@ jobs:
   windows:
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 120
+    strategy:
+      # All the parts, each group on a Windows of its own: it takes less than one after the other.
+      fail-fast: false
+      matrix:
+        parts: ${{ fromJSON(inputs.only != '' && format('[{0}]', toJSON(inputs.only)) || '["services,unlocking,consoles", "tasks,restart", "commands,standard"]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -55,13 +65,15 @@ jobs:
       - name: Start the installation
         run: bash tools/vm/windows/start.sh "$VM" vm-kit
       - name: Install Windows and do the tests
-        run: python3 tools/vm/windows/hand.py "$VM" pictures
+        env:
+          PARTS: ${{ matrix.parts }}
+        run: python3 tools/vm/windows/hand.py "$VM" pictures "$PARTS"
       - name: At the end
         if: always()
         run: ls -lsh "$VM" || true; df -h "$VM" || true
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: pictures
+          name: pictures-${{ strategy.job-index }}
           path: pictures
           retention-days: 14

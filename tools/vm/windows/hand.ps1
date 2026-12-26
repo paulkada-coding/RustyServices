@@ -1,6 +1,6 @@
 # Inside the virtual machine: the tests by hand of docs/vm-tests.md, without hands. It runs as a normal program, as the app does.
 # What needs a person in front of the PC, such as answering the permission prompt, is asked to hand.py through host.ps1.
-param([ValidateSet('admin', 'again', 'standard')][string]$As)
+param([ValidateSet('admin', 'again', 'standard')][string]$As, [string]$Only)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\host.ps1"
 if ((Get-CimInstance Win32_ComputerSystem).Manufacturer -ne 'QEMU') { throw 'This is not the virtual machine: nothing was done.' }
@@ -187,8 +187,23 @@ function Move-To([string]$Pattern) {
     throw "Tab does not reach '$Pattern': $($way -join ' > ')"
 }
 
+# The part of a step, from its number in docs/vm-tests.md.
+function Get-Part([string]$Name) {
+    if ($As -eq 'standard') { return 'standard' }
+    if ($As -eq 'again') { return 'restart' }
+    $number = $Name -replace ' .*'
+    if ($number -eq 'C') { 'consoles' } elseif ([int]$number -ge 24) { 'unlocking' } elseif ([int]$number -ge 11) { 'tasks' } else { 'services' }
+}
+# The end of test 20, the automatic tests, then another user: with administrator rights. Whoever asks for permission waits for the answer, so it cannot be this script.
+function Start-Next {
+    $parts = if ($Only) { " -Only $Only" }
+    Ask-Host "run powershell -w hidden -c `"Start-Process powershell '-w hidden -ep bypass -f $PSScriptRoot\next.ps1$parts' -Verb RunAs`""
+    Answer-Prompt $true
+}
+
 # After a failure the next step starts from an app without open windows.
-function Step([string]$Name, [scriptblock]$Do) {
+function Step([string]$Name, [scriptblock]$Do, [string]$Part = (Get-Part $Name)) {
+    if ($Name -notlike '0 *' -and -not (Test-Part $Part)) { return }
     $picture = $Name -replace '[^A-Za-z0-9]+', '-'
     try { & $Do | Out-Null; Ask-Host "log ok      $Name"; Ask-Host "picture $picture" }
     catch {
@@ -275,9 +290,7 @@ try {
             Select-Entry 'rsvc' $signIn
         }
         Get-Process 'rsvc-app' -ErrorAction SilentlyContinue | Stop-Process -Force
-        # Whoever asks for permission waits for the answer, so it cannot be this script.
-        Ask-Host "run powershell -w hidden -c `"Start-Process powershell '-w hidden -ep bypass -f $PSScriptRoot\next.ps1' -Verb RunAs`""
-        Answer-Prompt $true
+        if (Test-Part 'tasks', 'commands', 'standard') { Start-Next }
         return
     }
 
@@ -592,19 +605,20 @@ try {
     Step '16 a task at the startup, one minute later' {
         Show-Tasks
         Expect-Outcome 'done' { New-Task $startup 'Local System' -Start { Set-Choice 'When' 'At startup'; Set-Choice 'Wait' '1 min' }; Allow-Helper; Accept-Question }
-    }
+    } 'restart'
     Step '15 a task at the sign-in' {
         Show-Tasks
         Expect-Outcome 'done' { New-Task $signIn -Start { Set-Choice 'When' 'At sign-in' } }
-    }
+    } 'restart'
     # The last one: the PC has to be off when its time comes. See hand.py.
     Step '18 a task for when the PC will be off' {
         Show-Tasks
         $when = Get-NextMinute 150
         Expect-Outcome 'done' { New-Task $missed -Start { Set-Once $when } }
         Ask-Host "log         for $($when.ToString('HH:mm:ss')), and it is $((Get-Date).ToString('HH:mm:ss'))"
-    }
+    } 'restart'
     Get-Process 'rsvc-app' -ErrorAction SilentlyContinue | Stop-Process -Force
+    if (-not (Test-Part 'restart') -and (Test-Part 'tasks', 'commands', 'standard')) { Start-Next }
 } catch { Ask-Host "log FAILED  the tests stopped: $_ (line $($_.InvocationInfo.ScriptLineNumber))"; Ask-Host 'picture stopped' }
 finally { Ask-Host "end $As" }
-if ($As -eq 'admin') { shutdown /s /t 0 }
+if ($As -eq 'admin' -and (Test-Part 'restart')) { shutdown /s /t 0 }

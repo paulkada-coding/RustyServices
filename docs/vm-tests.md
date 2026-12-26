@@ -7,8 +7,8 @@ only when it passes here.
 Windows 11 for ARM, where the programs run emulated, and on Windows 11 for ordinary (x64) PCs; the tests by hand, done
 [without hands](#without-hands), on the last one.
 
-Before a change reaches `main` it has to pass the workflow "Real changes" and the tests on Windows 11 [inside Docker](#on-this-pc-with-docker);
-before a version is published, also the workflow "Windows 11 in a virtual machine" ([decision](decisions.md) 97).
+Before a change reaches `main` it has to pass two workflows on GitHub: "Real changes" and "Windows 11 in a virtual machine", complete
+([decision](decisions.md) 98).
 
 | Date | Where | Result |
 |---|---|---|
@@ -131,8 +131,13 @@ services and tasks with `run.ps1 -Prepare`; at the end remove them with `run.ps1
 
 ### Without hands
 
-Actions > Windows 11 in a virtual machine > Run workflow does them in about 55 minutes, and also: opening in place of the Windows
-consoles from `Win+R` and from the Start menu, and the automatic tests of the commands. The scripts are in `tools/vm/windows`:
+Actions > Windows 11 in a virtual machine > Run workflow does them, and also: opening in place of the Windows
+consoles from `Win+R` and from the Start menu, and the automatic tests of the commands. The scripts are in `tools/vm/windows`.
+
+They are divided in parts: `services`, `unlocking`, `consoles`, `tasks`, `restart` (the tasks that run by themselves, also with the PC turned
+off), `commands` (the automatic tests) and `standard` (a user without administrator rights). The workflow does them on three machines at the same
+time, each with its Windows. While writing, the box "only" takes the names of the parts to be tried, separated by commas: it is not enough for `main`.
+
 
 - `start.sh` downloads the evaluation version of Windows 11 Enterprise from Microsoft on a Linux computer of GitHub, and installs it in a
   virtual machine without network. A download that stops goes on from there, and an installation that hangs begins again. Who starts the
@@ -189,4 +194,4 @@ The second builds the project and does the tests on a new copy of that Windows, 
 - When the evaluation version expires, `-Do Remove` and then `-Do Prepare` download a new one.
 
 It does not replace the workflows on GitHub, which start from nothing and whose result is public: "Real changes" also uses Windows Server 2025 and
-Windows 11 for ARM, and has to pass before `main`; "Windows 11 in a virtual machine" before a version is published.
+Windows 11 for ARM. Both workflows have to pass before `main`.

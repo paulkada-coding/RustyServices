@@ -99,6 +99,7 @@ says so.
 | 95 | 2026-12-25 | Each new tool comes first read-only, then with its changes, and is finished only with both | As for services and tasks (3): reading is useful early and cannot do damage |
 | 96 | 2026-12-25 | The tests on Windows 11 can run also on the PC of who develops, in a virtual machine inside Docker. GitHub stays the condition for `main` | Installing Windows again for each attempt takes too long, and after a failure one can look inside. GitHub starts from nothing and its result is public |
 | 97 | 2026-12-26 | Before `main` a change has to pass "Real changes" on GitHub and the tests on Windows 11 inside Docker. Those on Windows 11 on GitHub are done before a version is published (replaces the second half of 96) | Chosen by the user. The scripts and the steps are the same, and doing them twice takes one more hour for every change |
+| 98 | 2026-12-26 | The tests go back to GitHub: before `main` a change has to pass "Real changes" and "Windows 11 in a virtual machine" (replaces 97). The second does its parts on three machines at the same time. Docker stays possible, and is not needed | Asked by the user: the PC can be turned off while they run, and Docker slowed it down and took 25 GB |
 
 ## Open questions
 

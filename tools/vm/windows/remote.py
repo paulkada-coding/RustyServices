@@ -122,6 +122,10 @@ class Machine:
         self.ask("cont")
         return True
 
+    def settle(self):
+        """The first minute after signing in is slow."""
+        time.sleep(60)
+
     def listen(self) -> str:
         """The next line that a program inside has written to the serial port, or nothing."""
         while b"\n" not in self.heard:
