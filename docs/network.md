@@ -78,7 +78,9 @@ which are in another key, and not for those of the PC; and the document lacks at
 | A program that is that of a service, not `svchost.exe` | That service: 15 rules, 4 programs. If more services use the program (`lsass.exe`, 6), all of them, and it says so |
 | Another program, or `System` | No service: it is in the tab |
 | A package | No service: 88 rules, in the tab |
-| Nothing | Everything, and so also this service. 3 rules here, all limited to an address or to a network card |
+| Nothing: it is for every program | No service: it is in the tab. 3 rules here, all limited to an address or to a network card. If one of them lets in or blocks a port of a service, the line of that port names it |
+
+The details of a service list only the rules about that service. All the others are only in the [tab](#the-tab).
 
 Together, 38 services have at least one rule, on or off.
 
