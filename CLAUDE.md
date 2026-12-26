@@ -15,8 +15,8 @@ Part 3: [installer](docs/distribution.md) passes its test on GitHub, signature t
 of the Windows consoles) is written and passes its tests, in the workflows "Installer" and "Windows 11 in a virtual machine".
 M5 ([startup apps](docs/startup.md)): the tab is written, with turning on and off; its
 tests in a virtual machine are written but have never run, so it is not in `main` yet.
-M6 ([why it failed](docs/events.md)): the reading of the logs is written, in the branch `why-it-failed`; its tests in a virtual machine
-are listed and not written. See
+M6 ([why it failed](docs/events.md)): its first part, in the details, is written, in the branch `why-it-failed`; its tests in a virtual machine
+are written in the branch `failures-round` and have not passed yet. The other parts, and M7 ([who uses the network](docs/network.md)), are only designed. See
 [docs/roadmap.md](docs/roadmap.md). Existing crates: `rsvc-core`, `rsvc-services`, `rsvc-tasks`, `rsvc-startup`, `rsvc-events`, `rsvc-platform`, `rsvc-engine`,
 `rsvc-helper`, `rsvc-launcher`, `rsvc-app`, `tools/probe`; the others are created when needed.
 
@@ -31,7 +31,7 @@ are listed and not written. See
 - Never start, stop or reconfigure real services or tasks on the user's PC. Changes are tested only in a virtual machine.
 - `unsafe` only in `rsvc-services`, `rsvc-tasks`, `rsvc-platform` and `tools/probe`.
 - The UI thread never calls Windows services or COM. The app never runs elevated.
-- A tool of Windows brought into the app offers at least the changes that the Windows one offers (decisions 92 to 95).
+- A tool of Windows brought into the app offers at least everything that the Windows one offers, reading included, without exceptions (decisions 92 to 95, 117).
 - A failed read is shown as unknown, never as zero or empty.
 - Do not put a full read of the scheduled tasks on a short timer: it takes from 0.4 to 6 s.
 
