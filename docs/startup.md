@@ -228,11 +228,12 @@ an entry just changed, at once. No timer: these entries change rarely.
 | Part | What | Done when |
 |---|---|---|
 | 0 (done) | `rsvc-probe --startup`, read-only: times in Rust, list compared with the one of Windows | The questions that needed no virtual machine have an answer |
-| 1 | Third kind in the code, without a new tab | All the present tests pass, and nothing changes in the window |
+| 1 (started) | Third kind in the code, without a new tab. Written: the code no longer counts on two kinds, and `rsvc_core::startup` has the entries and the meaning of what Windows writes. Missing: `EntryId`, the rows and the history | All the present tests pass, and nothing changes in the window |
 | 2 | The tab, read-only | It shows the same entries and states as Windows Settings on the test PCs, plus those that Settings leaves out |
 | 3 | Turning on and off, in a branch until the tests pass | The [tests](#tests) below pass in the virtual machine |
 
-**The other parts start after `task-editor` is in `main`**: both change the plan, the engine and the window.
+**The other parts are written in the branch `startup-tab`**, which starts from `task-editor`: both change the plan, the engine and the window. It goes
+to `main` after that one.
 
 ## Tests
 

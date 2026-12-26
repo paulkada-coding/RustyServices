@@ -108,8 +108,8 @@ pub struct MainWindow {
     /// When the last read of everything ended.
     read_at: Option<LocalTime>,
     selected: Option<EntryId>,
-    /// What was selected in the other tab.
-    selected_before: Option<EntryId>,
+    /// What was selected in each of the other tabs.
+    selected_before: [Option<EntryId>; EntryKind::COUNT],
     /// The user wants the details, whenever there is a selected entry.
     details_open: bool,
     /// Something the user asked for that did not work.
@@ -192,7 +192,7 @@ impl MainWindow {
             snapshot: Snapshot::default(),
             read_at: None,
             selected: None,
-            selected_before: None,
+            selected_before: Default::default(),
             details_open: true,
             notice: None,
             preview: None,
@@ -304,11 +304,13 @@ impl MainWindow {
 
     /// Each tab finds again the entry that was selected there.
     fn set_kind(&mut self, kind: EntryKind, cx: &mut Context<Self>) {
-        if self.kind(cx) == kind {
+        let before = self.kind(cx);
+        if before == kind {
             return;
         }
         self.change_query(cx, |query| query.kind = kind);
-        std::mem::swap(&mut self.selected, &mut self.selected_before);
+        self.selected_before[before as usize] = self.selected.take();
+        self.selected = self.selected_before[kind as usize].take();
         let line = self.selected.as_ref().and_then(|id| self.table.read(cx).delegate().line_of(id));
         self.table.update(cx, |table, cx| {
             table.clear_selection(cx);
@@ -478,7 +480,7 @@ impl MainWindow {
         }
         self.selected_creation = Some(change);
         if self.kind(cx) != EntryKind::Task {
-            self.selected_before = Some(entry);
+            self.selected_before[EntryKind::Task as usize] = Some(entry);
             return;
         }
         // A search or a filter can hide it.
@@ -814,7 +816,7 @@ impl MainWindow {
         ButtonGroup::new("views").flex_none().outline().children(buttons)
     }
 
-    /// During a search each tab says how many entries match, so that nothing is missed in the other one.
+    /// During a search each tab says how many entries match, so that nothing is missed in the others.
     fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let list = self.table.read(cx).delegate();
         let counts = if list.query().is_search() { list.counts().found } else { list.counts().all };
@@ -1087,7 +1089,7 @@ impl Render for MainWindow {
             .on_action(cx.listener(|this, _: &ShowServices, _, cx| this.set_kind(EntryKind::Service, cx)))
             .on_action(cx.listener(|this, _: &ShowTasks, _, cx| this.set_kind(EntryKind::Task, cx)))
             .on_action(cx.listener(|this, _: &SwitchKind, _, cx| {
-                this.set_kind(EntryKind::ALL[1 - this.kind(cx) as usize], cx);
+                this.set_kind(this.kind(cx).following(), cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleHideWindows, _, cx| this.toggle_hide_windows(cx)))
             .on_action(cx.listener(|this, _: &UndoLast, window, cx| this.undo_last(window, cx)))

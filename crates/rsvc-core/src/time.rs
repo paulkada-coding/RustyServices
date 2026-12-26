@@ -1,4 +1,4 @@
-//! Dates as Windows gives them: already in local time, without a time zone.
+//! Dates as Windows gives them: already in local time, without a time zone, except where it says otherwise.
 
 use std::fmt;
 
@@ -26,6 +26,21 @@ impl LocalTime {
         let seconds = (date * 86_400.).round() as i64;
         let (days, second) = (seconds / 86_400, seconds % 86_400);
         let (year, month, day) = civil(days - 25_569);
+        Some(Self { year, month, day, hour: (second / 3600) as u32, minute: (second / 60 % 60) as u32 })
+    }
+
+    /// Converts the time of a file, which is in UTC: tenths of a microsecond since 1 January 1601. As above, a date before
+    /// 2000 is not a real one.
+    pub fn from_file_time(time: u64) -> Option<Self> {
+        const FROM_1601_TO_1970: i64 = 11_644_473_600;
+        const FIRST_REAL_DAY: i64 = 10_957; // 1 January 2000
+        const YEAR_10000: i64 = 2_932_897;
+        let seconds = (time / 10_000_000) as i64 - FROM_1601_TO_1970;
+        let (days, second) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
+        if !(FIRST_REAL_DAY..YEAR_10000).contains(&days) {
+            return None;
+        }
+        let (year, month, day) = civil(days);
         Some(Self { year, month, day, hour: (second / 3600) as u32, minute: (second / 60 % 60) as u32 })
     }
 }
@@ -142,6 +157,16 @@ mod tests {
         assert_eq!(text(45351.5).as_deref(), Some("2024-02-29 12:00"));
         assert_eq!(text(46380.25).as_deref(), Some("2026-12-24 06:00"));
         assert_eq!(text(46_387.999_999_99).as_deref(), Some("2027-01-01 00:00"));
+    }
+
+    #[test]
+    fn times_of_files() {
+        let text = |time| LocalTime::from_file_time(time).map(|time| time.to_string());
+        assert_eq!(text(134_426_898_590_000_000).as_deref(), Some("2026-12-25 16:30"));
+        assert_eq!(text(125_911_584_000_000_000).as_deref(), Some("2000-01-01 00:00"));
+        assert_eq!(text(125_911_583_999_999_999), None);
+        assert_eq!(text(0), None);
+        assert_eq!(text(u64::MAX), None);
     }
 
     #[test]

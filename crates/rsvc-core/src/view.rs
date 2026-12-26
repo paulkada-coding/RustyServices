@@ -74,9 +74,9 @@ impl Query {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
     /// In the order of [`EntryKind::ALL`].
-    pub all: [usize; 2],
+    pub all: [usize; EntryKind::COUNT],
     /// As `all`, only what matches the words of the search.
-    pub found: [usize; 2],
+    pub found: [usize; EntryKind::COUNT],
     /// In the order of [`Filter::ALL`], within the chosen kind.
     pub filters: [usize; 4],
     /// Of the chosen kind.

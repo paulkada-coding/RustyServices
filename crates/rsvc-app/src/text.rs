@@ -189,7 +189,7 @@ pub fn kind_in_words(kind: EntryKind, count: usize) -> String {
     format!("{}, {}", self::kind(kind), entries(count))
 }
 
-/// The search found nothing in this tab, but `count` in the other one.
+/// The search found nothing in this tab, but `count` in another one.
 pub fn found_elsewhere(other: EntryKind, count: usize) -> String {
     format!("Nothing here. In “{}”: {}", kind(other), entries(count))
 }

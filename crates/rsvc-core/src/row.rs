@@ -36,6 +36,13 @@ pub enum EntryKind {
 
 impl EntryKind {
     pub const ALL: [Self; 2] = [Self::Service, Self::Task];
+    /// For what is kept once for each kind, in the order of [`Self::ALL`].
+    pub const COUNT: usize = Self::ALL.len();
+
+    /// After the last one comes the first.
+    pub fn following(self) -> Self {
+        Self::ALL[(self as usize + 1) % Self::COUNT]
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -391,6 +398,14 @@ mod tests {
 
     fn failure() -> LastResult {
         LastResult::Failed(Problem { code: 1, message: "".into() })
+    }
+
+    #[test]
+    fn each_kind_is_at_its_own_place() {
+        for (ix, kind) in EntryKind::ALL.into_iter().enumerate() {
+            assert_eq!(kind as usize, ix);
+            assert_eq!(kind.following() as usize, (ix + 1) % EntryKind::COUNT);
+        }
     }
 
     #[test]

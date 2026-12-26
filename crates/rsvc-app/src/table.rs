@@ -19,7 +19,7 @@ use std::{ops::Range, rc::Rc};
 const COLUMNS: usize = 5;
 
 /// In the order of [`EntryKind::ALL`]: each kind has the columns that make sense for it.
-const TABS: [[(SortKey, &str, f32); COLUMNS]; 2] = [
+const TABS: [[(SortKey, &str, f32); COLUMNS]; EntryKind::COUNT] = [
     [
         (SortKey::Name, text::COLUMN_NAME, 340.),
         (SortKey::State, text::COLUMN_STATE, 115.),
@@ -66,7 +66,7 @@ pub struct EntryList {
     counts: Counts,
     query: Query,
     /// One for each tab, like the widths.
-    sorts: [Sort; 2],
+    sorts: [Sort; EntryKind::COUNT],
     /// The pointer is over the list: no line may move under it.
     pointed: bool,
     /// Some names are still missing.
@@ -75,7 +75,7 @@ pub struct EntryList {
     sorted_out: bool,
     visible: Range<usize>,
     /// As the user has made them.
-    widths: [[Pixels; COLUMNS]; 2],
+    widths: [[Pixels; COLUMNS]; EntryKind::COUNT],
     /// The tab whose columns the widget has.
     shown_tab: usize,
     send: Rc<dyn Fn(Request)>,
@@ -468,11 +468,12 @@ impl TableDelegate for EntryList {
     }
 
     fn render_empty(&mut self, _: &mut Window, cx: &mut Context<TableState<Self>>) -> impl IntoElement {
-        let other = EntryKind::ALL[1 - self.tab()];
-        let label = match self.counts.found[other as usize] {
+        let found = self.counts.found;
+        let other = EntryKind::ALL.into_iter().find(|&it| it != self.query.kind && found[it as usize] > 0);
+        let label = match other {
             _ if self.incomplete => text::READING.into(),
-            // The user may be looking for something of the other kind.
-            found if found > 0 && self.query.is_search() => text::found_elsewhere(other, found),
+            // The user may be looking for something of another kind.
+            Some(other) if self.query.is_search() => text::found_elsewhere(other, found[other as usize]),
             _ => text::NO_MATCH.into(),
         };
         h_flex().size_full().justify_center().text_color(cx.theme().muted_foreground).child(label)
