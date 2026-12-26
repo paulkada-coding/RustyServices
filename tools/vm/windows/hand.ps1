@@ -235,8 +235,23 @@ function Step([string]$Name, [scriptblock]$Do, [string]$Part = (Get-Part $Name))
 
 # ---- The tests, with the numbers of docs/vm-tests.md
 
+# hand.py starts it again if it hears nothing. Only one can go on.
+$isOnly = $false
+$alone = New-Object Threading.Mutex $true, 'Local\rsvc-hand', ([ref]$isOnly)
+if (-not $isOnly) { return }
 try {
+    Ask-Host "begin $As"
     Ask-Host "log ---- As $env:USERNAME"
+    # At the first sign-in of a user Windows opens the Start menu, and once more after the first permission prompt, whoever asks for it.
+    # A question of the app would be behind it.
+    Step '0 a permission prompt that is not of the app' {
+        Ask-Host 'run powershell -w hidden -c "Start-Process cmd ''/c exit'' -Verb RunAs"'
+        Answer-Prompt $true
+        Start-Sleep 4
+        Ask-Host "log         in front after it: $(Get-Front)"
+        if ((Get-Front) -match 'of (StartMenuExperienceHost|SearchHost)$') { Ask-Host 'keys esc'; Start-Sleep 2 }
+        if ((Get-Front) -match 'of (StartMenuExperienceHost|SearchHost)$') { throw "still in front: $(Get-Front)" }
+    }
     Step '0 the installed app opens' { Open-App }
     if ($As -eq 'standard') {
         Step '8 start two services, with the password of an administrator' {

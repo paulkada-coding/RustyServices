@@ -6,6 +6,7 @@ services, unlocking, consoles, tasks, restart (the tasks that run by themselves,
 apps, also after the PC was turned off), commands (the automatic tests), standard (a user without administrator rights)."""
 
 import sys
+import time
 
 from remote import Machine
 
@@ -22,10 +23,16 @@ def has(*parts: str) -> bool:
 
 def test(user: str) -> bool:
     machine.settle()
-    machine.press("esc")
-    machine.picture(f"desktop-{user}")
-    machine.run(rf"powershell -w hidden -ep bypass -f C:\vm-kit\windows\hand.ps1 {user} {','.join(only)}".rstrip())
-    return machine.serve(f"end {user}", 65)
+    # At the first sign-in Windows opens the Start menu, sometimes late, and it takes the keys.
+    for left in reversed(range(4)):
+        machine.press("esc")
+        time.sleep(2)
+        machine.picture(f"desktop-{user}")
+        machine.run(rf"powershell -w hidden -ep bypass -f C:\vm-kit\windows\hand.ps1 {user} {','.join(only)}".rstrip())
+        if machine.serve(f"begin {user}", 3, is_last=not left):
+            return machine.serve(f"end {user}", 65)
+        machine.say("the tests did not start")
+    return False
 
 
 def everything() -> bool:

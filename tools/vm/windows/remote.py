@@ -158,8 +158,9 @@ class Machine:
         else:
             self.say(line)
 
-    def serve(self, until: str, minutes: float, picture_every: int = 0) -> bool:
-        """Does what the programs inside ask, until one of them says these words."""
+    def serve(self, until: str, minutes: float, picture_every: int = 0, is_last: bool = True) -> bool:
+        """Does what the programs inside ask, until one of them says these words. If they are not said it is a failure, unless this is
+        not the last attempt."""
         end = time.monotonic() + minutes * 60
         next_picture = time.monotonic() + picture_every
         while time.monotonic() < end:
@@ -177,8 +178,10 @@ class Machine:
             if picture_every and time.monotonic() >= next_picture:
                 self.picture("waiting")
                 next_picture += picture_every
+        self.picture("too-late")
+        if not is_last:
+            return False
         self.is_late = True
         self.failed += 1
         self.say(f"FAILED  nobody said '{until}' in {minutes} minutes")
-        self.picture("too-late")
         return False

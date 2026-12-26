@@ -22,7 +22,10 @@ try {
         # Thousands of checks: only what is not usual is said one by one.
         $script:passed = 0
         powershell -NoProfile -ExecutionPolicy Bypass -File "$kit\run.ps1" | Where-Object { $_ } | ForEach-Object {
-            if ($_ -match '^ok ') { $script:passed++ } else { Ask-Host "log $_" }
+            if ($_ -match '^ok ') { $script:passed++ }
+            # Also when tests ended before saying what failed.
+            elseif ($_ -match '^TOTAL: .*FAILED') { Ask-Host "log FAILED  the automatic tests: $_" }
+            else { Ask-Host "log $_" }
         }
         Ask-Host "log         $script:passed automatic checks passed"
     }

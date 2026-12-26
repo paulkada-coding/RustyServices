@@ -333,6 +333,9 @@ try {
     }
     # After the check of the history, which counts what was done before.
     . "$PSScriptRoot\startup.ps1"
+    # The history is still open, and the first press outside would only close it.
+    Send-Key 0x1B
+    Start-Sleep -Milliseconds 800
     foreach ($place in 'myrun', 'pcfolder') {
         Step "turn off a startup app and undo it: $place" {
             $name = Get-StartupName $place 'stays'

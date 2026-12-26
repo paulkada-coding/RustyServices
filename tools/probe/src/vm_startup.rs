@@ -99,6 +99,15 @@ fn key_of(place: StartupPlace) -> Option<String> {
     })
 }
 
+/// As [`startup_folder`], which finds nothing while the folder is not there: a new user has none yet.
+fn folder_of(place: StartupPlace) -> PathBuf {
+    startup_folder(place.is_for_everyone()).unwrap_or_else(|_| {
+        assert!(!place.is_for_everyone(), "the folder of everyone is always there");
+        PathBuf::from(std::env::var_os("APPDATA").expect("every user has one"))
+            .join(r"Microsoft\Windows\Start Menu\Programs\Startup")
+    })
+}
+
 /// It runs nothing that can be seen, if somebody signs in before it is removed.
 const PROGRAM: &str = r"C:\Windows\System32\cmd.exe /c rem";
 
@@ -111,8 +120,7 @@ impl Made {
         match key_of(place) {
             Some(key) => half(place).create(key).unwrap().set_string(&name, PROGRAM).unwrap(),
             None => {
-                let folder = startup_folder(place.is_for_everyone()).expect("the folder has a place");
-                // A new user has none yet.
+                let folder = folder_of(place);
                 fs::create_dir_all(&folder).unwrap();
                 fs::write(folder.join(&name), "@rem").unwrap();
             }
@@ -135,8 +143,7 @@ impl Drop for Made {
         match key_of(*place) {
             Some(key) => _ = half(*place).create(key).and_then(|key| key.remove_value(name)),
             None => {
-                let folder = startup_folder(place.is_for_everyone()).unwrap_or_default();
-                let _ = fs::remove_file(folder.join(&**name));
+                let _ = fs::remove_file(folder_of(*place).join(&**name));
             }
         }
         if place.has_switch() {
