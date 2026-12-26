@@ -58,6 +58,8 @@ unsafe extern "system" fn service_main(_: u32, _: *mut windows::core::PWSTR) {
             dwCurrentState: state,
             dwControlsAccepted: accepted,
             dwWin32ExitCode: error,
+            // Read only with ERROR_SERVICE_SPECIFIC_ERROR.
+            dwServiceSpecificExitCode: 42,
             dwWaitHint: wait.as_millis() as u32,
             ..Default::default()
         };

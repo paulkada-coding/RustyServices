@@ -51,7 +51,7 @@ function Test-Entry([string]$Entry, [string[]]$Lines, $Written, [string[]]$Expec
     $problems = @($Lines | Where-Object { $_ -match '^\d+ \| ' })
     $missing = @($Expected | Where-Object { $pattern = $_; -not ($problems -match $pattern) })
     $times = @($Written | ForEach-Object { $_.Event.TimeCreated.ToString('yyyy-MM-dd HH:mm') })
-    $isTimed = -not @($problems | Where-Object { $times -notcontains ($_ -split ' \| ')[-1] }).Count
+    $isTimed = -not @($problems | Where-Object { $times -notcontains ($_ -replace '^.*\| ') }).Count
     $isRight = -not $missing.Count -and $problems.Count -eq $Expected.Count
     Test-Fact "$Entry" $isRight "the app says '$($Lines -join "' and '")', and not $($Expected -join ' and ')"
     Test-Fact '  at the time of Windows' $isTimed ($problems -join "' and '")
@@ -63,6 +63,10 @@ function Add-FailingServices {
     foreach ($name in $behaviors.Keys) { New-Service "rsvc-test-ev-$name" "$program $($behaviors[$name])" -StartupType Manual -DisplayName "RSVC events: $name" | Out-Null }
     New-Service 'rsvc-test-ev-nofile' "$folder\none.exe" -StartupType Manual -DisplayName "RSVC events: no file $odd" | Out-Null
     New-Service 'rsvc-test-ev-needs' "$program normal" -StartupType Manual -DisplayName 'RSVC events: needs' -DependsOn 'rsvc-test-ev-nofile' | Out-Null
+    # In a folder of its own: the others crash with the same program.
+    New-Item -ItemType Directory -Force "$folder\killed" | Out-Null
+    Copy-Item "$folder\rsvc-probe.exe" "$folder\killed"
+    Invoke-Sc config 'rsvc-test-ev-killed' 'binPath=' "$folder\killed\rsvc-probe.exe --service normal"
     # Started again once by Windows.
     Invoke-Sc failure 'rsvc-test-ev-again' 'reset=' 600 'actions=' 'restart/2000//0'
     $password = 'Aa1' + [guid]::NewGuid().ToString('N')
@@ -92,6 +96,10 @@ function Test-FailingServices {
     Wait-Written 'rsvc-test-ev-killed' $begin
     Start-Sleep 5
 
+    $crashes = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error'; Id = 1000; StartTime = $begin } -ErrorAction SilentlyContinue)
+    # The order of the two logs decides which crash explains which stop.
+    foreach ($crash in $crashes | Sort-Object TimeCreated) { "        crash at $($crash.TimeCreated.ToString('HH:mm:ss.fff')): $(@($crash.Properties | ForEach-Object { $_.Value })[10])" }
+    foreach ($name in 'crash', 'again', 'killed') { Get-WrittenOfService "rsvc-test-ev-$name" $begin | Sort-Object { $_.Event.RecordId } | ForEach-Object { "        $name stopped at $($_.Event.TimeCreated.ToString('HH:mm:ss.fff')): $($_.Event.Id)" } }
     $records = Get-Records ($all | ForEach-Object { "service:rsvc-test-ev-$_" })
     $byItself, $crashed = '^1 \| Stopped by itself, unexpectedly', '\| [^|]*\(0xC0000005\) \| [^|]+$'
     $expected = @{
@@ -103,14 +111,14 @@ function Test-FailingServices {
         killed = "$byItself \| \| \| [^|]+$"
         password = "^1 \| Did not start: Windows could not sign in as .*$carl.* with the password"
         right = "^1 \| Did not start: .*$carl.* does not have the right"
-        nofile = '^1 \| Did not start \| [^|]*\(error 2\) \|'
+        # Once by itself, and once for the service that needs it.
+        nofile = '^2 \| Did not start \| [^|]*\(error 2\) \|'
         needs = "^1 \| Did not start, because it needs .*no file $([regex]::Escape($odd))"
     }
     foreach ($name in $all) {
         $written = Get-WrittenOfService "rsvc-test-ev-$name" $begin
         Test-Entry "service:rsvc-test-ev-$name" $records["service:rsvc-test-ev-$name"] $written $expected[$name]
     }
-    $crashes = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error'; Id = 1000; StartTime = $begin } -ErrorAction SilentlyContinue)
     Test-Fact 'the crash of the other program was written too' ([bool]($crashes | Where-Object { $_.ToXml() -match 'rsvc-test\\other\\rsvc-probe' })) "$($crashes.Count) crashes"
 }
 
@@ -168,6 +176,8 @@ function Test-FailingTasks {
     foreach ($name in $expected.Keys) {
         Test-Entry "task:\rsvc-test\$name" $records["task:\rsvc-test\$name"] (Get-WrittenOfTask "\rsvc-test\$name" $begin) $expected[$name]
     }
+
+    "        Windows says that the last result of ev-small is $((Get-ScheduledTaskInfo -TaskPath '\rsvc-test\' -TaskName 'ev-small').LastTaskResult)"
 
     # Kept for a user without administrator rights, who has to see the same.
     $services = @((Get-Service 'rsvc-test-ev-*').Name | ForEach-Object { "service:$_" })
