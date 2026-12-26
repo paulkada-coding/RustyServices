@@ -1,17 +1,16 @@
 # Who uses the network
 
-Design of milestone [M7](roadmap.md#m7-who-uses-the-network). **Nothing is written yet**: the code starts after M6 is finished, and the first part,
-read-only, waits for the yes of the user on the [choices](#choices); the changes to the firewall are only designed. When a part is done, what it
-says moves to the document it belongs to, and here only a link remains.
+Design of milestone [M7](roadmap.md#m7-who-uses-the-network). **Nothing is written yet**: the code starts after M6 is finished, and the
+first part, read-only, waits for the yes of the user on the [choices](#choices); the changes to the firewall are only designed. When a part
+is done, what it says moves to the document it belongs to, and here only a link remains.
 
 ## Why
 
-The app says that a service is running, not that it is waiting for connections from outside. Windows shows the ports in Resource Monitor, by process,
-and
-the rules of the firewall in a console of their own: 532 on the reference PC, without saying which of them matter now.
+The app says that a service is running, not that it is waiting for connections from outside. Windows shows the ports in Resource Monitor, by
+process, and the rules of the firewall in a console of their own: 532 on the reference PC, without saying which of them matter now.
 
-The details of a service will say it: **on which ports it waits, whether from the network or only from this PC, and which rules of the firewall are
-about it**.
+The details of a service will say it: **on which ports it waits, whether from the network or only from this PC, and which rules of the
+firewall are about it**.
 
 ## What is read
 
@@ -37,21 +36,19 @@ The first line that applies decides.
 | A process without services | Of no service | 12 |
 
 - Windows can also answer with the name of a program. It counts only if a service with that name is in that process.
-- The documentation says that a normal user can receive an empty name for the programs in the folder of Windows. It did not happen here, but an empty
-  name
-  counts as no name.
-- Between two reads a process can end, and its number can go to another one. The port is given to a service only if it was opened after that process
-  started, and if the service has the same process number before and after the read. Otherwise it is read again.
-- `System` is the difficult case: file sharing answers on port 445 from inside the kernel, on behalf of `LanmanServer`. Windows does not say so, and the
-  app does not guess. The details of the filter say how many ports are of Windows itself.
+- The documentation says that a normal user can receive an empty name for the programs in the folder of Windows. It did not happen here, but
+  an empty name counts as no name.
+- Between two reads a process can end, and its number can go to another one. The port is given to a service only if it was opened after that
+  process started, and if the service has the same process number before and after the read. Otherwise it is read again.
+- `System` is the difficult case: file sharing answers on port 445 from inside the kernel, on behalf of `LanmanServer`. Windows does not say
+  so, and the app does not guess. The details of the filter say how many ports are of Windows itself.
 - A port opened by a program that the service started is not of the service.
 
 ### Ports that are not waiting
 
-A UDP port has no "waiting" state: it is open also when a program only sends. Windows says whether the program chose the number (`SpecificPortBind`) or
-received any free one. Of the 52 UDP lines here, 25 are of the second kind. They are counted in one line, "and 5 temporary ports", and do not count
-for the
-filter.
+A UDP port has no "waiting" state: it is open also when a program only sends. Windows says whether the program chose the number
+(`SpecificPortBind`) or received any free one. Of the 52 UDP lines here, 25 are of the second kind. They are counted in one line, "and 5
+temporary ports", and do not count for the filter.
 
 ### Where the rules are read
 
@@ -61,14 +58,16 @@ filter.
 | WMI, used by PowerShell | 1.1-5.9 s for the names alone. Program, service and ports are other questions | Nothing |
 | The registry, `...\SharedAccess\Parameters\FirewallPolicy\FirewallRules` | 37-362 ms, half of the times under 51 | Nothing |
 
-Proposal: the registry. Microsoft [documents this text](https://learn.microsoft.com/openspecs/windows_protocols/ms-gpfas/2efe0b76-7b4a-41ff-9050-1023f8196d16) for
-the rules of a company, which are in another key, and not for those of the PC; and the document lacks at least `PFN`, the package. So:
+Proposal: the registry. Microsoft [documents this
+text](https://learn.microsoft.com/openspecs/windows_protocols/ms-gpfas/2efe0b76-7b4a-41ff-9050-1023f8196d16) for the rules of a company,
+which are in another key, and not for those of the PC; and the document lacks at least `PFN`, the package. So:
 
-- A field that the app does not know makes the rule "holds something that this app does not know": it is shown, never edited, and never used to say
-  that a port is let in.
-- The number of rules is compared with that of `INetFwPolicy2`. If they differ, the app says that the rules could not be read with certainty.
-- Names such as `@FirewallAPI.dll,-28502` (449 of 532) are resolved as the descriptions of the tasks, never from the network. 71 stay as they are
-  also with the functions of Windows: then the app shows the text as it is.
+- A field that the app does not know makes the rule "holds something that this app does not know": it is shown, never edited, and never used
+  to say that a port is let in.
+- The number of rules is compared with that of `INetFwPolicy2`. If they differ, the app says that the rules could not be read with
+  certainty.
+- Names such as `@FirewallAPI.dll,-28502` (449 of 532) are resolved as the descriptions of the tasks, never from the network. 71 stay as
+  they are also with the functions of Windows: then the app shows the text as it is.
 
 ### Whose rule is it
 
@@ -103,9 +102,10 @@ So the app never says "reachable", "open" or "safe". It says what it has read:
 | "The firewall of Windows is off on this network" | |
 | "Not known", with the reason | A rule with an unknown field could matter; a port written as a word (`RPC`, `IPTLSIn`) and no other rule matches; two networks of different kinds in use and the port is on every address; rules not readable; the firewall of another company is registered in Windows |
 
-On the reference PC, of the 44 lines that listen on the network with a chosen port: **20 have a rule for the network in use** (6 of them only from some
-addresses), **5 only for another kind of network, 19 none**. This leaves out the 3 rules without a program, which are valid only on one address or one
-network card of this PC. A first count that ignored that limit said "let in" for all 44: this is why an unread field must never count as a yes.
+On the reference PC, of the 44 lines that listen on the network with a chosen port: **20 have a rule for the network in use** (6 of them
+only from some addresses), **5 only for another kind of network, 19 none**. This leaves out the 3 rules without a program, which are valid
+only on one address or one network card of this PC. A first count that ignored that limit said "let in" for all 44: this is why an unread
+field must never count as a yes.
 
 ## What the details say
 
@@ -127,7 +127,8 @@ network card of this PC. A first count that ignored that limit said "let in" for
 
 - It is under "What it needs". A stopped service has only its rules. One without ports and without rules has one line: "No ports, no rules".
 - IPv4 and IPv6 are one line if they say the same.
-- "Show them" lists the rules: name, on or off, in or out, let in or block, protocol, ports, networks, from whom, and whether a company wrote it.
+- "Show them" lists the rules: name, on or off, in or out, let in or block, protocol, ports, networks, from whom, and whether a company
+  wrote it.
 - "Open Windows Defender Firewall" is at the bottom: `wf.msc` through `mmc.exe`, by full path.
 
 | Case | What it says |
@@ -137,16 +138,15 @@ network card of this PC. A first count that ignored that limit said "let in" for
 | Rules not readable, ports read | The ports, and "Firewall: not known" |
 | Rules of a company, which can make those of the PC useless | "Set by the administrator of a company", and the local ones are "ignored" if the policy says so |
 
-**The filter.** "Network" in the left column of the services: those that surely have a chosen port, or an active rule about them. On this PC 9
-services have such a
-port for certain, and a tenth only a temporary one. The three of `lsass.exe` are "not known", and the status bar counts them, as for the other
-filters. Tasks and startup apps do not have it.
+**The filter.** "Network" in the left column of the services: those that surely have a chosen port, or an active rule about them. On this PC
+9 services have such a port for certain, and a tenth only a temporary one. The three of `lsass.exe` are "not known", and the status bar
+counts them, as for the other filters. Tasks and startup apps do not have it.
 
 ## Measurements
 
-Reference PC, 2026-12-26, as a normal user and without the permission prompt, with PowerShell scripts that call the same functions of Windows. Nothing
-was changed, no port
-was opened and no other computer was contacted. `rsvc-probe --network`, to repeat them in Rust, comes with the first part.
+Reference PC, 2026-12-26, as a normal user and without the permission prompt, with PowerShell scripts that call the same functions of
+Windows. Nothing was changed, no port was opened and no other computer was contacted. `rsvc-probe --network`, to repeat them in Rust, comes
+with the first part.
 
 | What | Result |
 |---|---|
@@ -177,9 +177,8 @@ What a normal user can do:
 
 - `netstat -abno`, asked by the roadmap: it needs administrator rights. To be done in the virtual machine.
 - The rules of a company: this PC has none. Where they are and how they are combined comes from the documentation.
-- The filters read with the functions of Windows: `FwpmEngineOpen0` failed with error 50, and it is not known whether the script or Windows is the
-  cause. The refusal above is of
-  `netsh`.
+- The filters read with the functions of Windows: `FwpmEngineOpen0` failed with error 50, and it is not known whether the script or Windows
+  is the cause. The refusal above is of `netsh`.
 - Whether a port can really be reached: no other computer was used.
 - A firewall of another company: none is registered here.
 - The times right after the PC starts, and those in Rust.
@@ -241,17 +240,15 @@ SetFirewall    { network: Network, from: bool, to: bool }           // Domain, P
 ```
 
 - All are done by the helper: Windows lets only administrators do them.
-- **A rule is found by its identifier, never by its name.** The documented `INetFwRules::Remove` takes a name, and here 318 rules share theirs with
-  others: it could
-  delete another one. So the changes go through WMI (`MSFT_NetFirewallRule`), which has the identifier and is what PowerShell uses. It is slow, about
-  a second, and that is
-  acceptable for a change. The registry is only read: writing there would go around the firewall service.
-- `RuleDraft` has: name, description, in or out, let in or block, service or program, protocol, local and remote ports, addresses, kinds of network. A
-  new rule is always for the
-  selected service, with its program too.
+- **A rule is found by its identifier, never by its name.** The documented `INetFwRules::Remove` takes a name, and here 318 rules share
+  theirs with others: it could delete another one. So the changes go through WMI (`MSFT_NetFirewallRule`), which has the identifier and is
+  what PowerShell uses. It is slow, about a second, and that is acceptable for a change. The registry is only read: writing there would go
+  around the firewall service.
+- `RuleDraft` has: name, description, in or out, let in or block, service or program, protocol, local and remote ports, addresses, kinds of
+  network. A new rule is always for the selected service, with its program too.
 - Creating fails if the identifier exists.
-- If `rule` is not the present text nothing is done, as for the other changes. An edit writes only what differs and is read back: if anything else
-  changed, the previous rule is put back.
+- If `rule` is not the present text nothing is done, as for the other changes. An edit writes only what differs and is read back: if
+  anything else changed, the previous rule is put back.
 
 | Change | Preview | Permission | Undo |
 |---|---|---|---|
@@ -268,19 +265,17 @@ SetFirewall    { network: Network, from: bool, to: bool }           // Domain, P
 **What is not changed**
 
 - Rules of a company, and the rules of this PC if the policy says that they are ignored: only shown.
-- Rules with a field that the app does not know, or that the form does not have (users, computers, IPsec, package, network card, edge traversal):
-  turned on and off, not
-  edited. They are deleted only with a copy, and the preview says that there is no undo.
+- Rules with a field that the app does not know, or that the form does not have (users, computers, IPsec, package, network card, edge
+  traversal): turned on and off, not edited. They are deleted only with a copy, and the preview says that there is no undo.
 - The 162 rules with which Windows limits its own services, and those of the packages: not in the console either.
 
-**The copy.** Before a deletion the app writes the text of the rule, as the registry has it, in `%LOCALAPPDATA%\RustyServices\deleted\`, as for the
-tasks. Without the copy nothing
-is deleted. The helper does not read that file: to put a rule back it accepts only a `RuleDraft`.
+**The copy.** Before a deletion the app writes the text of the rule, as the registry has it, in `%LOCALAPPDATA%\RustyServices\deleted\`, as
+for the tasks. Without the copy nothing is deleted. The helper does not read that file: to put a rule back it accepts only a `RuleDraft`.
 
 ## Security
 
-Reading needs no rights and no helper. The danger of the first part is a **false reassurance**; that of the second is a program that controls the app
-and **opens the PC**.
+Reading needs no rights and no helper. The danger of the first part is a **false reassurance**; that of the second is a program that
+controls the app and **opens the PC**.
 
 | Threat | Measure |
 |---|---|
@@ -303,15 +298,14 @@ and **opens the PC**.
 | A copy or a history file changed before an undo | An undo is a change like any other, with the same yes |
 | The PC changes while the question is open | After the yes everything is checked again |
 
-Remaining risks: a program with administrator rights can change the firewall without this app, and the filters of others are not seen. A program that
-controls the app can
-turn off a rule that lets in, and so make a service unreachable: it is a nuisance, the history shows it, and it can be undone.
+Remaining risks: a program with administrator rights can change the firewall without this app, and the filters of others are not seen. A
+program that controls the app can turn off a rule that lets in, and so make a service unreachable: it is a nuisance, the history shows it,
+and it can be undone.
 
-**About a rule already written.** [Security](security.md#unlocked) says that while a helper is running a program can stop and disable the firewall. On
-this PC the
-permissions of `mpssvc` and `BFE` give administrators neither the stop nor the change of their settings, so Windows should refuse; but they let them
-change those permissions. To be tried in the virtual machine: if it is not
-so, stopping or disabling `mpssvc` and `BFE` must need the same yes as turning the firewall off, otherwise that yes would be useless.
+**About a rule already written.** [Security](security.md#unlocked) says that while a helper is running a program can stop and disable the
+firewall. On this PC the permissions of `mpssvc` and `BFE` give administrators neither the stop nor the change of their settings, so Windows
+should refuse; but they let them change those permissions. To be tried in the virtual machine: if it is not so, stopping or disabling
+`mpssvc` and `BFE` must need the same yes as turning the firewall off, otherwise that yes would be useless.
 
 ## Where it goes in the code
 
@@ -326,8 +320,7 @@ so, stopping or disabling `mpssvc` and `BFE` must need the same yes as turning t
 | `tools/probe` | A new file, `network.rs`, for `--network` |
 
 **No new rule on `unsafe`, and no new library**: `windows` only needs more parts of it (`Win32_NetworkManagement_IpHelper`,
-`Win32_NetworkManagement_WindowsFirewall`, and
-`Win32_System_Wmi` for the changes).
+`Win32_NetworkManagement_WindowsFirewall`, and `Win32_System_Wmi` for the changes).
 
 ```rust
 pub trait PortSource {
@@ -353,13 +346,11 @@ pub trait FirewallSource {
 
 ## Tests
 
-**On any PC, with invented data**: the five cases of the ports; a process that ends and whose number is used again; a name of a program equal to that
-of a service; the
-whole table of the words, with every field of a rule present, missing and unknown; a rule limited to one address or one card; the package; blocks that
-win over allows; rules of a company
-with and without those of the PC; narrower and wider edits; hidden characters and texts too long. The real ports and rules are only read, to compare
-them
-with `netstat -ano` and with the number given by Windows.
+**On any PC, with invented data**: the five cases of the ports; a process that ends and whose number is used again; a name of a program
+equal to that of a service; the whole table of the words, with every field of a rule present, missing and unknown; a rule limited to one
+address or one card; the package; blocks that win over allows; rules of a company with and without those of the PC; narrower and wider
+edits; hidden characters and texts too long. The real ports and rules are only read, to compare them with `netstat -ano` and with the number
+given by Windows.
 
 **In the virtual machine**, read-only parts. To be added to [vm-tests.md](vm-tests.md) with the code.
 
@@ -375,9 +366,8 @@ with `netstat -ano` and with the number given by Windows.
 | Another filter | A test program adds a filter of the Windows Filtering Platform that blocks the port: the app still says only that a rule lets it in |
 | Not readable | The permissions of the key changed: "access denied", not "no rules" |
 
-**In the virtual machine**, changes. The computers of GitHub are driven through the network, so the tests leave the existing rules alone and check
-first that its connection
-does not depend on what they change.
+**In the virtual machine**, changes. The computers of GitHub are driven through the network, so the tests leave the existing rules alone and
+check first that their connection does not depend on what they change.
 
 | Tested | How |
 |---|---|
