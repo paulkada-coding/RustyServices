@@ -9,7 +9,8 @@ use crate::{
     },
     policy::{self, Class},
     row::{EntryId, start_text},
-    task_change,
+    startup::StartupId,
+    startup_change, task_change,
     task_draft::{Flaw, TaskDraft, Uneditable},
     task_plan, words,
 };
@@ -33,6 +34,9 @@ pub enum Change {
     DisableTask,
     RunTask,
     StopTask,
+    /// A startup app, from the next sign-in.
+    TurnOn,
+    TurnOff,
     /// The entry is the path that it will have.
     CreateTask(TaskDraft),
     EditTask(TaskDraft),
@@ -110,6 +114,14 @@ pub enum Command {
         path: TaskPath,
         xml: Arc<str>,
     },
+    /// The program with administrator rights accepts it only for the entries of everyone.
+    SetStartup {
+        id: StartupId,
+        /// What the entry runs. `None` if it could not be read.
+        runs: Option<Arc<str>>,
+        from: bool,
+        to: bool,
+    },
 }
 
 /// Why a change is not possible. The text is a complete sentence.
@@ -156,6 +168,10 @@ pub enum Refusal {
     Replaceable(Arc<str>),
     /// Undo only: the app does not know everything that the deleted task had.
     CannotRestore,
+    /// A startup app that an administrator turned on or off for good.
+    ByPolicy,
+    /// A startup app for which Windows has no switch.
+    OnlyOnce,
     /// Not a request that this app can make.
     Invalid,
 }
@@ -216,6 +232,12 @@ impl fmt::Display for Refusal {
                 f,
                 "This app does not know everything that the task had, so it cannot put it back. A copy of its definition was kept in a file, which Windows can import."
             ),
+            Self::ByPolicy => {
+                write!(f, "An administrator decided it with a policy: it cannot be changed from here.")
+            }
+            Self::OnlyOnce => {
+                write!(f, "It starts only once, then Windows forgets it: there is no way to turn it off.")
+            }
             Self::Invalid => write!(f, "The request is not valid."),
         }
     }
@@ -267,11 +289,10 @@ pub const START_TYPES: [StartType; 4] =
     [StartType::Automatic, StartType::AutomaticDelayed, StartType::Manual, StartType::Disabled];
 
 pub fn offers(snapshot: &Snapshot, entry: &EntryId) -> Offers {
-    let mut offers = Offers::default();
-    // They are only shown, for now.
-    if matches!(entry, EntryId::Startup(_)) {
-        return offers;
+    if let EntryId::Startup(id) = entry {
+        return startup_change::offers(snapshot, id);
     }
+    let mut offers = Offers::default();
     let planner = match Planner::new(snapshot, entry) {
         Ok(planner) => planner,
         Err(refusal) => {
@@ -313,6 +334,9 @@ pub fn plan(snapshot: &Snapshot, entry: &EntryId, changes: &[Change]) -> Result<
     if changes.iter().any(task_plan::is_definition) {
         return task_plan::plan(snapshot, entry, changes);
     }
+    if let EntryId::Startup(id) = entry {
+        return startup_change::plan(snapshot, id, changes);
+    }
     Planner::new(snapshot, entry)?.plan(changes)
 }
 
@@ -329,6 +353,9 @@ pub fn is_undoable(command: &Command) -> bool {
 pub fn undo(snapshot: &Snapshot, commands: &[Command]) -> Result<Option<Plan>, Refusal> {
     if let Some(command) = commands.iter().find(|command| task_change::is_definition(command)) {
         return task_plan::undo(snapshot, command);
+    }
+    if let Some(command) = commands.iter().find(|command| startup_change::is_startup(command)) {
+        return startup_change::undo(snapshot, command);
     }
     // All the commands of a change are for one entry.
     let Some(entry) = commands.iter().find(|command| is_undoable(command)).map(Command::entry) else {
@@ -377,7 +404,8 @@ pub fn undo(snapshot: &Snapshot, commands: &[Command]) -> Result<Option<Plan>, R
             Command::CreateTask { .. }
             | Command::EditTask { .. }
             | Command::DeleteTask { .. }
-            | Command::RestoreTask { .. } => continue,
+            | Command::RestoreTask { .. }
+            | Command::SetStartup { .. } => continue,
         };
         changes.push(change);
     }
@@ -410,6 +438,8 @@ pub fn verify(snapshot: &Snapshot, commands: &[Command]) -> Result<(), Refusal> 
     let changes: Vec<Change> = commands.iter().map(Command::change).collect();
     let expected = if commands.iter().any(task_change::is_definition) {
         task_plan::plan(snapshot, &entry, &changes)?.commands
+    } else if let EntryId::Startup(id) = &entry {
+        startup_change::plan(snapshot, id, &changes)?.commands
     } else {
         let mut planner = Planner::new(snapshot, &entry)?;
         for command in commands {
@@ -463,6 +493,7 @@ pub fn is_in_place(snapshot: &Snapshot, command: &Command) -> Option<bool> {
             let task = snapshot.tasks.iter().find(|task| task.path == *path)?;
             is_enabled(task).map(|enabled| enabled == *to)
         }
+        Command::SetStartup { .. } => startup_change::is_in_place(snapshot, command),
         command if task_change::is_definition(command) => task_plan::is_in_place(snapshot, command),
         _ => None,
     }
@@ -619,6 +650,7 @@ impl<'a> Planner<'a> {
                 };
                 (task.path.name().into(), Target::Task { task, state })
             }
+            // They have their own plan.
             EntryId::Startup(_) => return Err(Refusal::Invalid),
         };
         let plan = Plan {
@@ -1149,6 +1181,8 @@ impl Change {
             Self::SetAccount(_) => "Change account",
             Self::EnableTask => "Enable",
             Self::RunTask => "Run now",
+            Self::TurnOn => "Turn on",
+            Self::TurnOff => "Turn off",
             Self::CreateTask(_) => "Create",
             Self::EditTask(_) => "Save changes",
             Self::DeleteTask => "Delete",
@@ -1224,6 +1258,7 @@ impl Command {
             | Self::EditTask { path, .. }
             | Self::DeleteTask { path, .. }
             | Self::RestoreTask { path, .. } => EntryId::Task(path.clone()),
+            Self::SetStartup { id, .. } => EntryId::Startup(id.clone()),
         }
     }
 
@@ -1244,6 +1279,8 @@ impl Command {
             Self::EditTask { to, .. } => Change::EditTask(to.clone()),
             Self::DeleteTask { .. } => Change::DeleteTask,
             Self::RestoreTask { xml, .. } => Change::RestoreTask(xml.clone()),
+            Self::SetStartup { to: true, .. } => Change::TurnOn,
+            Self::SetStartup { to: false, .. } => Change::TurnOff,
         }
     }
 
@@ -1310,6 +1347,8 @@ impl Command {
             }
             Self::DeleteTask { .. } => "Deleted".into(),
             Self::RestoreTask { .. } => "Put back".into(),
+            Self::SetStartup { to: true, .. } => "Turned on".into(),
+            Self::SetStartup { to: false, .. } => "Turned off".into(),
         }
     }
 }

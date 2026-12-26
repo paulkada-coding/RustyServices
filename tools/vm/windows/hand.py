@@ -14,7 +14,7 @@ def test(user: str):
     machine.press("esc")
     machine.picture(f"desktop-{user}")
     machine.run(rf"powershell -w hidden -ep bypass -f C:\vm-kit\windows\hand.ps1 {user}")
-    return machine.serve(f"end {user}", 50)
+    return machine.serve(f"end {user}", 65)
 
 
 if (machine.install(times=3, minutes=25) and test("admin")

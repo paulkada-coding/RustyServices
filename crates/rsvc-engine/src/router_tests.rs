@@ -9,6 +9,7 @@ use rsvc_core::{
     },
     row::EntryId,
     source::{Safety, SourceError, TaskSource, UnreadableFolder},
+    startup::{StartupEntry, StartupId, StartupPlace, StartupState},
     task_draft::{Flaw, Program, RunAs, TaskDraft, TaskOptions},
 };
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
@@ -22,6 +23,7 @@ struct World {
     is_down: bool,
     replaceable: bool,
     declines: bool,
+    startup: Vec<StartupEntry>,
     /// Every attempt to change something, and the requests to the helper.
     done: Vec<String>,
 }
@@ -87,7 +89,7 @@ impl Pc {
 
     fn execute(&self, commands: &[Command]) -> Result<Answer, ChangeError> {
         self.0.borrow_mut().done.clear();
-        Router::new(self.clone(), self.clone()).execute(commands)
+        Router::new(self.clone(), self.clone(), self.clone()).execute(commands)
     }
 
     fn done(&self) -> Vec<String> {
@@ -183,6 +185,60 @@ impl TaskControl for Pc {
     }
 }
 
+impl StartupControl for Pc {
+    fn entry(&mut self, id: &StartupId) -> Result<StartupEntry, SourceError> {
+        let world = self.0.borrow();
+        world.startup.iter().find(|entry| entry.id == *id).cloned().ok_or(SourceError::NotFound)
+    }
+
+    fn set(&mut self, id: &StartupId, on: bool) -> Result<(), SourceError> {
+        let mut world = self.0.borrow_mut();
+        world.done.push(format!("startup {id} {on}"));
+        if let Some(error) = world.fails.clone() {
+            return Err(error);
+        }
+        let entry = world.startup.iter_mut().find(|entry| entry.id == *id).unwrap();
+        entry.state = Loadable::Ready(if on { StartupState::On } else { StartupState::Off { since: None } });
+        Ok(())
+    }
+}
+
+#[test]
+fn only_the_startup_apps_of_everyone_need_a_permission() {
+    let pc = Pc::default();
+    let turn_off = |place: StartupPlace| {
+        let entry = StartupEntry {
+            id: StartupId { place, name: "Chat".into() },
+            title: "Chat".into(),
+            runs: Loadable::Ready("chat.exe".into()),
+            state: Loadable::Ready(StartupState::On),
+            provenance: Loadable::Pending,
+        };
+        pc.0.borrow_mut().startup = vec![entry.clone()];
+        Command::SetStartup { id: entry.id, runs: Some("chat.exe".into()), from: true, to: false }
+    };
+    for place in StartupPlace::ALL.into_iter().filter(|place| place.has_switch()) {
+        let command = turn_off(place);
+        assert_eq!(pc.execute(&[command]), Ok(Answer::Done));
+        let expected = if place.is_for_everyone() { "helper 1" } else { "startup Chat false" };
+        assert_eq!(pc.done(), [expected], "{place:?}");
+    }
+
+    // What would be refused asks for nothing.
+    let everyone = turn_off(StartupPlace::PcRun);
+    assert_eq!(pc.execute(&[everyone.clone(), everyone.clone()]), Ok(Answer::Refused(Refusal::Invalid)));
+    pc.0.borrow_mut().startup.clear();
+    assert_eq!(pc.execute(&[everyone]), Ok(Answer::Refused(Refusal::Gone)));
+    assert!(pc.done().is_empty());
+
+    // The helper could be running as another user.
+    let user = turn_off(StartupPlace::UserRun);
+    pc.0.borrow_mut().fails = Some(SourceError::Denied);
+    let answer = pc.execute(&[user]);
+    assert!(matches!(&answer, Ok(Answer::Failed { done: 0, problem }) if problem.code == 5), "{answer:?}");
+    assert_eq!(pc.done(), ["startup Chat false"]);
+}
+
 impl ChangeSource for Pc {
     fn execute(&mut self, commands: &[Command]) -> Result<Answer, ChangeError> {
         let mut world = self.0.borrow_mut();
@@ -204,7 +260,7 @@ impl ChangeSource for Pc {
 #[test]
 fn an_unlock_is_about_the_helper_and_changes_nothing_else() {
     let pc = Pc::with(r"\T", RunAs::Me);
-    let mut router = Router::new(pc.clone(), pc.clone());
+    let mut router = Router::new(pc.clone(), pc.clone(), pc.clone());
     assert_eq!(router.unlock(), Ok(()));
     // The ordinary tasks still do not need it.
     let commands = pc.plan(r"\T", Change::DeleteTask);

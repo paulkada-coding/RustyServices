@@ -1,9 +1,11 @@
 //! The entries written in the registry, and which entries are off.
 
+use crate::failure;
 use rsvc_core::{
     model::Loadable,
     source::{Problem, SourceError},
-    startup::{StartupEntry, StartupId, StartupList, StartupPlace, StartupState, UnreadablePlace},
+    startup::{StartupEntry, StartupId, StartupList, StartupPlace, StartupState, UnreadablePlace, approval},
+    startup_change::switches,
 };
 use rsvc_platform::{clock::utc_offset, error::source_error};
 use std::{
@@ -19,8 +21,6 @@ struct RunKey {
     place: StartupPlace,
     version: &'static str,
     name: &'static str,
-    /// The list in `StartupApproved` that says which are off.
-    approved: Option<&'static str>,
     /// The policy that makes Windows ignore this key.
     ignored_by: Option<&'static str>,
 }
@@ -32,26 +32,26 @@ const KEYS: [RunKey; 8] = {
         place: StartupPlace,
         version: &'static str,
         name: &'static str,
-        approved: Option<&'static str>,
         ignored_by: Option<&'static str>,
     ) -> RunKey {
-        RunKey { place, version, name, approved, ignored_by }
+        RunKey { place, version, name, ignored_by }
     }
     [
-        key(UserRun, CURRENT_VERSION, "Run", Some("Run"), Some("DisableCurrentUserRun")),
-        key(PcRun, CURRENT_VERSION, "Run", Some("Run"), Some("DisableLocalMachineRun")),
-        key(PcRun32, CURRENT_VERSION_32, "Run", Some("Run32"), Some("DisableLocalMachineRun")),
-        key(UserOnce, CURRENT_VERSION, "RunOnce", None, Some("DisableCurrentUserRunOnce")),
-        key(PcOnce, CURRENT_VERSION, "RunOnce", None, Some("DisableLocalMachineRunOnce")),
-        key(PcOnce32, CURRENT_VERSION_32, "RunOnce", None, Some("DisableLocalMachineRunOnce")),
-        key(UserPolicy, CURRENT_VERSION, r"Policies\Explorer\Run", None, None),
-        key(PcPolicy, CURRENT_VERSION, r"Policies\Explorer\Run", None, None),
+        key(UserRun, CURRENT_VERSION, "Run", Some("DisableCurrentUserRun")),
+        key(PcRun, CURRENT_VERSION, "Run", Some("DisableLocalMachineRun")),
+        key(PcRun32, CURRENT_VERSION_32, "Run", Some("DisableLocalMachineRun")),
+        key(UserOnce, CURRENT_VERSION, "RunOnce", Some("DisableCurrentUserRunOnce")),
+        key(PcOnce, CURRENT_VERSION, "RunOnce", Some("DisableLocalMachineRunOnce")),
+        key(PcOnce32, CURRENT_VERSION_32, "RunOnce", Some("DisableLocalMachineRunOnce")),
+        key(UserPolicy, CURRENT_VERSION, r"Policies\Explorer\Run", None),
+        key(PcPolicy, CURRENT_VERSION, r"Policies\Explorer\Run", None),
     ]
 };
 
 /// The two halves of the registry. The tests give others.
 pub struct Registry<'a> {
-    pub user: &'a Key,
+    /// `None` for the program with administrator rights: its user can be another one.
+    pub user: Option<&'a Key>,
     pub pc: &'a Key,
 }
 
@@ -61,8 +61,9 @@ impl Registry<'_> {
         let mut namesakes = HashSet::new();
         for key in &KEYS {
             let place = key.place;
+            let Some(half) = self.half(place) else { continue };
             let path = format!(r"{}\{}", key.version, key.name);
-            let values = match values(self.half(place), &path) {
+            let values = match values(half, &path) {
                 Ok(values) => values,
                 Err(error) => {
                     list.unreadable.push(UnreadablePlace { place, name: path.into(), error });
@@ -72,7 +73,7 @@ impl Registry<'_> {
             if values.is_empty() {
                 continue;
             }
-            let approvals = key.approved.map(|approved| self.approvals(place, approved));
+            let approvals = self.approvals(place);
             let ignored = key.ignored_by.map_or(Ok(false), |policy| self.policy(policy));
             for (name, value) in values {
                 let runs = text(&value);
@@ -106,23 +107,35 @@ impl Registry<'_> {
         }
     }
 
-    pub fn approvals(&self, place: StartupPlace, list: &str) -> Approvals {
-        let path = format!(r"{CURRENT_VERSION}\Explorer\StartupApproved\{list}");
+    /// `None` if Windows has no switch for this place.
+    pub fn approvals(&self, place: StartupPlace) -> Option<Approvals> {
+        let path = approved(place)?;
         let read = |half: &Key| -> ByName {
             let values = values(half, &path)?;
             // Windows does not distinguish capital letters in these names.
             Ok(values.into_iter().map(|(name, value)| (name.to_lowercase(), value.to_vec())).collect())
         };
-        Approvals { own: read(self.half(place)), of_user: place.is_for_everyone().then(|| read(self.user)) }
+        let of_user = self.user.filter(|_| place.is_for_everyone()).map(read);
+        Some(Approvals { own: read(self.half(place)?), of_user })
     }
 
-    fn half(&self, place: StartupPlace) -> &Key {
-        if place.is_for_everyone() { self.pc } else { self.user }
+    fn half(&self, place: StartupPlace) -> Option<&Key> {
+        if place.is_for_everyone() { Some(self.pc) } else { self.user }
+    }
+
+    /// `now`: the time of a file, in UTC.
+    pub fn set(&self, id: &StartupId, on: bool, now: u64) -> Result<(), SourceError> {
+        let (Some(half), Some(path)) = (self.half(id.place), approved(id.place)) else {
+            return Err(failure("Windows has no switch for this startup app."));
+        };
+        // The list is not there until something is turned off for the first time.
+        let list = half.create(path).map_err(source_error)?;
+        list.set_bytes(&id.name, Type::Bytes, &approval(on, now)).map_err(source_error)
     }
 
     /// An administrator can write it for the PC, which counts first, or for the user.
     fn policy(&self, name: &str) -> Result<bool, SourceError> {
-        for half in [self.pc, self.user] {
+        for half in [Some(self.pc), self.user].into_iter().flatten() {
             let value = half
                 .open(format!(r"{CURRENT_VERSION}\Policies\Explorer"))
                 .and_then(|key| key.get_u32(name))
@@ -135,6 +148,10 @@ impl Registry<'_> {
         }
         Ok(false)
     }
+}
+
+fn approved(place: StartupPlace) -> Option<String> {
+    Some(format!(r"{CURRENT_VERSION}\Explorer\StartupApproved\{}", switches(place)?))
 }
 
 type ByName = Result<HashMap<String, Vec<u8>>, SourceError>;
@@ -168,7 +185,7 @@ impl Approvals {
     }
 }
 
-fn in_local_time(state: StartupState) -> StartupState {
+pub fn in_local_time(state: StartupState) -> StartupState {
     match state {
         StartupState::Off { since: Some(utc) } => {
             StartupState::Off { since: utc_offset(utc).map(|offset| utc.plus_minutes(offset)) }
@@ -200,7 +217,6 @@ fn text(value: &Value) -> Loadable<Arc<str>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rsvc_core::startup::approval;
     use windows_registry::CURRENT_USER;
 
     const NOW: u64 = 134_426_898_590_000_000;
@@ -222,8 +238,12 @@ mod tests {
 
         fn read(&self) -> StartupList {
             let mut list = StartupList::default();
-            Registry { user: &self.user, pc: &self.pc }.read(&mut list);
+            self.registry().read(&mut list);
             list
+        }
+
+        fn registry(&self) -> Registry<'_> {
+            Registry { user: Some(&self.user), pc: &self.pc }
         }
 
         /// The only one with this place.
@@ -293,6 +313,45 @@ mod tests {
         approve(&scratch.pc, "Run32", "Example", false);
         assert_eq!(is_on(&scratch.state(StartupPlace::PcRun)), Some(true));
         assert_eq!(is_on(&scratch.state(StartupPlace::PcRun32)), Some(false));
+    }
+
+    #[test]
+    fn what_is_turned_off_is_read_back() {
+        let scratch = Scratch::new("set");
+        let registry = scratch.registry();
+        for key in &KEYS {
+            let place = key.place;
+            add(registry.half(place).unwrap(), key.version, key.name, "Example");
+            let id = StartupId { place, name: "Example".into() };
+            let result = registry.set(&id, false, NOW);
+            assert_eq!(result.is_ok(), place.has_switch(), "{place:?}: {result:?}");
+            if !place.has_switch() {
+                continue;
+            }
+            let state = scratch.state(place);
+            assert!(matches!(state, Loadable::Ready(StartupState::Off { since: Some(_) })), "{state:?}");
+            registry.set(&id, true, NOW).unwrap();
+            assert_eq!(scratch.state(place), Loadable::Ready(StartupState::On));
+        }
+        for place in [StartupPlace::UserFolder, StartupPlace::PcFolder] {
+            registry.set(&StartupId { place, name: "a.lnk".into() }, false, NOW).unwrap();
+            assert_eq!(is_on(&registry.approvals(place).unwrap().state("A.lnk", true)), Some(false));
+        }
+    }
+
+    #[test]
+    fn with_administrator_rights_the_user_is_nobody() {
+        let scratch = Scratch::new("pc");
+        add(&scratch.user, CURRENT_VERSION, "Run", "Mine");
+        add(&scratch.pc, CURRENT_VERSION, "Run", "Example");
+        approve(&scratch.user, "Run", "Example", false);
+        let registry = Registry { user: None, pc: &scratch.pc };
+        let mut list = StartupList::default();
+        registry.read(&mut list);
+        let [entry] = &list.entries[..] else { panic!("{list:?}") };
+        assert_eq!((entry.id.place, is_on(&entry.state)), (StartupPlace::PcRun, Some(true)));
+        let mine = StartupId { place: StartupPlace::UserRun, name: "Mine".into() };
+        assert!(registry.set(&mine, false, NOW).is_err());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Reads the programs that start when the user signs in. It never writes. The places, and what is known about them, are in
+//! Reads the programs that start when the user signs in, and turns them on and off. The places, and what is known about them, are in
 //! `docs/startup.md`.
 
 mod package;
@@ -7,8 +7,8 @@ mod registry;
 use registry::Registry;
 use rsvc_core::{
     model::Loadable,
-    source::{Problem, SourceError, StartupSource},
-    startup::{StartupEntry, StartupId, StartupList, StartupPlace, UnreadablePlace},
+    source::{Problem, SourceError, StartupControl, StartupSource},
+    startup::{StartupEntry, StartupId, StartupList, StartupPlace, UnreadablePlace, file_time},
 };
 use rsvc_platform::{
     error::file_error,
@@ -19,6 +19,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
 };
 use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
 
@@ -26,11 +27,12 @@ use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
 #[derive(Default)]
 pub struct WindowsStartup {
     shortcuts: Option<Shortcuts>,
+    only_everyone: bool,
 }
 
 impl StartupSource for WindowsStartup {
     fn places(&mut self) -> StartupList {
-        let registry = Registry { user: CURRENT_USER, pc: LOCAL_MACHINE };
+        let registry = self.registry();
         let mut list = StartupList::default();
         registry.read(&mut list);
         self.folders(&registry, &mut list);
@@ -38,15 +40,51 @@ impl StartupSource for WindowsStartup {
     }
 
     fn packages(&mut self) -> StartupList {
-        package::read(CURRENT_USER)
+        if self.only_everyone { StartupList::default() } else { package::read(CURRENT_USER, None) }
+    }
+}
+
+impl StartupControl for WindowsStartup {
+    fn entry(&mut self, id: &StartupId) -> Result<StartupEntry, SourceError> {
+        let list = match id.name.rsplit_once('\\') {
+            Some((family, _)) if id.place == StartupPlace::Package && !self.only_everyone => {
+                package::read(CURRENT_USER, Some(family))
+            }
+            _ => self.places(),
+        };
+        if let Some(entry) = list.entries.into_iter().find(|entry| entry.id == *id) {
+            return Ok(entry);
+        }
+        let unreadable = list.unreadable.into_iter().find(|place| place.covers(id));
+        Err(unreadable.map_or(SourceError::NotFound, |place| place.error))
+    }
+
+    fn set(&mut self, id: &StartupId, on: bool) -> Result<(), SourceError> {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs());
+        if id.place != StartupPlace::Package {
+            return self.registry().set(id, on, file_time(now).unwrap_or(0));
+        } else if self.only_everyone {
+            return Err(failure("This startup app belongs to a user."));
+        }
+        package::set(CURRENT_USER, &id.name, on, now)
     }
 }
 
 impl WindowsStartup {
+    /// For the program with administrator rights, which can run as another user: only what starts for everyone.
+    pub fn for_everyone() -> Self {
+        Self { shortcuts: None, only_everyone: true }
+    }
+
+    fn registry(&self) -> Registry<'static> {
+        Registry { user: (!self.only_everyone).then_some(CURRENT_USER), pc: LOCAL_MACHINE }
+    }
+
     fn folders(&mut self, registry: &Registry, list: &mut StartupList) {
         // Those of the user, which come first.
         let mut namesakes = HashSet::new();
         for place in [StartupPlace::UserFolder, StartupPlace::PcFolder] {
+            let Some(approvals) = registry.approvals(place) else { continue };
             let mut unreadable = |name, error| list.unreadable.push(UnreadablePlace { place, name, error });
             let folder = match startup_folder(place.is_for_everyone()) {
                 Ok(folder) => folder,
@@ -64,7 +102,6 @@ impl WindowsStartup {
                     continue;
                 }
             };
-            let approvals = registry.approvals(place, "StartupFolder");
             for path in files {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 let state = approvals.state(&name, namesakes.contains(&name.to_lowercase()));
@@ -163,5 +200,12 @@ mod tests {
         let names: HashSet<_> = entries.iter().map(|entry| &entry.id).collect();
         assert_eq!(names.len(), entries.len());
         assert!(entries.iter().all(|entry| !entry.title.is_empty() && !entry.state.is_pending()));
+        for entry in &entries {
+            assert_eq!(startup.entry(&entry.id).as_ref(), Ok(entry));
+        }
+        let everyone = WindowsStartup::for_everyone().places().entries;
+        assert!(everyone.iter().all(|entry| entry.id.place.is_for_everyone()));
+        let missing = StartupId { place: StartupPlace::UserRun, name: "rsvc-no-such-entry".into() };
+        assert_eq!(startup.entry(&missing), Err(SourceError::NotFound));
     }
 }

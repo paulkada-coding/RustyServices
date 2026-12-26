@@ -41,7 +41,8 @@ impl Link {
             startup: Box::new(|| Box::new(rsvc_startup::WindowsStartup::default())),
             origins: Box::new(|| Box::new(rsvc_platform::origin::WindowsOrigins::default())),
             changes: Box::new(|announce| {
-                Box::new(Router::new(WindowsTasks::default(), Helper::new(announce)))
+                let startup = rsvc_startup::WindowsStartup::default();
+                Box::new(Router::new(WindowsTasks::default(), startup, Helper::new(announce)))
             }),
             history: Box::new(|| Box::new(HistoryFile::new(&data_folder()))),
             clock: rsvc_platform::clock::now,

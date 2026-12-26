@@ -175,6 +175,8 @@ pub struct Plan {
     /// Still to be read. There is no timer: these entries change rarely.
     startup_due: VecDeque<StartupJob>,
     startup_job: Option<InFlight>,
+    /// An entry was changed while it was being read: the answer can say how it was before.
+    startup_outdated: bool,
     origin_job: Option<InFlight>,
 
     changes: Changes,
@@ -221,6 +223,7 @@ impl Plan {
             task_jobs: (0..task_workers).map(|_| None).collect(),
             startup_due: StartupJob::ALL.into(),
             startup_job: None,
+            startup_outdated: false,
             origin_job: None,
             changes: Changes::default(),
             change_jobs: [ChangeJob::Read].into(),
@@ -560,6 +563,9 @@ impl Plan {
     pub fn startup_reply(&mut self, reply: StartupReply) {
         self.startup_job = None;
         let StartupReply(part, StartupList { entries, unreadable }) = reply;
+        if std::mem::take(&mut self.startup_outdated) {
+            return self.read_startup_first(part);
+        }
         let found: HashSet<StartupId> = entries.iter().map(|entry| entry.id.clone()).collect();
         let before = self.startup.len();
         // What was not found is gone, unless this time its place could not be read.
@@ -574,6 +580,11 @@ impl Plan {
         places.retain(|place| !part.has(place.place));
         places.extend(unreadable);
         self.startup_progress.listed |= part == StartupJob::Packages;
+    }
+
+    fn read_startup_first(&mut self, part: StartupJob) {
+        self.startup_due.retain(|due| *due != part);
+        self.startup_due.push_front(part);
     }
 
     fn startup_found(&mut self, mut entry: StartupEntry) {
@@ -678,7 +689,13 @@ impl Plan {
                     }
                 }
                 EntryId::Task(path) => self.task_touched(path, command, &record.outcome),
-                EntryId::Startup(_) => {}
+                EntryId::Startup(id) => {
+                    self.startup_outdated = self.startup_job.is_some();
+                    StartupJob::ALL
+                        .into_iter()
+                        .filter(|part| part.has(id.place))
+                        .for_each(|part| self.read_startup_first(part));
+                }
             }
         }
     }

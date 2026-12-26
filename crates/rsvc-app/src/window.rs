@@ -32,6 +32,7 @@ use rsvc_core::{
     model::{Changes, Progress, Snapshot},
     outline::View,
     row::{EntryId, EntryKind, start_text},
+    source::Problem,
     time::LocalTime,
     view::{Filter, Query},
 };
@@ -42,6 +43,7 @@ use rsvc_platform::{
     console::Console,
     instance::Show,
     replacement::{Consoles, Replacement},
+    shell::show_in_folder,
 };
 use std::rc::Rc;
 use task_editor::TaskEditor;
@@ -557,6 +559,11 @@ impl MainWindow {
                 };
                 cx.write_to_clipboard(ClipboardItem::new_string(name));
             }
+            Action::OpenFolder => {
+                if let Some(file) = actions::file_of(&self.snapshot, entry) {
+                    self.open_outside(move || show_in_folder(&file), cx);
+                }
+            }
             Action::OpenConsole => self.open_windows(entry.kind(), cx),
         }
     }
@@ -625,6 +632,10 @@ impl MainWindow {
                 .disabled(!possible)
                 .debug_selector(|| "properties".into())
         });
+        let folder = actions.folder.map(|possible| {
+            let (label, icon) = (text::OPEN_FOLDER, icons::FOLDER);
+            icon_button(label, icon, label.into(), Action::OpenFolder).disabled(!possible)
+        });
         let line = || div().w(px(1.)).h_4().mx_1().flex_none().bg(cx.theme().border);
         let reasons = offers.refused.iter().enumerate().map(|(ix, refusal)| {
             Label::new(refusal.to_string())
@@ -632,7 +643,7 @@ impl MainWindow {
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
         });
-        let more = present.is_some() || properties.is_some();
+        let more = present.is_some() || properties.is_some() || folder.is_some();
         v_flex()
             .px_4()
             .pb_3()
@@ -645,7 +656,8 @@ impl MainWindow {
                     .children(main)
                     .children(more.then(line))
                     .children(present)
-                    .children(properties),
+                    .children(properties)
+                    .children(folder),
             )
             .children(reasons)
     }
@@ -657,9 +669,17 @@ impl MainWindow {
             EntryKind::Task => || console::open(Console::TaskScheduler),
             EntryKind::Startup => console::open_startup_settings,
         };
+        self.open_outside(open, cx);
+    }
+
+    fn open_outside(
+        &mut self,
+        open: impl FnOnce() -> Result<(), Problem> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
         self.notice = None;
         let (sender, result) = async_channel::bounded(1);
-        // It waits for the user to answer the permission prompt, so it gets a thread of its own.
+        // It can wait for the user to answer the permission prompt, so it gets a thread of its own.
         std::thread::spawn(move || {
             let _ = sender.send_blocking(open());
         });
@@ -761,9 +781,9 @@ impl MainWindow {
             .child(
                 Button::new("hide-windows")
                     // Entries are missing from the list: it has to be evident.
-                    .icon(Icon::new(icons::HIDE))
+                    .icon(icons::hide_windows())
                     .map(|button| if hide_windows { look::evident(button, cx) } else { button.outline() })
-                    .label(text::HIDE_WINDOWS)
+                    .accessibility_label(text::HIDE_WINDOWS)
                     .toggled(hide_windows)
                     .tooltip(text::HIDE_WINDOWS_HINT)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_hide_windows(cx))),
@@ -887,9 +907,7 @@ impl MainWindow {
     fn render_details(&self, details: Details, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let kind = self.selected.as_ref().map_or_else(|| self.kind(cx), EntryId::kind);
-        // The startup apps are only shown, for now.
-        let changeable = self.selected.clone().filter(|_| kind != EntryKind::Startup);
-        let offers = changeable.map(|entry| self.render_offers(&entry, &details.offers, cx));
+        let offers = self.selected.clone().map(|entry| self.render_offers(&entry, &details.offers, cx));
         let fields = details.fields.into_iter().map(|(name, value)| {
             v_flex()
                 // Labels made in a loop need an id each, or a screen reader finds only the first one.
@@ -990,6 +1008,13 @@ impl MainWindow {
         let places = self.snapshot.startup_progress.unreadable_places.len();
         if places > 0 && kind == EntryKind::Startup {
             parts.push((text::unreadable_places(places), false));
+        }
+        let tasks = &self.snapshot.tasks_progress;
+        if kind == EntryKind::Startup && tasks.listed && !tasks.reading {
+            let count = self.snapshot.tasks_at_sign_in();
+            if count > 0 {
+                parts.push((text::tasks_at_sign_in(count), false));
+            }
         }
         parts.extend(
             progress.iter().filter_map(|(kind, progress)| Some((text::trouble(*kind, progress)?, true))),
@@ -1460,7 +1485,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn startup_apps_are_only_shown(cx: &mut TestAppContext) {
+    fn the_tab_of_the_startup_apps(cx: &mut TestAppContext) {
         let (test, cx) = open(cx);
         cx.simulate_keystrokes("ctrl-3");
         draw(cx);
@@ -1635,6 +1660,32 @@ mod tests {
         let button = cx.debug_bounds("confirm").expect("the preview is open").center();
         cx.simulate_click(button, Modifiers::default());
         draw(cx);
+    }
+
+    #[gpui_kit::test]
+    fn a_startup_app_is_turned_off_from_its_preview(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        cx.simulate_keystrokes("ctrl-3");
+        draw(cx);
+        let snapshot = test.demo.snapshot();
+        for for_everyone in [false, true] {
+            let entry = snapshot.startup.iter().find(|entry| {
+                let is_on = entry.state.ready().is_some_and(|state| state.is_on() == Some(true));
+                entry.can_change() && is_on && entry.id.place.is_for_everyone() == for_everyone
+            });
+            let entry = entry.unwrap();
+            test.select(&EntryId::Startup(entry.id.clone()), cx);
+            test.view.update_in(cx, |view, window, cx| view.preview_selected(Change::TurnOff, window, cx));
+            draw(cx);
+            let preview = test.view.read_with(cx, |it, _| it.preview.clone().unwrap().upgrade().unwrap());
+            let permission = preview.read_with(cx, |preview, _| preview.permission());
+            let expected = if for_everyone { text::NEEDS_PERMISSION } else { text::NO_PERMISSION_STARTUP };
+            assert_eq!(permission, expected);
+            press_confirm(cx);
+            let request = asked(&test).pop().unwrap();
+            assert!(matches!(&request.commands[..],
+                [Command::SetStartup { id, from: true, to: false, .. }] if *id == entry.id));
+        }
     }
 
     #[gpui_kit::test]

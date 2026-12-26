@@ -7,6 +7,7 @@ use rsvc_core::{
     protocol::{self, Answer, Order},
     row::EntryId,
     source::*,
+    startup::{StartupEntry, StartupId, StartupPlace, StartupState},
     task_draft::{Flaw, Program, RunAs, TaskDraft, TaskOptions},
 };
 use std::{
@@ -56,7 +57,7 @@ impl Pc {
         result
     }
 
-    fn set(&self, name: &str, state: ServiceState) {
+    fn put(&self, name: &str, state: ServiceState) {
         let mut world = self.0.borrow_mut();
         let slow = world.never_ends.contains(name);
         let service = world.services.iter_mut().find(|service| service.0 == name).unwrap();
@@ -95,10 +96,11 @@ impl Pc {
         change::plan(&snapshot, &EntryId::Task(TaskPath(path.into())), &[change]).unwrap().commands
     }
 
-    fn executor(&self) -> Executor<Pc, Pc> {
+    fn executor(&self) -> Executor<Pc, Pc, Pc> {
         Executor {
             services: self.clone(),
             tasks: self.clone(),
+            startup: self.clone(),
             patience: Duration::from_millis(20),
             interval: Duration::from_millis(1),
         }
@@ -115,6 +117,50 @@ impl Pc {
     fn done(&self) -> Vec<String> {
         self.0.borrow().done.clone()
     }
+}
+
+/// Whatever is asked is there, and is on until it is changed.
+impl StartupControl for Pc {
+    fn entry(&mut self, id: &StartupId) -> Result<StartupEntry, SourceError> {
+        let is_off = self.0.borrow().done.iter().any(|done| done.starts_with("startup"));
+        let state = if is_off { StartupState::Off { since: None } } else { StartupState::On };
+        Ok(StartupEntry {
+            id: id.clone(),
+            title: id.name.clone(),
+            runs: Loadable::Ready("chat.exe".into()),
+            state: Loadable::Ready(state),
+            provenance: Loadable::Pending,
+        })
+    }
+
+    fn set(&mut self, id: &StartupId, on: bool) -> Result<(), SourceError> {
+        self.act("startup", &format!("{id} {on}"))
+    }
+}
+
+#[test]
+fn only_the_startup_apps_of_everyone_are_changed() {
+    let pc = pc();
+    let turn_off = |place| Command::SetStartup {
+        id: StartupId { place, name: "Chat".into() },
+        runs: Some("chat.exe".into()),
+        from: true,
+        to: false,
+    };
+    for place in StartupPlace::ALL {
+        let answer = pc.execute(&[turn_off(place)]);
+        if place.is_for_everyone() && place.has_switch() {
+            assert_eq!(answer, Answer::Done, "{place:?}");
+            assert_eq!(pc.done(), ["startup Chat false"]);
+        } else {
+            assert!(matches!(answer, Answer::Refused(_)), "{place:?}: {answer:?}");
+            assert!(pc.done().is_empty());
+        }
+    }
+    let run = Command::RunTask { path: TaskPath(r"\T".into()) };
+    let mixed = [turn_off(StartupPlace::PcRun), run];
+    assert_eq!(pc.execute(&mixed), Answer::Refused(Refusal::Invalid));
+    assert!(pc.done().is_empty());
 }
 
 impl ServiceSource for Pc {
@@ -159,13 +205,13 @@ impl ServiceControl for Pc {
 
     fn start(&mut self, name: &ServiceName) -> Result<(), SourceError> {
         self.act("start", &name.0)?;
-        self.set(&name.0, ServiceState::Running);
+        self.put(&name.0, ServiceState::Running);
         Ok(())
     }
 
     fn stop(&mut self, name: &ServiceName) -> Result<(), SourceError> {
         self.act("stop", &name.0)?;
-        self.set(&name.0, ServiceState::Stopped);
+        self.put(&name.0, ServiceState::Stopped);
         Ok(())
     }
 

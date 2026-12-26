@@ -145,10 +145,13 @@ impl StartupState {
     }
 
     /// `value`: the `State` of what a packaged app starts, with the numbers of `StartupTaskState`. `None`: it is not there, and
-    /// it does not mean "on" here.
-    pub fn from_package(value: Option<u32>) -> Self {
+    /// it does not mean "on" here. `since`: when it was turned off, in seconds from 1970, if Windows wrote it.
+    pub fn from_package(value: Option<u32>, since: Option<u64>) -> Self {
         match value {
-            Some(0 | 1) => Self::Off { since: None },
+            Some(0 | 1) => {
+                let since = since.and_then(file_time).and_then(LocalTime::from_file_time);
+                Self::Off { since }
+            }
             Some(2) => Self::On,
             Some(3) => Self::OffByPolicy,
             Some(4) => Self::OnByPolicy,
@@ -169,6 +172,11 @@ impl StartupState {
     pub fn can_change(self) -> bool {
         matches!(self, Self::On | Self::Off { .. })
     }
+}
+
+/// The time of a file, in UTC, from the seconds since 1970.
+pub fn file_time(seconds: u64) -> Option<u64> {
+    seconds.checked_add(11_644_473_600)?.checked_mul(10_000_000)
 }
 
 /// What to write in `StartupApproved`, in the same form as Task Manager. `now`: the time of a file, in UTC.
@@ -274,8 +282,8 @@ mod tests {
         for value in [&[][..], &[3], &[2, 0, 0, 0], &[3; 12], &[8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], &long] {
             assert_eq!(StartupState::from_approval(Some(value)), StartupState::Unknown, "{value:?}");
         }
-        assert_eq!(StartupState::from_package(None), StartupState::Unknown);
-        assert_eq!(StartupState::from_package(Some(5)), StartupState::Unknown);
+        assert_eq!(StartupState::from_package(None, None), StartupState::Unknown);
+        assert_eq!(StartupState::from_package(Some(5), None), StartupState::Unknown);
         assert_eq!(StartupState::Unknown.is_on(), None);
         assert!(!StartupState::Unknown.can_change());
     }
@@ -290,8 +298,12 @@ mod tests {
             StartupState::from_approval(Some(&approval(false, now))),
             StartupState::Off { since: Some(since) }
         );
-        assert_eq!(StartupState::from_package(Some(package_state(true))), StartupState::On);
-        assert_eq!(StartupState::from_package(Some(package_state(false))), OFF);
+        assert_eq!(StartupState::from_package(Some(package_state(true)), Some(1)), StartupState::On);
+        assert_eq!(StartupState::from_package(Some(package_state(false)), None), OFF);
+        // The two forms of the same time.
+        let off = StartupState::from_package(Some(0), Some(1_798_216_259));
+        assert_eq!(off, StartupState::Off { since: Some(since) });
+        assert_eq!(StartupState::from_package(Some(1), Some(u64::MAX)), OFF);
     }
 
     #[test]

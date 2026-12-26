@@ -13,6 +13,7 @@ pub mod protocol;
 pub mod row;
 pub mod source;
 pub mod startup;
+pub mod startup_change;
 pub mod task_change;
 pub mod task_draft;
 mod task_plan;

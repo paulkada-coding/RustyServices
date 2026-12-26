@@ -3,26 +3,50 @@
 use rsvc_core::{
     change::{Command, Refusal},
     protocol::Answer,
-    source::{ChangeError, ChangeSource, Problem, TaskControl},
+    source::{ChangeError, ChangeSource, Problem, SourceError, StartupControl, TaskControl},
+    startup_change,
     task_change::{self, Side},
 };
 
-/// The ordinary tasks of the user are created, edited and deleted here, without the permission prompt. Whatever controls this
-/// program could do the same without it, so the prompt would protect nothing. The rest goes to the helper.
-pub struct Router<T, H> {
+/// The ordinary tasks of the user are created, edited and deleted here, and their startup apps turned on and off, without the
+/// permission prompt. Whatever controls this program could do the same without it, so the prompt would protect nothing. The
+/// rest goes to the helper.
+pub struct Router<T, S, H> {
     tasks: T,
+    startup: S,
     helper: H,
 }
 
-impl<T: TaskControl, H: ChangeSource> Router<T, H> {
-    pub fn new(tasks: T, helper: H) -> Self {
-        Self { tasks, helper }
+impl<T: TaskControl, S: StartupControl, H: ChangeSource> Router<T, S, H> {
+    pub fn new(tasks: T, startup: S, helper: H) -> Self {
+        Self { tasks, startup, helper }
+    }
+
+    /// Those of the user never go to the helper, also when Windows refuses: it could be running as somebody else.
+    fn switch_startup(&mut self, commands: &[Command]) -> Result<Answer, ChangeError> {
+        let [Command::SetStartup { id, .. }] = commands else {
+            return Ok(Answer::Refused(Refusal::Invalid));
+        };
+        if startup_change::side(id) == Side::App {
+            return Ok(startup_change::make(&mut self.startup, Side::App, commands));
+        }
+        let checked = startup_change::check(&mut self.startup, Side::Helper, commands);
+        self.ask_if_possible(checked, commands)
     }
 
     /// What would be refused is refused here: the user gives a permission only for something that can be done. The helper
     /// checks everything again.
     fn ask_helper(&mut self, commands: &[Command]) -> Result<Answer, ChangeError> {
-        match task_change::check(&mut self.tasks, Side::Helper, commands) {
+        let checked = task_change::check(&mut self.tasks, Side::Helper, commands);
+        self.ask_if_possible(checked, commands)
+    }
+
+    fn ask_if_possible(
+        &mut self,
+        checked: Result<Result<(), Refusal>, SourceError>,
+        commands: &[Command],
+    ) -> Result<Answer, ChangeError> {
+        match checked {
             Ok(Ok(())) => self.helper.execute(commands),
             Ok(Err(refusal)) => Ok(Answer::Refused(refusal)),
             Err(error) => {
@@ -38,8 +62,11 @@ impl<T: TaskControl, H: ChangeSource> Router<T, H> {
     }
 }
 
-impl<T: TaskControl, H: ChangeSource> ChangeSource for Router<T, H> {
+impl<T: TaskControl, S: StartupControl, H: ChangeSource> ChangeSource for Router<T, S, H> {
     fn execute(&mut self, commands: &[Command]) -> Result<Answer, ChangeError> {
+        if commands.iter().any(startup_change::is_startup) {
+            return self.switch_startup(commands);
+        }
         if !commands.iter().any(task_change::is_definition) {
             return self.helper.execute(commands);
         }

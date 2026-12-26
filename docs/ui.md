@@ -6,7 +6,7 @@
 ┌───────────────────────────────────────────────────────────────────────────────────┐
 │  Services 289   Scheduled tasks 184   Startup apps 19                             │
 │  ‾‾‾‾‾‾‾‾‾‾‾‾                                                                     │
-│  [ Search services, tasks and ...    ]       [▤|☰|⊢]      [Hide Windows] [↻] [⋯]  │
+│  [ Search services, tasks and ...    ]       [▤|☰|⊢]                 [⊞] [↻] [⋯]  │
 ├──────────────┬────────────────────────────────────────────────┬───────────────────┤
 │ Running  139 │ Name              State     Starts     Memory  │ Example Updater   │
 │ Automatic    │ ● Example Updater Running   Automatic   48 MB  │ Service, running  │
@@ -32,7 +32,8 @@ This is the complete design. The buttons open a preview, but in the normal versi
   view are the same for all.
 - During a search the number of each tab says how many of its entries match. If the open tab has none, the list says how many are in
   another one.
-- **Startup apps** are only shown, for now: no actions, and "Open Startup apps in Windows Settings" at the bottom of the details. Their
+- **Startup apps** can be turned on and off. The status bar of their tab also says how many scheduled tasks start at sign-in: they are in the
+  other tab, and are not repeated here. "Open Startup apps in Windows Settings" is at the bottom of the details. Their
   filters are Automatic (on), Disabled (off) and File missing. [Their design](startup.md#the-tab) says the rest.
 - The left column has one filter at a time, for the open tab. Choosing the active filter again removes it.
 - **Automatic** means "starts by itself": it includes manual services that Windows starts when something happens, and tasks
@@ -42,7 +43,7 @@ This is the complete design. The buttons open a preview, but in the normal versi
 - The details panel can be closed; the list then takes its space. Its texts can be selected and copied.
 - **"New task…"** is in the toolbar of the tasks. For a service there is nothing like it.
 - **The actions of an entry** are icons at the top of the details: start, stop and restart for a service; run, stop,
-  enable or disable, delete and edit for a task. Each stays in its place, and is switched off while it is not possible. Then come the start type, with
+  enable or disable, delete and edit for a task; turn on or off, and open the folder of the file, for a startup app. Each stays in its place, and is switched off while it is not possible. Then come the start type, with
   its present value, and the properties. The name of each appears under the pointer, and a screen reader says it.
 - **Details** list what an entry needs and what needs it, with the state of each, every trigger in words, what a task does, what
   Windows does if a service fails, who made it and the file that says so.
@@ -122,7 +123,8 @@ In all of them:
 - **State is never shown by color alone**: there is always a symbol and a word.
 - **Search** matches every word typed, in any order, ignoring case and accents. It covers the name, display
   name, path and description.
-- **Hide Windows** is off at first start, so the first view is complete. The status bar says how many entries
+- **Hide Windows** is the button with the logo of Windows crossed out: its name appears under the pointer, and a screen reader says it. It is
+  off at first start, so the first view is complete. The status bar says how many entries
   are hidden, and the button stays colored. It hides only what is
   [certainly part of Windows](architecture.md#origin): programs of Microsoft that are not part of it, and what could not be checked,
   stay in the list. The numbers of the left column do not include what is hidden.
@@ -229,7 +231,8 @@ from the preview.
 - The look follows [HyperTask](https://github.com/gelenmedya/hypertask), a task manager made with the same libraries: neutral surfaces,
   translucent lines, flat buttons, a quiet selection with a small accent bar, every other row faintly shaded. Some of its colours are
   used here ([notice](third-party.md)). Surfaces are opaque: no glass, no blur.
-- The icons are thin lines in the colour of the text, from [Lucide](https://lucide.dev), as in HyperTask. They are all in `icons.rs`: the
+- The icons are thin lines in the colour of the text, from [Lucide](https://lucide.dev), as in HyperTask. Only that of "Hide Windows" is
+  [drawn here](../assets/README.md), because Lucide has no logo of Windows. They are all in `icons.rs`: the
   same thing has the same icon everywhere. The properties are laid out like those of
   [RustyFiles](https://github.com/gelenmedya/rustyfiles): lines with the name on the left and the choice on the right, in boxes.
 - The accent is the blue of the logo, `#4F8CFF` in the dark theme and `#2F6FE8` in the light one. Violet is only for small touches.

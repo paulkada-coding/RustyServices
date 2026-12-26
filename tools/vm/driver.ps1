@@ -90,7 +90,7 @@ function Write-In([string]$Name, [string]$Text) {
     Start-Sleep -Milliseconds 500
 }
 
-# 'Services' or 'Scheduled tasks'.
+# 'Services', 'Scheduled tasks' or 'Startup apps'.
 function Open-Tab([string]$Name) {
     Push-Mouse (Wait-For "the tab '$Name'" { Find-All "^$Name(,|$)" | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'TabItem' } | Select-Object -First 1 })
     Start-Sleep -Milliseconds 500

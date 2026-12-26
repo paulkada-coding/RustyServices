@@ -9,7 +9,7 @@ use crate::{
         StartType, TaskDefinition, TaskPath, TaskStatus,
     },
     protocol::Answer,
-    startup::{StartupList, StartupPlace},
+    startup::{StartupEntry, StartupId, StartupList, StartupPlace},
     task_draft::{Program, TaskDraft},
 };
 use serde::{Deserialize, Serialize};
@@ -146,6 +146,14 @@ pub trait TaskControl: TaskSource {
     fn confirm(&mut self, question: &str) -> bool;
     /// The name of the user of the app, to be shown in that window.
     fn user_name(&mut self) -> String;
+}
+
+/// Turns the startup apps on and off. `rsvc-helper` uses it for those of everyone, and the app for those of its user.
+pub trait StartupControl {
+    /// `NotFound` if it is not there. Who made it is not needed.
+    fn entry(&mut self, id: &StartupId) -> Result<StartupEntry, SourceError>;
+    /// Writes only whether it is on: what it runs is not touched.
+    fn set(&mut self, id: &StartupId, on: bool) -> Result<(), SourceError>;
 }
 
 /// About the files that a program runs, for a task with full rights.

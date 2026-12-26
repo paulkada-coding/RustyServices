@@ -138,9 +138,6 @@ impl Details {
             Some(StartupState::Off { since: Some(since) }) => {
                 fields.push((text::FIELD_OFF_SINCE, since.to_string()));
             }
-            Some(StartupState::OnByPolicy | StartupState::OffByPolicy) => {
-                fields.push((text::FIELD_STATE, text::BY_POLICY.into()));
-            }
             Some(StartupState::Unknown) => fields.push((text::FIELD_STATE, text::STATE_NOT_CLEAR.into())),
             _ => {}
         }
@@ -274,7 +271,6 @@ mod tests {
             let shown = details(&entry);
             assert!(value(&shown, text::FIELD_COMMAND).unwrap().contains("helper"));
             assert_eq!(value(&shown, text::FIELD_WRITTEN_IN), Some(entry.id.place.written_in()));
-            assert!(shown.offers.possible.is_empty() && shown.offers.refused.is_empty());
             entry.state = Loadable::Ready(StartupState::Unknown);
             let shown = details(&entry);
             assert_eq!(shown.summary, "Startup app, unknown");

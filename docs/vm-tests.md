@@ -87,12 +87,14 @@ and tests refuse to run if the firmware does not say that this is a virtual mach
 | Unlocking and locking | The same helper makes several changes; the rules and the questions about accounts are still there; locking ends its process, and the next change starts another one. One started by a change cannot be told to stay. If somebody closes it, it is known at once. Also with the messages that make no sense |
 | How long the helper stays | After 5 minutes and a half without requests, the one started by a change has ended by itself, and the unlocked one still answers |
 | Unlocking and locking from the window | What the button says, compared with the processes that are running; locking while a service is stopping waits for the end of the change; what the app uses is read by a screen reader |
+| Startup apps (**written, never run**) | In every place, from each form that Windows could have written: off, on and undo, with the same bytes as Windows, and without touching the others. What is not known and what a policy decides is not changed. Those of the user without the helper, those of everyone through it. A user without administrator rights changes only their own |
+| Requests that the app would not make, about startup apps (**written, never run**) | A place of the user, a packaged app, a missing entry, another key, another command or starting point, two together |
 | Closing the app while a service is stopping | With the helper unlocked. The app closes at once, the helper completes the change and ends, and the next start says that the result is not known |
 
 ## Tests by hand
 
 These need the permission prompt, so they are done with the app started normally, **not** as administrator. First add the test
-services and tasks with `run.ps1 -Prepare`; at the end remove them with `run.ps1 -Remove`.
+services, tasks and startup apps with `run.ps1 -Prepare`; at the end remove them with `run.ps1 -Remove`.
 
 | # | Do | Expected |
 |---|---|---|
@@ -128,6 +130,17 @@ services and tasks with `run.ps1 -Prepare`; at the end remove them with `run.ps1
 | 30 | Unlock, change the account of "RSVC test: base" to Local Service, and answer "No" in the question | The question is there also while unlocked. Nothing changes |
 | 31 | Repeat 24 and 25 from a standard account, answering the prompt with the password of an administrator. While unlocked create a task with "You, with administrator rights" | The same. The question and the Task Scheduler of Windows name the user of the app, not the administrator |
 | 32 | Unlock and close the app | `rsvc-helper.exe` ends too |
+| 33 | In "Startup apps", turn off "rsvc-test-myrun-goes" and "rsvc-test-myfolder-goes", undo, turn them off again. Turn on the two "comes" | "Done", with no prompt |
+| 34 | Turn off "rsvc-test-pcrun-goes" and **refuse** the prompt | "Nothing was changed", and it is so |
+| 35 | As 33 for "pcrun", "pc32" and "pcfolder" | One prompt for all |
+| 36 | Look at the same entries in Task Manager and in Settings | The same states |
+| 37 | Turn the PC off and on, and sign in. Look in `C:\ProgramData\rsvc-test\signed-in` | A file for each "comes" and "stays" of this sign-in, none for "goes" and "silent". Also for "form0", "form4" and "form6", not for "form1", "form5" and "form7" |
+| 38 | Sign in as another user | Of those of everyone, a file for each "stays" and none for "silent" |
+| 39 | From a standard account, turn off an entry of its own and one of everyone, and undo | A prompt, with the password of the administrator, only for the second |
+| 40 | As 33 for "rsvc-test-package-goes", then as 37 | It does not start, and "rsvc-test-package-stays" does |
+| 41 | "Open the folder of the file" for "rsvc-test-pcrun-stays" | The folder opens with the file selected |
+
+From 33 on they are **written but have never run**.
 
 ### Without hands
 
@@ -143,6 +156,10 @@ consoles from `Win+R` and from the Start menu, and the automatic tests of the co
 
 Unlocking (24 to 32) is in `hand-unlock.ps1`. It does not repeat the wait of more than 5 minutes of 24, which the automatic
 tests do, nor the task of 31, which is the same as 14. The end of the 5 minutes (27) is checked together with 7.
+
+The startup apps (33 to 41) are in `hand-startup.ps1`: what is changed before the PC is turned off is looked at after the next sign-in. For 36 it
+only takes two pictures, `startup-in-task-manager` and `startup-in-settings`, that a person has to compare. The entries are made by
+`run.ps1 -Prepare` (`startup.ps1`), with two packages of ours without a signature, for which it turns on the mode for developers of Windows.
 
 Windows says that its license is expired, because without network it cannot be activated. It might then turn itself off after some
 time. It has not happened yet: the longest time it stayed on in one go is about 40 minutes.

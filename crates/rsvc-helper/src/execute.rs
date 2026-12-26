@@ -4,7 +4,8 @@ use rsvc_core::{
     model::{Loadable, Service, ServiceName, ServiceState, Snapshot, StartType, Task, TaskPath, TaskState},
     protocol::Answer,
     row::EntryId,
-    source::{Problem, ServiceControl, SourceError, TaskControl},
+    source::{Problem, ServiceControl, SourceError, StartupControl, TaskControl},
+    startup_change,
     task_change::{self, Side},
 };
 use std::{
@@ -13,9 +14,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub struct Executor<S, T> {
+pub struct Executor<S, T, A> {
     pub services: S,
     pub tasks: T,
+    pub startup: A,
     /// How long a service can take to start or stop before we stop waiting. Windows goes on anyway.
     pub patience: Duration,
     /// How often its state is read while waiting.
@@ -42,8 +44,11 @@ fn explain(message: &str) -> Halt {
     Halt::Problem(Problem { code: 0, message: message.into() })
 }
 
-impl<S: ServiceControl, T: TaskControl> Executor<S, T> {
+impl<S: ServiceControl, T: TaskControl, A: StartupControl> Executor<S, T, A> {
     pub fn execute(&mut self, commands: &[Command]) -> Answer {
+        if commands.iter().any(startup_change::is_startup) {
+            return startup_change::make(&mut self.startup, Side::Helper, commands);
+        }
         // These have their own rules, and ask the user about what is written and what cannot be undone. One at a time, and
         // alone: the question is about all that is going to happen.
         if commands.iter().any(task_change::is_definition) {
@@ -155,7 +160,8 @@ impl<S: ServiceControl, T: TaskControl> Executor<S, T> {
             Command::CreateTask { .. }
             | Command::EditTask { .. }
             | Command::DeleteTask { .. }
-            | Command::RestoreTask { .. } => Err(explain(&Refusal::Invalid.to_string())),
+            | Command::RestoreTask { .. }
+            | Command::SetStartup { .. } => Err(explain(&Refusal::Invalid.to_string())),
         }
     }
 

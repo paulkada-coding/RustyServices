@@ -525,12 +525,37 @@ pub struct Snapshot {
     pub startup_progress: Progress,
 }
 
+impl Snapshot {
+    /// The tasks that start when somebody signs in, among those whose definition is known.
+    pub fn tasks_at_sign_in(&self) -> usize {
+        let starts = |task: &&Arc<Task>| {
+            let is_enabled = task.status.ready().is_none_or(|status| status.state != TaskState::Disabled);
+            let is_it = |trigger: &Trigger| trigger.enabled && trigger.kind == TriggerKind::SignIn;
+            is_enabled && task.definition.ready().is_some_and(|known| known.triggers.iter().any(is_it))
+        };
+        self.tasks.iter().filter(starts).count()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn path(text: &str) -> TaskPath {
         TaskPath(text.into())
+    }
+
+    #[test]
+    fn disabled_tasks_do_not_start_at_sign_in() {
+        let mut snapshot = crate::demo::Demo::new(0, 40, 2026).snapshot();
+        let count = snapshot.tasks_at_sign_in();
+        assert!(count > 0 && count < 40);
+        for task in &mut snapshot.tasks {
+            if let Loadable::Ready(status) = &mut Arc::make_mut(task).status {
+                status.state = TaskState::Disabled;
+            }
+        }
+        assert_eq!(snapshot.tasks_at_sign_in(), 0);
     }
 
     #[test]

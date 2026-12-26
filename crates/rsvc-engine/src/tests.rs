@@ -693,6 +693,25 @@ fn a_change_is_in_the_history_and_the_list_shows_the_result_at_once() {
 }
 
 #[test]
+fn a_startup_app_that_was_changed_is_read_again_without_the_others() {
+    let world = World::new(&["A"], &[]);
+    let place = StartupPlace::Package;
+    world.lock().startup = [((place, r"App\Start"), "app.exe")].into();
+    let test = start(&world, quiet(), 1);
+    test.wait_loaded();
+    let id = StartupId { place, name: r"App\Start".into() };
+    let command = Command::SetStartup { id, runs: Some("app.exe".into()), from: true, to: false };
+    let request = ChangeRequest { name: "App".into(), commands: vec![command], undoes: None };
+    test.engine.send(Request::Change(request));
+    test.wait("the change ends", |snapshot| {
+        snapshot.changes.last == Some(1) && !snapshot.startup_progress.reading
+    });
+    let count = |text: &str| world.lock().calls.iter().filter(|call| *call == text).count();
+    wait_until("it is read again", || count("packages") == 2);
+    assert_eq!(count("places"), 1);
+}
+
+#[test]
 fn unlocked_until_the_user_locks() {
     let world = World::new(&["A"], &[]);
     let usage = Usage { memory: 48 << 20, cpu: Some(1.) };

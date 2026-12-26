@@ -12,7 +12,7 @@ use rsvc_core::{
     model::{Snapshot, StartType},
     row::{EntryId, start_text},
 };
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -21,6 +21,8 @@ pub enum Action {
     /// All that can be chosen about it, in a window of its own.
     Properties,
     CopyName,
+    /// Of the file that was checked.
+    OpenFolder,
     OpenConsole,
 }
 
@@ -36,6 +38,16 @@ pub struct Actions {
     pub start_type: Option<StartType>,
     /// `None`: this kind has none.
     pub properties: Option<bool>,
+    /// Whether the folder of its file can be opened. `None`: it is not offered for this kind.
+    pub folder: Option<bool>,
+}
+
+/// The file of a startup app, if it is there.
+pub fn file_of(snapshot: &Snapshot, entry: &EntryId) -> Option<Arc<str>> {
+    let EntryId::Startup(id) = entry else { return None };
+    let entry = snapshot.startup.iter().find(|entry| entry.id == *id)?;
+    let file = &entry.provenance.ready()?.file;
+    (!file.is_empty()).then(|| file.clone())
 }
 
 impl Actions {
@@ -56,14 +68,17 @@ impl Actions {
                     start_types: Vec::new(),
                     start_type: None,
                     properties: Some(offers.edit),
+                    folder: None,
                 };
             }
             EntryId::Startup(_) => {
+                let switch = if is_possible(&Change::TurnOn) { Change::TurnOn } else { Change::TurnOff };
                 return Self {
-                    main: Vec::new(),
+                    main: vec![with_state(switch)],
                     start_types: Vec::new(),
                     start_type: None,
                     properties: None,
+                    folder: Some(file_of(snapshot, entry).is_some()),
                 };
             }
         };
@@ -75,6 +90,7 @@ impl Actions {
             start_types: if any { start_types.into() } else { Vec::new() },
             start_type: service.and_then(|service| service.config.ready()).map(|config| config.start_type),
             properties: Some(any || offers.on_failure),
+            folder: None,
         }
     }
 }
@@ -91,7 +107,6 @@ pub fn properties_of(entry: &EntryId) -> (&'static str, &'static str, assets::Ic
 /// Fills the menu of an entry.
 pub fn menu(snapshot: &Snapshot, entry: &EntryId, menu: PopupMenu, act: Actor) -> PopupMenu {
     let actions = Actions::new(snapshot, entry, &change::offers(snapshot, entry));
-    let has_changes = !actions.main.is_empty();
     let item = |label: &'static str, icon, action: Action| {
         let act = act.clone();
         PopupMenuItem::new(label)
@@ -118,12 +133,14 @@ pub fn menu(snapshot: &Snapshot, entry: &EntryId, menu: PopupMenu, act: Actor) -
         EntryId::Task(_) => text::COPY_TASK,
         EntryId::Startup(_) => text::COPY_STARTUP,
     };
-    let menu = if has_changes { menu.separator() } else { menu };
-    let menu = menu.item(item(copy, icons::COPY, Action::CopyName)).item(item(
-        text::open_windows(entry.kind()),
-        icons::OPEN_OUTSIDE,
-        Action::OpenConsole,
-    ));
+    let menu = menu.separator().item(item(copy, icons::COPY, Action::CopyName));
+    let menu = match actions.folder {
+        Some(possible) => {
+            menu.item(item(text::OPEN_FOLDER, icons::FOLDER, Action::OpenFolder).disabled(!possible))
+        }
+        None => menu,
+    };
+    let menu = menu.item(item(text::open_windows(entry.kind()), icons::OPEN_OUTSIDE, Action::OpenConsole));
     let Some(possible) = actions.properties else { return menu };
     let (label, _, icon) = properties_of(entry);
     menu.separator().item(item(label, icon, Action::Properties).disabled(!possible))
@@ -146,7 +163,7 @@ mod tests {
             let places = match entry {
                 EntryId::Service(_) => 3,
                 EntryId::Task(_) => 4,
-                EntryId::Startup(_) => 0,
+                EntryId::Startup(_) => 1,
             };
             assert_eq!(actions.main.len(), places, "{entry:?}");
             let main = actions.main.into_iter().filter(|(_, possible)| *possible).map(|(change, _)| change);

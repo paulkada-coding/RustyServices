@@ -79,7 +79,8 @@ no state, its state is not known. A package whose manifest cannot be read (1 her
 
 Task Manager and Settings turn these entries off and on, so the app does it too, with rules of its own:
 
-1. Only the value `State` of an entry that the manifest declares is written: "off by the user" to turn off, "on" to turn on. Nothing is created: an
+1. Only the value `State` of an entry that the manifest declares is written: "off by the user" to turn off, "on" to turn on. When turning off, also
+   `LastDisabledTime`, the present time in seconds from 1970, which Windows keeps next to it. Nothing else is created: an
    entry without a state cannot be changed.
 2. "Off by policy", "on by policy" and any number that is not known are only shown.
 3. It is offered only after a [test](#tests) proves that Windows obeys, and that Settings and Task Manager show the same. If it does not, the action
@@ -150,10 +151,10 @@ There is no Windows console to open in place of, so M4 does not change.
 One new command:
 
 ```rust
-SetStartup { id: StartupId, runs: Arc<str>, from: bool, to: bool }
+SetStartup { id: StartupId, runs: Option<Arc<str>>, from: bool, to: bool }
 ```
 
-`runs` is the command or the file that the user saw. As for the other changes, if `runs` or `from` is no longer what the PC says, nothing is
+`runs` is the command or the file that the user saw, or nothing if it could not be read: then the preview says so. As for the other changes, if `runs` or `from` is no longer what the PC says, nothing is
 done.
 
 | Entry | Who writes | Permission |
@@ -182,7 +183,7 @@ enough, and can always be undone.
 
 ## Security
 
-- The helper accepts only the places of the PC, `Run`, `Run32` and the common folder, and only "on" or "off": never bytes, a path or a
+- The helper does not even open the half of the registry of a user: it could be that of another person. It accepts only the places of the PC, `Run`, `Run32` and the common folder, and only "on" or "off": never bytes, a path or a
   registry key. It looks for the entry by itself, and refuses a name that does not exist.
 - Turning on an entry of the PC gives nobody more rights: Windows starts it with those of each user who signs in, and only an
   administrator can have written it. So the permission prompt is enough, without a question of the helper.
@@ -229,8 +230,8 @@ an entry just changed, at once. No timer: these entries change rarely.
 |---|---|---|
 | 0 (done) | `rsvc-probe --startup`, read-only: times in Rust, list compared with the one of Windows | The questions that needed no virtual machine have an answer |
 | 1 (done) | Third kind in the code, without a new tab | All the present tests pass, and nothing changes in the window |
-| 2 (written) | The tab, read-only. Missing: "open the folder of the file", the number of the tasks that start at sign-in in the status bar, and the comparison with Settings in the virtual machine | It shows the same entries and states as Windows Settings on the test PCs, plus those that Settings leaves out |
-| 3 | Turning on and off, in a branch until the tests pass | The [tests](#tests) below pass in the virtual machine |
+| 2 (written) | The tab, read-only. Missing: the comparison with Settings in the virtual machine | It shows the same entries and states as Windows Settings on the test PCs, plus those that Settings leaves out |
+| 3 (written) | Turning on and off, in a branch until the tests pass. The tests are written too, and have never run | The [tests](#tests) below pass in the virtual machine |
 
 **The work is in the branch `startup-tab`.**
 
@@ -252,8 +253,13 @@ its name, the user and the time, and are removed at the end.
 | Values that make no sense | Wrong length, type or first byte: unknown, and nothing is written |
 | Policies | With `DisableCurrentUserRun` and `DisableLocalMachineRun`, Windows ignores the entries and the app says it |
 
-The computers of GitHub with Windows Server do everything that needs no new sign-in; the rest goes in the workflow "Windows 11 in a virtual
-machine".
+The computers of GitHub with Windows Server do everything that needs no new sign-in (`tools/probe/src/vm_startup.rs`); the rest is done on Windows 11
+(`tools/vm/windows/hand-startup.ps1`). Not written:
+
+- Turning off from Settings and from Task Manager. The tests only take a picture of both, to be compared by a person: so they do not answer
+  the first question below.
+- A sign-in with the policies on. That the app shows and refuses these entries is tested; that Windows ignores them is not.
+- "Prompt answered by another person" is tested by asking the helper directly to change an entry of a user, which it refuses.
 
 ## To be verified
 

@@ -101,6 +101,8 @@ says so.
 | 97 | 2026-12-26 | Before `main` a change has to pass "Real changes" on GitHub and the tests on Windows 11 inside Docker. Those on Windows 11 on GitHub are done before a version is published (replaces the second half of 96) | Chosen by the user. The scripts and the steps are the same, and doing them twice takes one more hour for every change |
 | 98 | 2026-12-26 | The startup apps are read when the app starts, on F5 and when the window comes back after more than 60 s, not on a timer | They change rarely, and the packages take the longest. Whoever installs a program with the app open finds it with F5 |
 | 99 | 2026-12-26 | "File missing" is said only when the entry has a complete path and Windows answers that the file is not there | A bare name is looked for in several folders, and a file that cannot be read may exist: saying "missing" would push the user to turn off something that works |
+| 100 | 2026-12-26 | "Hide Windows" is an icon, the logo of Windows crossed out, and no longer a text | Chosen by the user. The name stays under the pointer and for screen readers |
+| 101 | 2026-12-26 | The startup apps of the user are turned on and off without the permission prompt, and the helper cannot touch them | Any program of the user can already do it. With a standard account the helper runs as another person, whose entries are not these |
 
 ## Open questions
 

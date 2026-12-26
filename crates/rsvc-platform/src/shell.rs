@@ -1,20 +1,21 @@
 //! What only the shell of Windows knows: where its folders are, and what its shortcuts say.
 
-use crate::error::source_error;
-use rsvc_core::source::SourceError;
+use crate::error::{problem, source_error};
+use rsvc_core::source::{Problem, SourceError};
 use std::{
     marker::PhantomData,
     path::{Path, PathBuf},
 };
 use windows::{
     Win32::{
+        Foundation::GetLastError,
         System::Com::{
-            CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
-            CoUninitialize, IPersistFile, STGM_READ,
+            CLSCTX_INPROC_SERVER, COINIT, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoCreateInstance,
+            CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile, STGM_READ,
         },
         UI::Shell::{
-            FOLDERID_CommonStartup, FOLDERID_Startup, IShellLinkW, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
-            SLGP_RAWPATH, ShellLink,
+            FOLDERID_CommonStartup, FOLDERID_Startup, ILCreateFromPathW, ILFree, IShellLinkW,
+            KF_FLAG_DEFAULT, SHGetKnownFolderPath, SHOpenFolderAndSelectItems, SLGP_RAWPATH, ShellLink,
         },
     },
     core::{HSTRING, Interface as _, Result},
@@ -37,9 +38,9 @@ pub fn startup_folder(for_everyone: bool) -> std::result::Result<PathBuf, Source
 struct Com(PhantomData<*const ()>);
 
 impl Com {
-    fn new() -> Result<Self> {
+    fn new(kind: COINIT) -> Result<Self> {
         // SAFETY: paired with the call in `drop`, in the same thread.
-        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
+        unsafe { CoInitializeEx(None, kind).ok()? };
         Ok(Self(PhantomData))
     }
 }
@@ -48,6 +49,22 @@ impl Drop for Com {
     fn drop(&mut self) {
         // SAFETY: see `new`.
         unsafe { CoUninitialize() };
+    }
+}
+
+/// Opens the folder of a file, with the file selected. Never from the UI thread, because it can wait for the window.
+pub fn show_in_folder(file: &str) -> std::result::Result<(), Problem> {
+    let com = |error: windows::core::Error| Problem::from(source_error(error));
+    let _com = Com::new(COINIT_APARTMENTTHREADED).map_err(com)?;
+    // SAFETY: the list is released once, after its last use.
+    unsafe {
+        let item = ILCreateFromPathW(&HSTRING::from(file));
+        if item.is_null() {
+            return Err(problem(GetLastError().0));
+        }
+        let result = SHOpenFolderAndSelectItems(item, None, 0);
+        ILFree(Some(item));
+        result.map_err(com)
     }
 }
 
@@ -66,7 +83,7 @@ pub struct Shortcuts {
 
 impl Shortcuts {
     pub fn new() -> std::result::Result<Self, SourceError> {
-        Ok(Self { _com: Com::new().map_err(source_error)? })
+        Ok(Self { _com: Com::new(COINIT_MULTITHREADED).map_err(source_error)? })
     }
 
     /// Only reads the file. `Resolve` is not called: it would look for a target that is missing, also on the network.

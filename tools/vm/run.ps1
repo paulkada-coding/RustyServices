@@ -2,7 +2,8 @@
 # To be started as administrator, from the folder made by build-kit.ps1. See docs/vm-tests.md.
 #
 #   powershell -ExecutionPolicy Bypass -File run.ps1            tests, then removes what it added
-#   powershell -ExecutionPolicy Bypass -File run.ps1 -Prepare   only adds the test services and tasks, for the tests by hand
+#   powershell -ExecutionPolicy Bypass -File run.ps1 -Prepare   only adds the test services, tasks and startup apps, for the
+#                                                               tests by hand
 #   powershell -ExecutionPolicy Bypass -File run.ps1 -Remove    only removes them
 param([switch]$Prepare, [switch]$Remove)
 $ErrorActionPreference = 'Stop'
@@ -16,6 +17,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     throw 'Start PowerShell as administrator.'
 }
 
+. "$PSScriptRoot\startup.ps1"
 $names = 'rsvc-test-user', 'rsvc-test-base', 'rsvc-test-slow', 'rsvc-test-fails'
 
 # Where every account can read it.
@@ -67,6 +69,8 @@ function Remove-Person {
 
 function Remove-TestEntries {
     Remove-TestTasks
+    # Before the folder, where the packages are.
+    Remove-StartupEntries
     Remove-UserFiles
     Remove-Person
     foreach ($name in $names) {
@@ -169,9 +173,21 @@ function Test-AsPerson {
     Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $user
     & "$PSScriptRoot\rsvc-probe.exe" --vm-tasks-of $user.SID.Value make
     $script:failed += $LASTEXITCODE
+    Start-AsPerson '--vm-tasks-as-user' $password
+    & "$PSScriptRoot\rsvc-probe.exe" --vm-tasks-of $user.SID.Value check
+    $script:failed += $LASTEXITCODE
 
-    $start = New-Object Diagnostics.ProcessStartInfo (Join-Path $folder 'rsvc-probe.exe'), '--vm-tasks-as-user'
-    $start.UserName = $person; $start.Domain = $env:COMPUTERNAME; $start.Password = $password
+    "`nStartup apps, as a user without administrator rights"
+    & "$PSScriptRoot\rsvc-probe.exe" --vm-startup-of-everyone make
+    $script:failed += [int]($LASTEXITCODE -ne 0)
+    Start-AsPerson '--vm-startup-as-user' $password
+    & "$PSScriptRoot\rsvc-probe.exe" --vm-startup-of-everyone remove
+}
+
+# Runs some of the tests as that user. It adds to the failures.
+function Start-AsPerson([string]$Tests, [securestring]$Password) {
+    $start = New-Object Diagnostics.ProcessStartInfo (Join-Path $folder 'rsvc-probe.exe'), $Tests
+    $start.UserName = $person; $start.Domain = $env:COMPUTERNAME; $start.Password = $Password
     $start.LoadUserProfile = $true; $start.UseShellExecute = $false; $start.WorkingDirectory = $folder
     $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
     $process = [Diagnostics.Process]::Start($start)
@@ -181,21 +197,26 @@ function Test-AsPerson {
         'FAILED  the tests as a user do not end'
     }
     $said.Result; $errors.Result
-    $script:failed += $process.ExitCode
-
-    & "$PSScriptRoot\rsvc-probe.exe" --vm-tasks-of $user.SID.Value check
-    $script:failed += $LASTEXITCODE
+    # A program that ended badly has a negative number, which must not be taken from the others.
+    $script:failed += [Math]::Abs($process.ExitCode)
 }
 
 Remove-TestEntries
 if ($Remove) { 'Removed.'; return }
 Add-TestEntries
-if ($Prepare) { 'The test services and tasks are ready: search "rsvc" in the app.'; return }
+if ($Prepare) {
+    Add-StartupEntries
+    'The test services, tasks and startup apps are ready: search "rsvc" in the app.'
+    return
+}
 try {
     & "$PSScriptRoot\tests\rsvc-app.exe" --vm-test
     $failed = $LASTEXITCODE
     "`nTasks, as an administrator"
     & "$PSScriptRoot\tests\rsvc-app.exe" --vm-tasks
+    $failed += $LASTEXITCODE
+    "`nStartup apps, as an administrator"
+    & "$PSScriptRoot\tests\rsvc-app.exe" --vm-startup
     $failed += $LASTEXITCODE
     "`nTasks, as a user without administrator rights"
     Test-AsPerson

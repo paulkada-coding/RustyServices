@@ -6186,6 +6186,7 @@ dependencies = [
  "rsvc-core",
  "rsvc-platform",
  "rsvc-services",
+ "rsvc-startup",
  "rsvc-tasks",
  "winresource",
 ]
@@ -6215,6 +6216,7 @@ dependencies = [
  "rsvc-engine",
  "rsvc-platform",
  "rsvc-services",
+ "rsvc-startup",
  "rsvc-tasks",
  "windows 0.101.0",
  "windows-registry 0.101.0",

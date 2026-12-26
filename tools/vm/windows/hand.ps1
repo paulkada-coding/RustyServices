@@ -41,7 +41,7 @@ function Open-App {
 }
 function Test-Front { Wait-For 'the app is in front' { [Rsvc.Window]::GetForegroundWindow() -eq $script:window } 10 | Out-Null }
 function Get-Tab {
-    foreach ($tab in (Find-All '^(Services|Scheduled tasks),')) {
+    foreach ($tab in (Find-All '^(Services|Scheduled tasks|Startup apps),')) {
         $state = $null
         if ($tab.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$state) -and $state.Current.IsSelected) { return $tab.Current.Name -replace ',.*' }
     }
@@ -248,6 +248,7 @@ try {
             Assert 'the account' "$($found.UserId -replace '.*\\') $($found.RunLevel)" "$env:USERNAME Highest"
         }
         . "$PSScriptRoot\hand-unlock.ps1"
+        . "$PSScriptRoot\hand-startup.ps1"
         return
     }
 
@@ -274,6 +275,7 @@ try {
             Start-Sleep 3
             Select-Entry 'rsvc' $signIn
         }
+        . "$PSScriptRoot\hand-startup.ps1"
         Get-Process 'rsvc-app' -ErrorAction SilentlyContinue | Stop-Process -Force
         # Whoever asks for permission waits for the answer, so it cannot be this script.
         Ask-Host "run powershell -w hidden -c `"Start-Process powershell '-w hidden -ep bypass -f $PSScriptRoot\next.ps1' -Verb RunAs`""
@@ -391,6 +393,7 @@ try {
     }
 
     . "$PSScriptRoot\hand-unlock.ps1"
+    . "$PSScriptRoot\hand-startup.ps1"
 
     # ---- In place of the Windows consoles
 

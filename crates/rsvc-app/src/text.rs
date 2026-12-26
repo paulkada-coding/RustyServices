@@ -22,7 +22,7 @@ pub const SEARCH: &str = "Search services, tasks and startup apps...";
 pub const REFRESH: &str = "Refresh everything (F5)";
 pub const HIDE_WINDOWS: &str = "Hide Windows";
 pub const HIDE_WINDOWS_HINT: &str =
-    "Leaves out what is certainly part of Windows, according to the signature of its files (Ctrl+H)";
+    "Hide Windows: leaves out what is certainly part of it, according to the signature of its files (Ctrl+H)";
 pub const MORE: &str = "More";
 pub const CLOSE_DETAILS: &str = "Close the details (Esc)";
 pub const OPEN_SERVICES: &str = "Open Windows Services";
@@ -47,7 +47,6 @@ pub const FIELD_STATE: &str = "Why";
 pub const FIELD_OFF_SINCE: &str = "Off since";
 pub const FIELD_WRITTEN_IN: &str = "Written in";
 pub const FIELD_NAME_IN_WINDOWS: &str = "Name in Windows";
-pub const BY_POLICY: &str = "An administrator decided it with a policy: it cannot be changed from here.";
 pub const STATE_NOT_CLEAR: &str =
     "What Windows wrote about it is missing, contradicts itself, or is not known to this app.";
 pub const FIELD_SERVICE_NAME: &str = "Service name";
@@ -83,6 +82,7 @@ pub const EDIT_HINT: &str = "Edit (Alt+Enter)";
 pub const COPY_SERVICE: &str = "Copy the name of the service";
 pub const COPY_TASK: &str = "Copy the path of the task";
 pub const COPY_STARTUP: &str = "Copy the name of the startup app";
+pub const OPEN_FOLDER: &str = "Open the folder of the file";
 pub const EXPAND: &str = "Expand";
 pub const COLLAPSE: &str = "Collapse";
 pub const CONTINUE: &str = "Continue…";
@@ -163,6 +163,8 @@ pub const BUSY: &str = "Another change is being made. Wait for it to end.";
 pub const NEEDS_PERMISSION: &str = "Windows will ask for administrator permission.";
 pub const NO_PERMISSION: &str =
     "It is a task of yours, with normal rights: usually Windows does not ask for administrator permission.";
+pub const NO_PERMISSION_STARTUP: &str =
+    "It is only yours: Windows does not ask for administrator permission.";
 pub const PERMISSION_GIVEN: &str = "You already gave administrator permission: Windows will not ask again.";
 pub const STANDARD: &str = "Standard";
 pub const STANDARD_HINT: &str = "Windows asks for permission when a change needs it. Press to give it once for all, until you lock or close the app.";
@@ -602,6 +604,14 @@ pub fn shown(shown: usize, total: usize) -> String {
 
 pub fn unreadable(count: usize) -> String {
     format!("{count} could not be read")
+}
+
+pub fn tasks_at_sign_in(count: usize) -> String {
+    if count == 1 {
+        "1 scheduled task starts at sign-in too".into()
+    } else {
+        format!("{count} scheduled tasks start at sign-in too")
+    }
 }
 
 pub fn undecided(count: usize) -> String {

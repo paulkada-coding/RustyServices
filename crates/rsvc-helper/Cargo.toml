@@ -14,6 +14,7 @@ workspace = true
 rsvc-core.workspace = true
 rsvc-platform.workspace = true
 rsvc-services.workspace = true
+rsvc-startup.workspace = true
 rsvc-tasks.workspace = true
 
 [build-dependencies]
