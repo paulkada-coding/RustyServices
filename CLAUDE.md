@@ -37,3 +37,5 @@ M5 (startup apps) is [designed](docs/startup.md) and measured, the tab is not wr
 - Rust 1.100, required by GPUI 0.3, is pinned in `rust-toolchain.toml`. Visual Studio Build Tools 2022.
 - `cargo` is not on the PATH of Git Bash: use `~/.cargo/bin/cargo`.
 - The first build compiles about 800 crates and takes about 11 minutes; run it in the background.
+- Each folder has its own `target`, from 3 GB up, and Cargo never deletes the old files: remove a worktree when its branch is in `main`, and
+  `target` when it goes over 20 GB.

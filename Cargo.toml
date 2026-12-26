@@ -33,6 +33,8 @@ all = { level = "warn", priority = -1 }
 
 [profile.dev.package."*"]
 opt-level = 2
+# What a debugger needs to look inside the libraries: nobody does, and it is most of the space on the disk.
+debug = false
 
 [profile.release]
 lto = "thin"
