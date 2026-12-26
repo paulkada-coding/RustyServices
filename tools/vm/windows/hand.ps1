@@ -467,19 +467,26 @@ try {
         Test-Front
         Assert 'the open apps' ((Get-Process 'rsvc-app').Id -join ' ') $before
     }
+    # Now and then the menu does not open at the first press of the key: then nothing was asked, and it is tried again.
+    function Open-FromStart([string]$Name, [scriptblock]$IsOpen) {
+        foreach ($attempt in 1..3) {
+            Ask-Host 'keys meta_l'; Start-Sleep 3
+            Ask-Host "write $Name"; Start-Sleep 6
+            Ask-Host 'picture start-menu'
+            Ask-Host 'keys ret'
+            foreach ($second in 1..20) { if (& $IsOpen) { return }; Start-Sleep 1 }
+            Ask-Host "log         nothing opened from the Start menu, attempt $attempt; in front: $(Get-Front)"
+            Ask-Host 'keys esc'; Start-Sleep 3
+        }
+    }
     Step 'C Services from the Start menu opens the app' {
         Close-App
-        Ask-Host 'keys meta_l'; Start-Sleep 3
-        Ask-Host 'write services'; Start-Sleep 6
-        Ask-Host 'picture start-menu'
-        Ask-Host 'keys ret'
+        Open-FromStart 'services' { Get-Process 'rsvc-app', 'mmc' -ErrorAction SilentlyContinue }
         Find-App; Test-Front
         Assert 'the tab' (Get-Tab) 'Services'
     }
     Step 'C Task Scheduler from the Start menu shows the tasks' {
-        Ask-Host 'keys meta_l'; Start-Sleep 3
-        Ask-Host 'write task scheduler'; Start-Sleep 6
-        Ask-Host 'keys ret'
+        Open-FromStart 'task scheduler' { (Get-Tab) -eq 'Scheduled tasks' -or (Get-Process 'mmc' -ErrorAction SilentlyContinue) }
         Wait-For 'the tasks are shown' { (Get-Tab) -eq 'Scheduled tasks' } 20 | Out-Null
         Test-Front
     }
