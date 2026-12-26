@@ -4,6 +4,8 @@
 #   powershell -ExecutionPolicy Bypass -File tools\release\prepare.ps1
 param([string]$Backup = "$([Environment]::GetFolderPath('MyDocuments'))\RustyServices-update-key.txt")
 $ErrorActionPreference = 'Stop'
+# Nothing before the text that goes to gh, or GitHub would keep a key that cannot be read.
+$OutputEncoding = New-Object Text.ASCIIEncoding
 . "$PSScriptRoot\key.ps1"
 $public = "$PSScriptRoot\..\..\crates\rsvc-platform\update-key.txt"
 if ((Get-Content $public -Raw)) { throw 'There is already a key. With another one, the installed apps could not be updated any more.' }
