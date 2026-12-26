@@ -16,8 +16,10 @@ const MAX_VALUE: usize = 300;
 const MAX_SENTENCE: usize = 1000;
 /// Events about the same service this near are the same failure.
 const SAME_FAILURE: i64 = 5;
-/// How long before the end of a service its program can have crashed.
+/// Seconds between the crash of a program and the end of its service. Two different parts of Windows write the two events, and
+/// either can be the first.
 const CRASH_BEFORE: i64 = 10;
+const CRASH_AFTER: i64 = 5;
 
 /// The words of Windows for an error.
 pub type ErrorText<'a> = &'a dyn Fn(u32) -> Arc<str>;
@@ -26,8 +28,8 @@ pub type ErrorText<'a> = &'a dyn Fn(u32) -> Arc<str>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Event {
     pub id: u32,
-    /// Seconds from 1970, to compare events of any log.
-    pub seconds: i64,
+    /// Milliseconds from 1970, to compare events of any log.
+    pub millis: i64,
     pub time: LocalTime,
     /// Name and text of each value, in the order in which they are written.
     pub values: Vec<(String, String)>,
@@ -38,6 +40,10 @@ pub struct Event {
 }
 
 impl Event {
+    fn seconds(&self) -> i64 {
+        self.millis.div_euclid(1000)
+    }
+
     fn value(&self, name: &str) -> Option<&str> {
         self.values.iter().find(|(known, _)| known == name).map(|(_, value)| value.as_str())
     }
@@ -238,7 +244,7 @@ struct Failure {
 
 impl Failure {
     fn new(event: &Event, what: What, why: Option<Problem>) -> Self {
-        Self { seconds: event.seconds, time: event.time, what, why, crash: None, run: None }
+        Self { seconds: event.seconds(), time: event.time, what, why, crash: None, run: None }
     }
 }
 
@@ -265,7 +271,7 @@ pub fn of_service(
         let (what, why) = service_event(event, text);
         let mut failure = Failure::new(event, what, why);
         if failure.what == What::StoppedByItself {
-            failure.crash = service.crash_before(event, windows, crashes, text);
+            failure.crash = service.crash_of(event, windows, events, crashes, text);
         }
         failures.push(failure);
     }
@@ -282,18 +288,20 @@ pub fn of_service(
 /// Whether the crashes are needed to explain any of these events.
 pub fn needs_crashes<'a>(service: &ServiceInLogs, events: &'a [Event]) -> impl Iterator<Item = &'a Event> {
     let is_known = service.command.is_some();
-    events
-        .iter()
-        .filter(move |event| is_known && matches!(event.id, 7031 | 7034) && service.is_in(event).is_some())
+    events.iter().filter(move |event| is_known && is_sudden_end(event) && service.is_in(event).is_some())
+}
+
+fn is_sudden_end(event: &Event) -> bool {
+    matches!(event.id, 7031 | 7034)
 }
 
 /// The seconds in which a crash can explain the end of a service.
 pub fn crash_window(event: &Event) -> (i64, i64) {
-    (event.seconds - CRASH_BEFORE, event.seconds)
+    (event.seconds() - CRASH_BEFORE, event.seconds() + CRASH_AFTER)
 }
 
 fn service_event(event: &Event, text: ErrorText) -> (What, Option<Problem>) {
-    let error = |ix| event.nth(ix).map(|value| error(value, text));
+    let error = |ix| event.nth(ix).and_then(|value| error(value, text));
     let name = |ix| shown(event.nth(ix).unwrap_or("?"));
     let time = |ix: usize| event.nth(ix).and_then(|value| value.trim().parse().ok());
     match event.id {
@@ -308,7 +316,7 @@ fn service_event(event: &Event, text: ErrorText) -> (What, Option<Problem>) {
         // The number was chosen by the service: the words of Windows for the same one would mislead.
         7024 => {
             let reported = |code| Problem { code, message: "The service reported".into() };
-            (What::StoppedWithError, event.nth(1).and_then(number).map(reported))
+            (What::StoppedWithError, event.nth(1).and_then(number).filter(|code| *code != 0).map(reported))
         }
         7031 | 7034 => (What::StoppedByItself, None),
         7032 => (What::NotRestarted, error(3)),
@@ -354,18 +362,34 @@ impl ServiceInLogs {
         (self.is_user_copy && names.any(is_copy)).then_some(false)
     }
 
-    /// The crash of its program just before this event. If there are two that could be, nobody knows which.
-    fn crash_before(
+    /// The crash of its program that ended it here. If there are two that could be, nobody knows which.
+    ///
+    /// Another service can run the same program, and a service that is started again can crash again. So a crash belongs to the
+    /// end that is nearest to it, whichever service it is of: no reason is better than the one of another.
+    fn crash_of(
         &self,
-        event: &Event,
+        end: &Event,
         windows: &str,
+        events: &[Event],
         crashes: &[Event],
         text: ErrorText,
     ) -> Option<Problem> {
-        let (from, to) = crash_window(event);
-        let is_near = |crash: &&Event| (from..=to).contains(&crash.seconds);
-        let mut near = crashes.iter().filter(is_near).filter(|crash| self.runs_what_crashed(crash, windows));
-        let crash = near.next().filter(|_| near.next().is_none())?;
+        let (from, to) = crash_window(end);
+        let is_nearest = |crash: &Event| {
+            let distance = |end: &Event| (end.millis - crash.millis).abs();
+            // The crash of a program with many services says of which one it was: the ends of the others do not count.
+            let is_rival = |other: &&Event| {
+                is_sudden_end(other) && (!is_of_many_services(crash) || self.is_in(other).is_some())
+            };
+            let mut others = events.iter().filter(is_rival).filter(|other| *other != end);
+            others.all(|other| distance(other) > distance(end))
+        };
+        let mut own = crashes.iter().filter(|crash| {
+            (from..=to).contains(&crash.seconds())
+                && self.runs_what_crashed(crash, windows)
+                && is_nearest(crash)
+        });
+        let crash = own.next().filter(|_| own.next().is_none())?;
         let code = crash_value(crash, "ExceptionCode", 6).and_then(hexadecimal)?;
         Some(Problem { code, message: crash_text(code).map_or_else(|| text(code), Into::into) })
     }
@@ -381,11 +405,17 @@ impl ServiceInLogs {
             && command
                 .strip_prefix(&*path)
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with(['"', ' ']));
-        // Many services are in a program with this name, and Windows adds which one it was.
-        let host = "svchost.exe";
         is_its_program
-            && (!path.ends_with(&format!(r"\{host}")) || is_same(name, &format!("{host}_{}", self.name)))
+            && (!is_of_many_services(crash) || is_same(name, &format!("{SHARED_PROGRAM}_{}", self.name)))
     }
+}
+
+/// Many services are in a program with this name, and Windows adds which one it was.
+const SHARED_PROGRAM: &str = "svchost.exe";
+
+fn is_of_many_services(crash: &Event) -> bool {
+    let path = crash_value(crash, "AppPath", 10).unwrap_or_default().trim().to_lowercase();
+    path.ends_with(&format!(r"\{SHARED_PROGRAM}"))
 }
 
 /// Older versions of Windows do not name the values.
@@ -481,6 +511,7 @@ fn task_event(event: &Event, text: ErrorText) -> Option<(What, Option<Problem>)>
     let user = |name| event.value(name).filter(|user| !user.trim().is_empty()).map(shown);
     let result = || {
         let code = event.value("ResultCode").and_then(number)?;
+        let code = if event.id == 201 { exit_code(event, code) } else { code };
         match LastResult::from_code(code, text) {
             LastResult::Failed(problem) => Some(problem),
             LastResult::NeverRun | LastResult::Success | LastResult::Information(_) => None,
@@ -512,6 +543,13 @@ fn task_event(event: &Event, text: ErrorText) -> Option<(What, Option<Problem>)>
     })
 }
 
+/// When a program ends with a number that is not negative, Windows writes it here as if it were an error of its own: 3 becomes
+/// 0x80070003, "path not found". The last result of the task has the 3. An action that is not a program gives true errors.
+fn exit_code(event: &Event, code: u32) -> u32 {
+    let is_program = event.value("ActionName").is_some_and(|name| name.contains('\\'));
+    if is_program && code >> 16 == 0x8007 && code & 0xFFFF != 0 { code & 0xFFFF } else { code }
+}
+
 // Common to both.
 
 fn group(mut failures: Vec<Failure>) -> Vec<Group> {
@@ -527,11 +565,12 @@ fn group(mut failures: Vec<Failure>) -> Vec<Group> {
     groups
 }
 
-/// The errors are written as `%%1053`, as a number, or with their own words.
-fn error(value: &str, text: ErrorText) -> Problem {
+/// The errors are written as `%%1053`, as a number, or with their own words. `None`: zero, which is no error.
+fn error(value: &str, text: ErrorText) -> Option<Problem> {
     match number(value) {
-        Some(code) => Problem { code, message: text(code) },
-        None => Problem { code: 0, message: shown(value) },
+        Some(0) => None,
+        Some(code) => Some(Problem { code, message: text(code) }),
+        None => Some(Problem { code: 0, message: shown(value) }),
     }
 }
 

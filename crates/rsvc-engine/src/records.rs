@@ -16,6 +16,8 @@ use std::{
 const PAUSE: Duration = Duration::from_millis(300);
 /// An entry that goes on changing is not read more often than this.
 const REST: Duration = Duration::from_secs(10);
+/// Windows can write why a program crashed after its service has already changed state.
+const SETTLE: Duration = Duration::from_secs(3);
 
 pub enum EventJob {
     Service(ServiceInLogs),
@@ -63,7 +65,7 @@ impl Recording {
     /// Something about this entry is not as before: there may be something new to read.
     pub fn entry_changed(&mut self, entry: &EntryId, now: Instant) {
         if self.shown.as_ref().is_some_and(|shown| shown.entry == *entry) {
-            let rested = self.asked.map_or(now, |asked| now.max(asked + REST));
+            let rested = self.asked.map_or(now, |asked| (now + SETTLE).max(asked + REST));
             // If it is already going to be read, it is not put off.
             self.due = Some(self.due.map_or(rested, |due| due.min(rested)));
         }
@@ -190,9 +192,13 @@ mod tests {
         assert_eq!(recording.wake_up(first), Some(first + REST));
         assert!(is_read(&mut recording, first + REST));
         assert!(!recording.reply(EventReply(task("a"), Ok(nothing_since(1)))), "it says the same");
+        // After a long time, only what Windows needs to finish writing.
+        let later = first + REST * 9;
+        recording.entry_changed(&task("a"), later);
+        assert_eq!(recording.wake_up(later), Some(later + SETTLE));
         // The user does not wait.
-        recording.read_now(first + REST);
-        assert!(is_read(&mut recording, first + REST));
+        recording.read_now(later);
+        assert!(is_read(&mut recording, later));
     }
 
     #[test]
