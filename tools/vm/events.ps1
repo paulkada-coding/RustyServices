@@ -6,7 +6,7 @@ $carl = 'rsvctestcarl'
 # The letters outside ASCII are written as numbers: this version of PowerShell would read them wrong.
 $odd = "$([char]0xE8) & 'odd'"
 # What each service does is in tools/probe/src/testbed.rs.
-$behaviors = [ordered]@{ error = 'error'; own = 'own'; crash = 'crash'; silent = 'silent'; again = 'crash'; killed = 'normal'; password = 'normal'; right = 'normal' }
+$behaviors = [ordered]@{ error = 'error'; own = 'own'; crash = 'crash'; silent = 'silent'; again = 'crash'; killed = 'normal'; ended = 'normal'; mate = 'crash'; password = 'normal'; right = 'normal' }
 
 function Get-RecordsFile { "$folder\records.txt" }
 
@@ -80,26 +80,45 @@ function Wait-Written([string]$Name, [datetime]$After, [int]$Count = 1) {
     foreach ($attempt in 1..60) { if (@(Get-WrittenOfService $Name $After).Count -ge $Count) { break }; Start-Sleep 1 }
 }
 
+# The number of its process.
+function Start-ToBeEnded([string]$Name) {
+    Invoke-Sc start "rsvc-test-ev-$Name"
+    Start-Sleep 2
+    (Get-CimInstance Win32_Service -Filter "Name='rsvc-test-ev-$Name'").ProcessId
+}
+
 function Test-FailingServices {
     $begin = Get-Date
     Add-FailingServices
-    $all = 'error', 'own', 'crash', 'silent', 'again', 'killed', 'password', 'right', 'nofile', 'needs'
-    foreach ($name in $all | Where-Object { $_ -ne 'killed' }) { Invoke-Sc start "rsvc-test-ev-$name"; Wait-Written "rsvc-test-ev-$name" $begin $(if ($name -eq 'again') { 2 } else { 1 }) }
+    $all = 'error', 'own', 'crash', 'silent', 'again', 'killed', 'password', 'right', 'nofile', 'needs', 'ended', 'mate'
+    foreach ($name in $all | Where-Object { $_ -notin 'killed', 'ended', 'mate' }) { Invoke-Sc start "rsvc-test-ev-$name"; Wait-Written "rsvc-test-ev-$name" $begin $(if ($name -eq 'again') { 2 } else { 1 }) }
     # Ended by somebody, while a program with the same name in another folder crashes: that is not its reason.
     New-Item -ItemType Directory -Force "$folder\other" | Out-Null
     Copy-Item "$folder\rsvc-probe.exe" "$folder\other"
-    Invoke-Sc start 'rsvc-test-ev-killed'
-    Start-Sleep 2
-    $id = (Get-CimInstance Win32_Service -Filter "Name='rsvc-test-ev-killed'").ProcessId
+    $id = Start-ToBeEnded 'killed'
     Start-Process "$folder\other\rsvc-probe.exe" '--crash' -WindowStyle Hidden -Wait
     Stop-Process -Id $id -Force
     Wait-Written 'rsvc-test-ev-killed' $begin
-    Start-Sleep 5
+    # Two services with the same program: one crashes, and the other is ended by somebody just after, and then just before.
+    Start-Sleep 20
+    $id = Start-ToBeEnded 'ended'
+    Invoke-Sc start 'rsvc-test-ev-mate'
+    Wait-Written 'rsvc-test-ev-mate' $begin
+    Start-Sleep 2
+    Stop-Process -Id $id -Force
+    Wait-Written 'rsvc-test-ev-ended' $begin
+    Start-Sleep 20
+    $id = Start-ToBeEnded 'ended'
+    Stop-Process -Id $id -Force
+    Wait-Written 'rsvc-test-ev-ended' $begin 2
+    Invoke-Sc start 'rsvc-test-ev-mate'
+    Wait-Written 'rsvc-test-ev-mate' $begin 2
+    Start-Sleep 10
 
     $crashes = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error'; Id = 1000; StartTime = $begin } -ErrorAction SilentlyContinue)
     # The order of the two logs decides which crash explains which stop.
     foreach ($crash in $crashes | Sort-Object TimeCreated) { "        crash at $($crash.TimeCreated.ToString('HH:mm:ss.fff')): $(@($crash.Properties | ForEach-Object { $_.Value })[10])" }
-    foreach ($name in 'crash', 'again', 'killed') { Get-WrittenOfService "rsvc-test-ev-$name" $begin | Sort-Object { $_.Event.RecordId } | ForEach-Object { "        $name stopped at $($_.Event.TimeCreated.ToString('HH:mm:ss.fff')): $($_.Event.Id)" } }
+    foreach ($name in 'crash', 'again', 'killed', 'ended', 'mate') { Get-WrittenOfService "rsvc-test-ev-$name" $begin | Sort-Object { $_.Event.RecordId } | ForEach-Object { "        $name stopped at $($_.Event.TimeCreated.ToString('HH:mm:ss.fff')): $($_.Event.Id)" } }
     $records = Get-Records ($all | ForEach-Object { "service:rsvc-test-ev-$_" })
     $byItself, $crashed = '^1 \| Stopped by itself, unexpectedly', '\| [^|]*\(0xC0000005\) \| [^|]+$'
     $expected = @{
@@ -109,6 +128,8 @@ function Test-FailingServices {
         silent = '^1 \| Did not start \| [^|]*\(error 1053\) \|'
         again = "^2 \| Stopped by itself, unexpectedly \| $crashed"
         killed = "$byItself \| \| \| [^|]+$"
+        ended = '^2 \| Stopped by itself, unexpectedly \| \| \| [^|]+$'
+        mate = "^2 \| Stopped by itself, unexpectedly \| $crashed"
         password = "^1 \| Did not start: Windows could not sign in as .*$carl.* with the password"
         right = "^1 \| Did not start: .*$carl.* does not have the right"
         # Once by itself, and once for the service that needs it.
