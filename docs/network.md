@@ -478,12 +478,13 @@ virtual machine, which is driven from outside.
 
 ## Choices
 
-**Decided by the user on 2026-12-26**, to be written in [decisions.md](decisions.md): 130. The others are **proposals, to be confirmed**.
+**Decided by the user on 2026-12-26**, to be written in [decisions.md](decisions.md): 130 and 131. The others are **proposals, to be
+confirmed**.
 
 | # | About | Choice | Why |
 |---|---|---|---|
 | **130** | What is offered | **At least everything that the two Windows tools do, reading included, without exceptions** | Asked by the user. It confirms 92, and rules out the first version of this design, which left out the rules of programs, IPsec, the settings and the whole policy |
-| 131 | Where | A fourth tab, "Network and firewall", with a page for each thing, and the ports and rules of a service also in its details | 532 rules and the settings have no place in the details of a service. Four pages of seven are about the firewall, so "Network" alone would hide it; "Firewall" alone would hide ports, connections and traffic |
+| **131** | Where | A fourth tab, "Network and firewall", with a page for each thing, and the ports and rules of a service also in its details | 532 rules and the settings have no place in the details of a service. Four pages of seven are about the firewall, so "Network" alone would hide it; "Firewall" alone would hide ports, connections and traffic |
 | 132 | Words about the firewall | "A rule lets it in" and "No rule lets it in", never "reachable" or "safe" | A normal user cannot see all the filters: a certain answer would sometimes be false |
 | 133 | Ports of a shared process | Shown in all its services, saying that Windows does not say which | Hiding them would be worse; giving them to one would be a guess |
 | 134 | Ports of Windows itself, such as 445 for file sharing | In the tab, under "Windows". In the details of no service | Windows does not say whose they are, although people know it |
