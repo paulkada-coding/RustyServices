@@ -167,7 +167,8 @@ impl MainWindow {
         };
         let automatic = self.updates.state.automatic;
         menu.separator()
-            .label(text::version())
+            // Not a label: the library hides those from the screen readers.
+            .item(PopupMenuItem::new(text::version()).disabled(true))
             .item(item(text::with_reason(text::CHECK_NOW, is_possible), Ask::Check))
             .item(
                 item(text::with_reason(text::CHECK_ALWAYS, is_possible), Ask::Automatic(!automatic))

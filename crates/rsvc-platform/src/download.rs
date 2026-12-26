@@ -203,8 +203,8 @@ mod tests {
 
     #[test]
     fn without_a_server_it_says_so() {
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let nobody = Server { is_secure: false, host: "127.0.0.1", port, folder: "/" };
+        // Not a port that was just free: Windows could give it to the server of another test.
+        let nobody = Server { is_secure: false, host: "127.0.0.1", port: 1, folder: "/" };
         let problem = fetch(&nobody, "x", 10).unwrap_err().to_string();
         assert!(problem.contains("no connection"), "{problem}");
     }

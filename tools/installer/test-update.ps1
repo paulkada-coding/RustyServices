@@ -130,7 +130,8 @@ try {
     Step 'it is removed, with nothing left' {
         Close-App
         Assert 'the uninstaller' (Invoke-Setup "$folder\unins000.exe") 0
-        Wait-For 'the folder is gone' { -not (Test-Path $folder) } 20
+        try { Wait-For 'the folder is gone' { -not (Test-Path $folder) } 20 }
+        catch { throw "$_ Left: $((Get-ChildItem $folder -Recurse -Force -ErrorAction SilentlyContinue).FullName -join ', ')" }
     }
 } finally {
     if ($server -and -not $server.HasExited) { Stop-Process $server }
