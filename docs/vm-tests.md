@@ -3,15 +3,12 @@
 Changes are tested only here, never on a real PC. A new command is turned on in the normal version of the app
 only when it passes here.
 
-**Status:** everything on this page passes: the automatic tests on Windows Server 2025, on Windows 11 for ARM, where the programs run
-emulated, and on Windows 11 for ordinary (x64) PCs; the tests by hand, done [without hands](#without-hands), on the last one,
-twice.
+**Status:** everything on this page passes, apart from what is [left out](#left-out): the automatic tests on Windows Server 2025, on
+Windows 11 for ARM, where the programs run emulated, and on Windows 11 for ordinary (x64) PCs; the tests by hand, done
+[without hands](#without-hands), on the last one.
 
-The automatic tests about creating, editing and deleting tasks pass on the first two
-([run](https://github.com/paulkada-coding/RustyServices/actions/runs/51810056456)). Those by hand, from 11 on, have not run yet.
-
-The tests about [unlocking and locking](ui.md#the-right-side-of-the-status-bar), automatic and by hand (24 to 32), are
-**written and have not run yet**: until they do, what this page says about them is what they are meant to check.
+Before a change reaches `main` it has to pass the workflow "Real changes" and the tests on Windows 11 [inside Docker](#on-this-pc-with-docker);
+before a version is published, also the workflow "Windows 11 in a virtual machine" ([decision](decisions.md) 97).
 
 | Date | Where | Result |
 |---|---|---|
@@ -24,6 +21,8 @@ The tests about [unlocking and locking](ui.md#the-right-side-of-the-status-bar),
 | 2026-12-25 | GitHub Actions, Windows 11 Enterprise (x64) in a virtual machine | [Tests by hand without hands](https://github.com/paulkada-coding/RustyServices/actions/runs/51780555041): all ten, the consoles from `Win+R` and Start, and the automatic tests of the commands. Everything passed |
 | 2026-12-25 | The same, with the normal installer and the changes turned on | [The same tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51809755720): everything passed |
 | 2026-12-25 | Windows 11 Enterprise (x64) in Docker, [on a PC](#on-this-pc-with-docker) | The same tests, with the programs built there: 297 checks, the same as in the run above, all passed |
+| 2026-12-26 | GitHub Actions, Windows Server 2025 and Windows 11 Enterprise for ARM | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51919110658), with tasks and unlocking: 6772 checks, all passed on both |
+| 2026-12-26 | Windows 11 Enterprise (x64) in Docker | All the tests of this page, with the steps from 11 on, unlocking and a PC turned off and on: 55 steps by hand and 3353 automatic checks, all passed |
 
 The pictures of the run 51770912658 show a problem that no step noticed: after a wrong password, the second request opened behind the app, and
 the test brought it to the front by itself. The app now lets it come forward, and the test checks it.
@@ -85,9 +84,9 @@ and tests refuse to run if the firmware does not say that this is a virtual mach
 | The question of the helper | It has the name, the program, all the arguments, the folder, the account and the start; a shell has a stronger one; answering no changes nothing |
 | A user without administrator rights | Creates, edits and deletes their own tasks without the helper. Windows refuses the others whatever the app asks, and refuses to edit, disable or delete a task with full rights made by the helper for that user, and to touch its file. The user can start it only if it runs as them |
 | Tasks from the window | New task, edit, delete and their undo; the copy of what was deleted; with full rights, answering no and then yes |
-| Unlocking and locking *(not run yet)* | The same helper makes several changes; the rules and the questions about accounts are still there; locking ends its process, and the next change starts another one. One started by a change cannot be told to stay. If somebody closes it, it is known at once. Also with the messages that make no sense |
-| How long the helper stays *(not run yet)* | After 5 minutes and a half without requests, the one started by a change has ended by itself, and the unlocked one still answers |
-| Unlocking and locking from the window *(not run yet)* | What the button says, compared with the processes that are running; locking while a service is stopping waits for the end of the change; what the app uses is read by a screen reader |
+| Unlocking and locking | The same helper makes several changes; the rules and the questions about accounts are still there; locking ends its process, and the next change starts another one. One started by a change cannot be told to stay. If somebody closes it, it is known at once. Also with the messages that make no sense |
+| How long the helper stays | After 5 minutes and a half without requests, the one started by a change has ended by itself, and the unlocked one still answers |
+| Unlocking and locking from the window | What the button says, compared with the processes that are running; locking while a service is stopping waits for the end of the change; what the app uses is read by a screen reader |
 | Closing the app while a service is stopping | With the helper unlocked. The app closes at once, the helper completes the change and ends, and the next start says that the result is not known |
 
 ## Tests by hand
@@ -117,7 +116,7 @@ services and tasks with `run.ps1 -Prepare`; at the end remove them with `run.ps1
 | 18 | Create a task for a time when the virtual machine is off | It runs soon after the start |
 | 19 | Try to press "Yes" in the question with a program without administrator rights | It does not work |
 | 20 | Delete "other-system" (folder `rsvc-test`), then import the copy from `%LOCALAPPDATA%\RustyServices\deleted` in the Task Scheduler of Windows | The preview warns that there is no undo. The imported task has the same settings |
-| 21 | Delete a task of yours, close the app, open it and undo | The task is back |
+| 21 | Delete a task of yours, close the app, open it and undo, once with `Ctrl+Z` and once from the history | The task is back |
 | 22 | Edit "other-mine" (folder `rsvc-test`), and look at it in the Task Scheduler of Windows before and after (View > Show Hidden Tasks) | Only what was changed is different |
 | 23 | Fill in the form with the keyboard only, then with Narrator | Every box and choice has its name, and what is wrong is read |
 | 24 | Press "Standard" and accept the prompt. Make two changes, waiting 6 minutes before the second | "Administrator". No other prompt |
@@ -132,20 +131,31 @@ services and tasks with `run.ps1 -Prepare`; at the end remove them with `run.ps1
 
 ### Without hands
 
-Actions > Windows 11 in a virtual machine > Run workflow does all of them in about 40 minutes, and also: opening in place of the Windows
+Actions > Windows 11 in a virtual machine > Run workflow does them in about 55 minutes, and also: opening in place of the Windows
 consoles from `Win+R` and from the Start menu, and the automatic tests of the commands. The scripts are in `tools/vm/windows`:
 
 - `start.sh` downloads the evaluation version of Windows 11 Enterprise from Microsoft on a Linux computer of GitHub, and installs it in a
-  virtual machine without network. Who starts the workflow accepts its license. Nothing of Windows is kept: the repository is public.
+  virtual machine without network. A download that stops goes on from there, and an installation that hangs begins again. Who starts the
+  workflow accepts its license. Nothing of Windows is kept: the repository is public.
 - `hand.ps1`, inside, uses the installed app as a normal program. It cannot press the buttons of the permission prompt, so it asks
   `hand.py`, outside, which has the keyboard of the machine.
 - Each step leaves a picture of the whole screen.
 
-Unlocking (24 to 32) is in `hand-unlock.ps1`, which has not run yet. It does not repeat the wait of more than 5 minutes of 24, which the automatic
+Unlocking (24 to 32) is in `hand-unlock.ps1`. It does not repeat the wait of more than 5 minutes of 24, which the automatic
 tests do, nor the task of 31, which is the same as 14. The end of the 5 minutes (27) is checked together with 7.
 
-Windows says that its license is expired, because without network it cannot be activated. It might then turn itself off after an hour: one
-sitting has to be shorter.
+Windows says that its license is expired, because without network it cannot be activated. It might then turn itself off after some
+time. It has not happened yet: the longest time it stayed on in one go is about 40 minutes.
+
+For the tasks that run by themselves (15, 16 and 18) the machine is turned off for 5 minutes, then on again. A task whose time was missed starts some
+minutes after the start, not at once.
+
+### Left out
+
+- Batteries (17): the virtual machine has none.
+- Hearing Narrator (23): the test checks that each box and choice has its name, not what is read aloud.
+- The text of Windows at 150% (13).
+- The console of Windows for the import (20): the copy is imported with `Register-ScheduledTask`, which reads the same file.
 
 ### On this PC, with Docker
 
@@ -169,7 +179,7 @@ The second builds the project and does the tests on a new copy of that Windows, 
 | `-Do Open` | Only installs the app, to try something by hand |
 | `-Do Stop`, `-Do Remove` | Turns the machine off; deletes Windows from the PC |
 
-- The first time took 32 minutes to install Windows; then all the tests of `main` take about 36, after the build. A copy that has just started
+- The first time took 32 minutes to install Windows; then all the tests take about 80, after the build. More than half of it is waiting. A copy that has just started
   is busy for some minutes, and `Win+R` loses what is written: `local/hand.py` waits until it is quiet, and then runs the `hand.py` of the project.
 - The disk of the installed Windows is only read. Each run writes on a file of its own, deleted at the end.
 - The screen is at <http://127.0.0.1:6080/vnc.html>, only from this PC. Do not press anything there during the tests.
@@ -178,5 +188,5 @@ The second builds the project and does the tests on a new copy of that Windows, 
 - To build the installer it needs [Inno Setup 6](https://jrsoftware.org/isinfo.php); with `-Kit` it does not.
 - When the evaluation version expires, `-Do Remove` and then `-Do Prepare` download a new one.
 
-It is for trying while writing. Before a command reaches `main` the workflows on GitHub have to pass all the same: they start from nothing, their
-result is public, and they also use Windows Server 2025 and Windows 11 for ARM.
+It does not replace the workflows on GitHub, which start from nothing and whose result is public: "Real changes" also uses Windows Server 2025 and
+Windows 11 for ARM, and has to pass before `main`; "Windows 11 in a virtual machine" before a version is published.

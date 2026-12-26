@@ -42,8 +42,8 @@ test PCs.
 2. **Real changes (done)**: `rsvc-helper`, the pipe, reading the state back, the History view. On since 2026-12-25,
    when the [tests in a virtual machine](vm-tests.md) passed. The [properties of a service](ui.md#properties-of-a-service) were added
    later: start type, account and what happens if it fails. All pass their tests.
-   Creating, editing and deleting [tasks](ui.md#new-task-and-edit) was added too: its automatic tests pass.
-   [Unlocking](ui.md#the-right-side-of-the-status-bar) the administrator rights from the status bar is written, and its tests have not run yet.
+   Creating, editing and deleting [tasks](ui.md#new-task-and-edit) was added too, and
+   [unlocking](ui.md#the-right-side-of-the-status-bar) the administrator rights from the status bar. All their tests pass.
 3. **[Distribution](distribution.md)**: installer in `Program Files` (automatic test passed), code signing (to be chosen).
 
 **Done when**, in a virtual machine, every command and its undo work on the test services and tasks, all hostile requests to
@@ -77,7 +77,7 @@ virtual machine.
 ## M5: Startup apps
 
 The programs that start when the user signs in, in a third tab ([design](startup.md)), in four parts: measurements (done),
-a third kind of entry in the code, the read-only tab, the changes. The last three wait for the branch `task-editor` to be in `main`.
+a third kind of entry in the code, the read-only tab, the changes.
 
 **Done when** the tab shows the same entries and states as Windows Settings and, in a virtual machine, an entry of any kind turned off here does not start at
 the next sign-in, and starts again after the undo.
