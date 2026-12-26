@@ -6229,6 +6229,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rsvc-startup"
+version = "0.0.1"
+dependencies = [
+ "roxmltree",
+ "rsvc-core",
+ "rsvc-platform",
+ "windows-registry 0.101.0",
+]
+
+[[package]]
 name = "rsvc-tasks"
 version = "0.0.1"
 dependencies = [

@@ -229,7 +229,7 @@ an entry just changed, at once. No timer: these entries change rarely.
 |---|---|---|
 | 0 (done) | `rsvc-probe --startup`, read-only: times in Rust, list compared with the one of Windows | The questions that needed no virtual machine have an answer |
 | 1 (started) | Third kind in the code, without a new tab. Written: the code no longer counts on two kinds, and `rsvc_core::startup` has the entries and the meaning of what Windows writes. Missing: `EntryId`, the rows and the history | All the present tests pass, and nothing changes in the window |
-| 2 | The tab, read-only | It shows the same entries and states as Windows Settings on the test PCs, plus those that Settings leaves out |
+| 2 (started) | The tab, read-only. Written: `rsvc-startup`, which reads registry, folders and packages. Missing: its place in the engine, and the tab | It shows the same entries and states as Windows Settings on the test PCs, plus those that Settings leaves out |
 | 3 | Turning on and off, in a branch until the tests pass | The [tests](#tests) below pass in the virtual machine |
 
 **The other parts are written in the branch `startup-tab`**, which starts from `task-editor`: both change the plan, the engine and the window. It goes
@@ -262,6 +262,7 @@ machine".
 |---|---|
 | Without administrator rights, does Task Manager turn off an entry of the PC by writing in `HKCU`? If so, which of the two values counts? | 3 |
 | Does Settings obey, and keep, the form written by Task Manager? | 3 |
+| Do the policies on the `Run` keys of the PC apply to the one of the 32-bit programs too? Which counts, if the PC and the user have different answers? The app says yes, and that of the PC | 3 |
 | Does Windows start an entry with `04`, and not one with `05`? | 3 |
 | For a packaged app, does Windows obey a `State` written by another program? Does Task Manager write anything else with it? | 3 |
 

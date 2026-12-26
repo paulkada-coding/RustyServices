@@ -3,6 +3,7 @@
 
 use crate::{
     model::{Loadable, Provenance},
+    source::SourceError,
     time::LocalTime,
 };
 use serde::{Deserialize, Serialize};
@@ -165,6 +166,21 @@ impl StartupEntry {
     pub fn can_change(&self) -> bool {
         self.id.place.has_switch() && self.state.ready().is_some_and(|state| state.can_change())
     }
+}
+
+/// A part of the list, with what is missing from it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StartupList {
+    pub entries: Vec<StartupEntry>,
+    pub unreadable: Vec<UnreadablePlace>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadablePlace {
+    pub place: StartupPlace,
+    /// Which key, folder or package.
+    pub name: Arc<str>,
+    pub error: SourceError,
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@ use crate::{
         StartType, TaskDefinition, TaskPath, TaskStatus,
     },
     protocol::Answer,
+    startup::StartupList,
     task_draft::{Program, TaskDraft},
 };
 use serde::{Deserialize, Serialize};
@@ -83,6 +84,14 @@ pub trait TaskSource {
 pub trait ProcessSource {
     /// Every process of the PC.
     fn processes(&mut self) -> Result<Processes, SourceError>;
+}
+
+/// Used by one worker thread. Two calls, because the packages take much longer than the rest.
+pub trait StartupSource {
+    /// What is written in the registry and in the folders.
+    fn places(&mut self) -> StartupList;
+    /// What is declared by the packaged apps.
+    fn packages(&mut self) -> StartupList;
 }
 
 /// Decides who made an entry. Slower than the other reads: it checks the signature of whole files.

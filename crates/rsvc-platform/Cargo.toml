@@ -13,6 +13,8 @@ workspace = true
 [dependencies]
 rsvc-core.workspace = true
 windows = { workspace = true, features = [
+    "ApplicationModel",
+    "Management_Deployment",
     "Wdk_System_SystemInformation",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

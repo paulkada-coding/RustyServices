@@ -1,0 +1,180 @@
+//! What the packaged apps start. The list comes from what they declare: the registry has only the states, also of entries
+//! that are gone.
+
+use crate::{command, failure};
+use roxmltree::{Document, Node};
+use rsvc_core::{
+    model::{Loadable, Provenance},
+    source::SourceError,
+    startup::{StartupEntry, StartupId, StartupList, StartupPlace, StartupState, UnreadablePlace},
+};
+use rsvc_platform::{
+    error::{file_error, source_error},
+    package::{InstalledPackage, installed},
+};
+use std::{fs, path::Path, sync::Arc};
+use windows_registry::Key;
+
+const STATES: &str =
+    r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData";
+
+pub fn read(user: &Key) -> StartupList {
+    let mut list = StartupList::default();
+    let place = StartupPlace::Package;
+    let packages = match installed() {
+        Ok(packages) => packages,
+        Err(error) => {
+            list.unreadable.push(UnreadablePlace { place, name: "Packaged apps".into(), error });
+            return list;
+        }
+    };
+    for package in &packages {
+        match entries(package, user) {
+            Ok(entries) => list.entries.extend(entries),
+            Err(error) => {
+                let name = package.full_name().unwrap_or_default().into();
+                list.unreadable.push(UnreadablePlace { place, name, error });
+            }
+        }
+    }
+    list
+}
+
+fn entries(package: &InstalledPackage, user: &Key) -> Result<Vec<StartupEntry>, SourceError> {
+    let folder = package.folder()?;
+    let manifest = fs::read(folder.join("AppxManifest.xml")).map_err(|error| file_error(&error))?;
+    let declared = declared(&String::from_utf8_lossy(&manifest))?;
+    // The rest is slow, and most of the packages start nothing.
+    if declared.is_empty() {
+        return Ok(Vec::new());
+    }
+    let family = package.family()?;
+    let name = package.display_name();
+    let origin = package.origin();
+    let entries = declared.into_iter().map(|declared| {
+        let id =
+            StartupId { place: StartupPlace::Package, name: format!(r"{family}\{}", declared.id).into() };
+        let title = declared.title.or_else(|| name.clone().ok().filter(|name| !name.is_empty()));
+        let program = declared.program.map(|program| folder.join(program));
+        let file: Arc<str> = program.as_deref().unwrap_or(&folder).to_string_lossy().into();
+        let origin = origin.clone().map(|origin| Provenance { origin, file });
+        StartupEntry {
+            title: title.unwrap_or(declared.id).into(),
+            runs: runs(program.as_deref(), &declared.parameters).into(),
+            state: state(user, &id.name),
+            provenance: origin.into(),
+            id,
+        }
+    });
+    Ok(entries.collect())
+}
+
+fn runs(program: Option<&Path>, parameters: &str) -> Result<Arc<str>, SourceError> {
+    let program = program.ok_or_else(|| failure("The app does not say which program it starts."))?;
+    Ok(command(&program.to_string_lossy(), parameters))
+}
+
+/// Not documented, unlike the meaning of its numbers.
+fn state(user: &Key, name: &str) -> Loadable<StartupState> {
+    let state = user.open(format!(r"{STATES}\{name}")).and_then(|key| key.get_u32("State"));
+    match state.map_err(source_error) {
+        Ok(state) => Loadable::Ready(StartupState::from_package(Some(state))),
+        Err(SourceError::NotFound) => Loadable::Ready(StartupState::from_package(None)),
+        Err(error) => Loadable::from(Err(error)),
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Declared {
+    id: String,
+    /// `None` when it is only a reference to the texts of the package.
+    title: Option<String>,
+    /// Inside the folder of the package.
+    program: Option<String>,
+    parameters: String,
+}
+
+fn declared(manifest: &str) -> Result<Vec<Declared>, SourceError> {
+    // Almost none has one, and there are more than a hundred.
+    if !manifest.contains("StartupTask") {
+        return Ok(Vec::new());
+    }
+    let document = Document::parse(manifest.trim_start_matches('\u{feff}'))
+        .map_err(|error| failure(&format!("The manifest cannot be understood: {error}")))?;
+    let tasks = document.descendants().filter(|node| node.tag_name().name() == "StartupTask");
+    let declared = tasks.filter_map(|task| {
+        let above = |name: &str| task.ancestors().find(|node| node.tag_name().name() == name);
+        let extension = above("Extension");
+        // An extension without a program of its own starts that of the app.
+        let program = extension
+            .and_then(|node| attribute(node, "Executable"))
+            .or_else(|| attribute(above("Application")?, "Executable"));
+        let title = attribute(task, "DisplayName")
+            .filter(|title| !title.is_empty() && !title.to_ascii_lowercase().starts_with("ms-resource:"));
+        Some(Declared {
+            id: attribute(task, "TaskId")?.into(),
+            title: title.map(Into::into),
+            program: program.map(Into::into),
+            parameters: extension.and_then(|node| attribute(node, "Parameters")).unwrap_or_default().into(),
+        })
+    });
+    Ok(declared.collect())
+}
+
+/// Whatever its namespace: `Parameters` was added later, with one of its own.
+fn attribute<'a>(node: Node<'a, '_>, name: &str) -> Option<&'a str> {
+    node.attributes().find(|attribute| attribute.name() == name).map(|attribute| attribute.value())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MANIFEST: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+        <Package xmlns="urn:a" xmlns:desktop="urn:b" xmlns:uap5="urn:c" xmlns:uap10="urn:d">
+          <Applications>
+            <Application Id="App" Executable="Main.exe">
+              <Extensions>
+                <desktop:Extension Category="windows.startupTask" Executable="app\Tray.exe" uap10:Parameters="--startup">
+                  <desktop:StartupTask TaskId="Tray" Enabled="true" DisplayName="Example tray" />
+                </desktop:Extension>
+                <uap5:Extension Category="windows.startupTask">
+                  <uap5:StartupTask TaskId="Main" Enabled="false" DisplayName="ms-resource:AppName" />
+                </uap5:Extension>
+                <uap5:Extension Category="windows.other" Executable="Other.exe" />
+              </Extensions>
+            </Application>
+          </Applications>
+        </Package>"#;
+
+    #[test]
+    fn what_a_package_declares() {
+        let tray = Declared {
+            id: "Tray".into(),
+            title: Some("Example tray".into()),
+            program: Some(r"app\Tray.exe".into()),
+            parameters: "--startup".into(),
+        };
+        let main = Declared {
+            id: "Main".into(),
+            title: None,
+            program: Some("Main.exe".into()),
+            parameters: String::new(),
+        };
+        assert_eq!(declared(MANIFEST).unwrap(), [tray, main]);
+        assert_eq!(declared(&format!("\u{feff}{MANIFEST}")).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_manifest_that_is_broken_is_not_an_empty_one() {
+        assert!(declared("<Package>").unwrap().is_empty(), "it starts nothing, however it goes on");
+        assert!(declared("<Package><StartupTask TaskId=").is_err());
+    }
+
+    #[test]
+    fn what_starts() {
+        let program = Path::new(r"C:\Program Files\App\a.exe");
+        assert_eq!(&*runs(Some(program), "-x").unwrap(), r#""C:\Program Files\App\a.exe" -x"#);
+        assert!(runs(None, "").is_err());
+    }
+}
