@@ -30,6 +30,7 @@ services, here every change shows its effects first and can be undone.
 | [Tests in the virtual machine](docs/vm-tests.md) | How the changes are tested, and with what result |
 | [Startup apps](docs/startup.md) | The third tab: what it reads, how it turns the entries on and off, and what is still to be tested |
 | [Why it failed](docs/events.md) | Design: what Windows recorded about a service or a task, in its details |
+| [Who uses the network](docs/network.md) | Design: the ports and the firewall rules of a service, in its details |
 | [Distribution](docs/distribution.md) | Installer and code signing |
 | [Security](docs/security.md) | Elevation, helper process, protected services |
 | [Windows APIs](docs/windows-apis.md) | APIs used, measured costs, known pitfalls |
