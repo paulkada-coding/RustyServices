@@ -85,7 +85,7 @@ the next sign-in, and starts again after the undo.
 ## M6: Why it failed
 
 What Windows recorded about a service or a task, in its details: when, how many times and in words, instead of a code to look up in the
-Event Viewer.
+Event Viewer. The [design](events.md) and the measurements are done; the code is not written.
 
 - For services, what the service manager writes in the `System` log: did not start, stopped by itself, wrong account.
 - For tasks, the history of the Task Scheduler. Windows can keep it turned off: then the details say so, do not say "no errors", and offer
