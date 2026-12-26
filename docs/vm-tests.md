@@ -23,6 +23,8 @@ Before a change reaches `main` it has to pass two workflows on GitHub: "Real cha
 | 2026-12-25 | Windows 11 Enterprise (x64) in Docker, [on a PC](#on-this-pc-with-docker) | The same tests, with the programs built there: 297 checks, the same as in the run above, all passed |
 | 2026-12-26 | GitHub Actions, Windows Server 2025 and Windows 11 Enterprise for ARM | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51919110658), with tasks and unlocking: 6772 checks, all passed on both |
 | 2026-12-26 | Windows 11 Enterprise (x64) in Docker | All the tests of this page, with the steps from 11 on, unlocking and a PC turned off and on: 55 steps by hand and 3353 automatic checks, all passed |
+| 2026-12-26 | GitHub Actions, Windows Server 2025 and Windows 11 Enterprise for ARM | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51966291560), with the startup apps: 4164 checks, all passed on both |
+| 2026-12-26 | GitHub Actions, Windows 11 Enterprise (x64) in three virtual machines | [All the tests of this page](https://github.com/paulkada-coding/RustyServices/actions/runs/51967348389), with the startup apps after a sign-in: 75 steps by hand and 4129 automatic checks, all passed. One machine stopped answering while Windows was being installed, and was started again |
 
 The pictures of the run 51770912658 show a problem that no step noticed: after a wrong password, the second request opened behind the app, and
 the test brought it to the front by itself. The app now lets it come forward, and the test checks it.
@@ -87,8 +89,8 @@ and tests refuse to run if the firmware does not say that this is a virtual mach
 | Unlocking and locking | The same helper makes several changes; the rules and the questions about accounts are still there; locking ends its process, and the next change starts another one. One started by a change cannot be told to stay. If somebody closes it, it is known at once. Also with the messages that make no sense |
 | How long the helper stays | After 5 minutes and a half without requests, the one started by a change has ended by itself, and the unlocked one still answers |
 | Unlocking and locking from the window | What the button says, compared with the processes that are running; locking while a service is stopping waits for the end of the change; what the app uses is read by a screen reader |
-| Startup apps (**written, never run**) | In every place, from each form that Windows could have written: off, on and undo, with the same bytes as Windows, and without touching the others. What is not known and what a policy decides is not changed. Those of the user without the helper, those of everyone through it. A user without administrator rights changes only their own |
-| Requests that the app would not make, about startup apps (**written, never run**) | A place of the user, a packaged app, a missing entry, another key, another command or starting point, two together |
+| Startup apps | In every place, from each form that Windows could have written: off, on and undo, with the same bytes as Windows, and without touching the others. What is not known and what a policy decides is not changed. Those of the user without the helper, those of everyone through it. A user without administrator rights changes only their own |
+| Requests that the app would not make, about startup apps | A place of the user, a packaged app, a missing entry, another key, another command or starting point, two together |
 | What Windows recorded (**written, never run**) | Services that end with an error, with one of their own, crash, never answer, have no file, need one that does not start, have a wrong password or an account without the right, or are started again by Windows; one ended while a program with the same name crashes elsewhere, or just before and just after the crash of a service with the same program. Tasks with a small and a large code, no file, over their limit, already running, stopped, and one that ends well. The app says what Windows wrote, at the same time, and the same to a user without administrator rights. With the history of the tasks off, turned off afterwards, not readable and cleared, it says so (`events.ps1`) |
 | Closing the app while a service is stopping | With the helper unlocked. The app closes at once, the helper completes the change and ends, and the next start says that the result is not known |
 
@@ -140,8 +142,6 @@ services, tasks and startup apps with `run.ps1 -Prepare`; at the end remove them
 | 39 | From a standard account, turn off an entry of its own and one of everyone, and undo | A prompt, with the password of the administrator, only for the second |
 | 40 | As 33 for "rsvc-test-package-goes", then as 37 | It does not start, and "rsvc-test-package-stays" does |
 | 41 | "Open the folder of the file" for "rsvc-test-pcrun-stays" | The folder opens with the file selected |
-
-From 33 on they are **written but have never run**.
 
 ### Without hands
 

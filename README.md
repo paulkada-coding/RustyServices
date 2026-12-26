@@ -28,7 +28,7 @@ services, here every change shows its effects first and can be undone.
 | [Architecture](docs/architecture.md) | Crates, threads, data model, refresh, changes and undo |
 | [User interface](docs/ui.md) | Window layout, states, keyboard |
 | [Tests in the virtual machine](docs/vm-tests.md) | How the changes are tested, and with what result |
-| [Startup apps](docs/startup.md) | The third tab: what it reads, how it turns the entries on and off, and what is still to be tested |
+| [Startup apps](docs/startup.md) | The third tab: what it reads, how it turns the entries on and off, and what is not tested |
 | [Why it failed](docs/events.md) | What Windows recorded about a service or a task: what it reads, what it says, and what is still to be tested |
 | [Who uses the network](docs/network.md) | Design: the ports, the connections and the firewall, in a tab and in the details of a service |
 | [Distribution](docs/distribution.md) | Installer and code signing |
