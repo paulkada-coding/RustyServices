@@ -207,7 +207,7 @@ Target: under 200 ms from the selection to the answer, and nothing on the UI thr
 Decision 130, "at least everything that the Windows tools do, without exceptions", was made by the user about [M7](network.md#choices) and holds here too.
 The first version of this design left out the other logs, the filters, the saved logs, the subscriptions and the other PCs: now they are all offered.
 
-They have no place in the details of a service, so there is a tab, proposed as **Event logs**. As for the rules of the firewall, what is not about a
+They have no place in the details of a service, so there is a tab, **Event logs**, the fourth one (`Ctrl+4`). As for the rules of the firewall, what is not about a
 service or a task stays only there. The details keep what they have, plus "Show in Event logs", which opens the tab with those events already filtered.
 
 | Page | What it lists | Needs the permission |
@@ -374,7 +374,7 @@ pub trait EventSource {
 
 | Part | What | Done when |
 |---|---|---|
-| 0 (done) | Measurements, this design | The user agreed with the [choices](#choices) about the first part |
+| 0 (done) | Measurements, this design | The user agreed with the [choices](#choices) |
 | 1 (written) | What went wrong, in the details. Missing: the tests in the virtual machine must pass | On invented data every rule of this page has a test; in the virtual machine the app shows the same problems as the Event Viewer |
 | 2 | The tab: every log, one event with everything, filter, find, copy, full history of a task | The same events, in number and content, as `Get-WinEvent`, for every log of the test PCs |
 | 3 | Views, summary, saved logs, saving in the four formats | A view and a log saved here open in the Event Viewer, and the other way round |
@@ -383,7 +383,7 @@ pub trait EventSource {
 | 6 | Subscriptions | The same, with two virtual machines |
 | 7 | Another PC | The same, with two virtual machines |
 
-M6 is finished only with all of them. At the end each line of the [complete list](#what-the-event-viewer-does) is tried next to the console.
+[M7](network.md) is done between the fifth and the sixth. M6 is finished only with all of them. At the end each line of the [complete list](#what-the-event-viewer-does) is tried next to the console.
 
 ## Tests
 
@@ -444,7 +444,7 @@ Confirmed by the user on 2026-12-26 ([decisions](decisions.md) 110 to 117). The 
 | New failure while the details are open | The logs are read again, because the entry changed, at most every 10 s | Otherwise the panel would be out of date; it is not a timer |
 | What is offered | At least everything that the Event Viewer and the history of the Task Scheduler do, reading included, without exceptions | Asked by the user for every tool |
 
-**Proposals, to be confirmed** before the code of the second part.
+About the other parts, confirmed by the user on the same day (118 to 123).
 
 | # | About | Choice | Why |
 |---|---|---|---|

@@ -86,7 +86,7 @@ the next sign-in, and starts again after the undo.
 
 What Windows recorded about a service or a task, in its details: when, how many times and in words, instead of a code to look up in the
 Event Viewer. And, in a tab, everything that the Event Viewer does, as asked by the user. In seven [parts](events.md#parts): the first, in the details, is written and
-its tests in a virtual machine have not passed yet; the others are designed.
+its tests in a virtual machine have not passed yet; the others are designed. M7 comes after the fifth part, and the last two after M7 ([decision 123](decisions.md)).
 
 - For services, what the service manager writes in the `System` log: did not start, stopped by itself, wrong account.
 - For tasks, the history of the Task Scheduler. Windows can keep it turned off: then the details say so, do not say "no errors", and offer
