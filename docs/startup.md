@@ -230,10 +230,8 @@ an entry just changed, at once. No timer: these entries change rarely.
 |---|---|---|
 | 0 (done) | `rsvc-probe --startup`, read-only: times in Rust, list compared with the one of Windows | The questions that needed no virtual machine have an answer |
 | 1 (done) | Third kind in the code, without a new tab | All the present tests pass, and nothing changes in the window |
-| 2 (written) | The tab, read-only. Missing: the comparison with Settings in the virtual machine | It shows the same entries and states as Windows Settings on the test PCs, plus those that Settings leaves out |
-| 3 (written) | Turning on and off, in a branch until the tests pass. The tests are written too, and have never run | The [tests](#tests) below pass in the virtual machine |
-
-**The work is in the branch `startup-tab`.**
+| 2 (done) | The tab, read-only. The comparison with Settings was made only by eye and in part: there the test entries have all the same name | It shows the same entries and states as Windows Settings on the test PCs, plus those that Settings leaves out |
+| 3 (done) | Turning on and off | The [tests](#tests) below pass in the virtual machine |
 
 ## Tests
 
@@ -261,6 +259,11 @@ The computers of GitHub with Windows Server do everything that needs no new sign
 - A sign-in with the policies on. That the app shows and refuses these entries is tested; that Windows ignores them is not.
 - "Prompt answered by another person" is tested by asking the helper directly to change an entry of a user, which it refuses.
 
+Learned from them:
+
+- Windows starts the entries with `00`, `04` and `06`, and not those with `01`, `05` and `07`.
+- For a packaged app Windows obeys the `State` written by this app.
+
 ## To be verified
 
 | Question | Part |
@@ -268,8 +271,7 @@ The computers of GitHub with Windows Server do everything that needs no new sign
 | Without administrator rights, does Task Manager turn off an entry of the PC by writing in `HKCU`? If so, which of the two values counts? | 3 |
 | Does Settings obey, and keep, the form written by Task Manager? | 3 |
 | Do the policies on the `Run` keys of the PC apply to the one of the 32-bit programs too? Which counts, if the PC and the user have different answers? The app says yes, and that of the PC | 3 |
-| Does Windows start an entry with `04`, and not one with `05`? | 3 |
-| For a packaged app, does Windows obey a `State` written by another program? Does Task Manager write anything else with it? | 3 |
+| For a packaged app, does Task Manager write anything else with the `State`? | 3 |
 
 The first one matters most: until it has an answer the app could show an entry of the PC as on when it is off. Part 2 shows as unknown an entry
 that has a value in both places with different answers.
