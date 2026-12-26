@@ -163,7 +163,7 @@ How they work is in [Updates](updates.md). The app downloads as a normal user, a
 | Threat | Measure |
 |---|---|
 | A false version on the page of the project, or on the way | The app contains the public half of a key. A description that is not signed with the other half is not even read, and the installer must have the size and the SHA-256 written in it |
-| A version published without its tests | Only the workflow that did them can use the key, after an approval |
+| A version published without its tests | The key is used only by the workflow "Release", after every test of the same run has passed |
 | Another program changes the file after the check | The helper receives the bytes, checks them in memory, and writes them where only administrators can write. The file in the folder of the user is never run |
 | An older version of ours, with a known defect | Only a higher number is accepted, by the app and by the helper. The number is part of what is signed |
 | A program that controls the app asks for an update | It can only get a newer version of this app, signed by us, after the permission prompt |
@@ -172,7 +172,7 @@ How they work is in [Updates](updates.md). The app downloads as a normal user, a
 
 Not covered:
 
-- **Who controls the GitHub account of the owner** can change the code, approve and publish. Two-factor sign-in on that account matters more than anything here.
+- **Who controls the GitHub account of the owner** can change the code and the workflows, and publish. Two-factor sign-in on that account matters more than anything here.
 - **The first installation** trusts GitHub, and Windows says that the publisher is unknown. The certificate is for this.
 - **Who blocks the network** can keep an old version in place: the app does not say so by itself, but does when asked.
 

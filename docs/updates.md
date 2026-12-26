@@ -14,8 +14,9 @@ Actions > Release > Run workflow, only from `main`. It is the only way: [release
 3. **Tests, on that file:** the checks of the code, "Real changes", "Installer" and "Windows 11 in a virtual machine", complete.
 4. **All of them.** `tools/release/check.py` asks GitHub how each test of this run ended. One that failed, was skipped, or is not
    there stops the release, also if somebody changed the workflows.
-5. **Approval** of the owner of the repository, on the page of the run.
-6. **Signature and publication** of the same file that was tested.
+5. **Signature and publication** of the same file that was tested.
+
+Starting it is the decision to publish: if every test passes, the version comes out without other questions.
 
 | File | What it is |
 |---|---|
@@ -28,7 +29,7 @@ Who uploads a release by hand, skipping the workflow, does not have the key: the
 ### The key
 
 Made once by the owner with `tools/release/prepare.ps1`. The public half is in `crates/rsvc-platform/update-key.txt`, inside the
-app. The secret half is on GitHub, in the environment `release`: only that job can read it, after the approval, and only from `main`. A
+app. The secret half is on GitHub, in the environment `release`: only a workflow on `main` can read it, and only "Release" does. A
 copy is kept by the owner.
 
 - **Lost**, both on GitHub and the copy: the installed apps cannot be updated any more, and have to be installed again by hand.

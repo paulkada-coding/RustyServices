@@ -1,5 +1,5 @@
 # Done once, by the owner of the repository, on their PC: makes the key that signs the new versions. The secret half goes to GitHub, where
-# only the workflow "Release" can use it, after an approval, and in a file to be kept in a safe place. It needs GitHub CLI (gh).
+# only the workflow "Release" can use it, from main, and in a file to be kept in a safe place. It needs GitHub CLI (gh).
 #
 #   powershell -ExecutionPolicy Bypass -File tools\release\prepare.ps1
 param([string]$Backup = "$([Environment]::GetFolderPath('MyDocuments'))\RustyServices-update-key.txt")
@@ -12,11 +12,10 @@ if ((Get-Content $public -Raw)) { throw 'There is already a key. With another on
 if (Test-Path $Backup) { throw "There is already a file $Backup." }
 $repository = 'paulkada-coding/RustyServices'
 
-$me = gh api user --jq .id
+gh auth status | Out-Null
 if ($LASTEXITCODE) { throw 'GitHub CLI is not signed in: gh auth login.' }
-# A person approves each release, and only the branch main can ask.
+# Only the branch main can use the key. Nobody has to approve: who starts the workflow has already decided.
 $rules = @{
-    reviewers = @(@{ type = 'User'; id = [long]$me })
     deployment_branch_policy = @{ protected_branches = $false; custom_branch_policies = $true }
 } | ConvertTo-Json -Depth 5
 $rules | gh api -X PUT "repos/$repository/environments/release" --input - | Out-Null

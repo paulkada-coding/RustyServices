@@ -1,5 +1,6 @@
-# The only way to publish a version: it builds the installer once, does every test on that file, waits for the approval of a person, and only
-# then signs and publishes the same file. Started by hand: Actions > Release > Run workflow. See docs/distribution.md.
+# The only way to publish a version: it builds the installer once, does every test on that file and, only if they all pass, signs and
+# publishes the same file. Starting it is the decision to publish: nothing else is asked. By hand: Actions > Release > Run workflow.
+# See docs/updates.md.
 name: Release
 on: workflow_dispatch
 permissions:
@@ -54,7 +55,7 @@ jobs:
   publish:
     needs: [version, tested]
     runs-on: windows-latest
-    # The key is only here. GitHub gives it after the approval, and only to the branch `main`.
+    # The key is only here. GitHub gives it only to the branch `main`.
     environment: release
     permissions:
       contents: write

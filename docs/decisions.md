@@ -118,11 +118,12 @@ says so.
 | 121 | 2026-12-26 | `Security`, and the other logs that Windows refuses to a normal user, are read after the button "Show with administrator rights" | Confirmed by the user. As for the [firewall](network.md#choices) (137) |
 | 122 | 2026-12-26 | In the tab the events have the sentences of Windows, in the details those of the app | Confirmed by the user. There the user looks for the event as Windows wrote it. It is also what is found online |
 | 123 | 2026-12-26 | M7 is done after the fifth part of M6; subscriptions and other PCs, the last two parts of M6, after M7 | Confirmed by the user. Subscriptions and other PCs are useful to few people and need two virtual machines. Until then M6 is not called finished |
-| 160 | 2026-12-26 | A version is published only by the workflow "Release", which builds the installer once, does every test on that file, and waits for the approval of the owner | Asked by the user: an update must not come out before its tests. Checking old results would leave out a file built again later |
+| 160 | 2026-12-26 | A version is published only by the workflow "Release", which builds the installer once and does every test on that file | Asked by the user: an update must not come out before its tests. Checking old results would leave out a file built again later |
 | 161 | 2026-12-26 | The app looks for new versions by itself, downloads and checks them, and installs only after a click and the permission of Windows. It can be turned off | Confirmed by the user. Without the click something with full rights would always have to be running |
 | 162 | 2026-12-26 | The new versions are signed with a key of the project, on GitHub, with a copy kept by the owner | Confirmed by the user. It protects the updates also without a certificate, which Windows needs for its own warnings |
 | 163 | 2026-12-26 | The first version, 0.1.0, comes out without a certificate. SignPath is asked after it | Confirmed by the user. SignPath wants a project that is already released |
 | 164 | 2026-12-26 | The helper has a second task, installing a signed update, and does only that when it is started for it | Something with administrator rights has to check the file, or another program could change it between the check and the start |
+| 165 | 2026-12-27 | No approval on GitHub at the end of the tests: starting "Release" is the decision to publish | Asked by the user, to make a release simpler. A failed or missing test still stops it, and the key is only for `main` |
 
 ## Open questions
 
