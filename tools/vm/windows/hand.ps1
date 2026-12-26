@@ -249,7 +249,7 @@ try {
         Answer-Prompt $true
         Start-Sleep 4
         Ask-Host "log         in front after it: $(Get-Front)"
-        if ((Get-Front) -match 'of (StartMenuExperienceHost|SearchHost)$') { Ask-Host 'keys esc'; Start-Sleep 2 }
+        foreach ($attempt in 1..6) { if ((Get-Front) -match 'of (StartMenuExperienceHost|SearchHost)$') { Ask-Host 'keys esc'; Start-Sleep 3 } }
         if ((Get-Front) -match 'of (StartMenuExperienceHost|SearchHost)$') { throw "still in front: $(Get-Front)" }
     }
     Step '0 the installed app opens' { Open-App }

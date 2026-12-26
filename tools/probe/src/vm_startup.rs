@@ -30,6 +30,10 @@ use std::{
     thread,
     time::{SystemTime, UNIX_EPOCH},
 };
+use windows::Win32::{
+    System::Com::CoTaskMemFree,
+    UI::Shell::{FOLDERID_CommonStartup, FOLDERID_Startup, KF_FLAG_CREATE, SHGetKnownFolderPath},
+};
 use windows_registry::{CURRENT_USER, Key, LOCAL_MACHINE, Type};
 
 const VERSION: &str = r"Software\Microsoft\Windows\CurrentVersion";
@@ -99,13 +103,17 @@ fn key_of(place: StartupPlace) -> Option<String> {
     })
 }
 
-/// As [`startup_folder`], which finds nothing while the folder is not there: a new user has none yet.
+/// As [`startup_folder`], which finds nothing while the folder is not there. Who has never signed in has none yet, and here
+/// Windows makes it, as it does at the first sign-in.
 fn folder_of(place: StartupPlace) -> PathBuf {
-    startup_folder(place.is_for_everyone()).unwrap_or_else(|_| {
-        assert!(!place.is_for_everyone(), "the folder of everyone is always there");
-        PathBuf::from(std::env::var_os("APPDATA").expect("every user has one"))
-            .join(r"Microsoft\Windows\Start Menu\Programs\Startup")
-    })
+    let folder = if place.is_for_everyone() { FOLDERID_CommonStartup } else { FOLDERID_Startup };
+    // SAFETY: Windows gives a text that ends with a zero, and it is released once, after copying it.
+    unsafe {
+        let path = SHGetKnownFolderPath(&folder, KF_FLAG_CREATE, None).expect("the folder has a place");
+        let text = path.to_hstring();
+        CoTaskMemFree(Some(path.0.cast()));
+        text.to_os_string().into()
+    }
 }
 
 /// It runs nothing that can be seen, if somebody signs in before it is removed.
@@ -120,9 +128,7 @@ impl Made {
         match key_of(place) {
             Some(key) => half(place).create(key).unwrap().set_string(&name, PROGRAM).unwrap(),
             None => {
-                let folder = folder_of(place);
-                fs::create_dir_all(&folder).unwrap();
-                fs::write(folder.join(&name), "@rem").unwrap();
+                fs::write(folder_of(place).join(&name), "@rem").unwrap();
             }
         }
         Self(StartupId { place, name: name.into() })
@@ -253,7 +259,13 @@ impl Test {
     }
 
     fn entry(&mut self, id: &StartupId) -> StartupEntry {
-        self.startup.entry(id).expect("the entry of the test is there")
+        self.startup.entry(id).unwrap_or_else(|error| {
+            let folder = startup_folder(id.place.is_for_everyone());
+            panic!(
+                "{id:?} is not there: {error:?}. For the app the folder is {folder:?}, and it is {:?}",
+                folder_of(id.place)
+            )
+        })
     }
 
     fn state(&mut self, id: &StartupId) -> Loadable<StartupState> {
