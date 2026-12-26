@@ -37,7 +37,7 @@ function Publish([string]$Name, [string]$Version, [string]$Setup, $Signer = $key
     Write-Release $Signer $Setup $Version "$folder\latest\download"
     New-Item -ItemType Directory "$folder\download\v$Version" | Out-Null
     Move-Item "$folder\latest\download\*-setup.exe" "$folder\download\v$Version"
-    Get-Item "$folder\download\v$Version\*-setup.exe"
+    (Get-Item "$folder\download\v$Version\*-setup.exe").FullName
 }
 [void](Publish 'good' $new "$Out\new.exe")
 [void](Publish 'older' '0.0.0' "$Out\new.exe")

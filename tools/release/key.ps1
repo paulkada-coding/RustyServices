@@ -5,8 +5,8 @@ Add-Type -AssemblyName System.Core
 function New-UpdateKey {
     $settings = New-Object Security.Cryptography.CngKeyCreationParameters
     $settings.ExportPolicy = [Security.Cryptography.CngExportPolicies]::AllowPlaintextExport
-    # Without a name: it is only in memory.
-    [Security.Cryptography.CngKey]::Create([Security.Cryptography.CngAlgorithm]::ECDsaP256, $null, $settings)
+    # Without a name it is only in memory. With $null PowerShell would give an empty name, and Windows would keep the key.
+    [Security.Cryptography.CngKey]::Create([Security.Cryptography.CngAlgorithm]::ECDsaP256, [NullString]::Value, $settings)
 }
 function Export-UpdateKey($Key) { [Convert]::ToBase64String($Key.Export([Security.Cryptography.CngKeyBlobFormat]::Pkcs8PrivateBlob)) }
 function Import-UpdateKey([string]$Text) {
