@@ -1,7 +1,7 @@
 # Who uses the network
 
-Design of milestone [M7](roadmap.md#m7-who-uses-the-network). **Nothing is written yet**: the code starts after M6 is finished, and waits
-for the yes of the user on the [choices](#choices). It offers at least everything that the two Windows tools do, as [asked by the
+Design of milestone [M7](roadmap.md#m7-who-uses-the-network). **Nothing is written yet**: the code starts after
+M6 is finished. The user has confirmed the [choices](#choices). It offers at least everything that the two Windows tools do, as [asked by the
 user](#choices). When a part is done, what it says moves to the document it belongs to, and here only a link remains.
 
 ## Why
@@ -59,7 +59,7 @@ temporary ports", and do not count for the filter.
 | WMI, used by PowerShell | 1.1-5.9 s for the names alone. Program, service and ports are other questions | Nothing |
 | The registry, `...\SharedAccess\Parameters\FirewallPolicy\FirewallRules` | 37-362 ms, half of the times under 51 | Nothing |
 
-Proposal: the registry. Microsoft [documents this
+The app uses the registry. Microsoft [documents this
 text](https://learn.microsoft.com/openspecs/windows_protocols/ms-gpfas/2efe0b76-7b4a-41ff-9050-1023f8196d16) for the rules of a company,
 which are in another key, and not for those of the PC; and the document lacks at least `PFN`, the package. So:
 
@@ -409,7 +409,7 @@ The milestone is finished only with all of them. Each can be tried by itself.
 
 | Part | What | Done when |
 |---|---|---|
-| 0 (done) | Measurements, this design | The user agrees with the [choices](#choices) |
+| 0 (done) | Measurements, this design | The user agrees with the [choices](#choices): done |
 | 1 | The tab with ports and connections; the ports in the details of a service; the filter | In the virtual machine the ports are the same as those of `netstat -abno`, and none is given to a wrong service |
 | 2 | Rules, settings and active rules, read-only | On invented data every rule of this page has a test; in the virtual machine the rules are those of `Get-NetFirewallRule` |
 | 3 | Turn rules and groups on and off; all the settings of each kind of network | The [tests](#tests) of the changes pass |
@@ -480,13 +480,12 @@ virtual machine, which is driven from outside.
 
 ## Choices
 
-**Decided by the user on 2026-12-26**, to be written in [decisions.md](decisions.md): 130 and 131. The others are **proposals, to be
-confirmed**.
+Confirmed by the user on 2026-12-26. They go in [decisions.md](decisions.md) with these numbers when the code starts.
 
 | # | About | Choice | Why |
 |---|---|---|---|
-| **130** | What is offered | **At least everything that the two Windows tools do, reading included, without exceptions** | Asked by the user. It confirms 92, and rules out the first version of this design, which left out the rules of programs, IPsec, the settings and the whole policy |
-| **131** | Where | A fourth tab, "Network and firewall", with a page for each thing, and the ports and rules of a service also in its details | 532 rules and the settings have no place in the details of a service. Four pages of seven are about the firewall, so "Network" alone would hide it; "Firewall" alone would hide ports, connections and traffic |
+| 130 | What is offered | **At least everything that the two Windows tools do, reading included, without exceptions** | Asked by the user. It confirms 92, and rules out the first version of this design, which left out the rules of programs, IPsec, the settings and the whole policy |
+| 131 | Where | A fourth tab, "Network and firewall", with a page for each thing, and the ports and rules of a service also in its details | 532 rules and the settings have no place in the details of a service. Four pages of seven are about the firewall, so "Network" alone would hide it; "Firewall" alone would hide ports, connections and traffic |
 | 132 | Words about the firewall | "A rule lets it in" and "No rule lets it in", never "reachable" or "safe" | A normal user cannot see all the filters: a certain answer would sometimes be false |
 | 133 | Ports of a shared process | Shown in all its services, saying that Windows does not say which | Hiding them would be worse; giving them to one would be a guess |
 | 134 | Ports of Windows itself, such as 445 for file sharing | In the tab, under "Windows". In the details of no service | Windows does not say whose they are, although people know it |
