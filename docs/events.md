@@ -85,8 +85,8 @@ The number of times written inside 7031 and 7034 is not used: on the reference P
 In 201 Windows writes the number with which a program ended as if it were an error of its own: 3 becomes 0x80070003, "path not found". The app gives back the 3, as in "Last
 result". A program that really ends with 0x80070003 cannot be told apart. An action that is not a program gives true errors, and they stay as they are.
 
-The descriptions come from Windows; which events really follow each failure has not been seen, because the history is off on the reference PC. The
-[tests](#tests) must prove this table.
+The descriptions come from Windows: the history is off on the reference PC. The [tests](#tests) have caused a program that is not there, an
+error, a run over its limit, a second start and a stop asked by the user; the other lines have not been seen.
 
 ### One failure, one line
 
@@ -137,7 +137,7 @@ The descriptions come from Windows; which events really follow each failure has 
 
 "Stopped by itself, unexpectedly" says when, not why. The reason is in another log, `Application`, written when the program crashes. On the reference PC
 **10 of the 11 unexpected stops have it, 1 or 2 seconds before**, with the path of the program and the error; the other one has nothing.
-In the virtual machines it was written from 0.13 to 0.62 seconds before the stop, 6 times out of 6.
+In the virtual machines it was written from 0.1 to 0.7 seconds before the stop, 16 times out of 16.
 
 - It is linked only if the path is that of the program of the service and the time is from 10 seconds before the stop to 5 after: two
   different parts of Windows write the two events. The crash has always been the first, but nothing guarantees it. If two crashes fit, none is linked.
@@ -424,13 +424,19 @@ as before; no copy possible, nothing cleared; a file moved, with the refusals of
 Written in `tools/vm/events.ps1`, except for: battery (no machine has one), a log that fills while the app is open, false events, Windows in another
 language, many events.
 
+Learned from them, on Windows Server 2025 and Windows 11 for ARM:
+
+- 7000, 7001, 7009, 7023, 7024, 7031 and 7034 hold the name of the service in the binary part. 7038 and 7041 do not: there the name is among the values.
+- Windows writes 201, 203 with 101, 322 and 329 as the table of the tasks says. A task ended by the user gives 330 and 111.
+- In 201 the code of a program, if it is small, is written as an error of Windows: 3 becomes 0x80070003, while the last result of the task is 3.
+- What was recorded before is still read when the log is off.
+
 ## To be verified
 
 | Question | Part |
 |---|---|
-| Does the table of the tasks correspond to what Windows really writes? | 1 |
-| Do 7001, 7022, 7024, 7038 and 7041 hold the name of the service in the binary part, as the others do? Without it the display name is used | 1 |
-| Can events recorded before be read when a log is off? | 1 |
+| Do 129, 322 to 332 and the others of the table of the tasks that the tests do not cause correspond to what Windows really writes? | 1 |
+| Does 7022 hold the name of the service in the binary part? | 1 |
 | Can a normal user really write in the history of the tasks? | 1 |
 | Is there anything in the console, also in its menus and in the right button, that is not in the complete list? | 2 |
 | Does Windows read a saved log inside the app or inside its own service? It changes who is at risk from a file made on purpose | 3 |
