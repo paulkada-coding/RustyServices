@@ -3,6 +3,7 @@
 use crate::{
     model::*,
     source::Problem,
+    startup::{StartupEntry, StartupId, StartupPlace, StartupState},
     task_draft::{Program, RunAs, Schedule, Start, TaskDraft, TaskOptions, Uneditable},
     time::LocalTime,
     words,
@@ -27,14 +28,23 @@ impl Demo {
             revision: 1,
             services: (0..services).map(|ix| Arc::new(invent_service(ix, &mut random))).collect(),
             tasks: (0..tasks).map(|ix| Arc::new(invent_task(ix, &mut random))).collect(),
+            startup: Vec::new(),
             processes: Loadable::Pending,
             origins_progress: Progress::default(),
             services_progress: done.clone(),
-            tasks_progress: done,
+            tasks_progress: done.clone(),
+            startup_progress: done,
             changes: Changes::default(),
             own: Own::default(),
         };
         Self { snapshot, random }
+    }
+
+    /// Adds startup apps, some for each place.
+    pub fn with_startup(mut self, count: usize) -> Self {
+        let entries = (0..count).map(|ix| Arc::new(invent_startup(ix, &mut self.random)));
+        self.snapshot.startup = entries.collect();
+        self
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -189,6 +199,25 @@ fn invent_definition(ix: usize, kind: TriggerKind) -> TaskDefinition {
         kept: if ix % 16 < 8 { Vec::new() } else { vec!["Priority".into()] },
         is_ordinary,
         xml: format!("<Task><!-- {ix} --><LogonType>{logon}</LogonType></Task>").into(),
+    }
+}
+
+fn invent_startup(ix: usize, random: &mut Random) -> StartupEntry {
+    let place = StartupPlace::ALL[ix % StartupPlace::ALL.len()];
+    let title: Arc<str> = format!("{} Helper {}", random.pick(&SUBJECTS), ix + 1).into();
+    let state = match place {
+        StartupPlace::UserPolicy | StartupPlace::PcPolicy => StartupState::OnByPolicy,
+        place if place.is_once() => StartupState::On,
+        _ => random.pick(&[StartupState::On, StartupState::Off { since: None }, StartupState::Unknown]),
+    };
+    let missing =
+        Problem { code: crate::startup::FILE_NOT_FOUND, message: "The file does not exist.".into() };
+    StartupEntry {
+        id: StartupId { place, name: title.clone() },
+        title,
+        runs: Loadable::Ready(format!(r"C:\Example\helper{}.exe", ix + 1).into()),
+        state: Loadable::Ready(state),
+        provenance: if ix % 5 == 4 { Loadable::Failed(missing) } else { invent_provenance(random) },
     }
 }
 

@@ -1,4 +1,4 @@
-//! Opens the consoles of Windows.
+//! Opens the consoles of Windows, and its Settings.
 
 use crate::error::problem;
 use rsvc_core::source::Problem;
@@ -83,12 +83,20 @@ fn after_word(line: &OsStr) -> OsString {
     OsString::from_wide(&rest[start..])
 }
 
+/// Opens the page of the startup apps. As for [`open`], never from the UI thread.
+pub fn open_startup_settings() -> Result<(), Problem> {
+    execute(&HSTRING::from("ms-settings:startupapps"), &HSTRING::new())
+}
+
 fn start_mmc(arguments: &HSTRING) -> Result<(), Problem> {
-    let program = HSTRING::from(system_directory()?.join("mmc.exe").as_path());
+    execute(&HSTRING::from(system_directory()?.join("mmc.exe").as_path()), arguments)
+}
+
+fn execute(file: &HSTRING, arguments: &HSTRING) -> Result<(), Problem> {
     // SAFETY: the strings live until the end of the call, and COM is released only if it was obtained.
     unsafe {
         let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let result = ShellExecuteW(None, w!("open"), &program, arguments, PCWSTR::null(), SW_SHOWNORMAL);
+        let result = ShellExecuteW(None, w!("open"), file, arguments, PCWSTR::null(), SW_SHOWNORMAL);
         let error = GetLastError();
         if com.is_ok() {
             CoUninitialize();

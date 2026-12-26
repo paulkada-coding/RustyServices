@@ -4,9 +4,9 @@
 
 ```text
 ┌───────────────────────────────────────────────────────────────────────────────────┐
-│  Services 289   Scheduled tasks 184                                               │
+│  Services 289   Scheduled tasks 184   Startup apps 19                             │
 │  ‾‾‾‾‾‾‾‾‾‾‾‾                                                                     │
-│  [ Search services and tasks...      ]       [▤|☰|⊢]      [Hide Windows] [↻] [⋯]  │
+│  [ Search services, tasks and ...    ]       [▤|☰|⊢]      [Hide Windows] [↻] [⋯]  │
 ├──────────────┬────────────────────────────────────────────────┬───────────────────┤
 │ Running  139 │ Name              State     Starts     Memory  │ Example Updater   │
 │ Automatic    │ ● Example Updater Running   Automatic   48 MB  │ Service, running  │
@@ -27,10 +27,13 @@
 This is the complete design. The buttons open a preview, but in the normal version nothing can be confirmed until the
 [tests in a virtual machine](vm-tests.md) pass. Settings are not there yet.
 
-- **Services and tasks are in two tabs.** Services have the columns Memory and CPU, tasks have Last run and Next run. Each tab
-  keeps its own selection, order and width of the columns until the app closes; search, filter and view are the same for both.
+- **Each kind of entry has its tab.** Services have the columns Memory and CPU, tasks have Last run and Next run, startup apps have For
+  (you or everyone) and Made by. Each tab keeps its own selection, order and width of the columns until the app closes; search, filter and
+  view are the same for all.
 - During a search the number of each tab says how many of its entries match. If the open tab has none, the list says how many are in
-  the other one.
+  another one.
+- **Startup apps** are only shown, for now: no actions, and "Open Startup apps in Windows Settings" at the bottom of the details. Their
+  filters are Automatic (on), Disabled (off) and File missing. [Their design](startup.md#the-tab) says the rest.
 - The left column has one filter at a time, for the open tab. Choosing the active filter again removes it.
 - **Automatic** means "starts by itself": it includes manual services that Windows starts when something happens, and tasks
   with an enabled trigger or run during maintenance.
@@ -46,7 +49,7 @@ This is the complete design. The buttons open a preview, but in the normal versi
 - **Memory and CPU** are those of the process. If it hosts several services the number has a star, and the details name the others.
   CPU is a percentage of the whole PC, like in Task Manager.
 - **Clicking a column** sorts by it; again, reverses the order. Numbers start from the largest.
-- `⋯` holds "Open Windows Services", "Open Windows Task Scheduler", "Open in place of Windows Services" and "Open in place of
+- `⋯` holds "Open Windows Services", "Open Windows Task Scheduler", "Open Startup apps in Windows Settings", "Open in place of Windows Services" and "Open in place of
   Windows Task Scheduler", then settings and about.
   The last two have a mark when they are on, and ask for permission. When one cannot be chosen it says why. While they are on,
   `services.msc` opens the app on the services and `taskschd.msc` on the tasks; the first two still open those of Windows.
@@ -95,7 +98,7 @@ Three icons next to the search choose how the list is laid out. The choice is no
 - **List**: no groups. This is the list of the drawing above.
 - **Tree**: tasks in the folders of their path, services under the service they depend on. Each service appears only once, under the
   first of its dependencies that exists. It is at the top if there is none, or if its configuration could not be read. When services
-  depend on each other in a circle, one of them is put at the top.
+  depend on each other in a circle, one of them is put at the top. Startup apps are under the place where they are written.
 
 In all of them:
 
@@ -209,7 +212,7 @@ back.
 | `↑` `↓` | Move in the list |
 | `←` `→` | Close or open a heading, a folder or a service with others under it. Otherwise move to what holds it, or to the first inside |
 | `Enter` | Open or close the details. On a heading or a folder, close or open it |
-| `Ctrl+1` / `Ctrl+2` | Services / scheduled tasks. `Ctrl+Tab` goes to the other |
+| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Services / scheduled tasks / startup apps. `Ctrl+Tab` goes to the next |
 | `Alt+Enter` | Properties of the service, or edit the task |
 | `Ctrl+N` | New task, in the tab of the tasks |
 | `Shift+F10` | Menu of the selected line |

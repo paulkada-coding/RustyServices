@@ -24,7 +24,7 @@ pub fn read(user: &Key) -> StartupList {
     let packages = match installed() {
         Ok(packages) => packages,
         Err(error) => {
-            list.unreadable.push(UnreadablePlace { place, name: "Packaged apps".into(), error });
+            list.unreadable.push(UnreadablePlace { place, name: "".into(), error });
             return list;
         }
     };
@@ -32,7 +32,8 @@ pub fn read(user: &Key) -> StartupList {
         match entries(package, user) {
             Ok(entries) => list.entries.extend(entries),
             Err(error) => {
-                let name = package.full_name().unwrap_or_default().into();
+                let name = package.family().or_else(|_| package.full_name());
+                let name = name.unwrap_or_else(|_| "A packaged app".into()).into();
                 list.unreadable.push(UnreadablePlace { place, name, error });
             }
         }

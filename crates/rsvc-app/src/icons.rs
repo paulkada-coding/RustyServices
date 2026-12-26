@@ -24,9 +24,11 @@ icon_assets!(
         CalendarClock,
         CircleCheck,
         Hand,
+        FileX,
         KeyRound,
         List,
         ListTree,
+        LogIn,
         Monitor,
         Pencil,
         Power,
@@ -72,6 +74,7 @@ pub fn kind(kind: EntryKind) -> IconName {
     match kind {
         EntryKind::Service => IconName::ServerCog,
         EntryKind::Task => IconName::CalendarClock,
+        EntryKind::Startup => IconName::LogIn,
     }
 }
 
@@ -79,7 +82,8 @@ pub fn section(section: Section) -> IconName {
     match section {
         Section::Services => kind(EntryKind::Service),
         Section::Tasks => kind(EntryKind::Task),
-        Section::WindowsServices | Section::WindowsTasks => IconName::AppWindow,
+        Section::Startup => kind(EntryKind::Startup),
+        Section::WindowsServices | Section::WindowsTasks | Section::WindowsStartup => IconName::AppWindow,
     }
 }
 
@@ -97,6 +101,7 @@ pub fn filter(filter: Filter) -> IconName {
         Filter::Automatic => IconName::Zap,
         Filter::Failed => IconName::TriangleAlert,
         Filter::Disabled => IconName::Ban,
+        Filter::Missing => IconName::FileX,
     }
 }
 

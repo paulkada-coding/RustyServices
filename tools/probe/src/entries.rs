@@ -30,7 +30,7 @@ pub fn print_plans() {
         let refused: Vec<String> = offers.refused.iter().map(ToString::to_string).collect();
         let dependents = match &entry {
             EntryId::Service(name) => change::dependents(&snapshot, name),
-            EntryId::Task(_) => Vec::new(),
+            EntryId::Task(_) | EntryId::Startup(_) => Vec::new(),
         };
         let dependents: Vec<String> = dependents.iter().map(ToString::to_string).collect();
         println!(
@@ -48,6 +48,7 @@ fn identity(entry: &EntryId) -> String {
     match entry {
         EntryId::Service(name) => name.to_string(),
         EntryId::Task(path) => path.to_string(),
+        EntryId::Startup(id) => id.to_string(),
     }
 }
 

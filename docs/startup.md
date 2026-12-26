@@ -1,6 +1,6 @@
 # Startup apps
 
-Design of milestone [M5](roadmap.md#m5-startup-apps). Part 0, the measurements, is done; the tab is not written yet.
+Design of milestone [M5](roadmap.md#m5-startup-apps). The tab is written, read-only; the changes are not.
 When a part is done, what it says moves to
 the document it belongs to, and here only a link remains.
 
@@ -228,11 +228,11 @@ an entry just changed, at once. No timer: these entries change rarely.
 | Part | What | Done when |
 |---|---|---|
 | 0 (done) | `rsvc-probe --startup`, read-only: times in Rust, list compared with the one of Windows | The questions that needed no virtual machine have an answer |
-| 1 (started) | Third kind in the code, without a new tab. Written: the code no longer counts on two kinds, and `rsvc_core::startup` has the entries and the meaning of what Windows writes. Missing: `EntryId`, the rows and the history | All the present tests pass, and nothing changes in the window |
-| 2 (started) | The tab, read-only. Written: `rsvc-startup`, which reads registry, folders and packages. Missing: its place in the engine, and the tab | It shows the same entries and states as Windows Settings on the test PCs, plus those that Settings leaves out |
+| 1 (done) | Third kind in the code, without a new tab | All the present tests pass, and nothing changes in the window |
+| 2 (written) | The tab, read-only. Missing: "open the folder of the file", the number of the tasks that start at sign-in in the status bar, and the comparison with Settings in the virtual machine | It shows the same entries and states as Windows Settings on the test PCs, plus those that Settings leaves out |
 | 3 | Turning on and off, in a branch until the tests pass | The [tests](#tests) below pass in the virtual machine |
 
-**The other parts are written in the branch `startup-tab`.**
+**The work is in the branch `startup-tab`.**
 
 ## Tests
 

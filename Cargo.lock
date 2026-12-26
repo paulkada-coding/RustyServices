@@ -6158,6 +6158,7 @@ dependencies = [
  "rsvc-engine",
  "rsvc-platform",
  "rsvc-services",
+ "rsvc-startup",
  "rsvc-tasks",
  "winresource",
 ]

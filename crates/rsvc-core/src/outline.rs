@@ -1,8 +1,9 @@
-//! The three ways of seeing the services or the tasks: in sections, flat, or as a tree. [`crate::view`] says which entries are shown and in
+//! The three ways of seeing the entries of one kind: in sections, flat, or as a tree. [`crate::view`] says which entries are shown and in
 //! what order; here they get headings, folders and parents, and what is closed is left out.
 
 use crate::{
     row::{EntryId, EntryKind, Row},
+    startup::StartupPlace,
     text::fold,
     view::{Sort, SortKey},
 };
@@ -28,19 +29,30 @@ impl View {
 pub enum Section {
     Services,
     Tasks,
+    Startup,
     WindowsServices,
     WindowsTasks,
+    WindowsStartup,
 }
 
 impl Section {
-    pub const ALL: [Self; 4] = [Self::Services, Self::Tasks, Self::WindowsServices, Self::WindowsTasks];
+    pub const ALL: [Self; 6] = [
+        Self::Services,
+        Self::Tasks,
+        Self::Startup,
+        Self::WindowsServices,
+        Self::WindowsTasks,
+        Self::WindowsStartup,
+    ];
 
     fn of(row: &Row) -> Self {
         match (row.id.kind(), row.is_windows) {
             (EntryKind::Service, false) => Self::Services,
             (EntryKind::Task, false) => Self::Tasks,
+            (EntryKind::Startup, false) => Self::Startup,
             (EntryKind::Service, true) => Self::WindowsServices,
             (EntryKind::Task, true) => Self::WindowsTasks,
+            (EntryKind::Startup, true) => Self::WindowsStartup,
         }
     }
 }
@@ -51,6 +63,8 @@ pub enum Branch {
     Section(Section),
     /// A folder of tasks, with its full path.
     Folder(Arc<str>),
+    /// Where startup apps are written.
+    Place(StartupPlace),
     /// A service that others depend on, by the key of its row.
     Entry(u64),
 }
@@ -108,6 +122,7 @@ impl Outline {
             View::Tree => {
                 outline.add_services(rows, order, layout, place);
                 outline.add_tasks(rows, order, sort, layout);
+                outline.add_startup(rows, order, layout);
             }
         }
         outline
@@ -193,6 +208,16 @@ impl Outline {
         self.add_folder(root, 0, sort, layout);
     }
 
+    fn add_startup(&mut self, rows: &[Row], order: &[usize], layout: &Layout) {
+        for place in StartupPlace::ALL {
+            let is_here = |ix: &usize| matches!(&rows[*ix].id, EntryId::Startup(id) if id.place == place);
+            let members: Vec<usize> = order.iter().copied().filter(is_here).collect();
+            if !members.is_empty() && self.add_heading(Branch::Place(place), members.len(), 0, layout) {
+                self.lines.extend(members.into_iter().map(|ix| entry(ix, 1)));
+            }
+        }
+    }
+
     /// Folders come before tasks. They have only a name, so the other columns do not move them.
     fn add_folder(&mut self, folder: Folder, depth: usize, sort: Sort, layout: &Layout) {
         let mut folders: Vec<Folder> = folder.folders.into_values().collect();
@@ -259,7 +284,7 @@ fn shown_parents(rows: &[Row], order: &[usize], place: impl Fn(&Row) -> Option<P
 fn parents(rows: &[Row]) -> Vec<Option<usize>> {
     let services = rows.iter().enumerate().filter_map(|(ix, row)| match &row.id {
         EntryId::Service(name) => Some((name.0.to_lowercase(), ix)),
-        EntryId::Task(_) => None,
+        EntryId::Task(_) | EntryId::Startup(_) => None,
     });
     let services: HashMap<String, usize> = services.collect();
     let mut parents: Vec<Option<usize>> =
@@ -296,6 +321,22 @@ mod tests {
     };
 
     const BY_NAME: Sort = Sort { key: SortKey::Name, descending: false };
+
+    #[test]
+    fn startup_apps_are_under_the_place_where_they_are_written() {
+        let mut rows = Rows::default();
+        rows.update(&Demo::new(3, 3, 7).with_startup(22).snapshot());
+        let mut query = Query::default();
+        query.set_kind(EntryKind::Startup);
+        let order = arrange(rows.list(), &query, BY_NAME).order;
+        assert_eq!(order.len(), 22);
+        let layout = Layout { view: View::Tree, ..Default::default() };
+        let outline = Outline::new(rows.list(), &order, BY_NAME, &layout, None);
+        let places: Vec<_> = outline.lines.iter().filter_map(|line| line.branch.clone()).collect();
+        assert_eq!(places, StartupPlace::ALL.map(Branch::Place));
+        assert!(outline.lines.iter().filter(|line| line.branch.is_some()).all(|line| line.count == 2));
+        assert_eq!(outline.lines.len(), 22 + places.len());
+    }
 
     /// The services are named "a", "b"... and need those written after the colon.
     fn snapshot(services: &[&str], tasks: &[&str]) -> Snapshot {

@@ -58,6 +58,40 @@ impl StartupPlace {
         matches!(self, Self::UserOnce | Self::PcOnce | Self::PcOnce32)
     }
 
+    /// For a heading, among those of the other places.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::UserRun => "Registry, for you",
+            Self::UserFolder => "Startup folder, for you",
+            Self::Package => "Packaged apps",
+            Self::PcRun => "Registry, for everyone",
+            Self::PcRun32 => "Registry, for everyone (32 bit)",
+            Self::PcFolder => "Startup folder, for everyone",
+            Self::UserOnce => "Only once, for you",
+            Self::PcOnce => "Only once, for everyone",
+            Self::PcOnce32 => "Only once, for everyone (32 bit)",
+            Self::UserPolicy => "Policy, for you",
+            Self::PcPolicy => "Policy, for everyone",
+        }
+    }
+
+    /// Where to look for it without this app.
+    pub fn written_in(self) -> &'static str {
+        match self {
+            Self::UserRun => r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+            Self::UserFolder => "Your Startup folder (shell:startup)",
+            Self::Package => "The manifest of the app",
+            Self::PcRun => r"HKLM\Software\Microsoft\Windows\CurrentVersion\Run",
+            Self::PcRun32 => r"HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run",
+            Self::PcFolder => "The Startup folder of everyone (shell:common startup)",
+            Self::UserOnce => r"HKCU\Software\Microsoft\Windows\CurrentVersion\RunOnce",
+            Self::PcOnce => r"HKLM\Software\Microsoft\Windows\CurrentVersion\RunOnce",
+            Self::PcOnce32 => r"HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce",
+            Self::UserPolicy => r"HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run",
+            Self::PcPolicy => r"HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run",
+        }
+    }
+
     /// Windows has a place to write that an entry of this one is off. It has none for what starts once, or was decided by
     /// an administrator with a policy.
     pub fn has_switch(self) -> bool {
@@ -83,7 +117,7 @@ impl fmt::Display for StartupId {
 pub enum StartupState {
     On,
     Off {
-        /// In UTC. `None` when Windows did not write it.
+        /// In UTC as Windows wrote it, in local time in a [`StartupEntry`]. `None` when it did not write it.
         since: Option<LocalTime>,
     },
     /// An administrator decided for everybody: it cannot be changed from here.
@@ -163,10 +197,22 @@ pub struct StartupEntry {
 }
 
 impl StartupEntry {
+    /// The program is not there any more. `None` if it is not known.
+    pub fn is_missing(&self) -> Option<bool> {
+        match &self.provenance {
+            Loadable::Ready(_) => Some(false),
+            Loadable::Failed(problem) if problem.code == FILE_NOT_FOUND => Some(true),
+            _ => None,
+        }
+    }
+
     pub fn can_change(&self) -> bool {
         self.id.place.has_switch() && self.state.ready().is_some_and(|state| state.can_change())
     }
 }
+
+/// The number that Windows gives to this error.
+pub const FILE_NOT_FOUND: u32 = 2;
 
 /// A part of the list, with what is missing from it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -178,14 +224,37 @@ pub struct StartupList {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnreadablePlace {
     pub place: StartupPlace,
-    /// Which key, folder or package.
+    /// Which key or folder. For a packaged app its family, or nothing if none of them could be read.
     pub name: Arc<str>,
     pub error: SourceError,
+}
+
+impl UnreadablePlace {
+    /// Whether the entry could still be there, although it was not found.
+    pub fn covers(&self, id: &StartupId) -> bool {
+        self.place == id.place
+            && (self.place != StartupPlace::Package
+                || self.name.is_empty()
+                || id.name.rsplit_once('\\').is_some_and(|(family, _)| *family == *self.name))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_could_not_be_read_covers_only_its_entries() {
+        let id = |place, name: &str| StartupId { place, name: name.into() };
+        let unreadable =
+            |place, name: &str| UnreadablePlace { place, name: name.into(), error: SourceError::Denied };
+        let key = unreadable(StartupPlace::PcRun, "Run");
+        assert!(key.covers(&id(StartupPlace::PcRun, "A")) && !key.covers(&id(StartupPlace::UserRun, "A")));
+        let app = id(StartupPlace::Package, r"Chat_1a\Start");
+        assert!(unreadable(StartupPlace::Package, "Chat_1a").covers(&app));
+        assert!(!unreadable(StartupPlace::Package, "Other_1a").covers(&app));
+        assert!(unreadable(StartupPlace::Package, "").covers(&app), "none could be read");
+    }
 
     const OFF: StartupState = StartupState::Off { since: None };
 

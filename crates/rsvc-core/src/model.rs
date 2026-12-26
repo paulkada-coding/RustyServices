@@ -3,6 +3,7 @@
 use crate::{
     history::History,
     source::{Problem, SourceError, UnreadableFolder},
+    startup::{StartupEntry, UnreadablePlace},
     task_draft::{TaskDraft, Uneditable},
     time::LocalTime,
 };
@@ -426,6 +427,8 @@ pub struct Progress {
     pub problem: Option<SourceError>,
     /// Folders of tasks whose content is unknown.
     pub unreadable_folders: Vec<UnreadableFolder>,
+    /// The same for the startup apps.
+    pub unreadable_places: Vec<UnreadablePlace>,
 }
 
 /// The changes made from this app.
@@ -510,6 +513,7 @@ pub struct Snapshot {
     pub revision: u64,
     pub services: Vec<Arc<Service>>,
     pub tasks: Vec<Arc<Task>>,
+    pub startup: Vec<Arc<StartupEntry>>,
     /// The processes of the services.
     pub processes: Loadable<Arc<Processes>>,
     /// Only `reading` and `stalled` are used.
@@ -518,6 +522,7 @@ pub struct Snapshot {
     pub own: Own,
     pub services_progress: Progress,
     pub tasks_progress: Progress,
+    pub startup_progress: Progress,
 }
 
 #[cfg(test)]

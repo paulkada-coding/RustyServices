@@ -9,7 +9,7 @@ use crate::{
         StartType, TaskDefinition, TaskPath, TaskStatus,
     },
     protocol::Answer,
-    startup::StartupList,
+    startup::{StartupList, StartupPlace},
     task_draft::{Program, TaskDraft},
 };
 use serde::{Deserialize, Serialize};
@@ -98,6 +98,8 @@ pub trait StartupSource {
 pub trait OriginSource {
     fn service(&mut self, name: &ServiceName, command: &str) -> Result<Provenance, SourceError>;
     fn task(&mut self, path: &TaskPath, actions: &[Action]) -> Result<Provenance, SourceError>;
+    /// If its program is not there, the error has the number [`FILE_NOT_FOUND`](crate::startup::FILE_NOT_FOUND).
+    fn startup(&mut self, place: StartupPlace, command: &str) -> Result<Provenance, SourceError>;
 }
 
 #[cfg(test)]

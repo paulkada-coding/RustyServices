@@ -15,10 +15,22 @@ pub enum Filter {
     Automatic,
     Failed,
     Disabled,
+    /// Its program does not exist any more.
+    Missing,
 }
 
 impl Filter {
-    pub const ALL: [Self; 4] = [Self::Running, Self::Automatic, Self::Failed, Self::Disabled];
+    pub const ALL: [Self; 5] = [Self::Running, Self::Automatic, Self::Failed, Self::Disabled, Self::Missing];
+
+    /// Those that make sense for a kind: the others would always say that nothing is known.
+    pub fn of(kind: EntryKind) -> &'static [Self] {
+        match kind {
+            EntryKind::Service | EntryKind::Task => {
+                &[Self::Running, Self::Automatic, Self::Failed, Self::Disabled]
+            }
+            EntryKind::Startup => &[Self::Automatic, Self::Disabled, Self::Missing],
+        }
+    }
 
     /// `None` when the answer is not known.
     fn accepts(self, row: &Row) -> Option<bool> {
@@ -27,6 +39,7 @@ impl Filter {
             Self::Automatic => row.facts.automatic,
             Self::Failed => row.facts.failed,
             Self::Disabled => row.facts.disabled,
+            Self::Missing => row.facts.missing,
         }
     }
 }
@@ -41,6 +54,12 @@ pub struct Query {
 }
 
 impl Query {
+    /// The filter stays, if the new kind has it too.
+    pub fn set_kind(&mut self, kind: EntryKind) {
+        self.kind = kind;
+        self.filter = self.filter.filter(|filter| Filter::of(kind).contains(filter));
+    }
+
     /// Every word has to be found, in any order.
     pub fn set_search(&mut self, text: &str) {
         self.words = fold(text).split_whitespace().map(Into::into).collect();
@@ -78,7 +97,7 @@ pub struct Counts {
     /// As `all`, only what matches the words of the search.
     pub found: [usize; EntryKind::COUNT],
     /// In the order of [`Filter::ALL`], within the chosen kind.
-    pub filters: [usize; 4],
+    pub filters: [usize; Filter::ALL.len()],
     /// Of the chosen kind.
     pub unreadable: usize,
 }
@@ -112,6 +131,8 @@ pub enum SortKey {
     Cpu,
     LastRun,
     NextRun,
+    Who,
+    MadeBy,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -138,6 +159,8 @@ impl Sort {
             SortKey::Cpu => compare_values(cpu(a), cpu(b)),
             SortKey::LastRun => compare_values(time(&a.last_run), time(&b.last_run)),
             SortKey::NextRun => compare_values(time(&a.next_run), time(&b.next_run)),
+            SortKey::Who => compare_values(a.who, b.who),
+            SortKey::MadeBy => compare_values(a.made_by.ready(), b.made_by.ready()),
         };
         let main = match main {
             Ok(order) if self.descending => order.reverse(),
@@ -220,6 +243,16 @@ mod tests {
         source::Problem,
     };
     use std::sync::Arc;
+
+    #[test]
+    fn a_filter_that_the_other_kind_does_not_have_is_removed() {
+        let mut query = Query { filter: Some(Filter::Disabled), ..Default::default() };
+        query.set_kind(EntryKind::Startup);
+        assert_eq!(query.filter, Some(Filter::Disabled));
+        query.filter = Some(Filter::Missing);
+        query.set_kind(EntryKind::Task);
+        assert_eq!(query.filter, None);
+    }
 
     fn service(
         name: &str,
@@ -336,8 +369,8 @@ mod tests {
         let mut query = Query { filter: Some(Filter::Automatic), ..Default::default() };
         query.set_search("windows");
         let counts = Counts::new(rows.list(), &query);
-        assert_eq!((counts.all, counts.found, counts.unreadable), ([3, 2], [1, 0], 1));
-        assert_eq!(counts.filters, [2, 1, 0, 0]);
+        assert_eq!((counts.all, counts.found, counts.unreadable), ([3, 2, 0], [1, 0, 0], 1));
+        assert_eq!(counts.filters, [2, 1, 0, 0, 0]);
         query.set_search("");
         let lines = arrange(rows.list(), &query, Sort::default());
         assert_eq!(names(rows.list(), &lines), ["Ora di Windows"]);
@@ -345,7 +378,7 @@ mod tests {
         query.kind = EntryKind::Task;
         assert_eq!(arrange(rows.list(), &query, Sort::default()).undecided, 2, "still loading");
         let counts = Counts::new(rows.list(), &query);
-        assert_eq!((counts.found, counts.unreadable, counts.filters), ([3, 2], 0, [0, 0, 1, 0]));
+        assert_eq!((counts.found, counts.unreadable, counts.filters), ([3, 2, 0], 0, [0, 0, 1, 0, 0]));
     }
 
     #[test]
@@ -364,7 +397,7 @@ mod tests {
         assert_eq!((lines.order.len(), lines.hidden), (2, 1));
         assert!(!lines.order.contains(&0));
         let counts = Counts::new(rows.list(), &query);
-        assert_eq!(counts.all, [2, 1]);
+        assert_eq!(counts.all, [2, 1, 0]);
         let query = Query { kind: EntryKind::Task, ..query };
         assert_eq!(arrange(rows.list(), &query, Sort::default()).hidden, 0);
     }

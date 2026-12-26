@@ -80,6 +80,7 @@ impl<S: ServiceControl, T: TaskControl> Executor<S, T> {
         let snapshot = match first.entry() {
             EntryId::Service(_) => self.read_services()?,
             EntryId::Task(path) => self.read_task(path),
+            EntryId::Startup(_) => return Ok(Err(Refusal::Invalid)),
         };
         if let Err(refusal) = change::verify(&snapshot, commands) {
             return Ok(Err(refusal));

@@ -12,6 +12,7 @@ use rsvc_core::{
     },
     row::EntryId,
     source::{ChangeError, HelperEvent, Problem, SourceError, UnreadableFolder},
+    startup::{StartupEntry, StartupId, StartupList, StartupPlace, UnreadablePlace},
 };
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
@@ -46,10 +47,30 @@ pub enum TaskReply {
     Definition(TaskPath, Read<Box<TaskDefinition>>),
 }
 
+/// The two parts of the startup apps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartupJob {
+    /// The registry and the folders.
+    Places,
+    /// Slower.
+    Packages,
+}
+
+impl StartupJob {
+    const ALL: [Self; 2] = [Self::Places, Self::Packages];
+
+    fn has(self, place: StartupPlace) -> bool {
+        (self == Self::Packages) == (place == StartupPlace::Package)
+    }
+}
+
+pub struct StartupReply(pub StartupJob, pub StartupList);
+
 /// Who made an entry. It needs what was read before: the command, or the actions.
 pub enum OriginJob {
     Service(ServiceName, String),
     Task(TaskPath, Vec<Action>),
+    Startup(StartupId, Arc<str>),
 }
 
 pub struct OriginReply(pub EntryId, pub Read<Provenance>);
@@ -103,6 +124,11 @@ struct TaskSlot {
     walk: u64,
 }
 
+struct StartupSlot {
+    entry: Arc<StartupEntry>,
+    origin: Due,
+}
+
 /// A job given to a worker that has not answered yet.
 struct InFlight {
     since: Instant,
@@ -121,6 +147,7 @@ pub struct Plan {
     timing: Timing,
     services: BTreeMap<ServiceName, ServiceSlot>,
     tasks: BTreeMap<TaskPath, TaskSlot>,
+    startup: BTreeMap<StartupId, StartupSlot>,
     processes: Loadable<Arc<Processes>>,
     /// The number of this process.
     own_process: u32,
@@ -145,6 +172,9 @@ pub struct Plan {
 
     service_job: Option<InFlight>,
     task_jobs: Vec<Option<InFlight>>,
+    /// Still to be read. There is no timer: these entries change rarely.
+    startup_due: VecDeque<StartupJob>,
+    startup_job: Option<InFlight>,
     origin_job: Option<InFlight>,
 
     changes: Changes,
@@ -156,7 +186,8 @@ pub struct Plan {
     origins_progress: Progress,
     services_progress: Progress,
     tasks_progress: Progress,
-    last_progress: Option<[Progress; 3]>,
+    startup_progress: Progress,
+    last_progress: Option<[Progress; 4]>,
     changed: bool,
     published: Option<Instant>,
     revision: u64,
@@ -169,6 +200,7 @@ impl Plan {
             timing,
             services: BTreeMap::new(),
             tasks: BTreeMap::new(),
+            startup: BTreeMap::new(),
             processes: Loadable::Pending,
             own_process,
             own: Own::default(),
@@ -187,6 +219,8 @@ impl Plan {
             deleted: HashSet::new(),
             service_job: None,
             task_jobs: (0..task_workers).map(|_| None).collect(),
+            startup_due: StartupJob::ALL.into(),
+            startup_job: None,
             origin_job: None,
             changes: Changes::default(),
             change_jobs: [ChangeJob::Read].into(),
@@ -194,7 +228,8 @@ impl Plan {
             reconciled: HashSet::new(),
             origins_progress: reading.clone(),
             services_progress: reading.clone(),
-            tasks_progress: reading,
+            tasks_progress: reading.clone(),
+            startup_progress: reading,
             last_progress: None,
             changed: false,
             published: None,
@@ -266,6 +301,7 @@ impl Plan {
         }
         // The tasks are read again as the walk finds them.
         self.walk_due = true;
+        self.startup_due = StartupJob::ALL.into();
     }
 
     fn read_selected(&mut self, now: Instant) {
@@ -282,7 +318,7 @@ impl Plan {
                     slot.definition = slot.definition.or_quietly();
                 }
             }
-            None => {}
+            Some(EntryId::Startup(_)) | None => {}
         }
     }
 
@@ -302,7 +338,7 @@ impl Plan {
         } else {
             let preferred = self.selected.iter().chain(&self.shown).filter_map(|entry| match entry {
                 EntryId::Service(name) => Some(name),
-                EntryId::Task(_) => None,
+                EntryId::Task(_) | EntryId::Startup(_) => None,
             });
             let name = preferred
                 .chain(self.services.keys())
@@ -325,6 +361,17 @@ impl Plan {
         Some((worker, job))
     }
 
+    pub fn next_startup_job(&mut self, now: Instant) -> Option<StartupJob> {
+        // The names of the services come before everything else: they are the first thing to be seen.
+        let has_names = self.services_progress.listed || self.services_progress.problem.is_some();
+        if !self.visible || !has_names || self.startup_job.is_some() {
+            return None;
+        }
+        let job = self.startup_due.pop_front()?;
+        self.startup_job = Some(InFlight::new(now, true));
+        Some(job)
+    }
+
     pub fn next_origin_job(&mut self, now: Instant) -> Option<OriginJob> {
         if !self.visible || self.origin_job.is_some() {
             return None;
@@ -344,6 +391,7 @@ impl Plan {
             let job = match entry {
                 EntryId::Service(name) => self.services.get_mut(name).and_then(ServiceSlot::take_origin),
                 EntryId::Task(path) => self.tasks.get_mut(path).and_then(TaskSlot::take_origin),
+                EntryId::Startup(id) => self.startup.get_mut(id).and_then(StartupSlot::take_origin),
             };
             if job.is_some() {
                 return job;
@@ -353,6 +401,7 @@ impl Plan {
             .values_mut()
             .find_map(ServiceSlot::take_origin)
             .or_else(|| self.tasks.values_mut().find_map(TaskSlot::take_origin))
+            .or_else(|| self.startup.values_mut().find_map(StartupSlot::take_origin))
     }
 
     fn choose_task_job(&mut self, now: Instant) -> Option<(TaskJob, bool)> {
@@ -497,7 +546,56 @@ impl Plan {
                 }
             }
             EntryId::Task(path) => self.update_task(&path, |task| &mut task.provenance, provenance),
+            EntryId::Startup(id) => {
+                if let Some(slot) = self.startup.get_mut(&id)
+                    && slot.entry.provenance != provenance
+                {
+                    Arc::make_mut(&mut slot.entry).provenance = provenance;
+                    self.changed = true;
+                }
+            }
         }
+    }
+
+    pub fn startup_reply(&mut self, reply: StartupReply) {
+        self.startup_job = None;
+        let StartupReply(part, StartupList { entries, unreadable }) = reply;
+        let found: HashSet<StartupId> = entries.iter().map(|entry| entry.id.clone()).collect();
+        let before = self.startup.len();
+        // What was not found is gone, unless this time its place could not be read.
+        self.startup.retain(|id, _| {
+            !part.has(id.place) || found.contains(id) || unreadable.iter().any(|place| place.covers(id))
+        });
+        self.changed |= self.startup.len() != before;
+        for entry in entries {
+            self.startup_found(entry);
+        }
+        let places: &mut Vec<UnreadablePlace> = &mut self.startup_progress.unreadable_places;
+        places.retain(|place| !part.has(place.place));
+        places.extend(unreadable);
+        self.startup_progress.listed |= part == StartupJob::Packages;
+    }
+
+    fn startup_found(&mut self, mut entry: StartupEntry) {
+        let before = self.startup.get(&entry.id).map(|slot| slot.entry.clone());
+        // Who made a packaged app is already known, and without the command there is nothing to check.
+        let mut origin = Due::No;
+        if entry.runs.is_unreadable() {
+            entry.provenance = entry.runs.map(|_| unreachable!("it is unreadable"));
+        } else if entry.provenance.is_pending() {
+            origin = Due::WithAll;
+            if let Some(before) = before.as_ref().filter(|before| before.runs == entry.runs) {
+                entry.provenance = before.provenance.clone();
+            }
+        }
+        let entry = match before {
+            Some(before) if *before == entry => before,
+            _ => {
+                self.changed = true;
+                Arc::new(entry)
+            }
+        };
+        self.startup.insert(entry.id.clone(), StartupSlot { entry, origin });
     }
 
     pub fn change_reply(&mut self, reply: ChangeReply, now: Instant) {
@@ -580,6 +678,7 @@ impl Plan {
                     }
                 }
                 EntryId::Task(path) => self.task_touched(path, command, &record.outcome),
+                EntryId::Startup(_) => {}
             }
         }
     }
@@ -787,10 +886,12 @@ impl Plan {
             revision: self.revision,
             services: self.services.values().map(|slot| slot.entry.clone()).collect(),
             tasks: self.tasks.values().map(|slot| slot.entry.clone()).collect(),
+            startup: self.startup.values().map(|slot| slot.entry.clone()).collect(),
             processes: self.processes.clone(),
             origins_progress: self.origins_progress.clone(),
             services_progress: self.services_progress.clone(),
             tasks_progress: self.tasks_progress.clone(),
+            startup_progress: self.startup_progress.clone(),
             changes: self.changes.clone(),
             own: self.own.clone(),
         };
@@ -817,21 +918,29 @@ impl Plan {
             stalled: self.task_jobs.iter().flatten().any(is_stalled),
             ..self.tasks_progress.clone()
         };
+        let startup = Progress {
+            reading: !self.startup_due.is_empty() || self.startup_job.is_some(),
+            stalled: self.startup_job.as_ref().is_some_and(is_stalled),
+            ..self.startup_progress.clone()
+        };
         let origins = Progress {
             // An origin can be asked only after the rest of its entry.
             reading: services.reading
                 || tasks.reading
+                || startup.reading
                 || self.origin_job.as_ref().is_some_and(|job| job.with_all)
                 || self.services.values().any(|slot| slot.origin == Due::WithAll)
-                || self.tasks.values().any(|slot| slot.origin == Due::WithAll),
+                || self.tasks.values().any(|slot| slot.origin == Due::WithAll)
+                || self.startup.values().any(|slot| slot.origin == Due::WithAll),
             stalled: self.origin_job.as_ref().is_some_and(is_stalled),
             ..Default::default()
         };
         self.services_progress = services.clone();
         self.tasks_progress = tasks.clone();
+        self.startup_progress = startup.clone();
         self.origins_progress = origins.clone();
         // Before the first answer there is nothing to show.
-        let progress = Some([services, tasks, origins]);
+        let progress = Some([services, tasks, startup, origins]);
         if self.last_progress != progress {
             self.changed |= self.last_progress.is_some();
             self.last_progress = progress;
@@ -848,7 +957,8 @@ impl Plan {
         if !self.visible {
             return publication;
         }
-        let running_jobs = || self.task_jobs.iter().chain([&self.service_job, &self.origin_job]).flatten();
+        let others = [&self.service_job, &self.startup_job, &self.origin_job];
+        let running_jobs = || self.task_jobs.iter().chain(others).flatten();
         let list = self.service_job.is_none().then_some(self.list_at);
         let free_worker = self.task_jobs.iter().any(Option::is_none);
         let running = (free_worker && !self.walking).then_some(self.running_at);
@@ -893,6 +1003,14 @@ impl ServiceSlot {
         let config = self.entry.config.ready()?;
         let with_all = self.origin.take()?;
         Some((OriginJob::Service(self.entry.status.name.clone(), config.command.clone()), with_all))
+    }
+}
+
+impl StartupSlot {
+    fn take_origin(&mut self) -> Option<(OriginJob, bool)> {
+        let runs = self.entry.runs.ready()?;
+        let with_all = self.origin.take()?;
+        Some((OriginJob::Startup(self.entry.id.clone(), runs.clone()), with_all))
     }
 }
 

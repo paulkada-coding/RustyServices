@@ -34,6 +34,13 @@ const TABS: [[(SortKey, &str, f32); COLUMNS]; EntryKind::COUNT] = [
         (SortKey::LastRun, text::COLUMN_LAST_RUN, 130.),
         (SortKey::NextRun, text::COLUMN_NEXT_RUN, 130.),
     ],
+    [
+        (SortKey::Name, text::COLUMN_NAME, 300.),
+        (SortKey::State, text::COLUMN_STATE, 115.),
+        (SortKey::Starts, text::COLUMN_STARTS, 105.),
+        (SortKey::Who, text::COLUMN_WHO, 90.),
+        (SortKey::MadeBy, text::COLUMN_MADE_BY, 240.),
+    ],
 ];
 
 /// How much further in the lines are for each level; also the room of the arrow that opens and closes.
@@ -109,7 +116,8 @@ impl EntryList {
     pub fn update(&mut self, snapshot: &Snapshot) {
         let shown: Vec<u64> = self.lines.order.iter().map(|&ix| self.rows.list()[ix].key).collect();
         self.rows.update(snapshot);
-        self.incomplete = !snapshot.services_progress.listed || !snapshot.tasks_progress.listed;
+        let progress = [&snapshot.services_progress, &snapshot.tasks_progress, &snapshot.startup_progress];
+        self.incomplete = progress.iter().any(|progress| !progress.listed);
         self.counts = Counts::new(self.rows.list(), &self.query);
         let sorted_out = !self.incomplete && !snapshot.origins_progress.reading;
         // Only once, and even under the pointer: the window often opens there, and the sections would stay wrong.
@@ -266,6 +274,11 @@ impl EntryList {
             SortKey::NextRun => {
                 text::loadable(&row.next_run, |time| text::time_or(*time, text::NOTHING)).into()
             }
+            SortKey::Who => row.who.unwrap_or(text::NOTHING).into(),
+            SortKey::MadeBy => match &row.made_by {
+                Loadable::Ready(name) => name.clone().into(),
+                name => text::loadable(name, |name| name.to_string()).into(),
+            },
         }
     }
 }
@@ -527,6 +540,8 @@ impl TableDelegate for EntryList {
             }
             SortKey::LastRun => row.last_run.ready().is_some_and(Option::is_some),
             SortKey::NextRun => row.next_run.ready().is_some_and(Option::is_some),
+            SortKey::Who => row.who.is_some(),
+            SortKey::MadeBy => row.made_by.ready().is_some(),
         };
         let load = row.load.ready().copied().flatten();
         let heat = load.map_or(0., |load| match key {
@@ -552,7 +567,7 @@ impl TableDelegate for EntryList {
             _ => return div().truncate().child(label).into_any_element(),
         };
         let color = match state {
-            EntryState::Running => theme.success,
+            EntryState::Running | EntryState::On => theme.success,
             EntryState::Failed => theme.danger,
             _ => theme.muted_foreground,
         };

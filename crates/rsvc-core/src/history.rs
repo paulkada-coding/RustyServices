@@ -61,6 +61,8 @@ impl Record {
             return Some(self.outcome.clone());
         }
         let still_reading = |command: &Command| match command.entry() {
+            // They cannot be changed yet.
+            crate::row::EntryId::Startup(_) => false,
             crate::row::EntryId::Service(name) => {
                 let service = snapshot.services.iter().find(|service| service.status.name == name);
                 service.map_or(!snapshot.services_progress.listed, |service| service.config.is_pending())

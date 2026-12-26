@@ -6,6 +6,7 @@ use rsvc_core::{
     model::*,
     protocol::Answer,
     source::{ChangeError, Problem, SourceError, UnreadableFolder},
+    startup::{StartupEntry, StartupId, StartupList, StartupPlace, StartupState, UnreadablePlace},
     task_draft::{Program, RunAs, TaskDraft, TaskOptions, Uneditable},
 };
 use std::{
@@ -31,6 +32,9 @@ struct State {
     tasks: BTreeMap<&'static str, TaskState>,
     task_errors: HashMap<&'static str, SourceError>,
     unreadable_folder: Option<&'static str>,
+    /// With what they run.
+    startup: BTreeMap<(StartupPlace, &'static str), &'static str>,
+    unreadable_place: Option<StartupPlace>,
     scheduler_down: bool,
     /// Every call to the tasks waits while this is set.
     tasks_blocked: bool,
@@ -120,6 +124,40 @@ impl ServiceSource for Fake {
     }
 }
 
+impl Fake {
+    fn startup_list(&self, call: &str, is_here: fn(StartupPlace) -> bool) -> StartupList {
+        let mut state = self.0.lock();
+        state.calls.push(call.into());
+        let broken = state.unreadable_place.filter(|place| is_here(*place));
+        let here = state.startup.iter().filter(|((place, _), _)| is_here(*place) && Some(*place) != broken);
+        let entry = |((place, name), runs): (&(StartupPlace, &'static str), &&'static str)| StartupEntry {
+            id: StartupId { place: *place, name: (*name).into() },
+            title: (*name).into(),
+            runs: Loadable::Ready((*runs).into()),
+            state: Loadable::Ready(StartupState::On),
+            provenance: Loadable::Pending,
+        };
+        StartupList {
+            entries: here.map(entry).collect(),
+            unreadable: Vec::from_iter(broken.map(|place| UnreadablePlace {
+                place,
+                name: "".into(),
+                error: SourceError::Denied,
+            })),
+        }
+    }
+}
+
+impl StartupSource for Fake {
+    fn places(&mut self) -> StartupList {
+        self.startup_list("places", |place| place != StartupPlace::Package)
+    }
+
+    fn packages(&mut self) -> StartupList {
+        self.startup_list("packages", |place| place == StartupPlace::Package)
+    }
+}
+
 impl TaskSource for Fake {
     fn paths(&mut self, found: &mut dyn FnMut(TaskPath)) -> Result<Vec<UnreadableFolder>, SourceError> {
         let state = self.0.task_call("walk".into())?;
@@ -185,6 +223,11 @@ impl OriginSource for Fake {
         self.origin_call(format!("origin {path}"));
         let [Action::Retired(file)] = actions else { panic!("{actions:?}") };
         Ok(Provenance { origin: Origin::Unsigned, file: file.as_str().into() })
+    }
+
+    fn startup(&mut self, _: StartupPlace, command: &str) -> Result<Provenance, SourceError> {
+        self.origin_call(format!("origin {command}"));
+        Ok(Provenance { origin: Origin::Unsigned, file: command.into() })
     }
 }
 
@@ -283,10 +326,11 @@ fn quiet() -> Timing {
 
 fn start(world: &Arc<World>, timing: Timing, task_workers: usize) -> Test {
     let (sender, snapshots) = channel();
-    let [a, b, c, d, e, f] = std::array::from_fn(|_| world.clone());
+    let [a, b, c, d, e, f, g] = std::array::from_fn(|_| world.clone());
     let sources = Sources {
         services: Box::new(move || Box::new(Fake(a))),
         processes: Box::new(move || Box::new(Fake(c))),
+        startup: Box::new(move || Box::new(Fake(g))),
         origins: Box::new(move || Box::new(Fake(d))),
         changes: Box::new(move |announce| {
             e.lock().announce = Some(announce);
@@ -318,7 +362,9 @@ impl Test {
 
     fn wait_loaded(&self) -> Snapshot {
         self.wait("everything is read", |snapshot| {
-            [&snapshot.services_progress, &snapshot.tasks_progress].iter().all(|p| p.listed && !p.reading)
+            [&snapshot.services_progress, &snapshot.tasks_progress, &snapshot.startup_progress]
+                .iter()
+                .all(|p| p.listed && !p.reading)
                 && !snapshot.origins_progress.reading
         })
     }
@@ -397,6 +443,30 @@ fn origins_are_asked_with_what_was_read_before() {
     assert_eq!(asked(), 2);
     test.engine.send(Request::Refresh);
     wait_until("they are asked again", || asked() == 4);
+}
+
+#[test]
+fn startup_apps_are_read_in_two_parts_and_then_checked() {
+    let world = World::new(&["A"], &[]);
+    let place = StartupPlace::UserRun;
+    world.lock().startup =
+        [((place, "Chat"), "chat.exe"), ((StartupPlace::Package, r"App\Start"), "app.exe")].into();
+    let test = start(&world, quiet(), 1);
+    let done = test.wait_loaded();
+    assert_eq!(done.startup.len(), 2);
+    assert!(done.startup.iter().all(|entry| entry.provenance.ready().is_some()));
+    let calls = world.lock().calls.clone();
+    let position = |call: &str| calls.iter().position(|other| other == call).unwrap();
+    assert!(position("list") < position("places") && position("places") < position("packages"));
+    // One is gone, and one is not known: it stays.
+    world.lock().startup.clear();
+    world.lock().unreadable_place = Some(StartupPlace::Package);
+    test.engine.send(Request::Refresh);
+    let left = test.wait("the first one is gone", |snapshot| {
+        snapshot.startup.len() == 1 && !snapshot.startup_progress.reading
+    });
+    assert_eq!(left.startup[0].id.place, StartupPlace::Package);
+    assert_eq!(left.startup_progress.unreadable_places.len(), 1);
 }
 
 #[test]

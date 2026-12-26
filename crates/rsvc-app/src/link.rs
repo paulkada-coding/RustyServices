@@ -38,6 +38,7 @@ impl Link {
         let sources = Sources {
             services: Box::new(|| Box::new(rsvc_services::WindowsServices::default())),
             processes: Box::new(|| Box::new(rsvc_platform::process::WindowsProcesses::default())),
+            startup: Box::new(|| Box::new(rsvc_startup::WindowsStartup::default())),
             origins: Box::new(|| Box::new(rsvc_platform::origin::WindowsOrigins::default())),
             changes: Box::new(|announce| {
                 Box::new(Router::new(WindowsTasks::default(), Helper::new(announce)))

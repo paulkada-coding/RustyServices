@@ -1,10 +1,11 @@
-//! What the list shows for one entry, whether it is a service or a scheduled task.
+//! What the list shows for one entry, whether it is a service, a scheduled task or a startup app.
 
 use crate::{
     model::{
         Dependency, LastResult, Loadable, Origin, Processes, Provenance, Service, ServiceConfig, ServiceName,
         ServiceState, Snapshot, StartType, Task, TaskPath, TaskState, TaskStatus,
     },
+    startup::{StartupEntry, StartupId, StartupState},
     text::fold,
     time::LocalTime,
     words,
@@ -16,6 +17,7 @@ use std::{collections::HashMap, sync::Arc};
 pub enum EntryId {
     Service(ServiceName),
     Task(TaskPath),
+    Startup(StartupId),
 }
 
 impl EntryId {
@@ -23,6 +25,7 @@ impl EntryId {
         match self {
             Self::Service(_) => EntryKind::Service,
             Self::Task(_) => EntryKind::Task,
+            Self::Startup(_) => EntryKind::Startup,
         }
     }
 }
@@ -32,10 +35,12 @@ pub enum EntryKind {
     #[default]
     Service,
     Task,
+    /// Starts when the user signs in.
+    Startup,
 }
 
 impl EntryKind {
-    pub const ALL: [Self; 2] = [Self::Service, Self::Task];
+    pub const ALL: [Self; 3] = [Self::Service, Self::Task, Self::Startup];
     /// For what is kept once for each kind, in the order of [`Self::ALL`].
     pub const COUNT: usize = Self::ALL.len();
 
@@ -48,6 +53,7 @@ impl EntryKind {
         match self {
             Self::Service => "Service",
             Self::Task => "Task",
+            Self::Startup => "Startup app",
         }
     }
 }
@@ -62,8 +68,12 @@ pub enum EntryState {
     Paused,
     Queued,
     Ready,
+    /// Of a startup app: Windows starts it. Whether it is running now is not known.
+    On,
     Stopped,
     Disabled,
+    Off,
+    OffByPolicy,
     Unknown,
 }
 
@@ -77,8 +87,11 @@ impl EntryState {
             Self::Paused => "Paused",
             Self::Queued => "Queued",
             Self::Ready => "Ready",
+            Self::On => "On",
             Self::Stopped => "Stopped",
             Self::Disabled => "Disabled",
+            Self::Off => "Off",
+            Self::OffByPolicy => "Off, by policy",
             Self::Unknown => "Unknown",
         }
     }
@@ -91,8 +104,9 @@ impl EntryState {
             Self::Running => "●",
             Self::Starting | Self::Stopping | Self::Paused | Self::Queued => "◐",
             Self::Ready => "◷",
+            Self::On => "✓",
             Self::Stopped => "○",
-            Self::Disabled => "⊘",
+            Self::Disabled | Self::Off | Self::OffByPolicy => "⊘",
             Self::Unknown => "?",
         }
     }
@@ -105,6 +119,8 @@ pub struct Facts {
     pub automatic: Option<bool>,
     pub failed: Option<bool>,
     pub disabled: Option<bool>,
+    /// The program does not exist any more. Known only for startup apps.
+    pub missing: Option<bool>,
 }
 
 /// What the process of a service uses.
@@ -131,6 +147,9 @@ pub struct Row {
     /// Only for tasks. `Ready(None)`: never.
     pub last_run: Loadable<Option<LocalTime>>,
     pub next_run: Loadable<Option<LocalTime>>,
+    /// Only for startup apps: for whom it starts.
+    pub who: Option<&'static str>,
+    pub made_by: Loadable<Arc<str>>,
     /// Certainly part of Windows. While the origin is not known, this is false.
     pub is_windows: bool,
     pid: Option<u32>,
@@ -147,6 +166,7 @@ impl Row {
         match entry {
             Entry::Service(service) => Self::service(key, service),
             Entry::Task(task) => Self::task(key, task),
+            Entry::Startup(startup) => Self::startup(key, startup),
         }
     }
 
@@ -169,10 +189,13 @@ impl Row {
                     StartType::Unknown => None,
                     start_type => Some(start_type == StartType::Disabled),
                 }),
+                missing: None,
             },
             load: Loadable::Pending,
             last_run: Loadable::Ready(None),
             next_run: Loadable::Ready(None),
+            who: None,
+            made_by: made_by(&service.provenance),
             is_windows: is_windows(&service.provenance),
             pid: status.pid,
             needs: config.map_or_else(Vec::new, needs),
@@ -207,16 +230,54 @@ impl Row {
                 },
                 failed: status.map(|status| matches!(status.last_result, LastResult::Failed(_))),
                 disabled,
+                missing: None,
             },
             load: Loadable::Ready(None),
             last_run: task.status.map(|status| status.last_run),
             next_run: task.status.map(|status| status.next_run),
+            who: None,
+            made_by: made_by(&task.provenance),
             is_windows: is_windows(&task.provenance),
             pid: None,
             needs: Vec::new(),
             unreadable: task.status.is_unreadable() || task.definition.is_unreadable(),
             folded_name: fold(task.path.name()),
             searchable: searchable([&task.path.0, description, ""]),
+        }
+    }
+
+    fn startup(key: u64, startup: &StartupEntry) -> Self {
+        let place = startup.id.place;
+        let is_on = startup.state.ready().and_then(|state| state.is_on());
+        Self {
+            key,
+            id: EntryId::Startup(startup.id.clone()),
+            name: startup.title.clone(),
+            state: startup.state.map(startup_state),
+            starts: Loadable::Ready(if place.is_once() { "Only once" } else { "At sign-in" }.into()),
+            facts: Facts {
+                // Windows does not say which program came from here.
+                running: None,
+                automatic: is_on,
+                failed: None,
+                disabled: is_on.map(|is_on| !is_on),
+                missing: startup.is_missing(),
+            },
+            load: Loadable::Ready(None),
+            last_run: Loadable::Ready(None),
+            next_run: Loadable::Ready(None),
+            who: Some(if place.is_for_everyone() { "Everyone" } else { "You" }),
+            made_by: made_by(&startup.provenance),
+            is_windows: is_windows(&startup.provenance),
+            pid: None,
+            needs: Vec::new(),
+            unreadable: startup.runs.is_unreadable() || startup.state.is_unreadable(),
+            folded_name: fold(&startup.title),
+            searchable: searchable([
+                &startup.title,
+                &startup.id.name,
+                startup.runs.ready().map_or("", |runs| runs),
+            ]),
         }
     }
 }
@@ -231,6 +292,10 @@ fn needs(config: &ServiceConfig) -> Vec<String> {
 
 fn is_windows(provenance: &Loadable<Provenance>) -> bool {
     provenance.ready().is_some_and(|provenance| provenance.origin == Origin::Windows)
+}
+
+fn made_by(provenance: &Loadable<Provenance>) -> Loadable<Arc<str>> {
+    provenance.map(|provenance| words::origin(&provenance.origin).into())
 }
 
 /// A line break between the texts keeps a word from matching across two of them.
@@ -265,6 +330,15 @@ pub fn task_state(status: &TaskStatus) -> EntryState {
     }
 }
 
+pub fn startup_state(state: &StartupState) -> EntryState {
+    match state {
+        StartupState::On | StartupState::OnByPolicy => EntryState::On,
+        StartupState::Off { .. } => EntryState::Off,
+        StartupState::OffByPolicy => EntryState::OffByPolicy,
+        StartupState::Unknown => EntryState::Unknown,
+    }
+}
+
 /// The same words as the Windows console.
 pub fn start_text(start_type: StartType, trigger_start: bool) -> &'static str {
     match (start_type, trigger_start) {
@@ -285,6 +359,7 @@ pub fn start_text(start_type: StartType, trigger_start: bool) -> &'static str {
 enum Entry {
     Service(Arc<Service>),
     Task(Arc<Task>),
+    Startup(Arc<StartupEntry>),
 }
 
 impl Entry {
@@ -292,6 +367,7 @@ impl Entry {
         match (self, other) {
             (Self::Service(a), Self::Service(b)) => Arc::ptr_eq(a, b),
             (Self::Task(a), Self::Task(b)) => Arc::ptr_eq(a, b),
+            (Self::Startup(a), Self::Startup(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -312,14 +388,19 @@ impl Rows {
 
     pub fn update(&mut self, snapshot: &Snapshot) {
         let mut old: HashMap<u64, Row> = self.list.drain(..).map(|row| (row.key, row)).collect();
-        let mut known = HashMap::with_capacity(snapshot.services.len() + snapshot.tasks.len());
+        let mut known =
+            HashMap::with_capacity(snapshot.services.len() + snapshot.tasks.len() + snapshot.startup.len());
         let services = snapshot
             .services
             .iter()
             .map(|service| (EntryId::Service(service.status.name.clone()), Entry::Service(service.clone())));
         let tasks =
             snapshot.tasks.iter().map(|task| (EntryId::Task(task.path.clone()), Entry::Task(task.clone())));
-        for (id, entry) in services.chain(tasks) {
+        let startup = snapshot
+            .startup
+            .iter()
+            .map(|entry| (EntryId::Startup(entry.id.clone()), Entry::Startup(entry.clone())));
+        for (id, entry) in services.chain(tasks).chain(startup) {
             let before = self.known.get(&id);
             let key = before.map_or_else(
                 || {
@@ -451,9 +532,50 @@ mod tests {
             provenance: Loadable::Denied,
         };
         let row = Row::task(1, &pending);
-        assert_eq!(row.facts, Facts { running: None, automatic: None, failed: None, disabled: None });
+        assert_eq!(
+            row.facts,
+            Facts { running: None, automatic: None, failed: None, disabled: None, missing: None }
+        );
         assert!(row.unreadable && !row.is_windows);
         assert_eq!(row.starts, Loadable::Denied);
+    }
+
+    #[test]
+    fn a_startup_app_says_only_what_is_known() {
+        use crate::startup::StartupPlace;
+        let row = |place, state, provenance| {
+            Row::startup(
+                1,
+                &StartupEntry {
+                    id: StartupId { place, name: "Example".into() },
+                    title: "Example".into(),
+                    runs: Loadable::Ready(r"C:\Example\chat.exe --hidden".into()),
+                    state,
+                    provenance,
+                },
+            )
+        };
+        let made =
+            || Loadable::Ready(Provenance { origin: Origin::ThirdParty("Contoso".into()), file: "".into() });
+        let on = row(StartupPlace::UserRun, Loadable::Ready(StartupState::On), made());
+        assert_eq!(on.state, Loadable::Ready(EntryState::On));
+        assert_eq!(
+            (on.facts.automatic, on.facts.disabled, on.facts.missing),
+            (Some(true), Some(false), Some(false))
+        );
+        assert_eq!((on.who, on.facts.running), (Some("You"), None));
+        assert_eq!(on.made_by, Loadable::Ready("Contoso".into()));
+        assert!(on.searchable.contains("chat.exe"));
+        let gone = Loadable::Failed(Problem { code: crate::startup::FILE_NOT_FOUND, message: "".into() });
+        let off = row(StartupPlace::PcOnce, Loadable::Ready(StartupState::OffByPolicy), gone);
+        assert_eq!(
+            (off.facts.disabled, off.facts.missing, off.who),
+            (Some(true), Some(true), Some("Everyone"))
+        );
+        assert_eq!(off.starts, Loadable::Ready("Only once".into()));
+        let unknown = row(StartupPlace::PcRun, Loadable::Ready(StartupState::Unknown), Loadable::Denied);
+        assert_eq!((unknown.facts.automatic, unknown.facts.missing), (None, None));
+        assert!(row(StartupPlace::PcRun, Loadable::Denied, Loadable::Pending).unreadable);
     }
 
     #[test]

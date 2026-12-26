@@ -268,6 +268,10 @@ pub const START_TYPES: [StartType; 4] =
 
 pub fn offers(snapshot: &Snapshot, entry: &EntryId) -> Offers {
     let mut offers = Offers::default();
+    // They are only shown, for now.
+    if matches!(entry, EntryId::Startup(_)) {
+        return offers;
+    }
     let planner = match Planner::new(snapshot, entry) {
         Ok(planner) => planner,
         Err(refusal) => {
@@ -615,6 +619,7 @@ impl<'a> Planner<'a> {
                 };
                 (task.path.name().into(), Target::Task { task, state })
             }
+            EntryId::Startup(_) => return Err(Refusal::Invalid),
         };
         let plan = Plan {
             entry: entry.clone(),
