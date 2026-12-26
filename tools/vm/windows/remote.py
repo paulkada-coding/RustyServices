@@ -2,7 +2,9 @@
 permission prompt of Windows, which no program inside can press. Only the standard library."""
 
 import json
+import os
 import pathlib
+import signal
 import socket
 import subprocess
 import time
@@ -80,8 +82,13 @@ class Machine:
 
     def begin_again(self):
         """With an empty disk. It has no effect on the count of the failures."""
-        self.say(f"beginning again: the machine was '{self.ask('query-status')['status']}'")
-        self.ask("quit")
+        try:
+            self.say(f"beginning again: the machine was '{self.ask('query-status')['status']}'")
+            self.ask("quit")
+        except OSError as error:
+            # It does not even answer to QEMU. After this no more can be read from it.
+            self.say(f"beginning again: the machine does not answer ({error})")
+            os.kill(int((self.folder / "qemu.pid").read_text()), signal.SIGKILL)
         self.socket.close()
         self.serial.close()
         time.sleep(5)
@@ -91,17 +98,21 @@ class Machine:
     def install(self, times: int, minutes: float) -> bool:
         """Sometimes the machine stops for ever while Windows is being installed, before anything of ours has started."""
         for left in reversed(range(times)):
-            # "Press any key to boot from CD". Afterwards nobody listens.
-            for _ in range(30):
-                self.press("ret")
-                time.sleep(1)
-            if self.serve("ready", minutes, picture_every=180):
-                # From now on, when Windows turns itself off the machine waits to be turned on again: see "rest".
-                self.ask("set-action", shutdown="pause")
-                return True
-            if not self.is_late or not left:
-                return False
-            self.failed -= 1
+            try:
+                # "Press any key to boot from CD". Afterwards nobody listens.
+                for _ in range(30):
+                    self.press("ret")
+                    time.sleep(1)
+                if self.serve("ready", minutes, picture_every=180):
+                    # From now on, when Windows turns itself off the machine waits to be turned on again: see "rest".
+                    self.ask("set-action", shutdown="pause")
+                    return True
+                if not self.is_late or not left:
+                    return False
+                self.failed -= 1
+            except TimeoutError:
+                if not left:
+                    raise
             self.begin_again()
         return False
 
