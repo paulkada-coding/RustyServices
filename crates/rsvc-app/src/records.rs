@@ -11,7 +11,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 use rsvc_core::{
     events::{Group, LogState, Records, What},
-    model::{Loadable, Snapshot},
+    model::{LastResult, Loadable, Snapshot},
     row::EntryId,
     source::Problem,
     time::LocalTime,
@@ -183,6 +183,24 @@ fn date(time: LocalTime) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
+type Fields = Vec<(&'static str, String)>;
+
+/// What of the details goes above this section, and what below. Only the last result of a failed task goes above, while the history
+/// is turned off: it is all that is known about why.
+pub fn around(fields: Fields, snapshot: &Snapshot, entry: &EntryId) -> (Fields, Fields) {
+    let recorded = snapshot.recorded.as_ref().filter(|recorded| recorded.entry == *entry);
+    let is_off = recorded
+        .and_then(|recorded| recorded.records.ready())
+        .is_some_and(|records| matches!(records.log, LogState::Off { .. }));
+    let has_failed = snapshot.tasks.iter().any(|task| {
+        let last = task.status.ready().map(|status| &status.last_result);
+        matches!(entry, EntryId::Task(path) if *path == task.path)
+            && matches!(last, Some(LastResult::Failed(_)))
+    });
+    let is_above = |name: &str| is_off && has_failed && name == text::FIELD_LAST_RESULT;
+    fields.into_iter().partition(|(name, _)| is_above(name))
+}
+
 /// `toggle` shows or hides the times of a kind of problem; `open_viewer` opens the Windows tool.
 pub fn render(
     section: Section,
@@ -248,11 +266,12 @@ pub fn render(
 #[cfg(test)]
 mod tests {
     // Not `super::*`: it would bring in GPUI's own `test`, which then expands into itself without end.
-    use super::{ACCORDING_TO, EMPTY, LATE_HISTORY, Section, TURNED_OFF};
+    use super::{ACCORDING_TO, EMPTY, LATE_HISTORY, Section, TURNED_OFF, around};
+    use crate::text;
     use rsvc_core::{
         demo::Demo,
         events::{Group, LogState, Records, What},
-        model::{Loadable, Recorded, ServiceName, Snapshot},
+        model::{LastResult, Loadable, Recorded, ServiceName, Snapshot},
         row::EntryId,
         source::Problem,
         startup::{StartupId, StartupPlace},
@@ -358,5 +377,30 @@ mod tests {
         };
         assert_eq!(notes(time(6)), [LATE_HISTORY]);
         assert_eq!(notes(time(5)), [] as [&str; 0]);
+    }
+
+    #[test]
+    fn the_last_result_goes_first_only_if_nothing_else_says_why() {
+        let failed = LastResult::Failed(Problem { code: 2, message: "Not there.".into() });
+        let (on, off) = (LogState::On, LogState::Off { last: None });
+        for (result, log, expected) in
+            [(failed.clone(), off.clone(), true), (failed, on, false), (LastResult::Success, off, false)]
+        {
+            let mut snapshot = Demo::new(0, 1, 1).snapshot();
+            let Loadable::Ready(status) = &mut Arc::make_mut(&mut snapshot.tasks[0]).status else { panic!() };
+            status.last_result = result;
+            let entry = EntryId::Task(snapshot.tasks[0].path.clone());
+            let names = |snapshot: &Snapshot| {
+                let fields = [text::FIELD_PATH, text::FIELD_LAST_RESULT, text::FIELD_AUTHOR];
+                let fields = fields.map(|name| (name, String::new())).to_vec();
+                let (above, below) = around(fields, snapshot, &entry);
+                assert_eq!(above.len() + below.len(), 3);
+                above.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+            };
+            assert_eq!(names(&snapshot), [] as [&str; 0], "nothing has arrived yet");
+            let records = Loadable::Ready(Arc::new(Records { log, ..Default::default() }));
+            snapshot.recorded = Some(Recorded { entry: entry.clone(), records });
+            assert_eq!(names(&snapshot), [text::FIELD_LAST_RESULT].repeat(usize::from(expected)));
+        }
     }
 }
