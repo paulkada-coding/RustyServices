@@ -210,7 +210,9 @@ whether a log is on. None needs administrator rights, except for `Security`. [Me
 - The history of the tasks is turned off on the reference PC. Asked for its events, Windows answers that there are none, without an error: whether it is on has to be asked apart.
 - A question can have at most 20 conditions according to the documentation. Here 23 are accepted, and with 24 it is refused.
 - Texts are compared without distinguishing upper and lower case.
-- An error is written as `%%1053`, and can also be larger than 0xFFFF.
+- An error is written as `%%1053`, and can also be larger than 0xFFFF. `%%0` is no error.
+- The event 201 of the tasks has the number with which a program ended, wrapped in an `HRESULT`: 3 is written 0x80070003. Negative numbers are not wrapped.
+- The event of a crash can be written before or after the one of the service that it ended.
 
 ## Signatures
 

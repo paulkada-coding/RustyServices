@@ -1,7 +1,7 @@
 # Who uses the network
 
 Design of milestone [M7](roadmap.md#m7-who-uses-the-network). **Nothing is written yet**: the code starts after
-M6 is finished. The user has confirmed the [choices](#choices). It offers at least everything that the two Windows tools do, as [asked by the
+the fifth [part](events.md#parts) of M6. The user has confirmed the [choices](#choices). It offers at least everything that the two Windows tools do, as [asked by the
 user](#choices). When a part is done, what it says moves to the document it belongs to, and here only a link remains.
 
 ## Why
@@ -146,7 +146,7 @@ counts them, as for the other filters.
 ## The tab
 
 The Windows console works on every rule, also on those of programs, of packages and of nobody. Those have no place in the details of a
-service, so there is a fourth tab, **Network and firewall** (`Ctrl+4`), with everything. Its left column has pages instead of filters:
+service, so there is a fifth tab, **Network and firewall** (`Ctrl+5`), after that of the [logs](events.md#the-tab), which is made first, with everything. Its left column has pages instead of filters:
 
 | Page | What it lists | Needs the permission |
 |---|---|---|
@@ -384,7 +384,7 @@ should refuse; but they let them change those permissions. To be tried in the vi
 | `rsvc-platform` | New files: `ports.rs` (`iphlpapi.dll`), `firewall.rs` (state, and WMI), `traffic.rs` (events of the network), and the processes in `process.rs` |
 | `rsvc-engine` | The ports with the worker of the services, the rest with a worker of its own, and their parts of the snapshot |
 | `rsvc-helper` | The commands and their questions, and the three requests that read |
-| `rsvc-app` | The fourth tab, its pages and forms, the block in the details, the filter, the two Windows tools in `console.rs` |
+| `rsvc-app` | The fifth tab, its pages and forms, the block in the details, the filter, the two Windows tools in `console.rs` |
 | `tools/probe` | A new file, `network.rs`, for `--network` |
 
 **No new rule on `unsafe`, and no new library**: `windows` only needs more parts of it (`Win32_NetworkManagement_IpHelper`,
@@ -485,7 +485,7 @@ Confirmed by the user on 2026-12-26. They go in [decisions.md](decisions.md) wit
 | # | About | Choice | Why |
 |---|---|---|---|
 | 130 | What is offered | **At least everything that the two Windows tools do, reading included, without exceptions** | Asked by the user. It confirms 92, and rules out the first version of this design, which left out the rules of programs, IPsec, the settings and the whole policy |
-| 131 | Where | A fourth tab, "Network and firewall", with a page for each thing, and the ports and rules of a service also in its details | 532 rules and the settings have no place in the details of a service. Four pages of seven are about the firewall, so "Network" alone would hide it; "Firewall" alone would hide ports, connections and traffic |
+| 131 | Where | A tab of its own, "Network and firewall", with a page for each thing, and the ports and rules of a service also in its details | 532 rules and the settings have no place in the details of a service. Four pages of seven are about the firewall, so "Network" alone would hide it; "Firewall" alone would hide ports, connections and traffic |
 | 132 | Words about the firewall | "A rule lets it in" and "No rule lets it in", never "reachable" or "safe" | A normal user cannot see all the filters: a certain answer would sometimes be false |
 | 133 | Ports of a shared process | Shown in all its services, saying that Windows does not say which | Hiding them would be worse; giving them to one would be a guess |
 | 134 | Ports of Windows itself, such as 445 for file sharing | In the tab, under "Windows". In the details of no service | Windows does not say whose they are, although people know it |

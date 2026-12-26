@@ -206,7 +206,7 @@ mod tests {
     fn a_log_with_too_many_events_says_from_when_it_was_read() {
         let found = Found::read(Log::System, "*", 3, |_| None).unwrap();
         assert!(found.too_many && found.events.len() == 3 && found.unreadable == 0);
-        assert!(found.events.is_sorted_by_key(|event| std::cmp::Reverse(event.seconds)));
+        assert!(found.events.is_sorted_by_key(|event| std::cmp::Reverse(event.millis)));
         let oldest = found.events[2].time;
         let records = found.records(Log::System).unwrap();
         assert_eq!((records.since, records.too_many), (Some(oldest), true));

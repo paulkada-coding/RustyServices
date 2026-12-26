@@ -82,6 +82,9 @@ The number of times written inside 7031 and 7034 is not used: on the reference P
 | 128, 153 | Did not start: past its end date, or its time was missed |
 | 130, 131, 133 | Did not start: the Task Scheduler had too much to do |
 
+In 201 Windows writes the number with which a program ended as if it were an error of its own: 3 becomes 0x80070003, "path not found". The app gives back the 3, as in "Last
+result". A program that really ends with 0x80070003 cannot be told apart. An action that is not a program gives true errors, and they stay as they are.
+
 The descriptions come from Windows; which events really follow each failure has not been seen, because the history is off on the reference PC. The
 [tests](#tests) must prove this table.
 
@@ -135,7 +138,10 @@ The descriptions come from Windows; which events really follow each failure has 
 "Stopped by itself, unexpectedly" says when, not why. The reason is in another log, `Application`, written when the program crashes. On the reference PC
 **10 of the 11 unexpected stops have it, 1 or 2 seconds before**, with the path of the program and the error; the other one has nothing.
 
-- It is linked only if the path is that of the program of the service and the time is within 10 seconds before the stop. If two crashes fit, none is linked.
+- It is linked only if the path is that of the program of the service and the time is from 10 seconds before the stop to 5 after: two
+  different parts of Windows write the two events, in any order. If two crashes fit, none is linked.
+- A crash belongs to the stop **nearest** to it, among those of every service: another service can run the same program, and one started again by Windows can crash again.
+  Without this rule, in the virtual machine, a service ended by hand got the reason of another one. No reason is better than a wrong one.
 - The programs that come with a driver are in a folder of Windows whose name ends with a code, and each update changes it. That code does not count:
   otherwise, after an update, the crashes of before would lose their reason (2 of 10 here).
 - For services inside `svchost.exe` the path is not enough: the name of the crash must also hold the name of the service. Otherwise it is not linked.
@@ -197,7 +203,8 @@ Target: under 200 ms from the selection to the answer, and nothing on the UI thr
 ## When it is read
 
 - Only for the selected entry, while the details are open, 0.3 s after the selection: who moves through the list with the arrows reads nothing.
-- Again with F5, after a change made by the app, and when the entry changes by itself: a new failure, or a new last run. At most once every 10 s.
+- Again with F5, after a change made by the app, and when the entry changes by itself: a new failure, or a new last run. Then it waits 3 s, because Windows can write the reason of a crash
+  after the service has stopped. At most once every 10 s.
 - **Never on a timer.** The selected entry is already read every 5 s; that read does not touch the logs.
 - A worker of its own: a log that does not answer stops neither the services nor the tasks. An answer for an entry no longer selected is thrown away.
 - Nothing is kept: neither in memory, except for the selected entry, nor in files.
@@ -207,7 +214,7 @@ Target: under 200 ms from the selection to the answer, and nothing on the UI thr
 Decision 130, "at least everything that the Windows tools do, without exceptions", was made by the user about [M7](network.md#choices) and holds here too.
 The first version of this design left out the other logs, the filters, the saved logs, the subscriptions and the other PCs: now they are all offered.
 
-They have no place in the details of a service, so there is a tab, proposed as **Event logs**. As for the rules of the firewall, what is not about a
+They have no place in the details of a service, so there is a tab, **Event logs**, the fourth one (`Ctrl+4`). As for the rules of the firewall, what is not about a
 service or a task stays only there. The details keep what they have, plus "Show in Event logs", which opens the tab with those events already filtered.
 
 | Page | What it lists | Needs the permission |
@@ -374,7 +381,7 @@ pub trait EventSource {
 
 | Part | What | Done when |
 |---|---|---|
-| 0 (done) | Measurements, this design | The user agreed with the [choices](#choices) about the first part |
+| 0 (done) | Measurements, this design | The user agreed with the [choices](#choices) |
 | 1 (written) | What went wrong, in the details. Missing: the tests in the virtual machine must pass | On invented data every rule of this page has a test; in the virtual machine the app shows the same problems as the Event Viewer |
 | 2 | The tab: every log, one event with everything, filter, find, copy, full history of a task | The same events, in number and content, as `Get-WinEvent`, for every log of the test PCs |
 | 3 | Views, summary, saved logs, saving in the four formats | A view and a log saved here open in the Event Viewer, and the other way round |
@@ -383,7 +390,7 @@ pub trait EventSource {
 | 6 | Subscriptions | The same, with two virtual machines |
 | 7 | Another PC | The same, with two virtual machines |
 
-M6 is finished only with all of them. At the end each line of the [complete list](#what-the-event-viewer-does) is tried next to the console.
+[M7](network.md) is done between the fifth and the sixth. M6 is finished only with all of them. At the end each line of the [complete list](#what-the-event-viewer-does) is tried next to the console.
 
 ## Tests
 
@@ -447,7 +454,7 @@ Confirmed by the user on 2026-12-26 ([decisions](decisions.md) 110 to 117). The 
 | New failure while the details are open | The logs are read again, because the entry changed, at most every 10 s | Otherwise the panel would be out of date; it is not a timer |
 | What is offered | At least everything that the Event Viewer and the history of the Task Scheduler do, reading included, without exceptions | Asked by the user for every tool |
 
-**Proposals, to be confirmed** before the code of the second part.
+About the other parts, confirmed by the user on the same day (118 to 123).
 
 | # | About | Choice | Why |
 |---|---|---|---|

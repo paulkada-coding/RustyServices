@@ -8,14 +8,14 @@ pub fn event(text: &str, in_local_time: impl Fn(LocalTime) -> LocalTime) -> Opti
     let document = Document::parse(text).ok()?;
     let root = document.root_element();
     let system = child(root, "System")?;
-    let (utc, seconds) = time(child(system, "TimeCreated")?.attribute("SystemTime")?)?;
+    let (utc, millis) = time(child(system, "TimeCreated")?.attribute("SystemTime")?)?;
     let data = child(root, "EventData");
     let values =
         data.into_iter().flat_map(|data| data.children()).filter(|node| node.has_tag_name_like("Data"));
     let values = values.map(|node| (node.attribute("Name").unwrap_or_default().into(), content(node)));
     Some(Event {
         id: content(child(system, "EventID")?).trim().parse().ok()?,
-        seconds,
+        millis,
         time: in_local_time(utc),
         values: values.collect(),
         binary: data.and_then(|data| child(data, "Binary")).and_then(|node| binary(&content(node))),
@@ -42,14 +42,17 @@ fn content(node: Node) -> String {
     node.text().unwrap_or_default().into()
 }
 
-/// `2026-12-26T11:38:28.1234567Z`: always in UTC. Also as seconds from 1970.
+/// `2026-12-26T11:38:28.1234567Z`: always in UTC. Also as milliseconds from 1970.
 fn time(text: &str) -> Option<(LocalTime, i64)> {
     let (time, zone) = LocalTime::parse(text)?;
     let seconds: i64 = text.trim().get(17..19)?.parse().ok().filter(|seconds| (0..=60).contains(seconds))?;
-    (zone == Some(0)).then(|| (time, time.minutes_from_1970() * 60 + seconds))
+    let fraction = text.trim().get(19..).and_then(|rest| rest.strip_prefix('.')).unwrap_or_default();
+    let fraction = fraction.chars().map_while(|c| c.to_digit(10)).chain([0, 0, 0]).take(3);
+    let millis = fraction.fold(0, |sum, digit| sum * 10 + i64::from(digit));
+    (zone == Some(0)).then(|| (time, (time.minutes_from_1970() * 60 + seconds) * 1000 + millis))
 }
 
-/// The opposite of [`time`].
+/// The opposite of [`time`], from the seconds.
 pub fn written(seconds: i64) -> String {
     const FROM_1601_TO_1970: i64 = 11_644_473_600;
     let time = u64::try_from((seconds + FROM_1601_TO_1970) * 10_000_000).ok();
@@ -95,7 +98,7 @@ mod tests {
         let data = "<EventData><Data Name='param1'>Example &amp; Co</Data><Data Name='param2'>2</Data><Data/>\
             <Binary>4500780041000000</Binary></EventData>";
         let event = parse(SYSTEM, data).unwrap();
-        assert_eq!((event.id, event.seconds), (7034, 1_798_285_108));
+        assert_eq!((event.id, event.millis), (7034, 1_798_285_108_123));
         assert_eq!(event.time.to_string(), "2026-12-26 12:38");
         assert_eq!(event.values[0], ("param1".into(), "Example & Co".into()));
         assert_eq!((event.values.len(), &*event.values[2].1), (3, ""));
@@ -125,8 +128,10 @@ mod tests {
     #[test]
     fn times_go_and_come_back() {
         for text in ["2026-12-26T11:38:28Z", "2024-02-29T23:59:59Z", "2000-01-01T00:00:00Z"] {
-            assert_eq!(written(time(text).unwrap().1), text);
+            assert_eq!(written(time(text).unwrap().1 / 1000), text);
         }
+        let millis = |fraction: &str| time(&format!("1970-01-01T00:00:01{fraction}Z")).unwrap().1;
+        assert_eq!([".5", ".0419999", "."].map(millis), [1500, 1041, 1000]);
         assert_eq!(written(i64::from(i32::MIN)), "2000-01-01T00:00:00Z");
         for wrong in ["2026-12-26T11:38:28+01:00", "2026-12-26T11:38", "2026-12-26T11:38:xxZ", ""] {
             assert_eq!(time(wrong), None, "{wrong}");

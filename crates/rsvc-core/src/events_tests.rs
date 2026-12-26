@@ -17,12 +17,12 @@ fn at(seconds: i64) -> LocalTime {
 fn event(id: u32, seconds: i64, values: &[&str], binary: Option<&str>) -> Event {
     let values = values.iter().enumerate().map(|(ix, value)| (format!("param{}", ix + 1), (*value).into()));
     let binary = binary.map(Into::into);
-    Event { id, seconds, time: at(seconds), values: values.collect(), binary, sentence: None }
+    Event { id, millis: seconds * 1000, time: at(seconds), values: values.collect(), binary, sentence: None }
 }
 
 fn named(id: u32, seconds: i64, values: &[(&str, &str)]) -> Event {
     let values = values.iter().map(|(name, value)| ((*name).into(), (*value).into())).collect();
-    Event { id, seconds, time: at(seconds), values, binary: None, sentence: None }
+    Event { id, millis: seconds * 1000, time: at(seconds), values, binary: None, sentence: None }
 }
 
 fn crash(seconds: i64, name: &str, path: &str, code: &str) -> Event {
@@ -92,6 +92,9 @@ fn every_event_of_a_service_in_words() {
         "Stopped with an error",
         Some("The service reported (error 5)"),
     );
+    // Zero is no error: there is nothing to add.
+    is(one(7024, &["Example Service", "%%0"]), "Stopped with an error", None);
+    is(one(7023, &["Example Service", "%%0"]), "Stopped with an error", None);
     is(one(7031, &["Example Service", "1", "0", "1", "Restart"]), "Stopped by itself, unexpectedly", None);
     is(one(7034, &["Example Service", "2"]), "Stopped by itself, unexpectedly", None);
     is(
@@ -183,7 +186,7 @@ fn one_failure_of_a_service_counts_once() {
     let not_started = event(7000, 200, &["Example Service", "%%1069"], Some("ExampleSvc"));
     assert!(only(&[not_started.clone(), password.clone()]).0.contains("sign in"));
     // At another moment it is another failure.
-    let later = Event { seconds: 300, ..not_started };
+    let later = Event { millis: 300_000, ..not_started };
     assert_eq!(groups(&[later, password]).len(), 2);
     let other = event(7000, 101, &["Other", "%%1053"], Some("Other"));
     assert!(only(&[slow, other]).0.contains("30 s"), "another service explains nothing");
@@ -217,9 +220,11 @@ fn the_reason_of_a_crash() {
         own(&[crash(98, "SVC.exe", path, "0xc0ffee00")]).as_deref(),
         Some("Words for 3237998080. (0xC0FFEE00)")
     );
-    // Too early, after, of another program with the same name, or of one whose path only begins in the same way.
+    // The two events are written by different parts of Windows, in any order.
+    assert!(own(&[crash(104, "svc.exe", path, "c0000005")]).is_some());
+    // Too early, too late, of another program with the same name, or of one whose path only begins in the same way.
     assert_eq!(own(&[crash(89, "svc.exe", path, "c0000005")]), None);
-    assert_eq!(own(&[crash(101, "svc.exe", path, "c0000005")]), None);
+    assert_eq!(own(&[crash(106, "svc.exe", path, "c0000005")]), None);
     assert_eq!(own(&[crash(98, "svc.exe", r"C:\Users\Ann\svc.exe", "c0000005")]), None);
     assert_eq!(own(&[crash(98, "svc.exe", r"C:\Program Files\Example\svc", "c0000005")]), None);
     assert_eq!(own(&[crash(98, "svc.exe", "", "c0000005")]), None);
@@ -231,6 +236,50 @@ fn the_reason_of_a_crash() {
     let mut values = [("", ""); 11];
     (values[0].1, values[6].1, values[10].1) = ("svc.exe", "c0000374", path);
     assert_eq!(own(&[named(1000, 99, &values)]).as_deref(), Some("It damaged its own memory. (0xC0000374)"));
+}
+
+/// Each end of a service, at these milliseconds, with whether it has the reason of a crash.
+fn explained(service: &ServiceInLogs, ends: &[(&str, i64)], crashes: &[(&str, &str, i64)]) -> Vec<bool> {
+    let end =
+        |(name, millis): &(&str, i64)| Event { millis: *millis, ..event(7034, 0, &["?", "1"], Some(name)) };
+    let crash = |(name, path, millis): &(&str, &str, i64)| {
+        let crash = crash(0, name, path, "c0000005");
+        Event { millis: *millis, ..crash }
+    };
+    let ends: Vec<Event> = ends.iter().map(end).collect();
+    let crashes: Vec<Event> = crashes.iter().map(crash).collect();
+    let own = ends.iter().filter(|end| service.is_in(end).is_some());
+    own.map(|end| service.crash_of(end, WINDOWS, &ends, &crashes, &text).is_some()).collect()
+}
+
+#[test]
+fn a_crash_belongs_to_the_nearest_end() {
+    let path = r"C:\Program Files\Example\svc.exe";
+    let crash = |millis| ("svc.exe", path, millis);
+    // As seen in the virtual machine: started again by Windows, it crashes again. Each crash is written a little later.
+    let twice = [("ExampleSvc", 48_360), ("ExampleSvc", 51_580)];
+    assert_eq!(explained(&service(), &twice, &[crash(48_900), crash(52_100)]), [true, true]);
+    assert_eq!(explained(&service(), &twice, &[crash(47_900), crash(51_100)]), [true, true]);
+    assert_eq!(explained(&service(), &twice, &[crash(52_100)]), [false, true]);
+    // Another service with the same program crashed, and this one was ended by hand.
+    let both = [("Other", 51_580), ("ExampleSvc", 60_840)];
+    assert_eq!(explained(&service(), &both, &[crash(52_100)]), [false]);
+    let both = [("ExampleSvc", 51_580), ("Other", 60_840)];
+    assert_eq!(explained(&service(), &both, &[crash(52_100)]), [true]);
+    // As near to one as to the other: nobody knows.
+    let both = [("ExampleSvc", 51_000), ("Other", 52_000)];
+    assert_eq!(explained(&service(), &both, &[crash(51_500)]), [false]);
+}
+
+#[test]
+fn a_crash_that_names_its_service_has_no_rivals() {
+    let command = Some(r"C:\Windows\System32\svchost.exe -k netsvcs".into());
+    let hosted = ServiceInLogs { command, ..service() };
+    let path = r"C:\Windows\System32\svchost.exe";
+    // The others in the same process end with it.
+    let ends = [("Other", 1_000), ("ExampleSvc", 1_200)];
+    assert_eq!(explained(&hosted, &ends, &[("svchost.exe_ExampleSvc", path, 1_000)]), [true]);
+    assert_eq!(explained(&hosted, &ends, &[("svchost.exe_Other", path, 1_200)]), [false]);
 }
 
 #[test]
@@ -277,7 +326,7 @@ fn crashes_are_looked_for_only_when_they_are_needed() {
         event(7023, 300, &["Example Service", "%%5"], Some("ExampleSvc")),
     ];
     let windows: Vec<_> = needs_crashes(&service(), &events).map(crash_window).collect();
-    assert_eq!(windows, [(90, 100)]);
+    assert_eq!(windows, [(90, 105)]);
     let unknown = ServiceInLogs { command: None, ..service() };
     assert_eq!(needs_crashes(&unknown, &events).count(), 0);
 }
@@ -326,6 +375,19 @@ fn every_event_of_a_task_in_words() {
     is(202, &[missing], "Ended with an error", not_found);
     is(201, &[("ResultCode", "0x80070002")], "Ended with an error", not_found);
     is(201, &[("ResultCode", "3")], "Ended with an error", Some("The program reported (error 3)"));
+    // What a program answered is written as if it were an error of Windows, unless it is a negative number.
+    let program = ("ActionName", r"C:\Windows\System32\cmd.exe");
+    let reported = |id, code| {
+        let events = [run(id, 0, "{1}", &[program, ("ResultCode", code)])];
+        only_task(&events).1.unwrap()
+    };
+    assert_eq!(reported(201, "2147942403"), "The program reported (error 3)");
+    assert_eq!(reported(201, "3221225477"), "Words for 3221225477. (0xC0000005)");
+    assert_eq!(reported(201, "2147942400"), "Words for 2147942400. (0x80070000)");
+    // This action did not run, or is not a program: it is a true error of Windows.
+    assert_eq!(reported(202, "2147942403"), "Words for 2147942403. (0x80070003)");
+    let class = [("ActionName", "Example Class"), ("ResultCode", "2147943467")];
+    is(201, &class, "Ended with an error", Some("Words for 2147943467. (0x8007042B)"));
     is(111, &[], "Stopped before its end", None);
     is(330, &[("UserContext", r"PC\ann")], r"Stopped on request of “PC\ann”", None);
     is(330, &[("UserContext", " ")], "Stopped before its end", None);

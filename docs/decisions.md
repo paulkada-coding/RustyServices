@@ -112,6 +112,12 @@ says so.
 | 115 | 2026-12-26 | The changes to the logs come later. Until then, if the history of the tasks is off, the details say so and where Windows turns it on | As for every tool: first reading (95) |
 | 116 | 2026-12-26 | For a task that failed while the history is off, "Last result" goes above what Windows recorded | Asked by the user: it is the only reason known, and it was below a text that says "not known" |
 | 117 | 2026-12-26 | The app offers at least everything that the Event Viewer does, reading included, without exceptions: every log, filters, views, saved logs, subscriptions, other PCs ([design](events.md#what-the-event-viewer-does)) | Asked by the user for every tool. It confirms 92, and rules out the first version of the design of M6, limited to the logs that the app needs |
+| 118 | 2026-12-26 | The logs have a tab of their own, "Event logs". The details of a service or a task show only what is about it, with a link to the tab | Confirmed by the user. 430 logs have no place in the details of a service. It is the same choice as for the firewall |
+| 119 | 2026-12-26 | Before a log is cleared a copy is always made, even if not asked, in a folder where only administrators can write | Confirmed by the user. It is the only change without an undo, and also the way to hide what was done |
+| 120 | 2026-12-26 | About the logs, the helper asks for a yes for whatever loses events or stops recording them, moves the file, or collects from other PCs. Not for turning a log on, nor for a larger size | Confirmed by the user. As for the [firewall](network.md#choices) (136): a yes asked for everything would be given without reading |
+| 121 | 2026-12-26 | `Security`, and the other logs that Windows refuses to a normal user, are read after the button "Show with administrator rights" | Confirmed by the user. As for the [firewall](network.md#choices) (137) |
+| 122 | 2026-12-26 | In the tab the events have the sentences of Windows, in the details those of the app | Confirmed by the user. There the user looks for the event as Windows wrote it. It is also what is found online |
+| 123 | 2026-12-26 | M7 is done after the fifth part of M6; subscriptions and other PCs, the last two parts of M6, after M7 | Confirmed by the user. Subscriptions and other PCs are useful to few people and need two virtual machines. Until then M6 is not called finished |
 
 ## Open questions
 
