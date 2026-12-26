@@ -15,6 +15,9 @@ SHIFTED = dict(zip('!@#$%^&*()', "1234567890")) | {
     "_": "minus", "+": "equal", "{": "bracket_left", "}": "bracket_right", ":": "semicolon", '"': "apostrophe",
     "~": "grave_accent", "|": "backslash", "<": "comma", ">": "dot", "?": "slash"}
 
+# Seconds without a word after which the screen is looked at. Some steps wait for more than 5 minutes.
+SILENCE = 600
+
 
 class Machine:
     def __init__(self, folder: str, pictures: str):
@@ -79,6 +82,11 @@ class Machine:
     def picture(self, name: str):
         self.count += 1
         self.ask("screendump", filename=str(self.pictures / f"{self.count:02}-{name}.png"), format="png")
+
+    def look(self) -> bytes:
+        file = self.folder / "screen.ppm"
+        self.ask("screendump", filename=str(file))
+        return file.read_bytes()
 
     def begin_again(self):
         """With an empty disk. It has no effect on the count of the failures."""
@@ -174,8 +182,17 @@ class Machine:
         not the last attempt."""
         end = time.monotonic() + minutes * 60
         next_picture = time.monotonic() + picture_every
+        next_look, screen = time.monotonic() + SILENCE, None
         while time.monotonic() < end:
             line = self.listen()
+            if line:
+                next_look, screen = time.monotonic() + SILENCE, None
+            elif not picture_every and time.monotonic() >= next_look:
+                before, screen = screen, self.look()
+                if screen == before:
+                    end = 0
+                    self.say("the machine is frozen: not even the clock on its screen moves")
+                next_look = time.monotonic() + 150
             if "RSVC " in line:
                 line = line.split("RSVC ", 1)[1]
                 self.obey(line)
