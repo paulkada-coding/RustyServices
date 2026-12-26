@@ -1,8 +1,9 @@
-//! The icons, all from Lucide: thin lines in the colour of the text. The same thing has the same icon everywhere.
+//! The icons, from Lucide except one: thin lines in the colour of the text. The same thing has the same icon everywhere.
 
 use gpui_kit::{
     AssetSource, Result, SharedString,
     assets::{self, IconName, icon_assets},
+    component::Icon,
 };
 use rsvc_core::{
     account::AccountKind,
@@ -24,9 +25,12 @@ icon_assets!(
         CalendarClock,
         CircleCheck,
         Hand,
+        FileX,
+        FolderOpen,
         KeyRound,
         List,
         ListTree,
+        LogIn,
         Monitor,
         Pencil,
         Power,
@@ -62,16 +66,22 @@ impl AssetSource for Assets {
 pub const COPY: IconName = IconName::Copy;
 pub const DELETE: IconName = IconName::Trash;
 pub const EDIT: IconName = IconName::Pencil;
-pub const HIDE: IconName = IconName::EyeOff;
 pub const HISTORY: IconName = IconName::RotateCcwClock;
+pub const FOLDER: IconName = IconName::FolderOpen;
 pub const NEW: IconName = IconName::Plus;
 pub const OPEN_OUTSIDE: IconName = IconName::ExternalLink;
 pub const PROPERTIES: IconName = IconName::SlidersHorizontal;
+
+/// The four squares of Windows 11, crossed out. No collection of icons has it.
+pub fn hide_windows() -> Icon {
+    Icon::default().data(include_bytes!("../../../assets/hide-windows.svg"))
+}
 
 pub fn kind(kind: EntryKind) -> IconName {
     match kind {
         EntryKind::Service => IconName::ServerCog,
         EntryKind::Task => IconName::CalendarClock,
+        EntryKind::Startup => IconName::LogIn,
     }
 }
 
@@ -79,7 +89,8 @@ pub fn section(section: Section) -> IconName {
     match section {
         Section::Services => kind(EntryKind::Service),
         Section::Tasks => kind(EntryKind::Task),
-        Section::WindowsServices | Section::WindowsTasks => IconName::AppWindow,
+        Section::Startup => kind(EntryKind::Startup),
+        Section::WindowsServices | Section::WindowsTasks | Section::WindowsStartup => IconName::AppWindow,
     }
 }
 
@@ -97,6 +108,7 @@ pub fn filter(filter: Filter) -> IconName {
         Filter::Automatic => IconName::Zap,
         Filter::Failed => IconName::TriangleAlert,
         Filter::Disabled => IconName::Ban,
+        Filter::Missing => IconName::FileX,
     }
 }
 
@@ -108,8 +120,8 @@ pub fn change(change: &Change) -> IconName {
         Change::SetStartType(to) => start_type(*to),
         Change::SetOnFailure(_) => PROPERTIES,
         Change::SetAccount(_) => IconName::User,
-        Change::EnableTask => IconName::CircleCheck,
-        Change::DisableTask => IconName::Ban,
+        Change::EnableTask | Change::TurnOn => IconName::CircleCheck,
+        Change::DisableTask | Change::TurnOff => IconName::Ban,
         Change::CreateTask(_) => NEW,
         Change::EditTask(_) => EDIT,
         Change::DeleteTask => DELETE,
@@ -171,7 +183,7 @@ mod tests {
     /// One that is not in the program would leave an empty place, without any error.
     #[test]
     fn every_icon_is_in_the_program() {
-        let mut icons = vec![COPY, DELETE, EDIT, HIDE, HISTORY, NEW, OPEN_OUTSIDE, PROPERTIES];
+        let mut icons = vec![COPY, DELETE, EDIT, FOLDER, HISTORY, NEW, OPEN_OUTSIDE, PROPERTIES];
         icons.extend(EntryKind::ALL.map(kind));
         icons.extend(Section::ALL.map(section));
         icons.extend(View::ALL.map(view));
@@ -193,6 +205,8 @@ mod tests {
             Change::DisableTask,
             Change::RunTask,
             Change::StopTask,
+            Change::TurnOn,
+            Change::TurnOff,
             Change::DeleteTask,
             Change::RestoreTask("".into()),
         ];

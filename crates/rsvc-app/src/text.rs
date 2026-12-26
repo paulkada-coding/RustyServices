@@ -9,6 +9,7 @@ use rsvc_core::{
     outline::{Branch, Section, View},
     row::{EntryKind, Load},
     source::{Problem, SourceError},
+    startup::StartupPlace,
     task_draft::RunAs,
     time::LocalTime,
     view::Filter,
@@ -17,15 +18,16 @@ use rsvc_core::{
 use rsvc_platform::{console::Console, replacement::Replacement};
 
 pub const APP_NAME: &str = "RustyServices";
-pub const SEARCH: &str = "Search services and tasks...";
+pub const SEARCH: &str = "Search services, tasks and startup apps...";
 pub const REFRESH: &str = "Refresh everything (F5)";
 pub const HIDE_WINDOWS: &str = "Hide Windows";
 pub const HIDE_WINDOWS_HINT: &str =
-    "Leaves out what is certainly part of Windows, according to the signature of its files (Ctrl+H)";
+    "Hide Windows: leaves out what is certainly part of it, according to the signature of its files (Ctrl+H)";
 pub const MORE: &str = "More";
 pub const CLOSE_DETAILS: &str = "Close the details (Esc)";
 pub const OPEN_SERVICES: &str = "Open Windows Services";
 pub const OPEN_TASKS: &str = "Open Windows Task Scheduler";
+pub const OPEN_STARTUP: &str = "Open Startup apps in Windows Settings";
 pub const REPLACE_SERVICES: &str = "Open in place of Windows Services";
 pub const REPLACE_TASKS: &str = "Open in place of Windows Task Scheduler";
 
@@ -37,7 +39,16 @@ pub const COLUMN_CPU: &str = "CPU";
 pub const COLUMN_LAST_RUN: &str = "Last run";
 pub const COLUMN_NEXT_RUN: &str = "Next run";
 
+pub const COLUMN_WHO: &str = "For";
+pub const COLUMN_MADE_BY: &str = "Made by";
+
 pub const FIELD_STARTS: &str = "Starts";
+pub const FIELD_STATE: &str = "Why";
+pub const FIELD_OFF_SINCE: &str = "Off since";
+pub const FIELD_WRITTEN_IN: &str = "Written in";
+pub const FIELD_NAME_IN_WINDOWS: &str = "Name in Windows";
+pub const STATE_NOT_CLEAR: &str =
+    "What Windows wrote about it is missing, contradicts itself, or is not known to this app.";
 pub const FIELD_SERVICE_NAME: &str = "Service name";
 pub const FIELD_PATH: &str = "Path";
 pub const FIELD_FAILURE: &str = "Stopped because of an error";
@@ -70,6 +81,8 @@ pub const EDIT: &str = "Edit…";
 pub const EDIT_HINT: &str = "Edit (Alt+Enter)";
 pub const COPY_SERVICE: &str = "Copy the name of the service";
 pub const COPY_TASK: &str = "Copy the path of the task";
+pub const COPY_STARTUP: &str = "Copy the name of the startup app";
+pub const OPEN_FOLDER: &str = "Open the folder of the file";
 pub const EXPAND: &str = "Expand";
 pub const COLLAPSE: &str = "Collapse";
 pub const CONTINUE: &str = "Continue…";
@@ -150,6 +163,8 @@ pub const BUSY: &str = "Another change is being made. Wait for it to end.";
 pub const NEEDS_PERMISSION: &str = "Windows will ask for administrator permission.";
 pub const NO_PERMISSION: &str =
     "It is a task of yours, with normal rights: usually Windows does not ask for administrator permission.";
+pub const NO_PERMISSION_STARTUP: &str =
+    "It is only yours: Windows does not ask for administrator permission.";
 pub const PERMISSION_GIVEN: &str = "You already gave administrator permission: Windows will not ask again.";
 pub const STANDARD: &str = "Standard";
 pub const STANDARD_HINT: &str = "Windows asks for permission when a change needs it. Press to give it once for all, until you lock or close the app.";
@@ -181,6 +196,25 @@ pub fn kind(kind: EntryKind) -> &'static str {
     match kind {
         EntryKind::Service => "Services",
         EntryKind::Task => "Scheduled tasks",
+        EntryKind::Startup => "Startup apps",
+    }
+}
+
+/// Where Windows itself shows this kind.
+pub fn open_windows(kind: EntryKind) -> &'static str {
+    match kind {
+        EntryKind::Service => OPEN_SERVICES,
+        EntryKind::Task => OPEN_TASKS,
+        EntryKind::Startup => OPEN_STARTUP,
+    }
+}
+
+pub fn startup_starts(place: StartupPlace) -> &'static str {
+    match (place.is_once(), place.is_for_everyone()) {
+        (false, false) => "When you sign in",
+        (false, true) => "When anybody signs in",
+        (true, false) => "Only once, the next time you sign in",
+        (true, true) => "Only once, the next time somebody signs in",
     }
 }
 
@@ -189,7 +223,7 @@ pub fn kind_in_words(kind: EntryKind, count: usize) -> String {
     format!("{}, {}", self::kind(kind), entries(count))
 }
 
-/// The search found nothing in this tab, but `count` in the other one.
+/// The search found nothing in this tab, but `count` in another one.
 pub fn found_elsewhere(other: EntryKind, count: usize) -> String {
     format!("Nothing here. In “{}”: {}", kind(other), entries(count))
 }
@@ -210,7 +244,9 @@ pub fn view_hint(view: View) -> &'static str {
     match view {
         View::Sections => "What is part of Windows apart, at the end",
         View::List => "One list, without groups",
-        View::Tree => "Tasks in their folders, services under the one they depend on",
+        View::Tree => {
+            "Tasks in their folders, services under the one they depend on, startup apps where they are written"
+        }
     }
 }
 
@@ -219,6 +255,9 @@ pub fn branch(branch: &Branch) -> &str {
     match branch {
         Branch::Section(Section::Services) => "Services",
         Branch::Section(Section::Tasks) => "Scheduled tasks",
+        Branch::Section(Section::Startup) => "Startup apps",
+        Branch::Section(Section::WindowsStartup) => "Windows startup apps",
+        Branch::Place(place) => place.label(),
         Branch::Section(Section::WindowsServices) => "Windows services",
         Branch::Section(Section::WindowsTasks) => "Windows tasks",
         Branch::Folder(path) => path.rsplit('\\').next().unwrap_or(path),
@@ -248,6 +287,7 @@ pub fn filter(filter: Filter) -> &'static str {
         Filter::Automatic => "Automatic",
         Filter::Failed => "Failed",
         Filter::Disabled => "Disabled",
+        Filter::Missing => "File missing",
     }
 }
 
@@ -257,6 +297,7 @@ pub fn filter_hint(filter: Filter) -> &'static str {
         Filter::Automatic => "Starts by itself: with Windows, at a set time or when something happens",
         Filter::Failed => "The last run ended with an error",
         Filter::Disabled => "Cannot start until it is enabled",
+        Filter::Missing => "Its program does not exist any more",
     }
 }
 
@@ -565,6 +606,14 @@ pub fn unreadable(count: usize) -> String {
     format!("{count} could not be read")
 }
 
+pub fn tasks_at_sign_in(count: usize) -> String {
+    if count == 1 {
+        "1 scheduled task starts at sign-in too".into()
+    } else {
+        format!("{count} scheduled tasks start at sign-in too")
+    }
+}
+
 pub fn undecided(count: usize) -> String {
     format!("{count} not shown because their data are unknown")
 }
@@ -574,6 +623,14 @@ pub fn unreadable_folders(count: usize) -> String {
         "1 folder of tasks could not be read".into()
     } else {
         format!("{count} folders of tasks could not be read")
+    }
+}
+
+pub fn unreadable_places(count: usize) -> String {
+    if count == 1 {
+        "1 place of startup apps could not be read".into()
+    } else {
+        format!("{count} places of startup apps could not be read")
     }
 }
 

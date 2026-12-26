@@ -19,7 +19,7 @@ use std::{ops::Range, rc::Rc};
 const COLUMNS: usize = 5;
 
 /// In the order of [`EntryKind::ALL`]: each kind has the columns that make sense for it.
-const TABS: [[(SortKey, &str, f32); COLUMNS]; 2] = [
+const TABS: [[(SortKey, &str, f32); COLUMNS]; EntryKind::COUNT] = [
     [
         (SortKey::Name, text::COLUMN_NAME, 340.),
         (SortKey::State, text::COLUMN_STATE, 115.),
@@ -33,6 +33,13 @@ const TABS: [[(SortKey, &str, f32); COLUMNS]; 2] = [
         (SortKey::Starts, text::COLUMN_STARTS, 185.),
         (SortKey::LastRun, text::COLUMN_LAST_RUN, 130.),
         (SortKey::NextRun, text::COLUMN_NEXT_RUN, 130.),
+    ],
+    [
+        (SortKey::Name, text::COLUMN_NAME, 300.),
+        (SortKey::State, text::COLUMN_STATE, 115.),
+        (SortKey::Starts, text::COLUMN_STARTS, 105.),
+        (SortKey::Who, text::COLUMN_WHO, 90.),
+        (SortKey::MadeBy, text::COLUMN_MADE_BY, 240.),
     ],
 ];
 
@@ -66,7 +73,7 @@ pub struct EntryList {
     counts: Counts,
     query: Query,
     /// One for each tab, like the widths.
-    sorts: [Sort; 2],
+    sorts: [Sort; EntryKind::COUNT],
     /// The pointer is over the list: no line may move under it.
     pointed: bool,
     /// Some names are still missing.
@@ -75,7 +82,7 @@ pub struct EntryList {
     sorted_out: bool,
     visible: Range<usize>,
     /// As the user has made them.
-    widths: [[Pixels; COLUMNS]; 2],
+    widths: [[Pixels; COLUMNS]; EntryKind::COUNT],
     /// The tab whose columns the widget has.
     shown_tab: usize,
     send: Rc<dyn Fn(Request)>,
@@ -109,7 +116,8 @@ impl EntryList {
     pub fn update(&mut self, snapshot: &Snapshot) {
         let shown: Vec<u64> = self.lines.order.iter().map(|&ix| self.rows.list()[ix].key).collect();
         self.rows.update(snapshot);
-        self.incomplete = !snapshot.services_progress.listed || !snapshot.tasks_progress.listed;
+        let progress = [&snapshot.services_progress, &snapshot.tasks_progress, &snapshot.startup_progress];
+        self.incomplete = progress.iter().any(|progress| !progress.listed);
         self.counts = Counts::new(self.rows.list(), &self.query);
         let sorted_out = !self.incomplete && !snapshot.origins_progress.reading;
         // Only once, and even under the pointer: the window often opens there, and the sections would stay wrong.
@@ -266,6 +274,11 @@ impl EntryList {
             SortKey::NextRun => {
                 text::loadable(&row.next_run, |time| text::time_or(*time, text::NOTHING)).into()
             }
+            SortKey::Who => row.who.unwrap_or(text::NOTHING).into(),
+            SortKey::MadeBy => match &row.made_by {
+                Loadable::Ready(name) => name.clone().into(),
+                name => text::loadable(name, |name| name.to_string()).into(),
+            },
         }
     }
 }
@@ -468,11 +481,12 @@ impl TableDelegate for EntryList {
     }
 
     fn render_empty(&mut self, _: &mut Window, cx: &mut Context<TableState<Self>>) -> impl IntoElement {
-        let other = EntryKind::ALL[1 - self.tab()];
-        let label = match self.counts.found[other as usize] {
+        let found = self.counts.found;
+        let other = EntryKind::ALL.into_iter().find(|&it| it != self.query.kind && found[it as usize] > 0);
+        let label = match other {
             _ if self.incomplete => text::READING.into(),
-            // The user may be looking for something of the other kind.
-            found if found > 0 && self.query.is_search() => text::found_elsewhere(other, found),
+            // The user may be looking for something of another kind.
+            Some(other) if self.query.is_search() => text::found_elsewhere(other, found[other as usize]),
             _ => text::NO_MATCH.into(),
         };
         h_flex().size_full().justify_center().text_color(cx.theme().muted_foreground).child(label)
@@ -526,6 +540,8 @@ impl TableDelegate for EntryList {
             }
             SortKey::LastRun => row.last_run.ready().is_some_and(Option::is_some),
             SortKey::NextRun => row.next_run.ready().is_some_and(Option::is_some),
+            SortKey::Who => row.who.is_some(),
+            SortKey::MadeBy => row.made_by.ready().is_some(),
         };
         let load = row.load.ready().copied().flatten();
         let heat = load.map_or(0., |load| match key {
@@ -551,7 +567,7 @@ impl TableDelegate for EntryList {
             _ => return div().truncate().child(label).into_any_element(),
         };
         let color = match state {
-            EntryState::Running => theme.success,
+            EntryState::Running | EntryState::On => theme.success,
             EntryState::Failed => theme.danger,
             _ => theme.muted_foreground,
         };

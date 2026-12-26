@@ -9,7 +9,10 @@ A gear with a clock face: services run by themselves, tasks at a set time.
 | `rustyservices.ico` | The programs and the installer: 16, 20, 24, 32, 40, 48, 64, 128 and 256 px |
 | `rustyservices-256.png` | Where an SVG is not accepted |
 
-Edit only the two SVG files, then make the others again. It needs only the Edge that comes with Windows:
+`hide-windows.svg` is not part of the logo: it is the icon of the button "Hide Windows", drawn for this app. Its four squares recall the logo of
+Windows, a trademark of Microsoft, only to say what the button is about.
+
+Edit only the two SVG files of the logo, then make the others again. It needs only the Edge that comes with Windows:
 
 ```
 powershell -ExecutionPolicy Bypass -File tools\logo\build.ps1

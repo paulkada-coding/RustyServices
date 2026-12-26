@@ -70,12 +70,14 @@ pub fn start(options: Options, view: Entity<MainWindow>, window: &mut Window, cx
 fn watch_loading(options: &Rc<RefCell<Options>>, view: &Entity<MainWindow>, cx: &App) {
     let snapshot = view.read(cx).snapshot();
     let (services, tasks) = (&snapshot.services_progress, &snapshot.tasks_progress);
+    let startup = &snapshot.startup_progress;
     let mut options = options.borrow_mut();
     for (reached, name) in [
         (services.listed, "service names"),
         (services.listed && !services.reading, "every service column"),
         (tasks.listed, "all task names"),
         (tasks.listed && !tasks.reading, "every task column"),
+        (startup.listed && !startup.reading, "every startup app"),
         (tasks.listed && services.listed && !snapshot.origins_progress.reading, "every origin"),
     ] {
         if reached {

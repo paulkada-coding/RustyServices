@@ -15,6 +15,7 @@ rsvc-core.workspace = true
 rsvc-engine.workspace = true
 rsvc-platform.workspace = true
 rsvc-services.workspace = true
+rsvc-startup.workspace = true
 rsvc-tasks.workspace = true
 windows = { workspace = true, features = [
     "ApplicationModel",

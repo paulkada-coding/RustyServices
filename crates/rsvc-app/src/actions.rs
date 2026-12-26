@@ -12,7 +12,7 @@ use rsvc_core::{
     model::{Snapshot, StartType},
     row::{EntryId, start_text},
 };
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -21,6 +21,8 @@ pub enum Action {
     /// All that can be chosen about it, in a window of its own.
     Properties,
     CopyName,
+    /// Of the file that was checked.
+    OpenFolder,
     OpenConsole,
 }
 
@@ -34,7 +36,18 @@ pub struct Actions {
     pub start_types: Vec<(StartType, bool)>,
     /// The present one, if known.
     pub start_type: Option<StartType>,
-    pub properties: bool,
+    /// `None`: this kind has none.
+    pub properties: Option<bool>,
+    /// Whether the folder of its file can be opened. `None`: it is not offered for this kind.
+    pub folder: Option<bool>,
+}
+
+/// The file of a startup app, if it is there.
+pub fn file_of(snapshot: &Snapshot, entry: &EntryId) -> Option<Arc<str>> {
+    let EntryId::Startup(id) = entry else { return None };
+    let entry = snapshot.startup.iter().find(|entry| entry.id == *id)?;
+    let file = &entry.provenance.ready()?.file;
+    (!file.is_empty()).then(|| file.clone())
 }
 
 impl Actions {
@@ -44,11 +57,30 @@ impl Actions {
             let possible = is_possible(&change);
             (change, possible)
         };
-        let EntryId::Service(name) = entry else {
-            let switch =
-                if is_possible(&Change::EnableTask) { Change::EnableTask } else { Change::DisableTask };
-            let main = [Change::RunTask, Change::StopTask, switch, Change::DeleteTask].map(with_state).into();
-            return Self { main, start_types: Vec::new(), start_type: None, properties: offers.edit };
+        let name = match entry {
+            EntryId::Service(name) => name,
+            EntryId::Task(_) => {
+                let switch =
+                    if is_possible(&Change::EnableTask) { Change::EnableTask } else { Change::DisableTask };
+                let main = [Change::RunTask, Change::StopTask, switch, Change::DeleteTask];
+                return Self {
+                    main: main.map(with_state).into(),
+                    start_types: Vec::new(),
+                    start_type: None,
+                    properties: Some(offers.edit),
+                    folder: None,
+                };
+            }
+            EntryId::Startup(_) => {
+                let switch = if is_possible(&Change::TurnOn) { Change::TurnOn } else { Change::TurnOff };
+                return Self {
+                    main: vec![with_state(switch)],
+                    start_types: Vec::new(),
+                    start_type: None,
+                    properties: None,
+                    folder: Some(file_of(snapshot, entry).is_some()),
+                };
+            }
         };
         let start_types = START_TYPES.map(|to| (to, is_possible(&Change::SetStartType(to))));
         let any = start_types.iter().any(|(_, possible)| *possible);
@@ -57,7 +89,8 @@ impl Actions {
             main: [Change::Start, Change::Stop, Change::Restart].map(with_state).into(),
             start_types: if any { start_types.into() } else { Vec::new() },
             start_type: service.and_then(|service| service.config.ready()).map(|config| config.start_type),
-            properties: any || offers.on_failure,
+            properties: Some(any || offers.on_failure),
+            folder: None,
         }
     }
 }
@@ -66,7 +99,8 @@ impl Actions {
 pub fn properties_of(entry: &EntryId) -> (&'static str, &'static str, assets::IconName) {
     match entry {
         EntryId::Service(_) => (text::PROPERTIES, text::PROPERTIES_HINT, icons::PROPERTIES),
-        EntryId::Task(_) => (text::EDIT, text::EDIT_HINT, icons::EDIT),
+        // The startup apps have nothing of this.
+        EntryId::Task(_) | EntryId::Startup(_) => (text::EDIT, text::EDIT_HINT, icons::EDIT),
     }
 }
 
@@ -94,17 +128,22 @@ pub fn menu(snapshot: &Snapshot, entry: &EntryId, menu: PopupMenu, act: Actor) -
             menu.item(item.checked(actions.start_type == Some(to)).disabled(!possible))
         })
     };
-    let (copy, console) = match entry {
-        EntryId::Service(_) => (text::COPY_SERVICE, text::OPEN_SERVICES),
-        EntryId::Task(_) => (text::COPY_TASK, text::OPEN_TASKS),
+    let copy = match entry {
+        EntryId::Service(_) => text::COPY_SERVICE,
+        EntryId::Task(_) => text::COPY_TASK,
+        EntryId::Startup(_) => text::COPY_STARTUP,
     };
-    let menu = menu.separator().item(item(copy, icons::COPY, Action::CopyName)).item(item(
-        console,
-        icons::OPEN_OUTSIDE,
-        Action::OpenConsole,
-    ));
+    let menu = menu.separator().item(item(copy, icons::COPY, Action::CopyName));
+    let menu = match actions.folder {
+        Some(possible) => {
+            menu.item(item(text::OPEN_FOLDER, icons::FOLDER, Action::OpenFolder).disabled(!possible))
+        }
+        None => menu,
+    };
+    let menu = menu.item(item(text::open_windows(entry.kind()), icons::OPEN_OUTSIDE, Action::OpenConsole));
+    let Some(possible) = actions.properties else { return menu };
     let (label, _, icon) = properties_of(entry);
-    menu.separator().item(item(label, icon, Action::Properties).disabled(!actions.properties))
+    menu.separator().item(item(label, icon, Action::Properties).disabled(!possible))
 }
 
 #[cfg(test)]
@@ -114,13 +153,18 @@ mod tests {
 
     #[test]
     fn the_same_places_for_every_entry() {
-        let snapshot = Demo::new(60, 40, 2026).snapshot();
+        let snapshot = Demo::new(60, 40, 2026).with_startup(22).snapshot();
         let services = snapshot.services.iter().map(|it| EntryId::Service(it.status.name.clone()));
         let tasks = snapshot.tasks.iter().map(|it| EntryId::Task(it.path.clone()));
-        for entry in services.chain(tasks) {
+        let startup = snapshot.startup.iter().map(|it| EntryId::Startup(it.id.clone()));
+        for entry in services.chain(tasks).chain(startup) {
             let offers = change::offers(&snapshot, &entry);
             let actions = Actions::new(&snapshot, &entry, &offers);
-            let places = if matches!(entry, EntryId::Service(_)) { 3 } else { 4 };
+            let places = match entry {
+                EntryId::Service(_) => 3,
+                EntryId::Task(_) => 4,
+                EntryId::Startup(_) => 1,
+            };
             assert_eq!(actions.main.len(), places, "{entry:?}");
             let main = actions.main.into_iter().filter(|(_, possible)| *possible).map(|(change, _)| change);
             let types = actions.start_types.into_iter().filter(|(_, possible)| *possible);

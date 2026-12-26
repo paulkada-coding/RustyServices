@@ -41,7 +41,7 @@ function Open-App {
 }
 function Test-Front { Wait-For 'the app is in front' { [Rsvc.Window]::GetForegroundWindow() -eq $script:window } 10 | Out-Null }
 function Get-Tab {
-    foreach ($tab in (Find-All '^(Services|Scheduled tasks),')) {
+    foreach ($tab in (Find-All '^(Services|Scheduled tasks|Startup apps),')) {
         $state = $null
         if ($tab.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern, [ref]$state) -and $state.Current.IsSelected) { return $tab.Current.Name -replace ',.*' }
     }
@@ -67,7 +67,13 @@ function Wait-InFront([string]$What, [scriptblock]$Find, [string]$Picture) {
     $found = Wait-For "$What opens" $Find 60
     Start-Sleep 2
     if ($Picture) { Ask-Host "picture $Picture" }
-    if ([Rsvc.Window]::GetForegroundWindow() -ne $found) { throw "$What is not in front" }
+    if ([Rsvc.Window]::GetForegroundWindow() -ne $found) { throw "$What is not in front, but $(Get-Front)" }
+}
+function Get-Front {
+    try {
+        $front = [Windows.Automation.AutomationElement]::FromHandle([Rsvc.Window]::GetForegroundWindow()).Current
+        "'$($front.Name)' of $((Get-Process -Id $front.ProcessId).ProcessName)"
+    } catch { "something unknown ($_)" }
 }
 # A long question is in several windows, one after the other.
 $question = {
@@ -190,9 +196,8 @@ function Move-To([string]$Pattern) {
 # The part of a step, from its number in docs/vm-tests.md.
 function Get-Part([string]$Name) {
     if ($As -eq 'standard') { return 'standard' }
-    if ($As -eq 'again') { return 'restart' }
     $number = $Name -replace ' .*'
-    if ($number -eq 'C') { 'consoles' } elseif ([int]$number -ge 24) { 'unlocking' } elseif ([int]$number -ge 11) { 'tasks' } else { 'services' }
+    if ($number -eq 'C') { 'consoles' } elseif ([int]$number -ge 33) { 'startup' } elseif ($As -eq 'again') { 'restart' } elseif ([int]$number -ge 24) { 'unlocking' } elseif ([int]$number -ge 11) { 'tasks' } else { 'services' }
 }
 # The end of test 20, the automatic tests, then another user: with administrator rights. Whoever asks for permission waits for the answer, so it cannot be this script.
 function Start-Next {
@@ -214,10 +219,15 @@ function Step([string]$Name, [scriptblock]$Do, [string]$Part = (Get-Part $Name))
         } catch { }
         try {
             foreach ($attempt in 1..3) { if (Test-Prompt) { Ask-Host 'keys alt n'; Start-Sleep 3 } }
+            # Something of Windows can be in front of it, such as the Start menu.
+            if ((& $question) -and [Rsvc.Window]::GetForegroundWindow() -ne (& $question)) { Ask-Host 'keys esc'; Start-Sleep 2 }
             if (& $question) { Ask-Host 'keys alt n'; Start-Sleep 2 }
             if (& $request) { Ask-Host 'keys esc'; Start-Sleep 2 }
             Get-Process 'rsvc-app' -ErrorAction SilentlyContinue | Stop-Process -Force
             Start-Sleep 3
+            # A question left open would be taken for the one of the next step. Without the app it is the next in front.
+            foreach ($attempt in 1..3) { if (& $question) { Ask-Host 'keys alt n'; Start-Sleep 3 } }
+            if (& $question) { Ask-Host "log         a question is still open, and in front there is $(Get-Front)" }
             Open-App
         } catch { Ask-Host "log FAILED  starting again after that: $_" }
     }
@@ -263,6 +273,7 @@ try {
             Assert 'the account' "$($found.UserId -replace '.*\\') $($found.RunLevel)" "$env:USERNAME Highest"
         }
         . "$PSScriptRoot\hand-unlock.ps1"
+        . "$PSScriptRoot\hand-startup.ps1"
         return
     }
 
@@ -289,6 +300,7 @@ try {
             Start-Sleep 3
             Select-Entry 'rsvc' $signIn
         }
+        . "$PSScriptRoot\hand-startup.ps1"
         Get-Process 'rsvc-app' -ErrorAction SilentlyContinue | Stop-Process -Force
         if (Test-Part 'tasks', 'commands', 'standard') { Start-Next }
         return
@@ -404,6 +416,7 @@ try {
     }
 
     . "$PSScriptRoot\hand-unlock.ps1"
+    . "$PSScriptRoot\hand-startup.ps1"
 
     # ---- In place of the Windows consoles
 
@@ -618,7 +631,7 @@ try {
         Ask-Host "log         for $($when.ToString('HH:mm:ss')), and it is $((Get-Date).ToString('HH:mm:ss'))"
     } 'restart'
     Get-Process 'rsvc-app' -ErrorAction SilentlyContinue | Stop-Process -Force
-    if (-not (Test-Part 'restart') -and (Test-Part 'tasks', 'commands', 'standard')) { Start-Next }
+    if (-not (Test-Part 'restart', 'startup') -and (Test-Part 'tasks', 'commands', 'standard')) { Start-Next }
 } catch { Ask-Host "log FAILED  the tests stopped: $_ (line $($_.InvocationInfo.ScriptLineNumber))"; Ask-Host 'picture stopped' }
 finally { Ask-Host "end $As" }
-if ($As -eq 'admin' -and (Test-Part 'restart')) { shutdown /s /t 0 }
+if ($As -eq 'admin' -and (Test-Part 'restart', 'startup')) { shutdown /s /t 0 }

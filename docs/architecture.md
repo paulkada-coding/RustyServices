@@ -33,6 +33,7 @@ Three rules hold everywhere:
 | `rsvc-core` | Types, filters, search, commands, policy, undo rules. No Windows code | denied |
 | `rsvc-services` | Reads and changes services through the Service Control Manager | allowed |
 | `rsvc-tasks` | Reads and changes tasks through the Task Scheduler COM API | allowed |
+| `rsvc-startup` | Reads the [startup apps](startup.md) from the registry, the folders and the packages, and turns them on and off | denied |
 | `rsvc-platform` | Error messages, clock, account names, opening the Windows consoles, memory and CPU of the processes, what opens in place of the consoles, the only window, file signatures, named pipe, elevation, the questions of the helper to the user | allowed |
 | `rsvc-engine` | Workers, refresh schedule, snapshots, change history | denied |
 | `rsvc-helper` | Elevated executable: receives, checks and executes commands | denied |
@@ -40,10 +41,10 @@ Three rules hold everywhere:
 | `rsvc-launcher` | Started by Windows instead of `mmc.exe`, [if the user wants](security.md#replacing-the-windows-consoles): opens the app or passes the request on | denied |
 
 Dependencies point one way: everything may use `rsvc-core`, which uses none of the others, and
-`rsvc-services` and `rsvc-tasks` also use `rsvc-platform`. Only `rsvc-app` puts the engine and the real sources together. The names
+`rsvc-services`, `rsvc-tasks` and `rsvc-startup` also use `rsvc-platform`. Only `rsvc-app` puts the engine and the real sources together. The names
 carry a prefix because a crate called `core` would clash with Rust's own `core` library.
 
-`rsvc-engine` sees Windows only through four traits, defined in `rsvc-core`, so it can be tested with invented data. A source
+`rsvc-engine` sees Windows only through some traits, defined in `rsvc-core`, so it can be tested with invented data. A source
 is created in the worker thread that uses it and never leaves it, because COM objects cannot. It connects by itself, and again if
 the connection breaks.
 
@@ -146,6 +147,9 @@ The costs below were measured (see [windows-apis.md](windows-apis.md)). They dic
 | 3. The rest | | XML definition: 0.1-0.4 s |
 | 4. Origin | 2-7 s for all the entries, in a thread of its own | |
 
+The startup apps are read after the names of the services, by a worker of their own: first the registry and the folders, then the packages, which
+take [longer](startup.md#measurements).
+
 Tasks can take several times longer when the PC is busy, so the window must be useful before they are complete.
 
 Within a stage, visible rows go first and the selected row goes before all others. To make this possible, a worker receives
@@ -163,7 +167,7 @@ results and publishes at most one snapshot every 50 ms, so loading never floods 
 | Origin | With everything else, on F5; for one entry, when its command or its actions change |
 | Running tasks | Every 10 s |
 | Selected entry | On selection, then every 5 s, while the details are open |
-| All task states and all configurations | On F5, and when the window regains focus after more than 60 s |
+| All task states, all configurations, the startup apps | On F5, and when the window regains focus after more than 60 s |
 | An entry just changed | Immediately |
 
 When the window is minimized or completely covered, everything stops. A task is read again when it appears in, or disappears from,
@@ -204,6 +208,7 @@ pub enum Command {
     EditTask       { path: TaskPath, from: TaskDraft, to: TaskDraft },
     DeleteTask     { path: TaskPath, was: Option<TaskDraft>, xml: Arc<str> }, // `was`: only if it says everything
     RestoreTask    { path: TaskPath, xml: Arc<str> }, // never accepted by the helper
+    SetStartup     { id: StartupId, runs: Option<Arc<str>>, from: bool, to: bool }, // by the helper only for everyone
 }
 ```
 
@@ -211,7 +216,8 @@ A change can hold up to three commands for the same entry, such as "stop" and "s
 last, because a disabled service cannot start. The account comes before the other properties: it is the only one that the user can
 still refuse, and nothing has to be left half done. `then` is used only by an undo: the dependents to start again.
 
-The last four are always alone in their change: see [below](#creating-editing-and-deleting-tasks).
+The last five are always alone in their change: see [below](#creating-editing-and-deleting-tasks) for the tasks. `Router` also decides who
+turns a startup app on and off: the app for those of the user, the helper for those of everyone ([why](startup.md#changes)).
 
 `from` and the lists of names record what the user saw. If reality differs when the helper gets there, it
 changes nothing and the app says why.

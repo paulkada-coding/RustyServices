@@ -1,14 +1,15 @@
 """The tests by hand of docs/vm-tests.md, without hands: waits for Windows to be installed, starts hand.ps1 inside it, and does what
 it asks. Usage: hand.py <folder of start.sh> <pictures> [parts]
 
-The parts, separated by commas, are for doing them on more machines at the same time, or for trying what has just been changed: services, unlocking, consoles, tasks, restart (the tasks that run
-by themselves, also with the PC turned off), commands (the automatic tests), standard (a user without administrator rights)."""
+The parts, separated by commas, are for doing them on more machines at the same time, or for trying what has just been changed:
+services, unlocking, consoles, tasks, restart (the tasks that run by themselves, also with the PC turned off), startup (the startup
+apps, also after the PC was turned off), commands (the automatic tests), standard (a user without administrator rights)."""
 
 import sys
 
 from remote import Machine
 
-PARTS = "services", "unlocking", "consoles", "tasks", "restart", "commands", "standard"
+PARTS = "services", "unlocking", "consoles", "tasks", "restart", "startup", "commands", "standard"
 only = [part for part in (sys.argv[3] if len(sys.argv) > 3 else "").split(",") if part]
 if unknown := set(only) - set(PARTS):
     sys.exit(f"Unknown parts: {', '.join(sorted(unknown))}. They are: {', '.join(PARTS)}")
@@ -24,14 +25,14 @@ def test(user: str) -> bool:
     machine.press("esc")
     machine.picture(f"desktop-{user}")
     machine.run(rf"powershell -w hidden -ep bypass -f C:\vm-kit\windows\hand.ps1 {user} {','.join(only)}".rstrip())
-    return machine.serve(f"end {user}", 50)
+    return machine.serve(f"end {user}", 65)
 
 
 def everything() -> bool:
     if not (machine.install(times=3, minutes=25) and test("admin")):
         return False
     # Off for longer than it takes for the last task of hand.ps1 to be missed.
-    if has("restart") and not (machine.rest(300) and machine.serve("signed-in tester", 15, picture_every=120) and test("again")):
+    if has("restart", "startup") and not (machine.rest(300) and machine.serve("signed-in tester", 15, picture_every=120) and test("again")):
         return False
     # The end of the tasks, commands and undo, then another user signs in: see next.ps1.
     if has("tasks", "commands", "standard") and not machine.serve("restarting", 40):

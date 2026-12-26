@@ -331,6 +331,23 @@ try {
         if ($outcomes -ne ($expected -join ' ')) { throw $outcomes }
         if (@(Get-History | Where-Object { $_.PSObject.Properties['undoes'] }).Count -ne 8) { throw 'the undos are not eight' }
     }
+    # After the check of the history, which counts what was done before.
+    . "$PSScriptRoot\startup.ps1"
+    foreach ($place in 'myrun', 'pcfolder') {
+        Step "turn off a startup app and undo it: $place" {
+            $name = Get-StartupName $place 'stays'
+            Open-Tab 'Startup apps'
+            Select-Entry $place $name
+            Push-Button '^Turn off$'
+            Confirm-Preview '^Turn off .*\?$' 'Turn off'
+            Wait-Result $name 'Turned off.*Done$'
+            if ((Get-Switch $place 'stays') -ne '3 and a time') { throw (Get-Switch $place 'stays') }
+            Undo-Change $name
+            Confirm-Preview '^Turn on .*\?$' 'Turn on'
+            Wait-Result $name 'undo.*Done$'
+            if ((Get-Switch $place 'stays') -ne '2') { throw (Get-Switch $place 'stays') }
+        }
+    }
 } catch {
     $script:failed++; "FAILED  $_"
 } finally {

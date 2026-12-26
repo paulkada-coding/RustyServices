@@ -73,6 +73,7 @@ While a helper is running it can ask, without any prompt, for everything that ne
 |---|---|
 | Start, stop and disable services that are neither essential nor protected: also the firewall, Windows Update, or an antivirus that Windows does not protect | Touch the essential ones and those protected by Windows |
 | Change what Windows does when such a service fails, also "restart the PC" | Choose a program to run in that case |
+| Turn on and off the startup apps of everyone, which start with the rights of who signs in | Add one, or change what it runs |
 | Enable, disable, run and stop every task, and delete those that can be made again from here | Create or edit a task with full rights, or delete one that cannot be undone, without a yes in the window of the helper |
 | Run something with full rights **that is already on the PC**. If the program of a service or of a task is in a folder where everybody can write, it can replace that program first, and so get full rights | Give another account to a service without a yes or a password; run a program that nobody had registered |
 

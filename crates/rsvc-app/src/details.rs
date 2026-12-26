@@ -7,7 +7,8 @@ use rsvc_core::{
         Dependency, LastResult, Loadable, Provenance, Service, ServiceConfig, ServiceName, Snapshot, Task,
         TaskDefinition,
     },
-    row::{EntryId, EntryKind, Row, service_state, start_text, task_state},
+    row::{EntryId, EntryKind, Row, service_state, start_text, startup_state, task_state},
+    startup::{StartupEntry, StartupPlace, StartupState},
     words,
 };
 
@@ -31,6 +32,9 @@ impl Details {
                 .map(|service| Self::service(service, snapshot, row)),
             EntryId::Task(path) => {
                 snapshot.tasks.iter().find(|task| task.path == *path).map(|task| Self::task(task))
+            }
+            EntryId::Startup(id) => {
+                snapshot.startup.iter().find(|entry| entry.id == *id).map(|entry| Self::startup(entry))
             }
         };
         details.map(|details| Self { offers: change::offers(snapshot, id), ..details })
@@ -120,6 +124,33 @@ impl Details {
         Self {
             title: task.path.name().into(),
             summary: summary(EntryKind::Task, &state),
+            fields,
+            offers: Offers::default(),
+        }
+    }
+}
+
+impl Details {
+    fn startup(entry: &StartupEntry) -> Self {
+        let place = entry.id.place;
+        let mut fields = vec![(text::FIELD_STARTS, text::startup_starts(place).into())];
+        match entry.state.ready() {
+            Some(StartupState::Off { since: Some(since) }) => {
+                fields.push((text::FIELD_OFF_SINCE, since.to_string()));
+            }
+            Some(StartupState::Unknown) => fields.push((text::FIELD_STATE, text::STATE_NOT_CLEAR.into())),
+            _ => {}
+        }
+        fields.push((text::FIELD_COMMAND, text::loadable(&entry.runs, |runs| or_nothing(runs))));
+        fields.extend(made_by(&entry.provenance));
+        fields.push((text::FIELD_WRITTEN_IN, place.written_in().into()));
+        if place == StartupPlace::Package {
+            fields.push((text::FIELD_NAME_IN_WINDOWS, entry.id.to_string()));
+        }
+        let state = text::loadable(&entry.state, |state| startup_state(state).label().into());
+        Self {
+            title: entry.title.to_string(),
+            summary: summary(EntryKind::Startup, &state),
             fields,
             offers: Offers::default(),
         }
@@ -226,6 +257,27 @@ mod tests {
 
     fn value<'a>(details: &'a Details, field: &str) -> Option<&'a str> {
         details.fields.iter().find(|(name, _)| *name == field).map(|(_, value)| value.as_str())
+    }
+
+    #[test]
+    fn a_startup_app_says_why_its_state_is_so() {
+        let snapshot = Demo::new(0, 0, 7).with_startup(33).snapshot();
+        for entry in &snapshot.startup {
+            let mut entry = StartupEntry::clone(entry);
+            let details = |entry: &StartupEntry| {
+                let snapshot = Snapshot { startup: vec![Arc::new(entry.clone())], ..Default::default() };
+                Details::new(&snapshot, &EntryId::Startup(entry.id.clone()), None).unwrap()
+            };
+            let shown = details(&entry);
+            assert!(value(&shown, text::FIELD_COMMAND).unwrap().contains("helper"));
+            assert_eq!(value(&shown, text::FIELD_WRITTEN_IN), Some(entry.id.place.written_in()));
+            entry.state = Loadable::Ready(StartupState::Unknown);
+            let shown = details(&entry);
+            assert_eq!(shown.summary, "Startup app, unknown");
+            assert_eq!(value(&shown, text::FIELD_STATE), Some(text::STATE_NOT_CLEAR));
+            entry.state = Loadable::Denied;
+            assert_eq!(details(&entry).summary, "Startup app, access denied");
+        }
     }
 
     #[test]

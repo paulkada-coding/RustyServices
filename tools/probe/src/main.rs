@@ -18,6 +18,7 @@ mod startup;
 mod tasks;
 mod testbed;
 mod vm;
+mod vm_startup;
 mod vm_tasks;
 
 use std::{collections::BTreeMap, time::Instant};
@@ -49,6 +50,10 @@ fn milliseconds(start: Instant) -> f64 {
 
 fn main() -> windows::core::Result<()> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(name) = vm_startup::name_in_file() {
+        vm_startup::signed_in(&name);
+        return Ok(());
+    }
     match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["--service", behavior] => return testbed::run(behavior.into()),
         ["--vm-test"] => std::process::exit(vm::run() as i32),
@@ -56,6 +61,16 @@ fn main() -> windows::core::Result<()> {
         ["--vm-tasks-as-user"] => std::process::exit(vm_tasks::run_as_user() as i32),
         ["--vm-tasks-of", user, "make"] => std::process::exit(vm_tasks::make_for(user) as i32),
         ["--vm-tasks-of", user, "check"] => std::process::exit(vm_tasks::check_for(user) as i32),
+        ["--vm-startup"] => std::process::exit(vm_startup::run() as i32),
+        ["--vm-startup-as-user"] => std::process::exit(vm_startup::run_as_user() as i32),
+        ["--vm-startup-of-everyone", what @ ("make" | "remove")] => {
+            vm_startup::make_for_everyone(what == "make");
+            return Ok(());
+        }
+        ["--signed-in", name] => {
+            vm_startup::signed_in(name);
+            return Ok(());
+        }
         ["--vm-impostor", helper] => std::process::exit(vm::impostor(helper) as i32),
         ["--is-vm"] => {
             println!("{}", vm::is_virtual_machine());

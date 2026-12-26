@@ -7,6 +7,7 @@ use crate::{
     command::{self, Host},
     model::{Action, Origin, Provenance, ServiceName, TaskPath},
     source::{Problem, SourceError},
+    startup::StartupPlace,
 };
 
 type Answer<T> = Result<T, SourceError>;
@@ -89,6 +90,26 @@ pub fn task(lookup: &mut impl Lookup, path: &TaskPath, actions: &[Action]) -> An
         }
     }
     worst.ok_or_else(|| failure("The task has no action."))
+}
+
+/// What starts when the user signs in: a program or a document, with its arguments.
+pub fn startup(lookup: &mut impl Lookup, place: StartupPlace, command: &str) -> Answer<Provenance> {
+    let command = lookup.expand(command);
+    let (program, arguments) = command::split(&command, &|path| lookup.locate(path).is_ok());
+    let mut result = run(lookup, &program, &arguments)?;
+    let name = result.program.to_ascii_lowercase();
+    if ![".exe", ".com", ".scr"].iter().any(|extension| name.ends_with(extension)) {
+        // It is opened by another program, which the user chooses.
+        let file = command::file_name(&result.program).into();
+        result.found = Provenance { origin: Origin::Through(file), file: result.program.as_str().into() };
+    } else if result.found.origin == Origin::Windows
+        && (!place.is_for_everyone() || !arguments.trim().is_empty())
+    {
+        // Any program can write among those of the user, and any installer among the others: a program of Windows can be
+        // made to do something else.
+        result.pass_through();
+    }
+    Ok(result.found)
 }
 
 /// Code registered under an identifier. The registration of the user comes before that of the PC, but which of the two
@@ -338,6 +359,18 @@ mod tests {
         assert_eq!(cmd(r"/c C:\Contoso\run.bat"), Ok(Origin::Unsigned));
         assert_eq!(cmd("/c gone.exe"), Ok(Origin::Through("cmd.exe".into())));
         assert_eq!(origin_of_task(&mut pc, INSIDE, "tool.exe", r"--run=C:\Contoso\app.exe"), Ok(contoso()));
+    }
+
+    #[test]
+    fn a_startup_app_is_of_windows_only_if_nobody_could_have_made_it_do_something_else() {
+        let origin = |place, command: &str| startup(&mut pc(), place, command).map(|found| found.origin);
+        let through = |name: &str| Ok(Origin::Through(name.into()));
+        assert_eq!(origin(StartupPlace::PcRun, r"%windir%\system32\tool.exe"), Ok(Origin::Windows));
+        assert_eq!(origin(StartupPlace::PcRun, r"%windir%\system32\tool.exe /x"), through("tool.exe"));
+        assert_eq!(origin(StartupPlace::UserRun, r"%windir%\system32\tool.exe"), through("tool.exe"));
+        assert_eq!(origin(StartupPlace::UserRun, r"C:\Contoso\app.exe --hidden"), Ok(contoso()));
+        assert_eq!(origin(StartupPlace::PcFolder, r"C:\Contoso\run.bat"), through("run.bat"));
+        assert_eq!(origin(StartupPlace::PcRun, r"C:\Contoso\gone.exe"), Err(SourceError::NotFound));
     }
 
     #[test]

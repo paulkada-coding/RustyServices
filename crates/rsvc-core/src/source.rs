@@ -9,6 +9,7 @@ use crate::{
         StartType, TaskDefinition, TaskPath, TaskStatus,
     },
     protocol::Answer,
+    startup::{StartupEntry, StartupId, StartupList, StartupPlace},
     task_draft::{Program, TaskDraft},
 };
 use serde::{Deserialize, Serialize};
@@ -85,10 +86,20 @@ pub trait ProcessSource {
     fn processes(&mut self) -> Result<Processes, SourceError>;
 }
 
+/// Used by one worker thread. Two calls, because the packages take much longer than the rest.
+pub trait StartupSource {
+    /// What is written in the registry and in the folders.
+    fn places(&mut self) -> StartupList;
+    /// What is declared by the packaged apps.
+    fn packages(&mut self) -> StartupList;
+}
+
 /// Decides who made an entry. Slower than the other reads: it checks the signature of whole files.
 pub trait OriginSource {
     fn service(&mut self, name: &ServiceName, command: &str) -> Result<Provenance, SourceError>;
     fn task(&mut self, path: &TaskPath, actions: &[Action]) -> Result<Provenance, SourceError>;
+    /// If its program is not there, the error has the number [`FILE_NOT_FOUND`](crate::startup::FILE_NOT_FOUND).
+    fn startup(&mut self, place: StartupPlace, command: &str) -> Result<Provenance, SourceError>;
 }
 
 #[cfg(test)]
@@ -135,6 +146,14 @@ pub trait TaskControl: TaskSource {
     fn confirm(&mut self, question: &str) -> bool;
     /// The name of the user of the app, to be shown in that window.
     fn user_name(&mut self) -> String;
+}
+
+/// Turns the startup apps on and off. `rsvc-helper` uses it for those of everyone, and the app for those of its user.
+pub trait StartupControl {
+    /// `NotFound` if it is not there. Who made it is not needed.
+    fn entry(&mut self, id: &StartupId) -> Result<StartupEntry, SourceError>;
+    /// Writes only whether it is on: what it runs is not touched.
+    fn set(&mut self, id: &StartupId, on: bool) -> Result<(), SourceError>;
 }
 
 /// About the files that a program runs, for a task with full rights.

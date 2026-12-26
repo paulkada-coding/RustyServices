@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'Only some parts, while writing: services, unlocking, consoles, tasks, restart, commands, standard (separated by commas)'
+        description: 'Only some parts, while writing: services, unlocking, consoles, tasks, restart, startup, commands, standard (separated by commas)'
         default: ''
 permissions:
   contents: read
@@ -38,7 +38,7 @@ jobs:
       # All the parts, each group on a Windows of its own: it takes less than one after the other.
       fail-fast: false
       matrix:
-        parts: ${{ fromJSON(inputs.only != '' && format('[{0}]', toJSON(inputs.only)) || '["services,unlocking,consoles", "tasks,restart", "commands,standard"]') }}
+        parts: ${{ fromJSON(inputs.only != '' && format('[{0}]', toJSON(inputs.only)) || '["services,unlocking,consoles", "tasks,restart,startup", "commands,standard"]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8

@@ -38,6 +38,7 @@ fn main() {
     let mut executor = Executor {
         services: rsvc_services::WindowsServices::default(),
         tasks: rsvc_tasks::WindowsTasks::for_user(user),
+        startup: rsvc_startup::WindowsStartup::for_everyone(),
         patience: Duration::from_secs(60),
         interval: Duration::from_millis(100),
     };

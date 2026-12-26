@@ -40,12 +40,14 @@ pub struct Preview {
     has_permission: bool,
 }
 
-/// Whether it is about a task of the user with normal rights, which needs no administrator permission.
+/// Whether it is about a task of the user with normal rights, or about one of their startup apps: neither needs the
+/// administrator permission.
 fn is_ordinary(snapshot: &Snapshot, command: &Command) -> bool {
     match command {
         Command::CreateTask { draft, .. } => !draft.run_as.has_full_rights(),
         // Only for the ordinary ones: the others are created again.
         Command::RestoreTask { .. } => true,
+        Command::SetStartup { id, .. } => !id.place.is_for_everyone(),
         Command::EditTask { path, .. } | Command::DeleteTask { path, .. } => {
             let task = snapshot.tasks.iter().find(|task| task.path == *path);
             task.and_then(|task| task.definition.ready()).is_some_and(|definition| definition.is_ordinary)
@@ -99,7 +101,10 @@ impl Preview {
 
     /// Whether Windows will ask for administrator rights.
     pub fn permission(&self) -> &'static str {
-        if self.is_ordinary {
+        let is_startup = |plan: &Plan| matches!(plan.commands[..], [Command::SetStartup { .. }]);
+        if self.is_ordinary && self.plan.as_ref().is_ok_and(is_startup) {
+            text::NO_PERMISSION_STARTUP
+        } else if self.is_ordinary {
             text::NO_PERMISSION
         } else if self.has_permission {
             text::PERMISSION_GIVEN

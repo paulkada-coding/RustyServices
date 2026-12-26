@@ -233,9 +233,19 @@ impl Test {
     }
 
     /// What the tests can change: the state and the properties of the test services, and whether the task is enabled.
+    /// Once nothing is moving: a slow service that is still stopping would look like a change made by what is being tested.
     fn state(&mut self) -> Vec<String> {
-        let snapshot = self.snapshot();
-        let ours = snapshot.services.iter().filter(|service| service.status.name.0.starts_with("rsvc-test-"));
+        let is_ours = |service: &&Arc<Service>| service.status.name.0.starts_with("rsvc-test-");
+        let is_moving = |service: &Arc<Service>| {
+            matches!(service.status.state, ServiceState::Starting | ServiceState::Stopping)
+        };
+        let end = Instant::now() + Duration::from_secs(120);
+        let mut snapshot = self.snapshot();
+        while snapshot.services.iter().filter(is_ours).any(is_moving) && Instant::now() < end {
+            thread::sleep(Duration::from_millis(500));
+            snapshot = self.snapshot();
+        }
+        let ours = snapshot.services.iter().filter(is_ours);
         let state = |service: &Arc<Service>| {
             let config =
                 service.config.ready().map(|config| (config.start_type, &config.account, &config.recovery));

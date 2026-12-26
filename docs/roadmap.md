@@ -77,7 +77,7 @@ virtual machine.
 ## M5: Startup apps
 
 The programs that start when the user signs in, in a third tab ([design](startup.md)), in four parts: measurements (done),
-a third kind of entry in the code, the read-only tab, the changes.
+a third kind of entry in the code (done), the read-only tab (written), the changes (written, with their tests still to be run).
 
 **Done when** the tab shows the same entries and states as Windows Settings and, in a virtual machine, an entry of any kind turned off here does not start at
 the next sign-in, and starts again after the undo.

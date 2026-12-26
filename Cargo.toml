@@ -15,6 +15,7 @@ rsvc-core = { path = "crates/rsvc-core" }
 rsvc-engine = { path = "crates/rsvc-engine" }
 rsvc-platform = { path = "crates/rsvc-platform" }
 rsvc-services = { path = "crates/rsvc-services" }
+rsvc-startup = { path = "crates/rsvc-startup" }
 rsvc-tasks = { path = "crates/rsvc-tasks" }
 async-channel = "2.5"
 gpui-kit = "1.1.0"

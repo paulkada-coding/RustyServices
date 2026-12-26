@@ -13,8 +13,9 @@ The confirm button is on (feature `changes`, now default): before `main` a new c
 Creating, editing and deleting tasks, and unlocking the administrator rights from the status bar, pass all of them.
 Part 3: [installer](docs/distribution.md) passes its test on GitHub, signature to be chosen. M4 (opening in place
 of the Windows consoles) is written and passes its tests, in the workflows "Installer" and "Windows 11 in a virtual machine".
-M5 (startup apps) is [designed](docs/startup.md) and measured, the tab is not written. See
-[docs/roadmap.md](docs/roadmap.md). Existing crates: `rsvc-core`, `rsvc-services`, `rsvc-tasks`, `rsvc-platform`, `rsvc-engine`,
+M5 ([startup apps](docs/startup.md)): the tab is written, with turning on and off; its
+tests in a virtual machine are written but have never run, so it is not in `main` yet. See
+[docs/roadmap.md](docs/roadmap.md). Existing crates: `rsvc-core`, `rsvc-services`, `rsvc-tasks`, `rsvc-startup`, `rsvc-platform`, `rsvc-engine`,
 `rsvc-helper`, `rsvc-launcher`, `rsvc-app`, `tools/probe`; the others are created when needed.
 
 ## Way of working

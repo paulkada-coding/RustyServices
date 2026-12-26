@@ -1,4 +1,4 @@
-//! The main window: a tab for the services and one for the tasks, search and filters, the list, the details and a status bar.
+//! The main window: a tab for each kind of entry, search and filters, the list, the details and a status bar.
 
 #[path = "task_editor.rs"]
 mod task_editor;
@@ -32,6 +32,7 @@ use rsvc_core::{
     model::{Changes, Progress, Snapshot},
     outline::View,
     row::{EntryId, EntryKind, start_text},
+    source::Problem,
     time::LocalTime,
     view::{Filter, Query},
 };
@@ -42,6 +43,7 @@ use rsvc_platform::{
     console::Console,
     instance::Show,
     replacement::{Consoles, Replacement},
+    shell::show_in_folder,
 };
 use std::rc::Rc;
 use task_editor::TaskEditor;
@@ -62,6 +64,7 @@ actions!(
         Back,
         ShowServices,
         ShowTasks,
+        ShowStartup,
         SwitchKind,
         ToggleHideWindows,
         ToggleDetails,
@@ -80,6 +83,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-f", FocusSearch, Some(CONTEXT)),
         KeyBinding::new("ctrl-1", ShowServices, Some(CONTEXT)),
         KeyBinding::new("ctrl-2", ShowTasks, Some(CONTEXT)),
+        KeyBinding::new("ctrl-3", ShowStartup, Some(CONTEXT)),
         KeyBinding::new("ctrl-tab", SwitchKind, Some(CONTEXT)),
         KeyBinding::new("ctrl-h", ToggleHideWindows, Some(CONTEXT)),
         KeyBinding::new("ctrl-h", ToggleHideWindows, Some(IN_SEARCH)),
@@ -108,8 +112,8 @@ pub struct MainWindow {
     /// When the last read of everything ended.
     read_at: Option<LocalTime>,
     selected: Option<EntryId>,
-    /// What was selected in the other tab.
-    selected_before: Option<EntryId>,
+    /// What was selected in each of the other tabs.
+    selected_before: [Option<EntryId>; EntryKind::COUNT],
     /// The user wants the details, whenever there is a selected entry.
     details_open: bool,
     /// Something the user asked for that did not work.
@@ -192,7 +196,7 @@ impl MainWindow {
             snapshot: Snapshot::default(),
             read_at: None,
             selected: None,
-            selected_before: None,
+            selected_before: Default::default(),
             details_open: true,
             notice: None,
             preview: None,
@@ -229,7 +233,9 @@ impl MainWindow {
         let is_complete = |snapshot: &Snapshot| {
             let complete =
                 |progress: &Progress| progress.listed && !progress.reading && progress.problem.is_none();
-            complete(&snapshot.services_progress) && complete(&snapshot.tasks_progress)
+            [&snapshot.services_progress, &snapshot.tasks_progress, &snapshot.startup_progress]
+                .into_iter()
+                .all(complete)
         };
         if is_complete(&snapshot) && !is_complete(&self.snapshot) {
             self.read_at = Some(clock::now());
@@ -304,11 +310,13 @@ impl MainWindow {
 
     /// Each tab finds again the entry that was selected there.
     fn set_kind(&mut self, kind: EntryKind, cx: &mut Context<Self>) {
-        if self.kind(cx) == kind {
+        let before = self.kind(cx);
+        if before == kind {
             return;
         }
-        self.change_query(cx, |query| query.kind = kind);
-        std::mem::swap(&mut self.selected, &mut self.selected_before);
+        self.change_query(cx, |query| query.set_kind(kind));
+        self.selected_before[before as usize] = self.selected.take();
+        self.selected = self.selected_before[kind as usize].take();
         let line = self.selected.as_ref().and_then(|id| self.table.read(cx).delegate().line_of(id));
         self.table.update(cx, |table, cx| {
             table.clear_selection(cx);
@@ -431,6 +439,7 @@ impl MainWindow {
                 }
                 return;
             }
+            EntryId::Startup(_) => return,
         };
         let Some(properties) = Properties::new(&self.snapshot, name) else { return };
         let view = cx.weak_entity();
@@ -478,7 +487,7 @@ impl MainWindow {
         }
         self.selected_creation = Some(change);
         if self.kind(cx) != EntryKind::Task {
-            self.selected_before = Some(entry);
+            self.selected_before[EntryKind::Task as usize] = Some(entry);
             return;
         }
         // A search or a filter can hide it.
@@ -546,16 +555,16 @@ impl MainWindow {
                 let name = match entry {
                     EntryId::Service(name) => name.0.to_string(),
                     EntryId::Task(path) => path.0.to_string(),
+                    EntryId::Startup(id) => id.name.to_string(),
                 };
                 cx.write_to_clipboard(ClipboardItem::new_string(name));
             }
-            Action::OpenConsole => {
-                let console = match entry {
-                    EntryId::Service(_) => Console::Services,
-                    EntryId::Task(_) => Console::TaskScheduler,
-                };
-                self.open_console(console, cx);
+            Action::OpenFolder => {
+                if let Some(file) = actions::file_of(&self.snapshot, entry) {
+                    self.open_outside(move || show_in_folder(&file), cx);
+                }
             }
+            Action::OpenConsole => self.open_windows(entry.kind(), cx),
         }
     }
 
@@ -616,12 +625,16 @@ impl MainWindow {
                 })
         });
         // For a task it is always there, like the others.
-        let has_properties = actions.properties || entry.kind() == EntryKind::Task;
-        let properties = has_properties.then(|| {
+        let properties = actions.properties.filter(|possible| *possible || entry.kind() == EntryKind::Task);
+        let properties = properties.map(|possible| {
             let (label, hint, icon) = actions::properties_of(entry);
             icon_button(label, icon, hint.into(), Action::Properties)
-                .disabled(!actions.properties)
+                .disabled(!possible)
                 .debug_selector(|| "properties".into())
+        });
+        let folder = actions.folder.map(|possible| {
+            let (label, icon) = (text::OPEN_FOLDER, icons::FOLDER);
+            icon_button(label, icon, label.into(), Action::OpenFolder).disabled(!possible)
         });
         let line = || div().w(px(1.)).h_4().mx_1().flex_none().bg(cx.theme().border);
         let reasons = offers.refused.iter().enumerate().map(|(ix, refusal)| {
@@ -630,7 +643,7 @@ impl MainWindow {
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
         });
-        let more = present.is_some() || properties.is_some();
+        let more = present.is_some() || properties.is_some() || folder.is_some();
         v_flex()
             .px_4()
             .pb_3()
@@ -643,17 +656,32 @@ impl MainWindow {
                     .children(main)
                     .children(more.then(line))
                     .children(present)
-                    .children(properties),
+                    .children(properties)
+                    .children(folder),
             )
             .children(reasons)
     }
 
-    fn open_console(&mut self, console: Console, cx: &mut Context<Self>) {
+    /// Where Windows itself shows this kind.
+    fn open_windows(&mut self, kind: EntryKind, cx: &mut Context<Self>) {
+        let open = match kind {
+            EntryKind::Service => || console::open(Console::Services),
+            EntryKind::Task => || console::open(Console::TaskScheduler),
+            EntryKind::Startup => console::open_startup_settings,
+        };
+        self.open_outside(open, cx);
+    }
+
+    fn open_outside(
+        &mut self,
+        open: impl FnOnce() -> Result<(), Problem> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
         self.notice = None;
         let (sender, result) = async_channel::bounded(1);
-        // It waits for the user to answer the permission prompt, so it gets a thread of its own.
+        // It can wait for the user to answer the permission prompt, so it gets a thread of its own.
         std::thread::spawn(move || {
-            let _ = sender.send_blocking(console::open(console));
+            let _ = sender.send_blocking(open());
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Err(problem)) = result.recv().await {
@@ -753,9 +781,9 @@ impl MainWindow {
             .child(
                 Button::new("hide-windows")
                     // Entries are missing from the list: it has to be evident.
-                    .icon(Icon::new(icons::HIDE))
+                    .icon(icons::hide_windows())
                     .map(|button| if hide_windows { look::evident(button, cx) } else { button.outline() })
-                    .label(text::HIDE_WINDOWS)
+                    .accessibility_label(text::HIDE_WINDOWS)
                     .toggled(hide_windows)
                     .tooltip(text::HIDE_WINDOWS_HINT)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_hide_windows(cx))),
@@ -778,18 +806,12 @@ impl MainWindow {
                             [Console::Services, Console::TaskScheduler]
                                 .map(|console| this.read(cx).replace_item(console, view.clone()))
                         });
-                        let menu = [
-                            (text::OPEN_SERVICES, Console::Services),
-                            (text::OPEN_TASKS, Console::TaskScheduler),
-                        ]
-                        .into_iter()
-                        .fold(menu, |menu, (label, console)| {
+                        let menu = EntryKind::ALL.into_iter().fold(menu, |menu, kind| {
                             let view = view.clone();
-                            menu.item(PopupMenuItem::new(label).icon(IconName::ExternalLink).on_click(
-                                move |_, _, cx| {
-                                    view.update(cx, |this, cx| this.open_console(console, cx)).ok();
-                                },
-                            ))
+                            let item = PopupMenuItem::new(text::open_windows(kind));
+                            menu.item(item.icon(IconName::ExternalLink).on_click(move |_, _, cx| {
+                                view.update(cx, |this, cx| this.open_windows(kind, cx)).ok();
+                            }))
                         });
                         match replace {
                             Some(items) => items.into_iter().fold(menu.separator(), PopupMenu::item),
@@ -814,7 +836,7 @@ impl MainWindow {
         ButtonGroup::new("views").flex_none().outline().children(buttons)
     }
 
-    /// During a search each tab says how many entries match, so that nothing is missed in the other one.
+    /// During a search each tab says how many entries match, so that nothing is missed in the others.
     fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let list = self.table.read(cx).delegate();
         let counts = if list.query().is_search() { list.counts().found } else { list.counts().all };
@@ -841,15 +863,16 @@ impl MainWindow {
         let marked = |button: Button, selected: bool, cx: &App| {
             div().relative().child(button).children(selected.then(|| look::mark(cx)))
         };
-        let filters = std::array::from_fn::<_, 4, _>(|ix| {
-            let filter = Filter::ALL[ix];
+        let offered = Filter::ALL.into_iter().zip(counts.filters);
+        let offered = offered.filter(|(filter, _)| Filter::of(query.kind).contains(filter));
+        let filters = offered.map(|(filter, count)| {
             let selected = query.filter == Some(filter);
-            let button =
-                choice(text::filter(filter), icons::filter(filter), counts.filters[ix], selected, cx)
-                    .tooltip(text::filter_hint(filter))
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_filter(filter, cx)));
+            let button = choice(text::filter(filter), icons::filter(filter), count, selected, cx)
+                .tooltip(text::filter_hint(filter))
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_filter(filter, cx)));
             marked(button, selected, cx)
         });
+        let filters: Vec<_> = filters.collect();
         v_flex()
             .w(px(176.))
             .h_full()
@@ -883,11 +906,8 @@ impl MainWindow {
 
     fn render_details(&self, details: Details, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
+        let kind = self.selected.as_ref().map_or_else(|| self.kind(cx), EntryId::kind);
         let offers = self.selected.clone().map(|entry| self.render_offers(&entry, &details.offers, cx));
-        let (open_label, console) = match self.selected {
-            Some(EntryId::Task(_)) => (text::OPEN_TASKS, Console::TaskScheduler),
-            _ => (text::OPEN_SERVICES, Console::Services),
-        };
         let fields = details.fields.into_iter().map(|(name, value)| {
             v_flex()
                 // Labels made in a loop need an id each, or a screen reader finds only the first one.
@@ -952,8 +972,8 @@ impl MainWindow {
                         .ghost()
                         .small()
                         .icon(IconName::ExternalLink)
-                        .label(open_label)
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_console(console, cx))),
+                        .label(text::open_windows(kind))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_windows(kind, cx))),
                 ),
             )
     }
@@ -967,6 +987,7 @@ impl MainWindow {
         let progress = [
             (EntryKind::Service, &self.snapshot.services_progress),
             (EntryKind::Task, &self.snapshot.tasks_progress),
+            (EntryKind::Startup, &self.snapshot.startup_progress),
         ];
         let reading = progress.iter().any(|(_, progress)| progress.reading || !progress.listed);
         let mut parts = vec![(text::shown(lines.order.len(), total), false)];
@@ -983,6 +1004,17 @@ impl MainWindow {
         let folders = self.snapshot.tasks_progress.unreadable_folders.len();
         if folders > 0 && kind == EntryKind::Task {
             parts.push((text::unreadable_folders(folders), false));
+        }
+        let places = self.snapshot.startup_progress.unreadable_places.len();
+        if places > 0 && kind == EntryKind::Startup {
+            parts.push((text::unreadable_places(places), false));
+        }
+        let tasks = &self.snapshot.tasks_progress;
+        if kind == EntryKind::Startup && tasks.listed && !tasks.reading {
+            let count = self.snapshot.tasks_at_sign_in();
+            if count > 0 {
+                parts.push((text::tasks_at_sign_in(count), false));
+            }
         }
         parts.extend(
             progress.iter().filter_map(|(kind, progress)| Some((text::trouble(*kind, progress)?, true))),
@@ -1086,8 +1118,9 @@ impl Render for MainWindow {
             .on_action(cx.listener(|this, _: &Back, window, cx| this.go_back(window, cx)))
             .on_action(cx.listener(|this, _: &ShowServices, _, cx| this.set_kind(EntryKind::Service, cx)))
             .on_action(cx.listener(|this, _: &ShowTasks, _, cx| this.set_kind(EntryKind::Task, cx)))
+            .on_action(cx.listener(|this, _: &ShowStartup, _, cx| this.set_kind(EntryKind::Startup, cx)))
             .on_action(cx.listener(|this, _: &SwitchKind, _, cx| {
-                this.set_kind(EntryKind::ALL[1 - this.kind(cx) as usize], cx);
+                this.set_kind(this.kind(cx).following(), cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleHideWindows, _, cx| this.toggle_hide_windows(cx)))
             .on_action(cx.listener(|this, _: &UndoLast, window, cx| this.undo_last(window, cx)))
@@ -1175,6 +1208,7 @@ mod tests {
     const STATE_COLUMN: usize = 1;
     const SERVICES: usize = 60;
     const TASKS: usize = 40;
+    const STARTUP: usize = 22;
 
     type Replaced = (Vec<Consoles>, Result<Replacement, Problem>);
 
@@ -1197,7 +1231,7 @@ mod tests {
             gpui_kit::init(cx);
             bind_keys(cx);
         });
-        let demo = Demo::new(SERVICES, TASKS, 2026);
+        let demo = Demo::new(SERVICES, TASKS, 2026).with_startup(STARTUP);
         let (snapshots, receiver) = async_channel::unbounded();
         snapshots.try_send(demo.snapshot()).unwrap();
         let requests = Rc::new(RefCell::new(Vec::new()));
@@ -1427,7 +1461,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn services_and_tasks_are_in_two_tabs(cx: &mut TestAppContext) {
+    fn each_kind_has_its_tab(cx: &mut TestAppContext) {
         let (test, cx) = open(cx);
         let ids = test.ids(cx);
         assert_eq!(ids.len(), SERVICES);
@@ -1444,7 +1478,34 @@ mod tests {
         test.view.update(cx, |view, cx| view.toggle_filter(Filter::Failed, cx));
         cx.simulate_keystrokes("ctrl-tab");
         draw(cx);
+        assert_eq!(test.ids(cx).len(), STARTUP);
+        cx.simulate_keystrokes("ctrl-tab");
+        draw(cx);
         assert_eq!(test.ids(cx), ids);
+    }
+
+    #[gpui_kit::test]
+    fn the_tab_of_the_startup_apps(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        cx.simulate_keystrokes("ctrl-3");
+        draw(cx);
+        let ids = test.ids(cx);
+        assert_eq!(ids.len(), STARTUP);
+        assert!(ids.iter().all(|id| id.kind() == EntryKind::Startup));
+        test.select(&ids[0], cx);
+        assert!(test.has_details(cx));
+        // The keys that change the others do nothing here.
+        cx.simulate_keystrokes("alt-enter ctrl-n");
+        draw(cx);
+        assert!(test.view.read_with(cx, |view, _| view.properties.is_none() && view.editor.is_none()));
+        test.view.update(cx, |view, cx| view.toggle_filter(Filter::Missing, cx));
+        draw(cx);
+        let missing = test.ids(cx).len();
+        assert!(missing > 0 && missing < STARTUP);
+        // The services do not have that filter.
+        cx.simulate_keystrokes("ctrl-1");
+        draw(cx);
+        assert_eq!(test.ids(cx).len(), SERVICES);
     }
 
     #[gpui_kit::test]
@@ -1599,6 +1660,32 @@ mod tests {
         let button = cx.debug_bounds("confirm").expect("the preview is open").center();
         cx.simulate_click(button, Modifiers::default());
         draw(cx);
+    }
+
+    #[gpui_kit::test]
+    fn a_startup_app_is_turned_off_from_its_preview(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        cx.simulate_keystrokes("ctrl-3");
+        draw(cx);
+        let snapshot = test.demo.snapshot();
+        for for_everyone in [false, true] {
+            let entry = snapshot.startup.iter().find(|entry| {
+                let is_on = entry.state.ready().is_some_and(|state| state.is_on() == Some(true));
+                entry.can_change() && is_on && entry.id.place.is_for_everyone() == for_everyone
+            });
+            let entry = entry.unwrap();
+            test.select(&EntryId::Startup(entry.id.clone()), cx);
+            test.view.update_in(cx, |view, window, cx| view.preview_selected(Change::TurnOff, window, cx));
+            draw(cx);
+            let preview = test.view.read_with(cx, |it, _| it.preview.clone().unwrap().upgrade().unwrap());
+            let permission = preview.read_with(cx, |preview, _| preview.permission());
+            let expected = if for_everyone { text::NEEDS_PERMISSION } else { text::NO_PERMISSION_STARTUP };
+            assert_eq!(permission, expected);
+            press_confirm(cx);
+            let request = asked(&test).pop().unwrap();
+            assert!(matches!(&request.commands[..],
+                [Command::SetStartup { id, from: true, to: false, .. }] if *id == entry.id));
+        }
     }
 
     #[gpui_kit::test]

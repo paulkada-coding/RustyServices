@@ -9,6 +9,7 @@ use rsvc_core::{
     model::{Action, Origin, Provenance, ServiceName, TaskPath},
     origin::{self, Lookup, Root},
     source::{OriginSource, Problem, SourceError},
+    startup::{FILE_NOT_FOUND, StartupPlace},
 };
 use std::{
     collections::HashMap,
@@ -50,6 +51,10 @@ impl OriginSource for WindowsOrigins {
     fn task(&mut self, path: &TaskPath, actions: &[Action]) -> Result<Provenance, SourceError> {
         origin::task(self, path, actions)
     }
+
+    fn startup(&mut self, place: StartupPlace, command: &str) -> Result<Provenance, SourceError> {
+        origin::startup(self, place, command)
+    }
 }
 
 impl Lookup for WindowsOrigins {
@@ -68,8 +73,12 @@ impl Lookup for WindowsOrigins {
     }
 
     fn locate(&self, file: &str) -> Result<String, SourceError> {
-        let missing = || failure(format!("The file does not exist: {file}."));
-        let mut last = missing();
+        // A name alone could be in a folder where Windows looks and this app does not: it is not certainly missing.
+        let is_complete = file.trim().trim_matches('"').as_bytes().get(1) == Some(&b':');
+        let mut last = SourceError::Failed(Problem {
+            code: if is_complete { FILE_NOT_FOUND } else { 0 },
+            message: format!("The file does not exist: {file}.").into(),
+        });
         for path in candidates(file, &windows_folder())
             .ok_or_else(|| failure(format!("The file is on the network, so it was not opened: {file}.")))?
         {
@@ -248,6 +257,12 @@ mod tests {
         assert_eq!(found.origin, Origin::Windows);
         assert!(found.file.to_lowercase().ends_with("schedsvc.dll"), "{}", found.file);
         assert_eq!(origins.registry(Root::Machine, r"SOFTWARE\rsvc-no-such-key", "").unwrap(), None);
+        let missing = |file: &str| match origins.locate(file) {
+            Err(SourceError::Failed(problem)) => problem.code == FILE_NOT_FOUND,
+            _ => false,
+        };
+        assert!(missing(r"C:\rsvc-no-such-folder\a.exe"));
+        assert!(!missing("rsvc-no-such-program.exe"), "it could be elsewhere");
         let hidden = Path::new(&windows_folder()).join(r"System32\..\System32\cmd.exe");
         assert!(!origins.locate(&hidden.to_string_lossy()).unwrap().contains(".."));
     }
