@@ -110,6 +110,7 @@ says so.
 | 113 | 2026-12-26 | The calls to the logs are in `rsvc-platform`, and `rsvc-events` has no `unsafe` | As for the startup apps: the rule on `unsafe` stays as it is |
 | 114 | 2026-12-26 | The known events have words of this app, the others the sentence of Windows | Short, and nothing is left out because the app does not know it |
 | 115 | 2026-12-26 | The changes to the logs come later. Until then, if the history of the tasks is off, the details say so and where Windows turns it on | As for every tool: first reading (95) |
+| 116 | 2026-12-26 | For a task that failed while the history is off, "Last result" goes above what Windows recorded | Asked by the user: it is the only reason known, and it was below a text that says "not known" |
 
 ## Open questions
 

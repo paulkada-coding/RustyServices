@@ -913,7 +913,7 @@ impl MainWindow {
         let offers = self.selected.clone().map(|entry| self.render_offers(&entry, &details.offers, cx));
         let records = self.selected.as_ref().and_then(|entry| records::Section::new(&self.snapshot, entry));
         let records = records.map(|section| self.render_records(section, cx));
-        let fields = details.fields.into_iter().map(|(name, value)| {
+        let field = |(name, value): (&'static str, String)| {
             v_flex()
                 // Labels made in a loop need an id each, or a screen reader finds only the first one.
                 .child(
@@ -923,7 +923,11 @@ impl MainWindow {
                         .text_color(muted),
                 )
                 .child(Label::new(value).id(name).selectable(true).text_sm())
-        });
+        };
+        let (above, below) = match &self.selected {
+            Some(entry) => records::around(details.fields, &self.snapshot, entry),
+            None => (Vec::new(), details.fields),
+        };
         v_flex()
             .w(px(300.))
             .h_full()
@@ -969,8 +973,9 @@ impl MainWindow {
                     .border_t_1()
                     .border_color(cx.theme().border)
                     .overflow_y_scroll()
+                    .children(above.into_iter().map(field))
                     .children(records)
-                    .children(fields),
+                    .children(below.into_iter().map(field)),
             )
             .child(
                 h_flex().p_2().border_t_1().border_color(cx.theme().border).child(

@@ -109,6 +109,7 @@ The descriptions come from Windows; which events really follow each failure has 
 ```
 
 - It is the first thing under the actions, for services and tasks. Startup apps do not have it: Windows does not record them.
+- Only for a task that failed while the history is off, "Last result" goes above it, because it is all that is known about why.
 - At most five kinds, the most recent first, then "And 3 other kinds of problem". "Show when" lists the last 20 times.
 - The code of a task that failed is explained by the same rules as its last result: a small number was chosen by the program.
 - **"Since" is always there.** It is the date of the oldest event still in the log: before it nobody knows.
