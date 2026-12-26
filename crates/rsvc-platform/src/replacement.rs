@@ -210,7 +210,8 @@ fn launcher() -> Result<PathBuf, Error> {
     installed_folder().map(|folder| folder.join(LAUNCHER_FILE))
 }
 
-fn is_installed() -> bool {
+/// Whether this program is where the installer puts it.
+pub(crate) fn is_installed() -> bool {
     let (Ok(folder), Ok(program)) = (installed_folder(), std::env::current_exe()) else { return false };
     program.parent().is_some_and(|parent| parent.as_os_str().eq_ignore_ascii_case(&folder))
 }

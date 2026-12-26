@@ -6,7 +6,7 @@ installing it does not make the PC easier to attack.
 ## Principles
 
 1. The app runs as a normal user. Reading never asks for elevation.
-2. Only `rsvc-helper` runs elevated: small, no interface, no network, no plugins.
+2. Only `rsvc-helper` runs elevated: small, no interface, no network, no plugins. An installer runs elevated too, but only one of ours ([updates](#updates)).
 3. No permanently running component, and no service or scheduled task of our own.
 4. Protections that Windows puts on a service are respected, never worked around.
 
@@ -32,7 +32,7 @@ What the app shows was written by others: any program can create a task with the
 
 It starts at the first change, through the normal Windows permission prompt (UAC). It exits when the app closes
 or after 5 minutes without commands. If the user started it from the status bar, it stays [until they lock](#unlocked) or close the app.
-It has no window. Its arguments are the name of the pipe, with or without `--until-locked`, or the choice
+It has no window. Its arguments are the name of the pipe, with or without `--until-locked` or `--update`, or the choice
 of [the consoles](#replacing-the-windows-consoles), and nothing else.
 
 ### Channel
@@ -156,6 +156,26 @@ passwords there. Tasks with a saved password are never edited: nobody can read i
 
 The tests of all this pass in a virtual machine ([what they cover](vm-tests.md)).
 
+## Updates
+
+How they work is in [Updates](updates.md). The app downloads as a normal user, and the helper never uses the network.
+
+| Threat | Measure |
+|---|---|
+| A false version on the page of the project, or on the way | The app contains the public half of a key. A description that is not signed with the other half is not even read, and the installer must have the size and the SHA-256 written in it |
+| A version published without its tests | Only the workflow that did them can use the key, after an approval |
+| Another program changes the file after the check | The helper receives the bytes, checks them in memory, and writes them where only administrators can write. The file in the folder of the user is never run |
+| An older version of ours, with a known defect | Only a higher number is accepted, by the app and by the helper. The number is part of what is signed |
+| A program that controls the app asks for an update | It can only get a newer version of this app, signed by us, after the permission prompt |
+| Files that the installer writes while it works | In the same protected folder, not in the temporary one of the user |
+| The new app inherits administrator rights | It is opened by the app of before, not by the helper |
+
+Not covered:
+
+- **Who controls the GitHub account of the owner** can change the code, approve and publish. Two-factor sign-in on that account matters more than anything here.
+- **The first installation** trusts GitHub, and Windows says that the publisher is unknown. The certificate is for this.
+- **Who blocks the network** can keep an old version in place: the app does not say so by itself, but does when asked.
+
 ## Policy
 
 The rules live in `rsvc-core` and are applied twice: by the app, to explain them, and by the helper, to enforce
@@ -210,8 +230,8 @@ applies to an undo as to any other change, and the user has to confirm it.
   tightening them could stop the program that made it.
 - **Copy in another folder**: where the user can write, the helper file can be replaced. This is why the
   [installer](distribution.md) accepts only `Program Files` and there is no portable version.
-- **Unsigned releases**: SmartScreen and antivirus programs may warn. Code signing should be in place before M3 is
-  distributed, and is a requirement for M4.
+- **Unsigned releases**: SmartScreen and antivirus programs may warn. The first release comes out like this
+  ([decision](decisions.md) 163), and its [updates](#updates) are signed with a key of our own.
 
 ## Replacing the Windows consoles
 

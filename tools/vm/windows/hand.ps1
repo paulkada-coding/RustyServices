@@ -292,6 +292,8 @@ try {
         }
         . "$PSScriptRoot\hand-unlock.ps1"
         . "$PSScriptRoot\hand-startup.ps1"
+        # The last one: from here on the app is another version.
+        . "$PSScriptRoot\hand-update.ps1"
         return
     }
 

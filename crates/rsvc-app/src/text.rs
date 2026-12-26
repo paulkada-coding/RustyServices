@@ -12,10 +12,12 @@ use rsvc_core::{
     startup::StartupPlace,
     task_draft::RunAs,
     time::LocalTime,
+    update::Version,
     view::Filter,
     words,
 };
-use rsvc_platform::{console::Console, replacement::Replacement};
+use rsvc_engine::updates::Trouble;
+use rsvc_platform::{console::Console, replacement::Replacement, update::installed_version};
 
 pub const APP_NAME: &str = "RustyServices";
 pub const SEARCH: &str = "Search services, tasks and startup apps...";
@@ -658,6 +660,54 @@ pub fn cannot_open(problem: &Problem) -> String {
 
 pub fn cannot_replace(problem: &Problem) -> String {
     format!("What opens in place of the Windows consoles was not changed: {problem}")
+}
+
+pub const CHECK_NOW: &str = "Check for updates now";
+pub const CHECK_ALWAYS: &str = "Check for updates automatically";
+pub const LOOKING_FOR_UPDATES: &str = "Looking for a new version…";
+pub const UPDATE_HINT: &str = "The new version is downloaded and checked. Windows asks for the administrator permission, \
+                               then the app closes and opens again.";
+pub const UPDATING: &str = "Windows asks for the administrator permission. Then the app closes and opens again by itself: \
+                            it usually takes less than a minute.";
+pub const NOT_UPDATED: &str = "Nothing was installed. The new version is still ready, for when you want it.";
+
+pub fn version() -> String {
+    format!("{APP_NAME} {}", installed_version())
+}
+
+pub fn update_to(version: Version) -> String {
+    format!("Update to {version}")
+}
+
+pub fn updated() -> String {
+    format!("Updated to version {}", installed_version())
+}
+
+pub fn up_to_date() -> String {
+    format!("{} is the latest version", version())
+}
+
+pub fn cannot_check(trouble: &Trouble) -> String {
+    format!("Could not look for a new version: {trouble}")
+}
+
+pub fn cannot_update(trouble: &Trouble) -> String {
+    format!("The new version was not installed: {trouble}")
+}
+
+pub fn cannot_save_updates(problem: &Problem) -> String {
+    format!("The choice about the updates could not be saved: {problem}")
+}
+
+pub fn cannot_open_new(problem: &Problem) -> String {
+    format!(
+        "The new version is installed, but it could not be opened. Close the app and open it again: {problem}"
+    )
+}
+
+/// Another copy has nobody who could replace it.
+pub fn with_reason(name: &str, is_installed: bool) -> String {
+    if is_installed { name.into() } else { format!("{name} (only if installed)") }
 }
 
 /// With the reason, when it cannot be chosen. `None`: not read, or not yet.

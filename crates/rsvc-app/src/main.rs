@@ -19,7 +19,10 @@ mod window;
 
 use gpui_kit::{component::TitleBar, *};
 use link::Link;
-use rsvc_platform::instance::{self, Instance, Show};
+use rsvc_platform::{
+    instance::{self, Instance, Show},
+    update,
+};
 use window::MainWindow;
 
 fn main() {
@@ -27,7 +30,10 @@ fn main() {
     let mut bench = bench::Options::from_args();
 
     // The argument comes from `rsvc-launcher`, in place of a console of Windows.
-    let show = Show::from_argument(std::env::args_os().nth(1).as_deref());
+    let argument = std::env::args_os().nth(1);
+    let show = Show::from_argument(argument.as_deref());
+    // Before looking for another copy: the previous version is about to end.
+    let is_new = update::wait_for_previous(argument.as_deref());
     let instance = match instance::start(show) {
         Ok(None) => return,
         Ok(instance) => instance,
@@ -35,7 +41,7 @@ fn main() {
         Err(_) => None,
     };
     // Before the interface, which takes some time to start: the services are read meanwhile.
-    let link = Link::to_windows();
+    let link = Link::to_windows(is_new);
 
     gpui_kit::application().with_assets(icons::Assets).run(move |cx| {
         #[cfg(feature = "bench")]

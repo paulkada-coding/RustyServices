@@ -19,6 +19,7 @@ mod records;
 mod router;
 #[cfg(test)]
 mod tests;
+pub mod updates;
 
 pub use router::Router;
 

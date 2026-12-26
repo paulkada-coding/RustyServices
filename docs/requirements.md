@@ -26,6 +26,7 @@
 | R14 | Give the administrator permission once for many changes, and take it back, without restarting the app | M3 |
 | R15 | Show what the app itself uses | M3 |
 | R16 | A tool of Windows brought into the app offers at least everything that the Windows one offers, reading included | M5 and later |
+| R17 | The app finds its new versions, and installs them after a yes. None is published before its tests pass | M3 |
 
 ## Out of scope for the first release
 
@@ -61,4 +62,4 @@ Targets to be verified, not results. The reference PC is the one measured in
 - Windows 11, x64. ARM64 later, if there is demand.
 - Works without administrator rights for everything that only reads.
 - No service of its own and nothing left running after the window is closed.
-- No telemetry and no network access, except an optional update check.
+- No telemetry and no network access, except the search for [new versions](updates.md), which can be turned off.
