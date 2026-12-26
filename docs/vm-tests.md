@@ -23,6 +23,7 @@ The tests about [unlocking and locking](ui.md#the-right-side-of-the-status-bar),
 | 2026-12-25 | The same two | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51780554899), with the second request for a password in front of the app: everything passed on both |
 | 2026-12-25 | GitHub Actions, Windows 11 Enterprise (x64) in a virtual machine | [Tests by hand without hands](https://github.com/paulkada-coding/RustyServices/actions/runs/51780555041): all ten, the consoles from `Win+R` and Start, and the automatic tests of the commands. Everything passed |
 | 2026-12-25 | The same, with the normal installer and the changes turned on | [The same tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51809755720): everything passed |
+| 2026-12-25 | Windows 11 Enterprise (x64) in Docker, [on a PC](#on-this-pc-with-docker) | The same tests, with the programs built there: 297 checks, the same as in the run above, all passed |
 
 The pictures of the run 51770912658 show a problem that no step noticed: after a wrong password, the second request opened behind the app, and
 the test brought it to the front by itself. The app now lets it come forward, and the test checks it.
@@ -145,3 +146,37 @@ tests do, nor the task of 31, which is the same as 14. The end of the 5 minutes 
 
 Windows says that its license is expired, because without network it cannot be activated. It might then turn itself off after an hour: one
 sitting has to be shorter.
+
+### On this PC, with Docker
+
+The same tests, with the same scripts, without waiting for GitHub: Docker Desktop starts a Linux container, and in it a virtual
+machine with Windows 11. A Windows container is not enough: it has no desktop and no permission prompt, and Windows Home cannot run it. Nothing
+is installed in the Windows of the PC, and the virtual machine has no network.
+
+```
+powershell -ExecutionPolicy Bypass -File tools\vm\local\vm.ps1 -Do Prepare
+powershell -ExecutionPolicy Bypass -File tools\vm\local\vm.ps1
+```
+
+The first is needed once. It downloads 8 GB from Microsoft and installs Windows; who starts it accepts the license of the evaluation version.
+The second builds the project and does the tests on a new copy of that Windows, so each time starts from the same point.
+
+| Option | Effect |
+|---|---|
+| `-Source <folder>` | Tests another folder of the project, such as a worktree |
+| `-Kit <folder>` | Does not build: takes the programs from the artifact `vm-kit` of a run on GitHub, or from another folder with `setup.exe`. The test scripts are always those of the project |
+| `-Keep` | After the tests the machine stays on, to look inside |
+| `-Do Open` | Only installs the app, to try something by hand |
+| `-Do Stop`, `-Do Remove` | Turns the machine off; deletes Windows from the PC |
+
+- The first time took 32 minutes to install Windows; then all the tests of `main` take about 36, after the build. A copy that has just started
+  is busy for some minutes, and `Win+R` loses what is written: `local/hand.py` waits until it is quiet, and then runs the `hand.py` of the project.
+- The disk of the installed Windows is only read. Each run writes on a file of its own, deleted at the end.
+- The screen is at <http://127.0.0.1:6080/vnc.html>, only from this PC. Do not press anything there during the tests.
+- It needs a processor with virtualization, about 4.5 GB of memory (`-Memory` changes the 4 of the machine), and 40 GB on the disk. With less than 3 GB
+  free it does not start.
+- To build the installer it needs [Inno Setup 6](https://jrsoftware.org/isinfo.php); with `-Kit` it does not.
+- When the evaluation version expires, `-Do Remove` and then `-Do Prepare` download a new one.
+
+It is for trying while writing. Before a command reaches `main` the workflows on GitHub have to pass all the same: they start from nothing, their
+result is public, and they also use Windows Server 2025 and Windows 11 for ARM.

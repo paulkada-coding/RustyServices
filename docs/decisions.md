@@ -97,6 +97,7 @@ says so.
 | 93 | 2026-12-25 | A change that cannot be undone says so in the preview, keeps a copy first when one is possible, and needs a yes in the window of the helper | It is what 70 and 76 already do for the deletion of a task. Offering it like any other change would break the promise of the undo |
 | 94 | 2026-12-25 | The startup entries of packaged apps can be turned off and on too, once a virtual machine proves that Windows obeys (replaces 89) | Task Manager and Settings do it. The place is not documented, so without the proof the link to Settings stays |
 | 95 | 2026-12-25 | Each new tool comes first read-only, then with its changes, and is finished only with both | As for services and tasks (3): reading is useful early and cannot do damage |
+| 96 | 2026-12-25 | The tests on Windows 11 can run also on the PC of who develops, in a virtual machine inside Docker. GitHub stays the condition for `main` | Installing Windows again for each attempt takes too long, and after a failure one can look inside. GitHub starts from nothing and its result is public |
 
 ## Open questions
 
