@@ -60,13 +60,13 @@ exactly.
 
 ## The next tools
 
-Each of the milestones from M5 on brings a tool of Windows into the app. The rule is the same for all: **at least the changes that the Windows
-one offers** ([decisions](decisions.md) 92 to 95). Each comes in two parts, first read-only and then with the changes, and is done only with both.
+Each of the milestones from M5 on brings a tool of Windows into the app. The rule is the same for all: **at least everything that the
+Windows one offers**, reading included ([decisions](decisions.md) 92 to 95, 117). Each comes in two parts, first read-only and then with the changes, and is done only with both.
 
 | Milestone | Compared with | Changes to offer |
 |---|---|---|
 | M5 | Startup apps in Task Manager and in Settings | Turn on and off, packaged apps too |
-| M6 | Event Viewer, and the history in the Task Scheduler | Turn a log on and off, its size and what happens when it is full, save it, clear it, start a task when an event happens |
+| M6 | Event Viewer, and the history in the Task Scheduler | Every log: turn it on and off, its size, its file and what happens when it is full, save it, clear it; start a task when an event happens; views and subscriptions |
 | M7 | Windows Defender Firewall with Advanced Security, and the ports in Resource Monitor | Turn a rule on and off, create, edit and delete it; turn the firewall on and off for each kind of network |
 | M8 | Device Manager | Turn a device on and off, update its driver, go back to the previous one, uninstall it |
 
@@ -85,19 +85,20 @@ the next sign-in, and starts again after the undo.
 ## M6: Why it failed
 
 What Windows recorded about a service or a task, in its details: when, how many times and in words, instead of a code to look up in the
-Event Viewer. In parts ([design](events.md)): measurements (done), reading (written; its tests in a virtual machine are listed, not written),
-the changes to the logs, tasks that start with an event.
+Event Viewer. And, in a tab, everything that the Event Viewer does, as asked by the user. In seven [parts](events.md#parts): the first, in the details, is written and
+its tests in a virtual machine have not passed yet; the others are designed.
 
 - For services, what the service manager writes in the `System` log: did not start, stopped by itself, wrong account.
 - For tasks, the history of the Task Scheduler. Windows can keep it turned off: then the details say so, do not say "no errors", and offer
   to turn it on.
-- Read only for the selected entry, and never on a timer.
+- In the details, read only for the selected entry, and never on a timer.
 - Clearing a log cannot be undone, and is also a way to hide what was done. So a copy is saved first, without which nothing is cleared, and
   the helper always asks for a yes.
 - Starting a task when an event happens needs a new kind of start in the form of the tasks.
 
 **Done when**, in a virtual machine, a service and a task made to fail show the same errors as the Event Viewer, a log that is off or cannot be
-read is shown as such, and every change in the table above gives the same result as the one made with Windows.
+read is shown as such, every change in the table above gives the same result as the one made with Windows, and each line of the
+[complete list](events.md#what-the-event-viewer-does) has been tried next to the console.
 
 ## M7: Who uses the network
 

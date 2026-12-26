@@ -25,7 +25,7 @@
 | R13 | Create, edit and delete a task: its starts, one program, its options | M3 |
 | R14 | Give the administrator permission once for many changes, and take it back, without restarting the app | M3 |
 | R15 | Show what the app itself uses | M3 |
-| R16 | A tool of Windows brought into the app offers at least the changes that the Windows one offers | M5 and later |
+| R16 | A tool of Windows brought into the app offers at least everything that the Windows one offers, reading included | M5 and later |
 
 ## Out of scope for the first release
 

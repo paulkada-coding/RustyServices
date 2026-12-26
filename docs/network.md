@@ -321,7 +321,7 @@ EndProcess      { process: ProcessSeen, children: Vec<ProcessSeen> }, SuspendPro
 
 **Copies.** Before a deletion the app writes the text of the rule in `%LOCALAPPDATA%\RustyServices\deleted\`, as for the tasks. Before an
 import or a reset the helper exports the whole policy in a folder of `ProgramData` where only administrators can write, the same that
-[M6](events.md#changes-for-the-second-part) proposes for the logs. Without the copy, nothing is done.
+[M6](events.md#changes) proposes for the logs. Without the copy, nothing is done.
 
 **Files chosen by the user.** The helper never writes where the user says: it exports in its own folder, and the app copies the file from
 there with the rights of the user. For an import it copies the file into its folder first, checks that the fingerprint is the one that the
