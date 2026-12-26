@@ -16,7 +16,7 @@ use std::{
 const PAUSE: Duration = Duration::from_millis(300);
 /// An entry that goes on changing is not read more often than this.
 const REST: Duration = Duration::from_secs(10);
-/// Windows can write why a program crashed after its service has already changed state.
+/// Two parts of Windows write about the same failure, and an event can take a moment to be in the log.
 const SETTLE: Duration = Duration::from_secs(3);
 
 pub enum EventJob {

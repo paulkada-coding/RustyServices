@@ -137,9 +137,10 @@ The descriptions come from Windows; which events really follow each failure has 
 
 "Stopped by itself, unexpectedly" says when, not why. The reason is in another log, `Application`, written when the program crashes. On the reference PC
 **10 of the 11 unexpected stops have it, 1 or 2 seconds before**, with the path of the program and the error; the other one has nothing.
+In the virtual machines it was written from 0.13 to 0.62 seconds before the stop, 6 times out of 6.
 
 - It is linked only if the path is that of the program of the service and the time is from 10 seconds before the stop to 5 after: two
-  different parts of Windows write the two events, in any order. If two crashes fit, none is linked.
+  different parts of Windows write the two events. The crash has always been the first, but nothing guarantees it. If two crashes fit, none is linked.
 - A crash belongs to the stop **nearest** to it, among those of every service: another service can run the same program, and one started again by Windows can crash again.
   Without this rule, in the virtual machine, a service ended by hand got the reason of another one. No reason is better than a wrong one.
 - The programs that come with a driver are in a folder of Windows whose name ends with a code, and each update changes it. That code does not count:
@@ -203,8 +204,8 @@ Target: under 200 ms from the selection to the answer, and nothing on the UI thr
 ## When it is read
 
 - Only for the selected entry, while the details are open, 0.3 s after the selection: who moves through the list with the arrows reads nothing.
-- Again with F5, after a change made by the app, and when the entry changes by itself: a new failure, or a new last run. Then it waits 3 s, because Windows can write the reason of a crash
-  after the service has stopped. At most once every 10 s.
+- Again with F5, after a change made by the app, and when the entry changes by itself: a new failure, or a new last run. Then it waits 3 s, to give Windows the time to write
+  everything about it. At most once every 10 s.
 - **Never on a timer.** The selected entry is already read every 5 s; that read does not touch the logs.
 - A worker of its own: a log that does not answer stops neither the services nor the tasks. An answer for an entry no longer selected is thrown away.
 - Nothing is kept: neither in memory, except for the selected entry, nor in files.
