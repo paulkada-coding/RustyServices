@@ -23,6 +23,7 @@ async-channel.workspace = true
 gpui-kit.workspace = true
 rsvc-core.workspace = true
 rsvc-engine.workspace = true
+rsvc-events.workspace = true
 rsvc-platform.workspace = true
 rsvc-services.workspace = true
 rsvc-startup.workspace = true

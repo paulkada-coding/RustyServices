@@ -47,6 +47,8 @@ This is the complete design. The buttons open a preview, but in the normal versi
   its present value, and the properties. The name of each appears under the pointer, and a screen reader says it.
 - **Details** list what an entry needs and what needs it, with the state of each, every trigger in words, what a task does, what
   Windows does if a service fails, who made it and the file that says so.
+- **"Recorded by Windows"**, first in the details of services and tasks, says what went wrong, how many times, since when, and why.
+  "Not known" and "no problem" are two different answers ([all the cases](events.md#what-the-details-say)). "Open Event Viewer" is under it.
 - **Memory and CPU** are those of the process. If it hosts several services the number has a star, and the details name the others.
   CPU is a percentage of the whole PC, like in Task Manager.
 - **Clicking a column** sorts by it; again, reverses the order. Numbers start from the largest.

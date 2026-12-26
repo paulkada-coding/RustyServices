@@ -6156,6 +6156,7 @@ dependencies = [
  "gpui-kit",
  "rsvc-core",
  "rsvc-engine",
+ "rsvc-events",
  "rsvc-platform",
  "rsvc-services",
  "rsvc-startup",
@@ -6177,6 +6178,15 @@ name = "rsvc-engine"
 version = "0.0.1"
 dependencies = [
  "rsvc-core",
+]
+
+[[package]]
+name = "rsvc-events"
+version = "0.0.1"
+dependencies = [
+ "roxmltree",
+ "rsvc-core",
+ "rsvc-platform",
 ]
 
 [[package]]
@@ -6214,6 +6224,7 @@ version = "0.0.1"
 dependencies = [
  "rsvc-core",
  "rsvc-engine",
+ "rsvc-events",
  "rsvc-platform",
  "rsvc-services",
  "rsvc-startup",

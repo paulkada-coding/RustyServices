@@ -1,9 +1,13 @@
 //! What is known, what still has to be read, and in what order. No threads and no waiting here: the current time is
 //! always passed from outside.
 
-use crate::{ChangeRequest, Request, Timing};
+use crate::{
+    ChangeRequest, Request, Timing,
+    records::{EventJob, EventReply, Recording},
+};
 use rsvc_core::{
     change::Command,
+    events::ServiceInLogs,
     history::{History, Outcome, Record},
     model::{
         Action, Changes, Loadable, Own, Processes, Progress, Provenance, Service, ServiceConfig, ServiceName,
@@ -178,6 +182,8 @@ pub struct Plan {
     /// An entry was changed while it was being read: the answer can say how it was before.
     startup_outdated: bool,
     origin_job: Option<InFlight>,
+    /// The logs of Windows about the selected entry.
+    recording: Recording,
 
     changes: Changes,
     change_jobs: VecDeque<ChangeJob>,
@@ -225,6 +231,7 @@ impl Plan {
             startup_job: None,
             startup_outdated: false,
             origin_job: None,
+            recording: Recording::default(),
             changes: Changes::default(),
             change_jobs: [ChangeJob::Read].into(),
             changing: false,
@@ -251,6 +258,7 @@ impl Plan {
                 self.read_all(now);
             }
             Request::Select(entry) => {
+                self.changed |= self.recording.select(entry.as_ref(), now);
                 self.selected = entry;
                 self.read_selected(now);
             }
@@ -298,6 +306,7 @@ impl Plan {
     }
 
     fn read_all(&mut self, now: Instant) {
+        self.recording.read_now(now);
         self.list_at = now;
         for slot in self.services.values_mut() {
             slot.config = Due::WithAll;
@@ -384,6 +393,41 @@ impl Plan {
         Some(job)
     }
 
+    /// Of the selected entry, after what is needed to look for it.
+    pub fn next_event_job(&mut self, now: Instant) -> Option<EventJob> {
+        if !self.visible {
+            return None;
+        }
+        let services = &self.services;
+        self.recording.next(now, |entry| match entry {
+            EntryId::Service(name) => {
+                let service = &services.get(name)?.entry;
+                let is_same = |other: &&ServiceSlot| {
+                    other.entry.status.display_name.to_lowercase()
+                        == service.status.display_name.to_lowercase()
+                };
+                let is_only = services.values().filter(is_same).count() == 1;
+                let command = match &service.config {
+                    // It arrives soon: the selected entry is read before the others.
+                    Loadable::Pending => return None,
+                    config => config.ready().map(|config| config.command.as_str().into()),
+                };
+                Some(EventJob::Service(ServiceInLogs {
+                    name: name.clone(),
+                    display_name: is_only.then(|| service.status.display_name.clone()),
+                    command,
+                    is_user_copy: service.status.is_user_copy,
+                }))
+            }
+            EntryId::Task(path) => Some(EventJob::Task(path.clone())),
+            EntryId::Startup(_) => None,
+        })
+    }
+
+    pub fn event_reply(&mut self, reply: EventReply) {
+        self.changed |= self.recording.reply(reply);
+    }
+
     /// These do not depend on the window: a change goes on even if it is minimized.
     pub fn next_change_job(&mut self) -> Option<ChangeJob> {
         self.change_jobs.pop_front()
@@ -465,7 +509,7 @@ impl Plan {
                 let again = std::mem::take(&mut self.list_again);
                 self.list_at = if again { now } else { now + self.timing.services };
                 match result {
-                    Ok(list) => self.services_listed(list),
+                    Ok(list) => self.services_listed(list, now),
                     Err(error) => self.services_progress.problem = Some(error),
                 }
                 self.processes_read(processes);
@@ -682,6 +726,9 @@ impl Plan {
         // A list being read now may be of before the change.
         self.list_again = self.service_job.is_some();
         for command in &record.commands {
+            if self.recording.shown().is_some_and(|shown| shown.entry == command.entry()) {
+                self.recording.read_now(now);
+            }
             match command.entry() {
                 EntryId::Service(name) => {
                     if let Some(slot) = self.services.get_mut(&name) {
@@ -747,7 +794,7 @@ impl Plan {
         }
     }
 
-    fn services_listed(&mut self, list: Vec<ServiceStatus>) {
+    fn services_listed(&mut self, list: Vec<ServiceStatus>, now: Instant) {
         self.services_progress.problem = None;
         self.services_progress.listed = true;
         let names: HashSet<ServiceName> = list.iter().map(|status| status.name.clone()).collect();
@@ -758,6 +805,7 @@ impl Plan {
             match self.services.get_mut(&status.name) {
                 Some(slot) if slot.entry.status == status => {}
                 Some(slot) => {
+                    self.recording.entry_changed(&EntryId::Service(status.name.clone()), now);
                     Arc::make_mut(&mut slot.entry).status = status;
                     self.changed = true;
                 }
@@ -813,6 +861,9 @@ impl Plan {
             }
             TaskReply::Status(path, result) => {
                 let status = Loadable::from(result);
+                if self.tasks.get(&path).is_some_and(|slot| slot.entry.status != status) {
+                    self.recording.entry_changed(&EntryId::Task(path.clone()), now);
+                }
                 self.update_task(&path, |task| &mut task.status, status);
             }
             TaskReply::Definition(path, result) => {
@@ -911,6 +962,7 @@ impl Plan {
             startup_progress: self.startup_progress.clone(),
             changes: self.changes.clone(),
             own: self.own.clone(),
+            recorded: self.recording.shown().cloned(),
         };
         self.reconcile(&snapshot);
         Some(snapshot)
@@ -974,6 +1026,7 @@ impl Plan {
         if !self.visible {
             return publication;
         }
+        let records = self.recording.wake_up(now);
         let others = [&self.service_job, &self.startup_job, &self.origin_job];
         let running_jobs = || self.task_jobs.iter().chain(others).flatten();
         let list = self.service_job.is_none().then_some(self.list_at);
@@ -982,7 +1035,7 @@ impl Plan {
         let selected = self.selected.is_some().then_some(self.selected_at);
         let stalled =
             running_jobs().map(|job| job.since + self.timing.stalled).filter(|time| *time > now).min();
-        [publication, list, running, selected, stalled].into_iter().flatten().min()
+        [publication, list, running, selected, stalled, records].into_iter().flatten().min()
     }
 }
 

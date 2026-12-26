@@ -85,7 +85,8 @@ the next sign-in, and starts again after the undo.
 ## M6: Why it failed
 
 What Windows recorded about a service or a task, in its details: when, how many times and in words, instead of a code to look up in the
-Event Viewer.
+Event Viewer. In parts ([design](events.md)): measurements (done), reading (written; its tests in a virtual machine are listed, not written),
+the changes to the logs, tasks that start with an event.
 
 - For services, what the service manager writes in the `System` log: did not start, stopped by itself, wrong account.
 - For tasks, the history of the Task Scheduler. Windows can keep it turned off: then the details say so, do not say "no errors", and offer
@@ -94,7 +95,6 @@ Event Viewer.
 - Clearing a log cannot be undone, and is also a way to hide what was done. So a copy is saved first, without which nothing is cleared, and
   the helper always asks for a yes.
 - Starting a task when an event happens needs a new kind of start in the form of the tasks.
-- First, measure how long the logs take to read and what a normal user can see.
 
 **Done when**, in a virtual machine, a service and a task made to fail show the same errors as the Event Viewer, a log that is off or cannot be
 read is shown as such, and every change in the table above gives the same result as the one made with Windows.

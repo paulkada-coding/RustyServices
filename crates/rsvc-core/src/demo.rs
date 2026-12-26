@@ -36,6 +36,7 @@ impl Demo {
             startup_progress: done,
             changes: Changes::default(),
             own: Own::default(),
+            recorded: None,
         };
         Self { snapshot, random }
     }

@@ -5,7 +5,7 @@
 //!                 │      ▲
 //!            one job    replies
 //!                 ▼      │
-//!               workers (some for the tasks, 1 each for services, startup apps, origins and changes)
+//!               workers (some for the tasks, 1 each for services, startup apps, origins, logs and changes)
 //! ```
 //!
 //! A worker receives one job at a time, so what matters to the user (the selected entry, then the visible ones) can
@@ -15,6 +15,7 @@
 mod changes;
 pub mod history;
 mod plan;
+mod records;
 mod router;
 #[cfg(test)]
 mod tests;
@@ -25,14 +26,15 @@ use plan::{
     ChangeJob, ChangeReply, OriginJob, OriginReply, Plan, ServiceJob, ServiceReply, StartupJob, StartupReply,
     TaskJob, TaskReply,
 };
+use records::{EventJob, EventReply};
 use rsvc_core::{
     change::Command,
     history::Record,
     model::{Snapshot, TaskPath},
     row::EntryId,
     source::{
-        Announce, ChangeSource, HelperEvent, HistoryStore, OriginSource, ProcessSource, ServiceSource,
-        StartupSource, TaskSource,
+        Announce, ChangeSource, EventSource, HelperEvent, HistoryStore, OriginSource, ProcessSource,
+        ServiceSource, StartupSource, TaskSource,
     },
     time::LocalTime,
 };
@@ -52,6 +54,7 @@ pub struct Sources {
     pub processes: Box<dyn FnOnce() -> Box<dyn ProcessSource> + Send>,
     pub startup: Box<dyn FnOnce() -> Box<dyn StartupSource> + Send>,
     pub origins: Box<dyn FnOnce() -> Box<dyn OriginSource> + Send>,
+    pub events: Box<dyn FnOnce() -> Box<dyn EventSource> + Send>,
     pub changes: Box<dyn FnOnce(Announce) -> Box<dyn ChangeSource> + Send>,
     /// Used by the same thread as the changes.
     pub history: Box<dyn FnOnce() -> Box<dyn HistoryStore> + Send>,
@@ -127,6 +130,7 @@ enum Event {
     Task(usize, TaskReply),
     Startup(StartupReply),
     Origin(OriginReply),
+    Records(EventReply),
     Change(ChangeReply),
     Helper(HelperEvent),
     Stop,
@@ -172,6 +176,7 @@ fn run(
     let service_worker = start_service_worker(sources.services, sources.processes, events.clone());
     let startup_worker = start_startup_worker(sources.startup, events.clone());
     let origin_worker = start_origin_worker(sources.origins, events.clone());
+    let event_worker = start_event_worker(sources.events, events.clone());
     let change_worker = start_change_worker(sources.changes, sources.history, sources.clock, events.clone());
     let task_workers: Vec<Sender<TaskJob>> = (0..sources.task_workers)
         .map(|ix| start_task_worker(ix, sources.tasks.clone(), events.clone()))
@@ -190,6 +195,9 @@ fn run(
         }
         while let Some(job) = plan.next_origin_job(now) {
             let _ = origin_worker.send(job);
+        }
+        while let Some(job) = plan.next_event_job(now) {
+            let _ = event_worker.send(job);
         }
         if let Some(snapshot) = plan.snapshot(now) {
             publish(snapshot);
@@ -216,6 +224,7 @@ fn run(
                 Event::Task(worker, reply) => plan.task_reply(worker, reply, now),
                 Event::Startup(reply) => plan.startup_reply(reply),
                 Event::Origin(reply) => plan.origin_reply(reply),
+                Event::Records(reply) => plan.event_reply(reply),
                 Event::Change(reply) => plan.change_reply(reply, now),
                 Event::Helper(event) => plan.helper_event(event),
                 Event::Stop => return,
@@ -297,6 +306,32 @@ fn start_origin_worker(
                 }
             };
             if events.send(Event::Origin(reply)).is_err() {
+                return;
+            }
+        }
+    });
+    jobs
+}
+
+fn start_event_worker(
+    source: Box<dyn FnOnce() -> Box<dyn EventSource> + Send>,
+    events: Sender<Event>,
+) -> Sender<EventJob> {
+    let (jobs, inbox) = channel();
+    spawn("logs", move || {
+        let mut source = source();
+        for job in inbox {
+            let reply = match job {
+                EventJob::Service(service) => {
+                    let result = source.service(&service);
+                    EventReply(EntryId::Service(service.name), result)
+                }
+                EventJob::Task(path) => {
+                    let result = source.task(&path);
+                    EventReply(EntryId::Task(path), result)
+                }
+            };
+            if events.send(Event::Records(reply)).is_err() {
                 return;
             }
         }

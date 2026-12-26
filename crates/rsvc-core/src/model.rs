@@ -1,7 +1,9 @@
 //! What is known about each service and task. They stay two separate types: their data differ too much.
 
 use crate::{
+    events::Records,
     history::History,
+    row::EntryId,
     source::{Problem, SourceError, UnreadableFolder},
     startup::{StartupEntry, UnreadablePlace},
     task_draft::{TaskDraft, Uneditable},
@@ -520,9 +522,18 @@ pub struct Snapshot {
     pub origins_progress: Progress,
     pub changes: Changes,
     pub own: Own,
+    /// Only while an entry is selected.
+    pub recorded: Option<Recorded>,
     pub services_progress: Progress,
     pub tasks_progress: Progress,
     pub startup_progress: Progress,
+}
+
+/// What Windows recorded about the selected entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Recorded {
+    pub entry: EntryId,
+    pub records: Loadable<Arc<Records>>,
 }
 
 impl Snapshot {

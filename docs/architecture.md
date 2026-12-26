@@ -15,6 +15,8 @@
 │           (SCM functions)        (COM, MTA)    │
 │                  origin worker                 │
 │               (signatures of files)            │
+│                  logs worker                   │
+│               (what Windows recorded)          │
 └────────────────────────────────────────────────┘
 ```
 
@@ -34,14 +36,15 @@ Three rules hold everywhere:
 | `rsvc-services` | Reads and changes services through the Service Control Manager | allowed |
 | `rsvc-tasks` | Reads and changes tasks through the Task Scheduler COM API | allowed |
 | `rsvc-startup` | Reads the [startup apps](startup.md) from the registry, the folders and the packages, and turns them on and off | denied |
-| `rsvc-platform` | Error messages, clock, account names, opening the Windows consoles, memory and CPU of the processes, what opens in place of the consoles, the only window, file signatures, named pipe, elevation, the questions of the helper to the user | allowed |
+| `rsvc-events` | Reads from the logs of Windows [what went wrong](events.md) with the selected service or task | denied |
+| `rsvc-platform` | Reading the logs, error messages, clock, account names, opening the Windows consoles, memory and CPU of the processes, what opens in place of the consoles, the only window, file signatures, named pipe, elevation, the questions of the helper to the user | allowed |
 | `rsvc-engine` | Workers, refresh schedule, snapshots, change history | denied |
 | `rsvc-helper` | Elevated executable: receives, checks and executes commands | denied |
 | `rsvc-app` | GPUI interface | denied |
 | `rsvc-launcher` | Started by Windows instead of `mmc.exe`, [if the user wants](security.md#replacing-the-windows-consoles): opens the app or passes the request on | denied |
 
 Dependencies point one way: everything may use `rsvc-core`, which uses none of the others, and
-`rsvc-services`, `rsvc-tasks` and `rsvc-startup` also use `rsvc-platform`. Only `rsvc-app` puts the engine and the real sources together. The names
+`rsvc-services`, `rsvc-tasks`, `rsvc-startup` and `rsvc-events` also use `rsvc-platform`. Only `rsvc-app` puts the engine and the real sources together. The names
 carry a prefix because a crate called `core` would clash with Rust's own `core` library.
 
 `rsvc-engine` sees Windows only through some traits, defined in `rsvc-core`, so it can be tested with invented data. A source
@@ -63,6 +66,12 @@ pub trait TaskSource {
 
 pub trait ProcessSource {
     fn processes(&mut self) -> Result<Processes, SourceError>;
+}
+
+/// Only for the selected entry.
+pub trait EventSource {
+    fn service(&mut self, service: &ServiceInLogs) -> Result<Records, SourceError>;
+    fn task(&mut self, path: &TaskPath) -> Result<Records, SourceError>;
 }
 
 pub trait OriginSource {
@@ -107,6 +116,7 @@ pub struct Snapshot {
     pub tasks: Vec<Arc<Task>>,
     pub processes: Loadable<Arc<Processes>>, // memory and CPU, by process number
     pub own: Own,                      // what the app and the helper use, and whether the helper is running
+    pub recorded: Option<Recorded>,    // what Windows recorded about the selected entry
     pub origins_progress: Progress,
     pub services_progress: Progress,   // names complete? still reading? no answer? why did it fail?
     pub tasks_progress: Progress,
@@ -167,6 +177,7 @@ results and publishes at most one snapshot every 50 ms, so loading never floods 
 | Origin | With everything else, on F5; for one entry, when its command or its actions change |
 | Running tasks | Every 10 s |
 | Selected entry | On selection, then every 5 s, while the details are open |
+| What Windows recorded about the selected entry | 0.3 s after the selection, with F5, after a change, and when the entry changes, at most every 10 s. [Never on a timer](events.md#when-it-is-read) |
 | All task states, all configurations, the startup apps | On F5, and when the window regains focus after more than 60 s |
 | An entry just changed | Immediately |
 

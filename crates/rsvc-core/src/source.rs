@@ -3,6 +3,7 @@
 
 use crate::{
     change::Command,
+    events::{Records, ServiceInLogs},
     history::Record,
     model::{
         Action, Helper, OnFailure, Processes, Provenance, ServiceConfig, ServiceName, ServiceStatus,
@@ -92,6 +93,13 @@ pub trait StartupSource {
     fn places(&mut self) -> StartupList;
     /// What is declared by the packaged apps.
     fn packages(&mut self) -> StartupList;
+}
+
+/// Used by one worker thread, only for the selected entry.
+pub trait EventSource {
+    /// The problems that Windows recorded about it.
+    fn service(&mut self, service: &ServiceInLogs) -> Result<Records, SourceError>;
+    fn task(&mut self, path: &TaskPath) -> Result<Records, SourceError>;
 }
 
 /// Decides who made an entry. Slower than the other reads: it checks the signature of whole files.

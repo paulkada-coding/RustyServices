@@ -40,6 +40,7 @@ impl Link {
             processes: Box::new(|| Box::new(rsvc_platform::process::WindowsProcesses::default())),
             startup: Box::new(|| Box::new(rsvc_startup::WindowsStartup::default())),
             origins: Box::new(|| Box::new(rsvc_platform::origin::WindowsOrigins::default())),
+            events: Box::new(|| Box::new(rsvc_events::WindowsEvents)),
             changes: Box::new(|announce| {
                 let startup = rsvc_startup::WindowsStartup::default();
                 Box::new(Router::new(WindowsTasks::default(), startup, Helper::new(announce)))

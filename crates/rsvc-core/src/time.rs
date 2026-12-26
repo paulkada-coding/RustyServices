@@ -98,10 +98,13 @@ impl LocalTime {
         Some((time, zone))
     }
 
+    /// Minutes from 1 January 1970, if this time is in UTC.
+    pub fn minutes_from_1970(self) -> i64 {
+        days(self.year, self.month, self.day) * 1440 + i64::from(self.hour * 60 + self.minute)
+    }
+
     pub fn plus_minutes(self, minutes: i32) -> Self {
-        let total = days(self.year, self.month, self.day) * 1440
-            + i64::from(self.hour * 60 + self.minute)
-            + i64::from(minutes);
+        let total = self.minutes_from_1970() + i64::from(minutes);
         let (year, month, day) = civil(total.div_euclid(1440));
         let minute = total.rem_euclid(1440) as u32;
         Self { year, month, day, hour: minute / 60, minute: minute % 60 }
@@ -186,6 +189,13 @@ mod tests {
         for wrong in dates.into_iter().chain(zones) {
             assert_eq!(parse(wrong), None, "{wrong}");
         }
+    }
+
+    #[test]
+    fn minutes_from_1970() {
+        let minutes = |text| LocalTime::parse(text).unwrap().0.minutes_from_1970();
+        assert_eq!(minutes("1970-01-02T01:01:00"), 1501);
+        assert_eq!(minutes("2026-12-26T11:38:28"), 1_798_285_108 / 60);
     }
 
     #[test]
