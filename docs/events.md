@@ -1,7 +1,7 @@
 # Why it failed
 
-Design of milestone [M6](roadmap.md#m6-why-it-failed). The first part, read-only, is written; its [tests in a virtual
-machine](#tests) are written in another branch and have not passed yet; all the rest is only designed. When a part is done, what it says moves to the document it belongs to, and
+Design of milestone [M6](roadmap.md#m6-why-it-failed). The first part, read-only, is done and passes its [tests in a virtual
+machine](#tests); all the rest is only designed. When a part is done, what it says moves to the document it belongs to, and
 here only a link remains.
 
 ## Why
@@ -246,7 +246,7 @@ the console: that nothing is missing [has to be checked](#to-be-verified) next t
 | The Windows tools | Here | Part |
 |---|---|---|
 | **Reading** | | |
-| Why a service or a task failed, by hand among all the events | In its details, grouped by reason and in words. Windows does not have it | 1 (written) |
+| Why a service or a task failed, by hand among all the events | In its details, grouped by reason and in words. Windows does not have it | 1 (done) |
 | Lists the events of a log, with columns to choose, order and groups | Page "Logs" | 2 |
 | Shows one event: sentence, fields, values, XML; goes to the previous and the next | Under the list | 2 |
 | Copies an event, as text or as a table | Yes | 2 |
@@ -383,7 +383,7 @@ pub trait EventSource {
 | Part | What | Done when |
 |---|---|---|
 | 0 (done) | Measurements, this design | The user agreed with the [choices](#choices) |
-| 1 (written) | What went wrong, in the details. Missing: the tests in the virtual machine must pass | On invented data every rule of this page has a test; in the virtual machine the app shows the same problems as the Event Viewer |
+| 1 (done) | What went wrong, in the details | On invented data every rule of this page has a test; in the virtual machine the app shows the same problems as the Event Viewer |
 | 2 | The tab: every log, one event with everything, filter, find, copy, full history of a task | The same events, in number and content, as `Get-WinEvent`, for every log of the test PCs |
 | 3 | Views, summary, saved logs, saving in the four formats | A view and a log saved here open in the Event Viewer, and the other way round |
 | 4 | Turn on and off, size, when it is full, file, clear; reading `Security` | The [tests](#tests) of the changes pass |
