@@ -18,6 +18,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 }
 
 . "$PSScriptRoot\startup.ps1"
+. "$PSScriptRoot\events.ps1"
 $names = 'rsvc-test-user', 'rsvc-test-base', 'rsvc-test-slow', 'rsvc-test-fails'
 
 # Where every account can read it.
@@ -69,6 +70,7 @@ function Remove-Person {
 
 function Remove-TestEntries {
     Remove-TestTasks
+    Remove-FailingEntries
     # Before the folder, where the packages are.
     Remove-StartupEntries
     Remove-UserFiles
@@ -182,6 +184,9 @@ function Test-AsPerson {
     $script:failed += [int]($LASTEXITCODE -ne 0)
     Start-AsPerson '--vm-startup-as-user' $password
     & "$PSScriptRoot\rsvc-probe.exe" --vm-startup-of-everyone remove
+
+    "`nWhat Windows recorded, as a user without administrator rights"
+    Start-AsPerson "--records-as-in `"$(Get-RecordsFile)`"" $password
 }
 
 # Runs some of the tests as that user. It adds to the failures.
@@ -218,8 +223,13 @@ try {
     "`nStartup apps, as an administrator"
     & "$PSScriptRoot\tests\rsvc-app.exe" --vm-startup
     $failed += $LASTEXITCODE
+    "`nWhat Windows recorded about the services that fail"
+    Test-FailingServices
+    "`nWhat Windows recorded about the tasks that fail"
+    Test-FailingTasks
     "`nTasks, as a user without administrator rights"
     Test-AsPerson
+    Test-ClearedHistory
     & "$PSScriptRoot\rsvc-probe.exe" --vm-impostor "$PSScriptRoot\tests\rsvc-helper.exe"
     $failed += $LASTEXITCODE
     Start-Sleep 2

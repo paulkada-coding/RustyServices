@@ -23,6 +23,6 @@ Copy-Item "$release\rsvc-probe.exe" $kit -Force
 # The helper talks only to a program with the name of the app, in its own folder.
 Copy-Item "$release\rsvc-helper.exe" "$kit\tests" -Force
 Copy-Item "$release\rsvc-probe.exe" "$kit\tests\rsvc-app.exe" -Force
-Copy-Item "$PSScriptRoot\run.ps1", "$PSScriptRoot\window.ps1", "$PSScriptRoot\driver.ps1", "$PSScriptRoot\startup.ps1" $kit -Force
+Copy-Item "$PSScriptRoot\run.ps1", "$PSScriptRoot\window.ps1", "$PSScriptRoot\driver.ps1", "$PSScriptRoot\startup.ps1", "$PSScriptRoot\events.ps1" $kit -Force
 "Ready: $kit"
 Get-ChildItem $kit -Recurse -File | ForEach-Object { '  {0,-32} {1,6:N1} MB' -f $_.FullName.Substring($kit.Length + 1), ($_.Length / 1MB) }

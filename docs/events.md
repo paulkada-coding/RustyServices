@@ -324,6 +324,9 @@ engine reads and when it does not. The real logs are only read, to compare the n
 **In the virtual machine**, changes: every line of their table and its undo, compared with `wevtutil gl`; the copy of a cleared log opens in the Event Viewer and has as many events
 as before; no copy possible, nothing cleared; requests that the app would not make, refused.
 
+Written in `tools/vm/events.ps1`, except for: battery (no machine has one), a log that fills while the app is open, false events, Windows in another
+language, many events.
+
 ## To be verified
 
 | Question | Part |

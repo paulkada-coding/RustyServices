@@ -351,6 +351,20 @@ try {
             if ((Get-Switch $place 'stays') -ne '2') { throw (Get-Switch $place 'stays') }
         }
     }
+    Step 'why a service failed, in its details' {
+        Open-Tab 'Services'
+        Select-Entry 'rsvc' 'RSVC test: fails to start'
+        Push-Button '^Start$'
+        Confirm-Preview '^Start .*fails to start.*\?$' 'Start'
+        [void](Wait-Element '^Recorded by Windows$')
+        [void](Wait-Element '^1 problem since ')
+        [void](Wait-Element '^(Did not start|Stopped with an error)')
+    }
+    Step 'open the Event Viewer from there' {
+        Push-Button '^Open Event Viewer$'
+        $viewer = Wait-For 'it opens' { Get-Process 'mmc' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match 'Event Viewer' } } 60
+        $viewer | Stop-Process -Force
+    }
 } catch {
     $script:failed++; "FAILED  $_"
 } finally {

@@ -27,7 +27,7 @@ if [ "$what" = install ]; then
 else
   cp -r /kit/. answers/kit
   # The scripts are always those of the project, also when the programs were built elsewhere.
-  cp /source/run.ps1 /source/window.ps1 /source/driver.ps1 /source/startup.ps1 answers/kit
+  cp /source/run.ps1 /source/window.ps1 /source/driver.ps1 /source/startup.ps1 /source/events.ps1 answers/kit
   cp /source/windows/*.ps1 answers/kit/windows
   cp /vm/base/password password
   cp /vm/base/vars.fd vars.fd

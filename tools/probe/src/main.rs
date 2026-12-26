@@ -74,6 +74,16 @@ fn main() -> windows::core::Result<()> {
             return Ok(());
         }
         ["--vm-impostor", helper] => std::process::exit(vm::impostor(helper) as i32),
+        ["--crash"] => {
+            assert!(vm::is_virtual_machine(), "only in a virtual machine");
+            testbed::crash();
+            return Ok(());
+        }
+        ["--records", entries, answer] => {
+            events::write_records(entries, answer);
+            return Ok(());
+        }
+        ["--records-as-in", file] => std::process::exit(events::compare_records(file) as i32),
         ["--is-vm"] => {
             println!("{}", vm::is_virtual_machine());
             return Ok(());
