@@ -162,7 +162,7 @@ done.
 | Of every user | `rsvc-helper` | The permission prompt |
 
 An entry of the user is **never** sent to the helper: on a standard account the prompt is answered by another person, and `HKCU` in the
-helper would be theirs. The branch `task-editor` already chooses between the two ways for the tasks (`Router`): this is a second case of
+helper would be theirs. The app already chooses between the two ways for the tasks (`Router`): this is a second case of
 the same choice, not another mechanism.
 
 **The preview says**:
@@ -232,8 +232,7 @@ an entry just changed, at once. No timer: these entries change rarely.
 | 2 (started) | The tab, read-only. Written: `rsvc-startup`, which reads registry, folders and packages. Missing: its place in the engine, and the tab | It shows the same entries and states as Windows Settings on the test PCs, plus those that Settings leaves out |
 | 3 | Turning on and off, in a branch until the tests pass | The [tests](#tests) below pass in the virtual machine |
 
-**The other parts are written in the branch `startup-tab`**, which starts from `task-editor`: both change the plan, the engine and the window. It goes
-to `main` after that one.
+**The other parts are written in the branch `startup-tab`.**
 
 ## Tests
 

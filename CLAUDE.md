@@ -9,9 +9,9 @@ Repository: https://github.com/paulkada-coding/RustyServices (public, branch `ma
 changes) of 3 done: the automatic [tests in a virtual machine](docs/vm-tests.md) pass on GitHub Actions (workflow "Real changes");
 also from the window, with the account of a service, and on Windows 11 for ARM;
 the tests by hand (permission prompt, standard account) pass too, done by scripts on Windows 11 (workflow "Windows 11 in a virtual machine").
-The confirm button is on (feature `changes`, now default): a new command has to pass those tests before it reaches `main`.
-Creating, editing and deleting tasks passes the automatic tests; its tests by hand are being added to that workflow.
-Unlocking the administrator rights from the status bar is written, and its tests in both workflows have not run yet.
+The confirm button is on (feature `changes`, now default): before `main` a new command has to pass "Real changes" and the tests
+on Windows 11 [in Docker](docs/vm-tests.md#on-this-pc-with-docker); before a version is published, also that second workflow.
+Creating, editing and deleting tasks, and unlocking the administrator rights from the status bar, pass all of them.
 Part 3: [installer](docs/distribution.md) passes its test on GitHub, signature to be chosen. M4 (opening in place
 of the Windows consoles) is written and passes its tests, in the workflows "Installer" and "Windows 11 in a virtual machine".
 M5 (startup apps) is [designed](docs/startup.md) and measured, the tab is not written. See

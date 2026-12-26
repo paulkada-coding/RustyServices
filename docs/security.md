@@ -89,7 +89,7 @@ more: a user who forgets. So:
 It is a convenience for who makes many changes, not the way to keep the app open all day. Where other people or programs are not trusted, the
 usual way, with a prompt when it is needed, is safer.
 
-Its tests in a virtual machine are written and have not run yet ([what they cover](vm-tests.md)).
+Its tests in a virtual machine pass ([what they cover](vm-tests.md)).
 
 ### Account of a service
 
@@ -151,7 +151,7 @@ Warnings for the user, in the preview: a shell, Local System, administrator righ
 The arguments of a task can be read by every program of its user and stay in the history of this app: the form says not to write
 passwords there. Tasks with a saved password are never edited: nobody can read it back, so it would be lost.
 
-The automatic tests of all this pass in a virtual machine ([what they cover](vm-tests.md)). Those by hand are missing.
+The tests of all this pass in a virtual machine ([what they cover](vm-tests.md)).
 
 ## Policy
 
