@@ -360,6 +360,30 @@ try {
         [void](Wait-Element '^1 problem since ')
         [void](Wait-Element '^(Did not start|Stopped with an error)')
     }
+    # What comes first in the details: the last result, or what was recorded.
+    function Get-FirstWhy {
+        [void](Wait-Element '^Recorded by Windows$')
+        Start-Sleep 2 # the answer of the log can move them
+        (Find-All '^(Last result|Recorded by Windows)$' | Select-Object -First 1).Current.Name
+    }
+    foreach ($isOn in $false, $true) {
+        Step "why a task failed, with its history $(if ($isOn) { 'on' } else { 'off' })" {
+            $history = 'Microsoft-Windows-TaskScheduler/Operational'
+            & wevtutil.exe sl $history "/e:$("$isOn".ToLower())" '/q:true'
+            $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument '/c exit 3'
+            $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount
+            Register-ScheduledTask -TaskName 'rsvc-test-code' -Action $action -Principal $principal -Force | Out-Null
+            Start-ScheduledTask -TaskName 'rsvc-test-code'
+            Wait-For 'it ends' { (Get-ScheduledTaskInfo -TaskName 'rsvc-test-code').LastTaskResult -eq 3 } 30 | Out-Null
+            Push-Button '^Refresh everything'
+            Start-Sleep 5
+            Open-Tab 'Scheduled tasks'
+            Select-Entry 'rsvc' 'rsvc-test-code'
+            $first = Get-FirstWhy
+            if ($first -ne $(if ($isOn) { 'Recorded by Windows' } else { 'Last result' })) { throw "first there is '$first'" }
+            if ($isOn) { [void](Wait-Element '^Ended with an error') }
+        }
+    }
     Step 'open the Event Viewer from there' {
         Push-Button '^Open Event Viewer$'
         $viewer = Wait-For 'it opens' { Get-Process 'mmc' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match 'Event Viewer' } } 60
