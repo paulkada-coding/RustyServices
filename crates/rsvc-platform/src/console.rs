@@ -20,6 +20,8 @@ use windows::{
     core::{HSTRING, PCWSTR, w},
 };
 
+const EVENT_VIEWER: &str = "eventvwr.msc";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Console {
     Services,
@@ -83,6 +85,12 @@ fn after_word(line: &OsStr) -> OsString {
     OsString::from_wide(&rest[start..])
 }
 
+/// Opens the Event Viewer. The same as [`open`]: this app never takes its place.
+pub fn open_event_viewer() -> Result<(), Problem> {
+    let file = system_directory()?.join(EVENT_VIEWER);
+    start_mmc(&HSTRING::from(format!("\"{}\"", file.display())))
+}
+
 /// Opens the page of the startup apps. As for [`open`], never from the UI thread.
 pub fn open_startup_settings() -> Result<(), Problem> {
     execute(&HSTRING::from("ms-settings:startupapps"), &HSTRING::new())
@@ -123,7 +131,7 @@ mod tests {
     #[test]
     fn the_consoles_exist() {
         let system = system_directory().unwrap();
-        for file in ["mmc.exe", Console::Services.file(), Console::TaskScheduler.file()] {
+        for file in ["mmc.exe", Console::Services.file(), Console::TaskScheduler.file(), EVENT_VIEWER] {
             assert!(system.join(file).is_file(), "{file}");
         }
     }

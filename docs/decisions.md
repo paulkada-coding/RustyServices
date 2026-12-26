@@ -104,6 +104,12 @@ says so.
 | 100 | 2026-12-26 | "Hide Windows" is an icon, the logo of Windows crossed out, and no longer a text | Chosen by the user. The name stays under the pointer and for screen readers |
 | 101 | 2026-12-26 | The startup apps of the user are turned on and off without the permission prompt, and the helper cannot touch them | Any program of the user can already do it. With a standard account the helper runs as another person, whose entries are not these |
 | 102 | 2026-12-26 | The tests go back to GitHub: before `main` a change has to pass "Real changes" and "Windows 11 in a virtual machine" (replaces 97). The second does its parts on three machines at the same time. Docker stays possible, and is not needed | Asked by the user: the PC can be turned off while they run, and Docker slowed it down and took 25 GB |
+| 110 | 2026-12-26 | The details of a service that stopped by itself also say why its program crashed, read from the `Application` log ([rules](events.md#the-reason-of-a-crash)) | Confirmed by the user. The log of the services says when, not why: here the reason is in the other one 10 times out of 11. Every program can write there, so the app says where it comes from and nothing else depends on it |
+| 111 | 2026-12-26 | Of what Windows recorded, only the problems are shown, grouped by reason, always with the date since when it is known | They answer "why did it fail?". Without the date, "no problem" would promise more than what is known |
+| 112 | 2026-12-26 | The logs are read only for the selected entry, 0.3 s after its selection, and again with F5, after a change, or when the entry itself changes, at most every 10 s. Never on a timer | A read costs tens of milliseconds, and only the details need it |
+| 113 | 2026-12-26 | The calls to the logs are in `rsvc-platform`, and `rsvc-events` has no `unsafe` | As for the startup apps: the rule on `unsafe` stays as it is |
+| 114 | 2026-12-26 | The known events have words of this app, the others the sentence of Windows | Short, and nothing is left out because the app does not know it |
+| 115 | 2026-12-26 | The changes to the logs come later. Until then, if the history of the tasks is off, the details say so and where Windows turns it on | As for every tool: first reading (95) |
 
 ## Open questions
 

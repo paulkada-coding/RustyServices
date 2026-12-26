@@ -29,7 +29,7 @@ services, here every change shows its effects first and can be undone.
 | [User interface](docs/ui.md) | Window layout, states, keyboard |
 | [Tests in the virtual machine](docs/vm-tests.md) | How the changes are tested, and with what result |
 | [Startup apps](docs/startup.md) | The third tab: what it reads, how it turns the entries on and off, and what is still to be tested |
-| [Why it failed](docs/events.md) | Design: what Windows recorded about a service or a task, in its details |
+| [Why it failed](docs/events.md) | What Windows recorded about a service or a task: what it reads, what it says, and what is still to be tested |
 | [Distribution](docs/distribution.md) | Installer and code signing |
 | [Security](docs/security.md) | Elevation, helper process, protected services |
 | [Windows APIs](docs/windows-apis.md) | APIs used, measured costs, known pitfalls |

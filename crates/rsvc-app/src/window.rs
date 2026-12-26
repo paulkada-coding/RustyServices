@@ -11,7 +11,7 @@ use crate::{
     look,
     preview::{self, Goal, Preview},
     properties::{self, Properties},
-    status_bar,
+    records, status_bar,
     table::{self, EntryList},
     text,
 };
@@ -116,6 +116,8 @@ pub struct MainWindow {
     selected_before: [Option<EntryId>; EntryKind::COUNT],
     /// The user wants the details, whenever there is a selected entry.
     details_open: bool,
+    /// The recorded problem whose times are shown.
+    open_record: Option<records::Open>,
     /// Something the user asked for that did not work.
     notice: Option<String>,
     /// Alive while its dialog is open.
@@ -198,6 +200,7 @@ impl MainWindow {
             selected: None,
             selected_before: Default::default(),
             details_open: true,
+            open_record: None,
             notice: None,
             preview: None,
             properties: None,
@@ -908,6 +911,8 @@ impl MainWindow {
         let muted = cx.theme().muted_foreground;
         let kind = self.selected.as_ref().map_or_else(|| self.kind(cx), EntryId::kind);
         let offers = self.selected.clone().map(|entry| self.render_offers(&entry, &details.offers, cx));
+        let records = self.selected.as_ref().and_then(|entry| records::Section::new(&self.snapshot, entry));
+        let records = records.map(|section| self.render_records(section, cx));
         let fields = details.fields.into_iter().map(|(name, value)| {
             v_flex()
                 // Labels made in a loop need an id each, or a screen reader finds only the first one.
@@ -964,6 +969,7 @@ impl MainWindow {
                     .border_t_1()
                     .border_color(cx.theme().border)
                     .overflow_y_scroll()
+                    .children(records)
                     .children(fields),
             )
             .child(
@@ -976,6 +982,21 @@ impl MainWindow {
                         .on_click(cx.listener(move |this, _, _, cx| this.open_windows(kind, cx))),
                 ),
             )
+    }
+
+    fn render_records(&self, section: records::Section, cx: &mut Context<Self>) -> AnyElement {
+        let view = cx.weak_entity();
+        let toggle = move |record: records::Open, _: &mut Window, cx: &mut App| {
+            view.update(cx, |this, cx| {
+                this.open_record = Some(record).filter(|record| this.open_record.as_ref() != Some(record));
+                cx.notify();
+            })
+            .ok();
+        };
+        let open_viewer = cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.open_outside(console::open_event_viewer, cx);
+        });
+        records::render(section, self.open_record.as_ref(), toggle, open_viewer, cx)
     }
 
     /// What the status bar says, and whether it is about something that went wrong.
@@ -1184,10 +1205,11 @@ mod tests {
         account::AccountKind,
         change::{self, Change, Command, Plan, Refusal},
         demo::Demo,
+        events::{Group, Records, What},
         history::{Outcome, Record},
         model::{
-            Dependency, Helper, Loadable, Own, RecoveryAction, Service, ServiceState, Snapshot, StartType,
-            Switch, SwitchProblem, Task, TaskPath,
+            Dependency, Helper, Loadable, Own, Recorded, RecoveryAction, Service, ServiceState, Snapshot,
+            StartType, Switch, SwitchProblem, Task, TaskPath,
         },
         outline::View,
         task_draft::{Program, RunAs, Schedule, TaskDraft, Uneditable},
@@ -2587,5 +2609,38 @@ mod tests {
             click(format!("view-{view:?}"), cx);
             assert_eq!(test.table.read_with(cx, |table, _| table.delegate().view()), view);
         }
+    }
+
+    #[gpui_kit::test]
+    fn what_windows_recorded_is_in_the_details(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        let mut snapshot = test.demo.snapshot();
+        let entry = EntryId::Service(snapshot.services[0].status.name.clone());
+        test.select(&entry, cx);
+        assert!(cx.debug_bounds("record-times-0").is_none(), "nothing has arrived yet");
+        let time = |hour| LocalTime { year: 2026, month: 12, day: 24, hour, minute: 5 };
+        let group = |what, times: &[u32]| Group {
+            what,
+            why: None,
+            crash: None,
+            times: times.iter().map(|hour| time(*hour)).collect(),
+        };
+        let groups = vec![group(What::StoppedByItself, &[9, 8]), group(What::HungAtStart, &[7])];
+        let records = Records { groups, since: Some(time(1)), ..Default::default() };
+        snapshot.recorded =
+            Some(Recorded { entry: entry.clone(), records: Loadable::Ready(Arc::new(records)) });
+        test.snapshots.try_send(snapshot).unwrap();
+        draw(cx);
+        assert!(cx.debug_bounds("record-times-1").is_none(), "of what happened once there is no list");
+        let is_open =
+            |cx: &mut VisualTestContext| test.view.read_with(cx, |view, _| view.open_record.is_some());
+        for expected in [true, false] {
+            click("record-times-0".into(), cx);
+            assert_eq!(is_open(cx), expected);
+        }
+        // It is about another entry: nothing of the first one stays on the screen.
+        let other = EntryId::Service(test.demo.snapshot().services[1].status.name.clone());
+        test.select(&other, cx);
+        assert!(cx.debug_bounds("record-times-0").is_none());
     }
 }

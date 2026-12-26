@@ -2,6 +2,7 @@
 
 use super::*;
 use rsvc_core::{
+    events::{Records, ServiceInLogs},
     history::{History, Outcome},
     model::*,
     protocol::Answer,
@@ -231,6 +232,20 @@ impl OriginSource for Fake {
     }
 }
 
+impl EventSource for Fake {
+    fn service(&mut self, service: &ServiceInLogs) -> Result<Records, SourceError> {
+        let display = service.display_name.as_deref().unwrap_or("?");
+        let command = service.command.as_deref().unwrap_or("?");
+        self.0.lock().calls.push(format!("records {} {display} {command}", service.name));
+        Ok(Records::default())
+    }
+
+    fn task(&mut self, path: &TaskPath) -> Result<Records, SourceError> {
+        self.0.lock().calls.push(format!("records {path}"));
+        Err(SourceError::Denied)
+    }
+}
+
 impl ChangeSource for Fake {
     fn execute(&mut self, commands: &[Command]) -> Result<Answer, ChangeError> {
         let mut state = self.0.lock();
@@ -326,12 +341,13 @@ fn quiet() -> Timing {
 
 fn start(world: &Arc<World>, timing: Timing, task_workers: usize) -> Test {
     let (sender, snapshots) = channel();
-    let [a, b, c, d, e, f, g] = std::array::from_fn(|_| world.clone());
+    let [a, b, c, d, e, f, g, h] = std::array::from_fn(|_| world.clone());
     let sources = Sources {
         services: Box::new(move || Box::new(Fake(a))),
         processes: Box::new(move || Box::new(Fake(c))),
         startup: Box::new(move || Box::new(Fake(g))),
         origins: Box::new(move || Box::new(Fake(d))),
+        events: Box::new(move || Box::new(Fake(h))),
         changes: Box::new(move |announce| {
             e.lock().announce = Some(announce);
             Box::new(Fake(e))
@@ -852,4 +868,34 @@ fn a_change_interrupted_by_a_crash_is_resolved_at_the_next_start() {
     });
     assert!(world.lock().history.records.iter().all(|record| record.outcome != Outcome::Pending));
     assert!(!world.lock().calls.iter().any(|call| call.starts_with("change")), "nothing is repeated");
+}
+
+#[test]
+fn the_logs_are_read_only_for_the_selected_entry() {
+    let world = World::new(&["A", "B"], &[r"\T"]);
+    let test = start(&world, quiet(), 1);
+    let done = test.wait_loaded();
+    assert!(done.recorded.is_none());
+    let records = |world: &World| -> Vec<String> {
+        world.lock().calls.iter().filter(|call| call.starts_with("records")).cloned().collect()
+    };
+    assert_eq!(records(&world), [] as [&str; 0]);
+    let service = EntryId::Service(ServiceName("A".into()));
+    test.engine.send(Request::Select(Some(service.clone())));
+    let is_ready = |snapshot: &Snapshot| {
+        snapshot.recorded.as_ref().is_some_and(|recorded| recorded.records.ready().is_some())
+    };
+    let snapshot = test.wait("the records arrive", is_ready);
+    assert_eq!(snapshot.recorded.unwrap().entry, service);
+    assert_eq!(records(&world), ["records A A A.exe"]);
+    // What cannot be read is not an empty answer.
+    test.engine.send(Request::Select(Some(EntryId::Task(TaskPath(r"\T".into())))));
+    test.wait("the refusal arrives", |snapshot| {
+        snapshot.recorded.as_ref().is_some_and(|recorded| recorded.records == Loadable::Denied)
+    });
+    assert_eq!(records(&world).len(), 2);
+    test.engine.send(Request::Refresh);
+    wait_until("F5 reads them again", || records(&world).len() == 3);
+    test.engine.send(Request::Select(None));
+    test.wait("nothing is selected", |snapshot| snapshot.recorded.is_none());
 }

@@ -1,7 +1,7 @@
 # Why it failed
 
-Design of milestone [M6](roadmap.md#m6-why-it-failed). **Nothing is written yet**: the first part, read-only, waits for the yes of the user on the
-[choices](#choices); the changes to the logs are only designed. When a part is done, what it says moves to the document it belongs to, and
+Design of milestone [M6](roadmap.md#m6-why-it-failed). The first part, read-only, is written; its [tests in a virtual
+machine](#tests) are only listed; the changes to the logs are only designed. When a part is done, what it says moves to the document it belongs to, and
 here only a link remains.
 
 ## Why
@@ -10,14 +10,14 @@ The app says that a service "failed" or that the last run of a task ended with a
 times, and for what reason, is in the logs of Windows, among thousands of other events: 12,397 in `System` on the reference PC, of which 461 about
 services and 55 about something that went wrong with one.
 
-The details of a service or a task will say it: **when, how many times, and why, in words**.
+The details of a service or a task say it: **when, how many times, and why, in words**.
 
 ## What is read
 
 | About | Log | Which events |
 |---|---|---|
 | A service | `System`, source `Service Control Manager` | Critical, error and warning |
-| A service that stopped by itself | `Application`, source `Application Error` | Number 1000: which error made its program crash ([proposed](#the-reason-of-a-crash)) |
+| A service that stopped by itself | `Application`, source `Application Error` | Number 1000: which error made its program crash ([why](#the-reason-of-a-crash)) |
 | A task | `Microsoft-Windows-TaskScheduler/Operational`, the "history" of the Task Scheduler | Critical, error and warning, plus those of the [table](#tasks) that Windows marks as "information" |
 
 Nothing else: not `Security`, which a normal user cannot open, and not the logs that each program keeps for itself, which nothing links to a service.
@@ -32,13 +32,14 @@ An event does not always say it in the same way. What was found on the reference
 | Name of the service, among the values | 7009 and 7011 (second value) |
 | Only the display name, in the language of Windows | 7032 |
 
-- Windows filters by the three together, then the app checks each event again, looking at the place that belongs to its number. So a service
-  called `30000` does not get the timeouts of the others.
+- For the services the app asks Windows for the problems of all of them, which are few, and chooses by itself, looking at the place that belongs to each
+  number. So a service called `30000` does not get the timeouts of the others, and the name never goes in the question. This is also faster
+  (35 ms instead of 60).
 - The display name counts only if there is nothing better, and only if no other service has the same (none of 290 here).
 - The [copies of a service for each user](windows-apis.md#services-for-each-user) change their name at each sign-in: the events of the copies of before
   are found by the name of the template, and the details say that they can be of another user.
-- A name goes in the question to Windows between quotes. If it holds both kinds of quotes, or cannot be written there, the question is made without the name
-  and the app chooses among the answers.
+- For a task the name goes in the question, between double quotes, because the history has every run of every task. A name with a double quote is not
+  possible in Windows; if there were one, the question would be made without it. The app checks the name again in the answers.
 - For a task the name is its whole path. One deleted and made again with the same name inherits the events of the first, as in the Task Scheduler.
 
 ## In words
@@ -96,31 +97,36 @@ The descriptions come from Windows; which events really follow each failure has 
 │ 10 problems since 2026-05-26           │
 │                                        │
 │ Stopped by itself, unexpectedly        │
-│ The program crashed (0xC0000005):      │
-│ it used memory that was not its own.   │
-│ 8 times, last 2026-12-26 12:38         │
+│ The program crashed. It used memory    │
+│ that was not its own. (0xC0000005)     │
+│ 8 times, the last 2026-12-26 12:38     │
 │ [Show when]                            │
 │                                        │
 │ Did not answer Windows within 30 s     │
-│ 2 times, last 2026-12-22 23:02         │
+│ 2 times, the last 2026-12-22 23:02     │
+│                                        │
+│ [Open Event Viewer]                    │
 ```
 
-- It is right under the state and the reason of the last failure, for services and tasks. Startup apps do not have it: Windows does not record them.
-- At most five lines, the most recent first, then "and 3 other kinds of problem". "Show when" lists the last 20 times.
+- It is the first thing under the actions, for services and tasks. Startup apps do not have it: Windows does not record them.
+- At most five kinds, the most recent first, then "And 3 other kinds of problem". "Show when" lists the last 20 times.
+- The code of a task that failed is explained by the same rules as its last result: a small number was chosen by the program.
 - **"Since" is always there.** It is the date of the oldest event still in the log: before it nobody knows.
-- "Open Event Viewer" at the bottom, next to the console that is there now. If the user is an administrator, Windows asks for permission.
+- "Open Event Viewer" is always there. If the user is an administrator, Windows asks for permission.
 - An event that Windows marks as a problem is shown even if the service then went on: here `WSLService` did not answer in time 14 times and works.
   "Problems", not "failures", because of this. The state of the entry, its symbol and the filter "Failed" do not change.
 
 | Case | What it says |
 |---|---|
 | Nothing found | "No problem recorded since 2026-05-26". Never "no errors" alone |
-| The log is off | "Not known: Windows is not keeping the history of the tasks. It can be turned on in the Task Scheduler." |
-| Off, but with events of before | Those events, and "Turned off now: what happened after 2026-11-03 is not known" |
-| On, but it starts after the last run | "The history starts on 2026-12-20, after the last run" |
+| The log is off | "Not known: Windows is not keeping the history of the tasks", and where it can be turned on in the Task Scheduler |
+| Off, but with events of before | Those events, and "The log is turned off: what happens after 2026-11-03 is not known" |
+| On, but it starts after the last run | The same as the others, and "The history starts after the last run" |
+| The crashes could not be read | The problems all the same, and why the reason is missing |
+| Events that make no sense | How many were left out |
 | Access denied, or an error | The same words as any other failed read, with the number |
 | It failed halfway | What was read, and "The rest could not be read" with the reason |
-| More than 1,000 events for the entry | The most recent 1,000, "at least", and since when they are complete |
+| More than 5,000 events | The most recent 5,000, since when, and that the older ones were not read |
 
 ## The reason of a crash
 
@@ -128,15 +134,17 @@ The descriptions come from Windows; which events really follow each failure has 
 **10 of the 11 unexpected stops have it, 1 or 2 seconds before**, with the path of the program and the error; the other one has nothing.
 
 - It is linked only if the path is that of the program of the service and the time is within 10 seconds before the stop. If two crashes fit, none is linked.
+- The programs that come with a driver are in a folder of Windows whose name ends with a code, and each update changes it. That code does not count:
+  otherwise, after an update, the crashes of before would lose their reason (2 of 10 here).
 - For services inside `svchost.exe` the path is not enough: the name of the crash must also hold the name of the service. Otherwise it is not linked.
-- **Every program of the user can write in that log** (see [security](#security)). So the line says "according to the Application log", and never changes the
-  count or the state, which come from `System`.
+- **Every program of the user can write in that log** (see [security](#security)). So a line says that the reason is according to the
+  Application log, and it never changes the count or the state, which come from `System`.
 - The most common codes have words of ours, the others the text of Windows and the number.
 
 ## Measurements
 
 Reference PC, 2026-12-26, as a normal user, with a script that calls the same functions of Windows from PowerShell. The logs had been read shortly before; right
-after the PC starts it will be slower, and this has not been measured. `rsvc-probe --events`, to repeat them in Rust, comes with the first part.
+after the PC starts it will be slower, and this has not been measured. `rsvc-probe --events` repeats them in Rust, for every service and task.
 
 | What | Result |
 |---|---|
@@ -148,6 +156,15 @@ after the PC starts it will be slower, and this has not been measured. `rsvc-pro
 | Read 1,000 events with all they hold | 28-46 ms |
 | The whole of `System` | 380-395 ms |
 | **Problems of one task** | Not measurable here: the history is off. A question of the same form on another log of 9.5 MB (the largest size of the history is 10) takes 59-69 ms |
+
+The code of the app (debug build, `rsvc-probe --events`), with everything included: the crashes, the "since" and whether the log is on.
+
+| What | Result |
+|---|---|
+| Each of 290 services | From 22 to 65 ms, half of them under 30-38 ms |
+| Each of 184 tasks, with an empty history | Under 4 ms |
+| Problems found | 51 of the 55 of `Get-WinEvent`. The other 4 are of a service removed since then (2) and of drivers (2), which the app does not list |
+| Crashes with their reason | The same 10 of 11; the one without is of the removed service |
 
 What a normal user, without administrator rights, can do according to the permissions of each log and to the reads done:
 
@@ -239,11 +256,11 @@ Reading needs no rights and no helper, so the [rules of the helper](security.md#
 |---|---|
 | Any program of the user writes false events in `Application` or in the history of the tasks (their permissions allow it; not tried) | They are only shown. No state, filter, preview or permission depends on them. What comes from `Application` says so |
 | An event that looks as if it were of a service | Those of services are taken only from `System`, where a normal program cannot write, and only if the source is the service manager |
-| Very long or very many texts | At most 300 characters for a value and 1,000 for a sentence of Windows, then "…"; at most 64 KB for an event and 1,000 events. An event too large is counted, and shown without its text |
+| Very long or very many texts | At most 300 characters for a value and 1,000 for a sentence of Windows, then "…"; at most 5,000 events and 1 MB for each. An event too large, or that makes no sense, is left out and counted |
 | Hidden characters, or that reverse the order | Replaced with `?`, with the rule already used for the [tasks with full rights](security.md#tasks-with-full-rights) |
 | Text that looks like a link, a command or a line of the app | Shown as text, never opened or run. New lines become spaces |
-| Malformed XML | Read as data by the library already in use, which has no external entities. If it cannot be read, the event counts and its reason is "not known" |
-| The sentence of an unknown event is in a library named by its source | It is asked only for the service manager, which is part of Windows. Never for a source chosen by the event |
+| Malformed XML | Read as data by the library already in use, which refuses entities. An event that cannot be read is left out, and the details say how many there are |
+| The sentence of an unknown event is in a library named by its source | It is asked only for the service manager and the Task Scheduler, which are parts of Windows. Never for a source chosen by the event |
 | A name of a task or of a service that changes the question to Windows | Between quotes, never pasted as it is; and the app checks each answer again |
 | Accounts and paths in the events | They stay on the screen: not in the history of the app, nor in its logs |
 
@@ -254,12 +271,12 @@ what the log says.
 
 | Crate | What |
 |---|---|
-| `rsvc-core` | A new file, `events.rs`: `Records`, the kinds of problem, the grouping and the rules of the tables above. The trait `EventSource`. No Windows code |
+| `rsvc-core` | `events.rs`: `Records`, the kinds of problem, the grouping and the rules of the tables above. The trait `EventSource`. No Windows code |
 | `rsvc-events` (new) | From an entry to the question for Windows, and from the XML to the values. `unsafe` denied |
-| `rsvc-platform` | A new file, `event_log.rs`: the calls to `wevtapi.dll` (ask, next, read, is it on, sentence). It is where `unsafe` is already allowed, as for the shortcuts and the packages of `rsvc-startup` |
-| `rsvc-engine` | One more source with its worker, and its part of the snapshot: only the selected entry |
-| `rsvc-app` | A new file, `records.rs`: the words and the drawing. One line in `window.rs`. "Open Event Viewer" in `console.rs` |
-| `tools/probe` | A new file, `events.rs`, for `--events` |
+| `rsvc-platform` | `event_log.rs`: the calls to `wevtapi.dll` (ask, next, read, is it on, sentence). It is where `unsafe` is already allowed, as for the shortcuts and the packages of `rsvc-startup` |
+| `rsvc-engine` | `records.rs`: when to read. One more source with its worker, and its part of the snapshot: only the selected entry |
+| `rsvc-app` | `records.rs`: the words and the drawing |
+| `tools/probe` | `events.rs`, for `--events` |
 
 - **No new rule on `unsafe`, and no new library**: `windows` only needs one more part of it (`Win32_System_EventLog`), and the XML is read by `roxmltree`, used already
   for the tasks.
@@ -267,8 +284,8 @@ what the log says.
 
 ```rust
 pub trait EventSource {
-    /// `display` only if no other service has the same.
-    fn service(&mut self, name: &ServiceName, display: Option<&str>, program: Option<&str>) -> Result<Records, SourceError>;
+    /// Its name, its display name if no other service has the same, and what it runs.
+    fn service(&mut self, service: &ServiceInLogs) -> Result<Records, SourceError>;
     fn task(&mut self, path: &TaskPath) -> Result<Records, SourceError>;
 }
 ```
@@ -277,8 +294,8 @@ pub trait EventSource {
 
 | Part | What | Done when |
 |---|---|---|
-| 0 (done) | Measurements, this design | The user agrees with the [choices](#choices) |
-| 1 | Reading, in the details | On invented data every rule of this page has a test; in the virtual machine the app shows the same problems as the Event Viewer |
+| 0 (done) | Measurements, this design | The user agreed with the [choices](#choices) |
+| 1 (written) | Reading, in the details. Missing: the tests in the virtual machine | On invented data every rule of this page has a test; in the virtual machine the app shows the same problems as the Event Viewer |
 | 2 | Turn on and off, size, when it is full, save, clear | The [tests](#tests) of the changes pass |
 | 3 | Start a task when an event happens | The same |
 
@@ -320,9 +337,9 @@ as before; no copy possible, nothing cleared; requests that the app would not ma
 
 ## Choices
 
-**Proposed, to be confirmed by the user.** When confirmed they go in [decisions.md](decisions.md), from number 110.
+Confirmed by the user on 2026-12-26 ([decisions](decisions.md) 110 to 115).
 
-| About | Proposal | Why |
+| About | Choice | Why |
 |---|---|---|
 | Reason of a crash | Read `Application` too, only for the services that stopped by themselves, saying where it comes from | Without it, in 10 cases out of 11 here, the app would know when but not why. It goes beyond what the roadmap says |
 | What is shown | Only the problems, not the changes of start type nor the runs that went well | They answer "why it failed"; the others were 390 of 461 events here |

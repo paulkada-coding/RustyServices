@@ -202,6 +202,16 @@ that cannot be opened. The private working set and the times are in the part of 
 - Task Manager shows the private working set. The plain working set also counts memory shared with other programs.
 - A process number is used again after the process ends: CPU times are compared only if the start time is the same.
 
+## Logs
+
+`EvtQuery`, `EvtNext` and `EvtRender` read them, `EvtFormatMessage` gives the sentence that the Event Viewer shows, and `EvtGetChannelConfigProperty` says
+whether a log is on. None needs administrator rights, except for `Security`. [Measurements](events.md#measurements).
+
+- The history of the tasks is turned off on the reference PC. Asked for its events, Windows answers that there are none, without an error: whether it is on has to be asked apart.
+- A question can have at most 20 conditions according to the documentation. Here 23 are accepted, and with 24 it is refused.
+- Texts are compared without distinguishing upper and lower case.
+- An error is written as `%%1053`, and can also be larger than 0xFFFF.
+
 ## Signatures
 
 `WinVerifyTrust` checks the signature inside a file. Most files of Windows have none: their fingerprint is in a signed catalog, found

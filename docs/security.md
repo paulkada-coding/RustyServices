@@ -21,6 +21,8 @@ What the app shows was written by others: any program can create a task with the
 - To say who made an entry the app opens the files it names, only to read them. A file on the network is not opened, for the same
   reason, and neither is one on a drive letter that is another computer. Certificates that are not on the PC are not looked for, and
   revoked ones are not recognized: checking would need the network.
+- The events in the logs of Windows can be written by others: every program can write in `Application` and in the history of the tasks. They are
+  only shown, shortened and in one line, and no state, filter or permission depends on them ([threats](events.md#security)).
 - "Hide Windows" is a convenience, not an antivirus. A program that already has administrator rights can add itself to a folder of
   Windows or change a registered component; the filter only makes sure that a normal program cannot pass for Windows.
 - On a PC that belongs to a company domain, turning the identifier of an account into its name can ask the server of the domain.

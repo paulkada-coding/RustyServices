@@ -13,6 +13,7 @@ publish = false
 [workspace.dependencies]
 rsvc-core = { path = "crates/rsvc-core" }
 rsvc-engine = { path = "crates/rsvc-engine" }
+rsvc-events = { path = "crates/rsvc-events" }
 rsvc-platform = { path = "crates/rsvc-platform" }
 rsvc-services = { path = "crates/rsvc-services" }
 rsvc-startup = { path = "crates/rsvc-startup" }

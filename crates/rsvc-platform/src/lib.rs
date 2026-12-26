@@ -7,6 +7,7 @@ pub mod approval;
 pub mod clock;
 pub mod console;
 pub mod error;
+pub mod event_log;
 pub mod helper;
 pub mod instance;
 pub mod origin;
