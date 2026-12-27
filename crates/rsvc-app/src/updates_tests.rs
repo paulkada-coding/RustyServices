@@ -41,6 +41,7 @@ fn open(is_new: bool, cx: &mut TestAppContext) -> (Test, &mut VisualTestContext)
     snapshots.try_send(snapshot.clone()).unwrap();
     let (states, updates) = async_channel::unbounded();
     let (_, registry_answers) = async_channel::unbounded();
+    let (_, registry_long_answers) = async_channel::unbounded();
     let requests = Rc::new(RefCell::new(Vec::new()));
     let asked = Rc::new(RefCell::new(Vec::new()));
     let opened = Arc::new(AtomicUsize::new(0));
@@ -52,6 +53,8 @@ fn open(is_new: bool, cx: &mut TestAppContext) -> (Test, &mut VisualTestContext)
         },
         registry_answers,
         ask_registry: Rc::new(|_| {}),
+        registry_long_answers,
+        ask_registry_long: Rc::new(|_| {}),
         can_change: true,
         replace: Arc::new(|_| Ok(Replacement::Off)),
         updates: Some(UpdateLink {

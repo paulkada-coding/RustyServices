@@ -2,6 +2,7 @@
 
 use rsvc_core::{
     registry::{
+        export::Exported,
         path::{KeyPath, Name, Root},
         shown::visible,
         tree::{Inside, Line, LineState},
@@ -10,6 +11,7 @@ use rsvc_core::{
     source::SourceError,
     time::LocalTime,
 };
+use rsvc_engine::registry_long::ExportFormat;
 
 pub const TAB: &str = "Registry";
 pub const TREE: &str = "Registry keys";
@@ -69,6 +71,64 @@ pub const READING_TO_COPY: &str = "Reading value to copy…";
 pub const COPY_INTERRUPTED: &str = "Nothing was copied: another value was selected";
 pub const VALUE_OVER_LIMIT: &str = "This value is larger than 1 MB and was not read automatically.";
 pub const TEXT_TRUNCATED: &str = "Showing the first 10,000 characters; the rest are not shown.";
+
+pub const FIND: &str = "Find";
+pub const FIND_HINT: &str = "Find (Ctrl+F)";
+pub const FIND_PLACEHOLDER: &str = "Find in keys, value names, and data…";
+pub const FIND_STOP: &str = "Stop";
+pub const FIND_KEYS: &str = "Keys";
+pub const FIND_VALUES: &str = "Values";
+pub const FIND_DATA: &str = "Data";
+pub const FIND_WHOLE: &str = "Whole text only";
+pub const FIND_FROM_KEY: &str = "From this key";
+pub const FIND_FROM_START: &str = "From the start";
+pub const FIND_NEXT_HINT: &str = "Next match (F3)";
+pub const FIND_PREV_HINT: &str = "Previous match (Shift+F3)";
+pub const FIND_CLOSE_HINT: &str = "Close (Esc)";
+pub const FIND_RESULTS: &str = "Search results";
+pub const FIND_COL_KEY: &str = "Key";
+pub const FIND_COL_IN: &str = "Found in";
+pub const FIND_COL_NAME: &str = "Name";
+pub const FIND_WHAT_KEY: &str = "Key";
+pub const FIND_WHAT_VALUE: &str = "Value name";
+pub const FIND_WHAT_DATA: &str = "Data";
+
+pub const EXPORT: &str = "Export…";
+pub const EXPORT_REG5: &str = "Registration file (.reg)";
+pub const EXPORT_REG4: &str = "Registration file for Windows 9x and NT 4 (.reg)";
+pub const EXPORT_TXT: &str = "Text (.txt)";
+pub const EXPORT_PREVIEW_TITLE: &str = "Export registry key";
+pub const EXPORT_FIELD_KEY: &str = "Key";
+pub const EXPORT_FIELD_FORMAT: &str = "Format";
+pub const EXPORT_WARNING: &str = concat!(
+    "Every program you run can read the saved file, ",
+    "and the exported keys may hold passwords or other secrets."
+);
+pub const EXPORT_CHOOSE_FILE: &str = "Choose file…";
+pub const EXPORT_CANCEL: &str = "Cancel";
+pub const EXPORT_STOP: &str = "Stop";
+pub const EXPORT_SHOW_REPORT: &str = "Show details";
+pub const EXPORT_REPORT_TITLE: &str = "Export details";
+pub const EXPORT_REPORT_CLOSE: &str = "Close";
+pub const EXPORT_CLOSED_HEADING: &str = "Keys that could not be read";
+pub const EXPORT_TOO_BIG_HEADING: &str = "Values too large to export";
+pub const EXPORT_LINKS_HEADING: &str = "Symbolic links not followed";
+pub const EXPORT_STOPPED: &str = "Export stopped.";
+pub const EXPORT_ALREADY_RUNNING: &str = "An export is already running.";
+
+pub const VIEW_AS_TEXT: &str = "As text";
+pub const VIEW_AS_BYTES: &str = "As bytes";
+pub const BYTES_WIDTH: &str = "Width";
+pub const BYTES_DUMP: &str = "Bytes";
+
+pub const RES_COL_KIND: &str = "Kind";
+pub const RES_COL_RANGE: &str = "Addresses / Numbers";
+pub const RES_COL_SHARE: &str = "Share";
+pub const RES_COL_FLAGS: &str = "Flags";
+pub const RES_COL_OPTION: &str = "Option";
+
+pub const FAVORITES: &str = "Favorites";
+pub const NO_FAVORITES: &str = "No favorites";
 
 /// Visible name of a tree line: the root name or the leaf key name rendered safely.
 pub fn line_name(path: &KeyPath) -> String {
@@ -135,12 +195,6 @@ pub fn kind_detail(kind: Kind) -> String {
 /// Byte count with comma thousands separators.
 pub fn bytes(count: usize) -> String {
     if count == 1 { "1 byte".into() } else { format!("{} bytes", thousands(count)) }
-}
-
-/// Notice below a byte dump that stopped at the preview limit.
-pub fn bytes_not_shown(shown: usize, total: usize) -> String {
-    let hidden = total.saturating_sub(shown);
-    format!("{} more {} not shown.", thousands(hidden), if hidden == 1 { "byte" } else { "bytes" })
 }
 
 /// Status bar and key details summary: `"4 values · 12 keys"`.
@@ -212,4 +266,102 @@ pub fn local_hms() -> (u32, u32, u32) {
     let file_time = secs.saturating_add(11_644_473_600).saturating_mul(10_000_000);
     let local = local_file_time(file_time).unwrap_or_else(rsvc_platform::clock::now);
     (local.hour, local.minute, second)
+}
+
+/// Progress line below the search results while a search is running.
+pub fn find_searching(keys_read: usize, found: usize) -> String {
+    format!(
+        "Searching… {} {} read, {} found",
+        thousands(keys_read),
+        if keys_read == 1 { "key" } else { "keys" },
+        thousands(found),
+    )
+}
+
+/// Summary line below the search results when a search finishes, stops, or hits the match limit.
+/// Never says "Not found" alone if any key was closed, not searched, or the search was stopped.
+pub fn find_summary(
+    keys_read: usize,
+    found: usize,
+    closed: usize,
+    not_searched: usize,
+    reached_limit: bool,
+    stopped: bool,
+) -> String {
+    let key_word = if keys_read == 1 { "key" } else { "keys" };
+    let incomplete = closed > 0 || not_searched > 0 || stopped || reached_limit;
+    let mut parts = Vec::new();
+    if reached_limit {
+        parts.push(format!("The first {}. There are more.", thousands(found)));
+    } else if found == 0 {
+        if incomplete {
+            parts.push("Not found in what could be read.".to_owned());
+        } else {
+            parts.push(format!("Not found in {} {key_word}.", thousands(keys_read)));
+        }
+    } else if closed > 0 || not_searched > 0 || stopped {
+        parts.push(format!("{} found.", thousands(found)));
+    } else {
+        parts.push(format!("{} found in {} {key_word}.", thousands(found), thousands(keys_read)));
+    }
+    if stopped && !reached_limit {
+        parts.push(format!("Stopped after {} {key_word}.", thousands(keys_read)));
+    }
+    if closed > 0 {
+        let closed_words = if closed == 1 { "key is closed" } else { "keys are closed" };
+        parts.push(format!("{} {closed_words}.", thousands(closed)));
+    }
+    if not_searched > 0 {
+        let skipped = if not_searched == 1 { "value was" } else { "values were" };
+        parts.push(format!("{} {skipped} not searched.", thousands(not_searched)));
+    }
+    parts.join(" ")
+}
+
+/// Display name of an export file format.
+pub fn export_format(format: ExportFormat) -> &'static str {
+    match format {
+        ExportFormat::Reg5 => EXPORT_REG5,
+        ExportFormat::Reg4 => EXPORT_REG4,
+        ExportFormat::Text => EXPORT_TXT,
+    }
+}
+
+/// Status bar text while an export is running.
+pub fn export_running(keys: usize) -> String {
+    let key_word = if keys == 1 { "key" } else { "keys" };
+    format!("Exporting… {} {key_word}", thousands(keys))
+}
+
+/// Status bar text after an export completes.
+pub fn export_done(exported: &Exported) -> String {
+    let key_word = if exported.keys == 1 { "key" } else { "keys" };
+    let mut parts = vec![format!("Exported {} {key_word}.", thousands(exported.keys))];
+    if exported.closed_count > 0 {
+        parts.push(format!("{} could not be read.", thousands(exported.closed_count)));
+    }
+    if exported.too_big > 0 {
+        let word = if exported.too_big == 1 { "value was" } else { "values were" };
+        parts.push(format!("{} {word} too large.", thousands(exported.too_big)));
+    }
+    if exported.links_count > 0 {
+        let word = if exported.links_count == 1 { "link was" } else { "links were" };
+        parts.push(format!("{} {word} not followed.", thousands(exported.links_count)));
+    }
+    parts.join(" ")
+}
+
+/// Status bar text when an export fails (other than user cancellation).
+pub fn export_failed(message: &str) -> String {
+    format!("Export failed: {message}")
+}
+
+/// Tail line in the export report when more than 100 items were omitted.
+pub fn export_more(shown: usize, total: usize) -> String {
+    format!("and {} more", thousands(total.saturating_sub(shown)))
+}
+
+/// Tail line below a decoded resource table capped at 200 rows.
+pub fn resources_more(hidden: usize) -> String {
+    format!("and {} more: see the bytes", thousands(hidden))
 }

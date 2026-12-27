@@ -149,14 +149,25 @@ pub struct MainWindow {
     closed_change: Option<u64>,
     _receiver: Task<()>,
     _registry_receiver: Task<()>,
+    _registry_long_receiver: Task<()>,
     _subscriptions: [Subscription; 5],
 }
 
 impl MainWindow {
     pub fn new(link: Link, window: &mut Window, cx: &mut Context<Self>) -> Self {
         look::apply(window, cx);
-        let Link { snapshots, send, registry_answers, ask_registry, can_change, replace, updates, is_new } =
-            link;
+        let Link {
+            snapshots,
+            send,
+            registry_answers,
+            ask_registry,
+            registry_long_answers,
+            ask_registry_long,
+            can_change,
+            replace,
+            updates,
+            is_new,
+        } = link;
         let mut list = EntryList::new(send.clone());
         let view = cx.weak_entity();
         let open_regedit: registry::OpenEditor = {
@@ -165,12 +176,25 @@ impl MainWindow {
                 view.update(cx, |this, cx| this.open_outside(console::open_registry_editor, cx)).ok();
             })
         };
-        let registry = cx.new(|cx| Registry::new(ask_registry, window, cx).on_open_editor(open_regedit));
+        let registry = cx.new(|cx| {
+            Registry::new(ask_registry, ask_registry_long, window, cx).on_open_editor(open_regedit)
+        });
         let registry_entity = registry.downgrade();
         let registry_receiver = window.spawn(cx, async move |cx| {
             while let Ok(answer) = registry_answers.recv().await {
                 let ok = cx.update(|window, cx| {
                     registry_entity.update(cx, |reg, cx| reg.receive(answer, window, cx)).is_ok()
+                });
+                if !ok.unwrap_or(false) {
+                    break;
+                }
+            }
+        });
+        let long_entity = registry.downgrade();
+        let registry_long_receiver = window.spawn(cx, async move |cx| {
+            while let Ok(answer) = registry_long_answers.recv().await {
+                let ok = cx.update(|window, cx| {
+                    long_entity.update(cx, |reg, cx| reg.receive_long(answer, window, cx)).is_ok()
                 });
                 if !ok.unwrap_or(false) {
                     break;
@@ -251,6 +275,7 @@ impl MainWindow {
             closed_change: None,
             _receiver: receiver,
             _registry_receiver: registry_receiver,
+            _registry_long_receiver: registry_long_receiver,
             _subscriptions: subscriptions,
         };
         // The engine started before the window, so the first frame already has something to show.
@@ -1236,6 +1261,10 @@ impl Render for MainWindow {
                 .children(is_trouble.then(|| Icon::new(IconName::TriangleAlert).xsmall()))
                 .child(Label::new(part).id(("status", ix)).text_color(color))
         });
+        let registry_action = self
+            .registry_shown
+            .then(|| self.registry.read(cx).render_status_action(&self.registry, cx))
+            .flatten();
         let status = h_flex()
             .w_full()
             .px_3()
@@ -1248,6 +1277,7 @@ impl Render for MainWindow {
             .text_xs()
             // A long message does not push away what is on the right.
             .child(h_flex().flex_1().min_w_0().gap_4().overflow_hidden().children(status))
+            .children(registry_action)
             .children(update)
             .child(status_bar::render(
                 &self.snapshot.own,
@@ -1268,7 +1298,7 @@ impl Render for MainWindow {
             .key_context(CONTEXT)
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
                 if this.registry_shown {
-                    this.registry.update(cx, |reg, cx| reg.focus_address(window, cx));
+                    this.registry.update(cx, |reg, cx| reg.open_find(window, cx));
                 } else {
                     this.search.update(cx, |search, cx| search.focus(window, cx));
                 }
@@ -1457,6 +1487,7 @@ mod tests {
             })
         };
         let (_, registry_answers) = async_channel::unbounded();
+        let (_, registry_long_answers) = async_channel::unbounded();
         let registry_asks = Rc::new(RefCell::new(Vec::new()));
         let ask_registry = {
             let registry_asks = registry_asks.clone();
@@ -1467,6 +1498,8 @@ mod tests {
             send,
             registry_answers,
             ask_registry,
+            registry_long_answers,
+            ask_registry_long: Rc::new(|_| {}),
             can_change,
             replace: answer,
             updates: None,

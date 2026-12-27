@@ -1,6 +1,9 @@
 //! Drawing one line of the registry key tree and building its right-click menu.
 
-use crate::{icons, look, registry::words};
+use crate::{
+    icons, look,
+    registry::{export, words},
+};
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, h_flex,
     menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
@@ -11,6 +14,7 @@ use rsvc_core::registry::{
     path::KeyPath,
     tree::{Inside, Line},
 };
+use rsvc_engine::registry_long::ExportFormat;
 use std::rc::Rc;
 
 /// Uniform height of every row in the virtualized tree.
@@ -25,6 +29,7 @@ pub enum KeyAction {
     Toggle(KeyPath),
     CopyPath(KeyPath),
     GoTo(KeyPath),
+    Export(KeyPath, ExportFormat),
     Refresh,
 }
 
@@ -36,6 +41,8 @@ pub fn key_menu(
     open: bool,
     can_toggle: bool,
     menu: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
     handle: KeyHandler,
 ) -> PopupMenu {
     let toggle_label = if open { words::COLLAPSE } else { words::EXPAND };
@@ -84,6 +91,18 @@ pub fn key_menu(
     } else {
         menu
     };
+
+    let export_path = path.clone();
+    let export_handle = handle.clone();
+    let menu = menu.separator().submenu(words::EXPORT, window, cx, move |sub, _, _| {
+        export::FORMATS.into_iter().fold(sub, |sub, format| {
+            let path = export_path.clone();
+            let handle = export_handle.clone();
+            sub.item(PopupMenuItem::new(words::export_format(format)).on_click(move |_, window, cx| {
+                handle(KeyAction::Export(path.clone(), format), window, cx);
+            }))
+        })
+    });
 
     menu.separator().item(
         PopupMenuItem::new(words::REFRESH)
@@ -201,8 +220,8 @@ pub fn render_line(
         .on_mouse_down(MouseButton::Right, move |_, window, cx| {
             right_handle(KeyAction::Select(right_path.clone()), window, cx);
         })
-        .context_menu(move |menu, _, _| {
-            key_menu(&menu_path, menu_open, can_expand, menu, menu_handle.clone())
+        .context_menu(move |menu, window, cx| {
+            key_menu(&menu_path, menu_open, can_expand, menu, window, cx, menu_handle.clone())
         });
 
     row.into_any_element()

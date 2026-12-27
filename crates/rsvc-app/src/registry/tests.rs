@@ -83,6 +83,7 @@ impl Harness {
         let (snapshots, snap_rx) = async_channel::unbounded();
         snapshots.try_send(Demo::new(8, 4, 1).snapshot()).unwrap();
         let (answers, ans_rx) = async_channel::unbounded();
+        let (_, long_rx) = async_channel::unbounded();
         let asks = Rc::new(RefCell::new(Vec::new()));
         let requests = Rc::new(RefCell::new(Vec::new()));
         let link = Link {
@@ -96,6 +97,8 @@ impl Harness {
                 let asks = asks.clone();
                 Rc::new(move |ask| asks.borrow_mut().push(ask))
             },
+            registry_long_answers: long_rx,
+            ask_registry_long: Rc::new(|_| {}),
             can_change: true,
             replace: Arc::new(|_| Ok(Replacement::Off)),
             updates: None,

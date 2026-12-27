@@ -1,24 +1,36 @@
 //! The "Registry" tab (read-only): key tree on the left, values table and details pane on the right,
-//! address bar, history, and keyboard/clipboard support.
+//! address bar, history, find, export, favorites, and keyboard/clipboard support.
 
+mod bytes;
 mod details;
+mod export;
+mod find;
+mod resources;
 mod tree;
 mod values;
 pub mod words;
 
 #[cfg(test)]
+mod export_tests;
+#[cfg(test)]
+mod find_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod view_tests;
 
 use crate::{
     icons,
     registry::{
-        details::DetailsModel,
+        details::{BytesView, DetailsModel},
+        export::{ExportOutcome, ExportState},
+        find::{FIND_CONTEXT, FindBarAction, FindState, IN_FIND_INPUT, IN_FIND_RESULTS},
         tree::{KeyAction, KeyHandler},
         values::{ValueRow, ValueTable},
     },
 };
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName,
+    ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState, MoveDown},
@@ -33,16 +45,22 @@ use gpui_kit::*;
 use rsvc_core::{
     registry::{
         KeyInfo, MOST_DATA,
-        path::{KeyPath, Name, Root},
+        binary::Width,
+        find::Found,
+        path::{KeyPath, Name, Root, cmp_names},
         tree::{Inside, Tree},
-        value::ValueSeen,
+        value::{Meaning, ValueSeen, meaning},
     },
     source::{Problem, SourceError},
 };
-use rsvc_engine::registry::{Answer, Ask};
+use rsvc_engine::{
+    registry::{Answer, Ask},
+    registry_long::{ExportFormat, Job, LongAnswer},
+};
 use std::{
     collections::HashSet,
     ops::Range,
+    path::PathBuf,
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -50,7 +68,8 @@ use std::{
 const CONTEXT: &str = "Registry";
 const IN_TREE: &str = "RegistryTree";
 const IN_VALUES: &str = "Registry > DataTable";
-const IN_ADDRESS: &str = "Registry > Input";
+const ADDRESS_CONTEXT: &str = "RegistryAddress";
+const IN_ADDRESS: &str = "RegistryAddress > Input";
 
 const MAX_HISTORY: usize = 50;
 const STALE_AFTER: Duration = Duration::from_secs(60);
@@ -79,6 +98,14 @@ actions!(
         FocusNext,
         FocusPrev,
         CopySelected,
+        OpenFind,
+        StartFind,
+        StopOrCloseFind,
+        FindNext,
+        FindPrev,
+        FindResultsUp,
+        FindResultsDown,
+        FindResultsOpen,
     ]
 );
 
@@ -101,28 +128,64 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-l", FocusAddress, Some(IN_TREE)),
         KeyBinding::new("ctrl-l", FocusAddress, Some(IN_VALUES)),
         KeyBinding::new("ctrl-l", FocusAddress, Some(IN_ADDRESS)),
+        KeyBinding::new("ctrl-l", FocusAddress, Some(FIND_CONTEXT)),
+        KeyBinding::new("ctrl-l", FocusAddress, Some(IN_FIND_INPUT)),
+        KeyBinding::new("ctrl-l", FocusAddress, Some(IN_FIND_RESULTS)),
         KeyBinding::new("alt-d", FocusAddress, Some(CONTEXT)),
         KeyBinding::new("alt-d", FocusAddress, Some(IN_TREE)),
         KeyBinding::new("alt-d", FocusAddress, Some(IN_VALUES)),
         KeyBinding::new("alt-d", FocusAddress, Some(IN_ADDRESS)),
-        KeyBinding::new("ctrl-f", FocusAddress, Some(CONTEXT)),
-        KeyBinding::new("ctrl-f", FocusAddress, Some(IN_TREE)),
-        KeyBinding::new("ctrl-f", FocusAddress, Some(IN_VALUES)),
-        KeyBinding::new("ctrl-f", FocusAddress, Some(IN_ADDRESS)),
+        KeyBinding::new("alt-d", FocusAddress, Some(FIND_CONTEXT)),
+        KeyBinding::new("alt-d", FocusAddress, Some(IN_FIND_INPUT)),
+        KeyBinding::new("alt-d", FocusAddress, Some(IN_FIND_RESULTS)),
+        KeyBinding::new("ctrl-f", OpenFind, Some(CONTEXT)),
+        KeyBinding::new("ctrl-f", OpenFind, Some(IN_TREE)),
+        KeyBinding::new("ctrl-f", OpenFind, Some(IN_VALUES)),
+        KeyBinding::new("ctrl-f", OpenFind, Some(IN_ADDRESS)),
+        KeyBinding::new("ctrl-f", OpenFind, Some(FIND_CONTEXT)),
+        KeyBinding::new("ctrl-f", OpenFind, Some(IN_FIND_INPUT)),
+        KeyBinding::new("ctrl-f", OpenFind, Some(IN_FIND_RESULTS)),
+        KeyBinding::new("f3", FindNext, Some(CONTEXT)),
+        KeyBinding::new("f3", FindNext, Some(IN_TREE)),
+        KeyBinding::new("f3", FindNext, Some(IN_VALUES)),
+        KeyBinding::new("f3", FindNext, Some(IN_ADDRESS)),
+        KeyBinding::new("f3", FindNext, Some(FIND_CONTEXT)),
+        KeyBinding::new("f3", FindNext, Some(IN_FIND_INPUT)),
+        KeyBinding::new("f3", FindNext, Some(IN_FIND_RESULTS)),
+        KeyBinding::new("shift-f3", FindPrev, Some(CONTEXT)),
+        KeyBinding::new("shift-f3", FindPrev, Some(IN_TREE)),
+        KeyBinding::new("shift-f3", FindPrev, Some(IN_VALUES)),
+        KeyBinding::new("shift-f3", FindPrev, Some(IN_ADDRESS)),
+        KeyBinding::new("shift-f3", FindPrev, Some(FIND_CONTEXT)),
+        KeyBinding::new("shift-f3", FindPrev, Some(IN_FIND_INPUT)),
+        KeyBinding::new("shift-f3", FindPrev, Some(IN_FIND_RESULTS)),
         // MainWindow binds `enter` and `down` in `MainWindow > Input` for its search box.
         KeyBinding::new("enter", GoToAddress, Some(IN_ADDRESS)),
         KeyBinding::new("down", MoveDown, Some(IN_ADDRESS)),
+        KeyBinding::new("enter", StartFind, Some(IN_FIND_INPUT)),
+        KeyBinding::new("down", MoveDown, Some(IN_FIND_INPUT)),
+        KeyBinding::new("escape", StopOrCloseFind, Some(CONTEXT)),
+        KeyBinding::new("escape", StopOrCloseFind, Some(IN_TREE)),
+        KeyBinding::new("escape", StopOrCloseFind, Some(IN_VALUES)),
+        KeyBinding::new("escape", StopOrCloseFind, Some(FIND_CONTEXT)),
+        KeyBinding::new("escape", StopOrCloseFind, Some(IN_FIND_INPUT)),
+        KeyBinding::new("escape", StopOrCloseFind, Some(IN_FIND_RESULTS)),
         KeyBinding::new("escape", CancelAddress, Some(IN_ADDRESS)),
+        KeyBinding::new("up", FindResultsUp, Some(IN_FIND_RESULTS)),
+        KeyBinding::new("down", FindResultsDown, Some(IN_FIND_RESULTS)),
+        KeyBinding::new("enter", FindResultsOpen, Some(IN_FIND_RESULTS)),
         KeyBinding::new("alt-left", GoBack, Some(CONTEXT)),
         KeyBinding::new("alt-right", GoForward, Some(CONTEXT)),
         KeyBinding::new("tab", FocusNext, Some(CONTEXT)),
         KeyBinding::new("tab", FocusNext, Some(IN_TREE)),
         KeyBinding::new("tab", FocusNext, Some(IN_VALUES)),
         KeyBinding::new("tab", FocusNext, Some(IN_ADDRESS)),
+        KeyBinding::new("tab", FocusNext, Some(IN_FIND_INPUT)),
         KeyBinding::new("shift-tab", FocusPrev, Some(CONTEXT)),
         KeyBinding::new("shift-tab", FocusPrev, Some(IN_TREE)),
         KeyBinding::new("shift-tab", FocusPrev, Some(IN_VALUES)),
         KeyBinding::new("shift-tab", FocusPrev, Some(IN_ADDRESS)),
+        KeyBinding::new("shift-tab", FocusPrev, Some(IN_FIND_INPUT)),
     ]);
 }
 
@@ -191,8 +254,34 @@ impl UniformListDecoration for VisibleTracker {
     }
 }
 
+/// Cached state of `regedit`'s read-only Favorites key, loaded lazily on first menu open after each tab
+/// open or F5.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum FavoritesState {
+    #[default]
+    NotAsked,
+    /// Deferred until the active selected-key `Ask::Content` completes so `Waiting.content` is not overwritten.
+    Queued,
+    Reading,
+    Ready(Vec<(String, String)>),
+    Missing,
+    Denied,
+    Failed(String),
+}
+
+pub(crate) fn favorites_path() -> KeyPath {
+    const SEGMENTS: [&str; 7] =
+        ["Software", "Microsoft", "Windows", "CurrentVersion", "Applets", "Regedit", "Favorites"];
+    KeyPath {
+        root: Root::CurrentUser,
+        names: SEGMENTS.into_iter().map(Name::from).collect::<Vec<_>>().into(),
+    }
+}
+
 pub struct Registry {
     ask: Rc<dyn Fn(Ask)>,
+    ask_long: Rc<dyn Fn(Job)>,
+    next_job_id: u64,
     open_editor: Option<OpenEditor>,
     tree: Tree,
     tree_scroll: UniformListScrollHandle,
@@ -215,10 +304,19 @@ pub struct Registry {
     last_details: Option<Rc<DetailsModel>>,
     loading_content: bool,
     selected_value: Option<Name>,
+    /// Value name to select once a jump from a Find result finishes loading its key's content.
+    pending_select_value: Option<(KeyPath, Name)>,
     full_value: Option<ValueSeen>,
     loading_value: Option<Name>,
     value_error: Option<SourceError>,
     pending_copy: Option<PendingCopy>,
+    binary_width: Width,
+    binary_scroll: UniformListScrollHandle,
+    show_as_bytes: bool,
+    find: FindState,
+    export: ExportState,
+    favorites: FavoritesState,
+    favorites_menu: Option<WeakEntity<PopupMenu>>,
     jump: Option<Jump>,
     history: Vec<KeyPath>,
     history_pos: usize,
@@ -231,15 +329,21 @@ pub struct Registry {
     read_at: Option<(u32, u32, u32)>,
     /// One-off status bar message and whether it indicates trouble.
     notice: Option<(String, bool)>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl Registry {
-    pub fn new(ask: Rc<dyn Fn(Ask)>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        ask: Rc<dyn Fn(Ask)>,
+        ask_long: Rc<dyn Fn(Job)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let initial = KeyPath::root(Root::ALL[0]);
         let address = cx.new(|cx| {
             InputState::new(window, cx).placeholder(words::ADDRESS_PLACEHOLDER).default_value(initial.text())
         });
+        let find = FindState::new(window, cx);
 
         let view = cx.weak_entity();
         let mut table_delegate = ValueTable::new();
@@ -251,10 +355,17 @@ impl Registry {
         let subscriptions = [
             cx.subscribe_in(&address, window, Self::on_address_event),
             cx.subscribe(&values, Self::on_values_event),
+            cx.subscribe(&find.input, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
         ];
 
         Self {
             ask,
+            ask_long,
+            next_job_id: 0,
             open_editor: None,
             tree: Tree::new(),
             tree_scroll: UniformListScrollHandle::new(),
@@ -272,10 +383,18 @@ impl Registry {
             last_details: None,
             loading_content: false,
             selected_value: None,
+            pending_select_value: None,
             full_value: None,
             loading_value: None,
             value_error: None,
             pending_copy: None,
+            binary_width: Width::One,
+            binary_scroll: UniformListScrollHandle::new(),
+            show_as_bytes: false,
+            find,
+            export: ExportState::default(),
+            favorites: FavoritesState::NotAsked,
+            favorites_menu: None,
             jump: None,
             history: Vec::new(),
             history_pos: 0,
@@ -355,7 +474,8 @@ impl Registry {
         }
     }
 
-    /// Called when the user leaves the Registry tab. Drops values and data while keeping which keys are open.
+    /// Called when the user leaves the Registry tab. Drops values and data while keeping which keys are open,
+    /// and without stopping or losing Find or Export.
     pub fn leave(&mut self, cx: &mut Context<Self>) {
         if !self.shown {
             return;
@@ -368,12 +488,15 @@ impl Registry {
         self.last_details = None;
         self.loading_content = false;
         self.selected_value = None;
+        self.pending_select_value = None;
         self.full_value = None;
         self.loading_value = None;
         self.value_error = None;
         self.pending_copy = None;
         self.jump = None;
         self.asked_arrows.clear();
+        self.favorites = FavoritesState::NotAsked;
+        self.favorites_menu = None;
         self.values.update(cx, |table, cx| {
             table.delegate_mut().clear();
             table.clear_selection(cx);
@@ -390,7 +513,10 @@ impl Registry {
         self.forbidden = false;
         self.notice = None;
         self.jump = None;
+        self.pending_select_value = None;
         self.asked_arrows.clear();
+        self.favorites = FavoritesState::NotAsked;
+        self.favorites_menu = None;
         let open_keys = self.tree.refresh();
 
         if self.details.is_some() {
@@ -416,6 +542,63 @@ impl Registry {
             (self.ask)(Ask::Keys(key));
         }
         cx.notify();
+    }
+
+    /// Opens the Find bar and focuses its text box.
+    pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.forbidden {
+            return;
+        }
+        self.address_focused = false;
+        self.address_editing = false;
+        self.find.open_and_focus(window, cx);
+        cx.notify();
+    }
+
+    /// Handles an answer from the long worker (Find and Export). Kept active even while on another tab.
+    pub fn receive_long(&mut self, answer: LongAnswer, _window: &mut Window, cx: &mut Context<Self>) {
+        match answer {
+            LongAnswer::Forbidden => {
+                if let Some(job) = self.find.stop() {
+                    (self.ask_long)(job);
+                }
+                self.export.running = None;
+                if self.shown {
+                    self.forbidden = true;
+                }
+                cx.notify();
+            }
+            LongAnswer::Found { id, found, keys_read } => {
+                if let Some(stop_job) = self.find.on_found(id, found, keys_read) {
+                    (self.ask_long)(stop_job);
+                }
+                cx.notify();
+            }
+            LongAnswer::FindDone { id, keys_read, closed, not_searched, reached_limit, stopped } => {
+                if let Some(next_job) = self.find.on_done(
+                    id,
+                    keys_read,
+                    closed,
+                    not_searched,
+                    reached_limit,
+                    stopped,
+                    &mut self.next_job_id,
+                ) {
+                    (self.ask_long)(next_job);
+                }
+                cx.notify();
+            }
+            LongAnswer::Exporting { id, keys } => {
+                if self.export.on_progress(id, keys) {
+                    cx.notify();
+                }
+            }
+            LongAnswer::ExportDone { id, result } => {
+                if self.export.on_done(id, result) {
+                    cx.notify();
+                }
+            }
+        }
     }
 
     /// Focuses the tree so keyboard shortcuts work immediately.
@@ -464,8 +647,11 @@ impl Registry {
                 self.loading_content = false;
                 self.loading_value = None;
                 self.pending_copy = None;
+                self.pending_select_value = None;
                 self.jump = None;
                 self.notice = None;
+                self.favorites = FavoritesState::NotAsked;
+                self.favorites_menu = None;
                 cx.notify();
             }
             Answer::Keys(path, result) => {
@@ -505,6 +691,14 @@ impl Registry {
                 cx.notify();
             }
             Answer::Content(path, info, values_result) => {
+                if matches!(self.favorites, FavoritesState::Reading) && path == favorites_path() {
+                    self.apply_favorites(&values_result, window, cx);
+                    if path != self.selected
+                        && !self.jump.as_ref().is_some_and(|j| j.trying_direct && j.direct_path() == path)
+                    {
+                        return;
+                    }
+                }
                 if let Some(jump) = &self.jump
                     && jump.trying_direct
                     && jump.direct_path() == path
@@ -606,6 +800,9 @@ impl Registry {
         if self.pending_copy.is_some() {
             parts.push((words::READING_TO_COPY.to_owned(), false));
         }
+        if let Some(export_status) = self.export.status() {
+            parts.push(export_status);
+        }
         if let Some((message, is_trouble)) = &self.notice {
             parts.push((message.clone(), *is_trouble));
         }
@@ -619,6 +816,43 @@ impl Registry {
             parts.push((words::read_at(h, m, s), false));
         }
         parts
+    }
+
+    /// Optional status-bar button for an active export ("Stop") or completed export with unread items.
+    pub fn render_status_action(&self, entity: &Entity<Self>, _cx: &App) -> Option<AnyElement> {
+        if self.forbidden {
+            return None;
+        }
+        if self.export.running.is_some() {
+            let reg = entity.downgrade();
+            return Some(
+                Button::new("reg-export-stop")
+                    .debug_selector(|| "reg-export-stop".into())
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Square)
+                    .label(words::EXPORT_STOP)
+                    .on_click(move |_, _, cx| {
+                        reg.update(cx, |this, cx| this.stop_export(cx)).ok();
+                    })
+                    .into_any_element(),
+            );
+        }
+        if self.export.report().is_some() {
+            let reg = entity.downgrade();
+            return Some(
+                Button::new("reg-export-report")
+                    .debug_selector(|| "reg-export-report".into())
+                    .ghost()
+                    .xsmall()
+                    .label(words::EXPORT_SHOW_REPORT)
+                    .on_click(move |_, window, cx| {
+                        reg.update(cx, |this, cx| this.open_export_report(window, cx)).ok();
+                    })
+                    .into_any_element(),
+            );
+        }
+        None
     }
 
     fn apply_content(
@@ -648,7 +882,12 @@ impl Registry {
         }
 
         let same_key = self.content.as_ref().is_some_and(|(prev, _)| *prev == path);
-        let kept_value = same_key.then(|| self.selected_value.clone()).flatten();
+        let pending_value = if self.pending_select_value.as_ref().is_some_and(|(key, _)| *key == path) {
+            self.pending_select_value.take().map(|(_, name)| name)
+        } else {
+            None
+        };
+        let kept_value = pending_value.or_else(|| same_key.then(|| self.selected_value.clone()).flatten());
 
         self.content = Some((path.clone(), info));
         self.last_details = None;
@@ -682,6 +921,7 @@ impl Registry {
                 self.rebuild_details(cx);
             }
         }
+        self.flush_queued_favorites();
         cx.notify();
     }
 
@@ -695,6 +935,9 @@ impl Registry {
         self.full_value = None;
         self.loading_value = None;
         self.value_error = None;
+        if matches!(self.favorites, FavoritesState::Reading) {
+            self.favorites = FavoritesState::Queued;
+        }
         self.values.update(cx, |table, cx| {
             table.delegate_mut().mark_stale();
             table.clear_selection(cx);
@@ -718,6 +961,9 @@ impl Registry {
             Some(ix) => (self.tree.lines()[ix].path.clone(), Some(ix)),
             None => (path, None),
         };
+        if self.pending_select_value.as_ref().is_some_and(|(key, _)| *key != canonical) {
+            self.pending_select_value = None;
+        }
         if !keep_notice {
             self.notice = None;
         }
@@ -730,6 +976,9 @@ impl Registry {
                 table.delegate_mut().clear_stale();
                 cx.notify();
             });
+            if let Some((_, want_name)) = self.pending_select_value.take() {
+                self.select_value_by_name(&want_name, cx);
+            }
             self.sync_address(window, cx);
             cx.notify();
             return;
@@ -741,6 +990,20 @@ impl Registry {
         self.selected_unlisted = ix.is_none();
         self.sync_address(window, cx);
         self.request_content(canonical, cx);
+    }
+
+    fn select_value_by_name(&mut self, name: &Name, cx: &mut Context<Self>) {
+        let row = {
+            let delegate = self.values.read(cx).delegate();
+            delegate.row_of(name).and_then(|ix| delegate.row(ix).cloned().map(|row| (ix, row)))
+        };
+        if let Some((ix, row)) = row {
+            self.values.update(cx, |table, cx| {
+                table.set_selected_row(ix, cx);
+                cx.notify();
+            });
+            self.select_value_row(row, cx);
+        }
     }
 
     fn nearest_existing(&self, path: &KeyPath) -> KeyPath {
@@ -828,6 +1091,9 @@ impl Registry {
             KeyAction::GoTo(target) => {
                 self.start_jump(target, true, window, cx);
             }
+            KeyAction::Export(path, format) => {
+                self.begin_export(path, format, window, cx);
+            }
             KeyAction::Refresh => self.refresh(cx),
         }
     }
@@ -899,6 +1165,9 @@ impl Registry {
             self.last_details = self.details.clone();
         }
         self.loading_content = true;
+        if matches!(self.favorites, FavoritesState::Reading) {
+            self.favorites = FavoritesState::Queued;
+        }
         self.values.update(cx, |table, cx| {
             table.delegate_mut().mark_stale();
             cx.notify();
@@ -929,8 +1198,10 @@ impl Registry {
         cx: &mut Context<Self>,
     ) {
         self.loading_content = false;
+        self.pending_select_value = None;
         self.notice = Some((message, true));
         self.select_key(nearest, record_history, true, true, window, cx);
+        self.flush_queued_favorites();
     }
 
     fn push_history(&mut self, path: KeyPath) {
@@ -1279,6 +1550,29 @@ impl Registry {
         let on_tree = self.tree_focus.is_focused(window);
         let on_values = self.values.focus_handle(cx).is_focused(window);
         let on_address = self.address.focus_handle(cx).is_focused(window);
+        let on_find = self.find.open && self.find.input.focus_handle(cx).is_focused(window);
+
+        if self.find.open {
+            let current = if on_tree {
+                0
+            } else if on_values {
+                1
+            } else if on_address {
+                2
+            } else if on_find {
+                3
+            } else {
+                0
+            };
+            let target = if forward { (current + 1) % 4 } else { (current + 3) % 4 };
+            match target {
+                0 => self.focus(window, cx),
+                1 => self.values.update(cx, |table, cx| table.focus_handle(cx).focus(window, cx)),
+                2 => self.focus_address(window, cx),
+                _ => self.open_find(window, cx),
+            }
+            return;
+        }
 
         let target = match (on_tree, on_values, on_address, forward) {
             (true, _, _, true) | (_, _, true, false) => 1,
@@ -1289,6 +1583,230 @@ impl Registry {
             0 => self.focus(window, cx),
             1 => self.values.update(cx, |table, cx| table.focus_handle(cx).focus(window, cx)),
             _ => self.focus_address(window, cx),
+        }
+    }
+
+    fn start_find(&mut self, cx: &mut Context<Self>) {
+        if let Some(job) = self.find.start(&self.selected, &mut self.next_job_id, cx) {
+            (self.ask_long)(job);
+            cx.notify();
+        }
+    }
+
+    fn stop_or_close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.find.open {
+            return;
+        }
+        if self.find.running {
+            if let Some(job) = self.find.stop() {
+                (self.ask_long)(job);
+            }
+            cx.notify();
+        } else {
+            self.close_find(window, cx);
+        }
+    }
+
+    fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(job) = self.find.close() {
+            (self.ask_long)(job);
+        }
+        self.focus(window, cx);
+        cx.notify();
+    }
+
+    fn handle_find_bar(&mut self, action: FindBarAction, window: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            FindBarAction::ToggleKeys(on) => self.find.keys = on,
+            FindBarAction::ToggleValues(on) => self.find.values = on,
+            FindBarAction::ToggleData(on) => self.find.data = on,
+            FindBarAction::ToggleWhole(on) => self.find.whole = on,
+            FindBarAction::SetFromStart(from_start) => self.find.from_start = from_start,
+            FindBarAction::StartOrStop => {
+                if self.find.running {
+                    if let Some(job) = self.find.stop() {
+                        (self.ask_long)(job);
+                    }
+                } else {
+                    self.start_find(cx);
+                }
+            }
+            FindBarAction::Prev => self.step_find(false, window, cx),
+            FindBarAction::Next => self.step_find(true, window, cx),
+            FindBarAction::Close => self.close_find(window, cx),
+        }
+        cx.notify();
+    }
+
+    fn step_find(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.find.open || (!self.find.running && !self.find.ever_ran) {
+            self.open_find(window, cx);
+            return;
+        }
+        if let Some(found) = self.find.step(forward) {
+            self.jump_to_found(found, window, cx);
+            cx.notify();
+        }
+    }
+
+    fn select_find_result(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.find.results_focus.focus(window, cx);
+        if let Some(found) = self.find.select(ix) {
+            self.jump_to_found(found, window, cx);
+            cx.notify();
+        }
+    }
+
+    fn jump_to_found(&mut self, found: Found, window: &mut Window, cx: &mut Context<Self>) {
+        let want_value = find::value_of(&found.what);
+        self.pending_select_value = want_value.clone().map(|name| (found.key.clone(), name));
+        if found.key == self.selected && !self.loading_content && self.content.is_some() {
+            if let Some(name) = want_value {
+                self.pending_select_value = None;
+                self.select_value_by_name(&name, cx);
+            }
+            return;
+        }
+        self.start_jump(found.key, true, window, cx);
+    }
+
+    /// Opens the export preview dialog for `key` and `format`.
+    pub fn begin_export(
+        &mut self,
+        key: KeyPath,
+        format: ExportFormat,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.weak_entity();
+        let on_confirm =
+            Rc::new(move |key: KeyPath, format: ExportFormat, window: &mut Window, cx: &mut App| {
+                view.update(cx, |this, cx| this.choose_export_file(key, format, window, cx)).ok();
+            });
+        export::open_preview(key, format, on_confirm, window, cx);
+    }
+
+    fn choose_export_file(
+        &mut self,
+        key: KeyPath,
+        format: ExportFormat,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dir = export::default_directory();
+        let suggested = export::safe_filename(&key, format);
+        let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
+        cx.spawn(async move |this, cx| match receiver.await {
+            Ok(Ok(Some(path))) => {
+                this.update(cx, |this, cx| this.start_export(key, format, path, cx)).ok();
+            }
+            Ok(Ok(None)) | Err(_) => {}
+            Ok(Err(err)) => {
+                this.update(cx, |this, cx| {
+                    this.export.outcome = Some(ExportOutcome::Failed(err.to_string()));
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    fn start_export(&mut self, key: KeyPath, format: ExportFormat, file: PathBuf, cx: &mut Context<Self>) {
+        if self.export.running.is_some() {
+            self.notice = Some((words::EXPORT_ALREADY_RUNNING.to_owned(), true));
+            cx.notify();
+            return;
+        }
+        let job = self.export.start(key, format, file, &mut self.next_job_id);
+        (self.ask_long)(job);
+        cx.notify();
+    }
+
+    fn stop_export(&mut self, cx: &mut Context<Self>) {
+        if let Some(job) = self.export.stop() {
+            (self.ask_long)(job);
+            cx.notify();
+        }
+    }
+
+    fn open_export_report(&self, window: &mut Window, cx: &mut App) {
+        if let Some(exported) = self.export.report() {
+            export::open_report(exported.clone(), window, cx);
+        }
+    }
+
+    /// Requests the `regedit` Favorites key once per tab opening or F5 when the `⋯` menu is opened.
+    pub(crate) fn ensure_favorites_requested(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.favorites, FavoritesState::NotAsked) {
+            return;
+        }
+        if self.loading_content || self.jump.as_ref().is_some_and(|jump| jump.trying_direct) {
+            self.favorites = FavoritesState::Queued;
+        } else {
+            self.favorites = FavoritesState::Reading;
+            (self.ask)(Ask::Content(favorites_path()));
+        }
+        cx.notify();
+    }
+
+    fn flush_queued_favorites(&mut self) {
+        if matches!(self.favorites, FavoritesState::Queued) {
+            self.favorites = FavoritesState::Reading;
+            (self.ask)(Ask::Content(favorites_path()));
+        }
+    }
+
+    fn apply_favorites(
+        &mut self,
+        values_result: &Result<Vec<ValueSeen>, SourceError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.favorites = match values_result {
+            Ok(list) => {
+                let mut pairs: Vec<(Name, String)> = list
+                    .iter()
+                    .filter(|seen| !seen.name.is_empty())
+                    .filter_map(|seen| match meaning(seen.kind, &seen.data, seen.size) {
+                        Meaning::Text(units) => {
+                            let target = String::from_utf16_lossy(&units);
+                            (!target.is_empty()).then_some((seen.name.clone(), target))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                pairs.sort_by(|(a, _), (b, _)| cmp_names(a, b));
+                let items =
+                    pairs.into_iter().map(|(name, target)| (words::value_name(&name), target)).collect();
+                FavoritesState::Ready(items)
+            }
+            Err(SourceError::NotFound) => FavoritesState::Missing,
+            Err(SourceError::Denied) => FavoritesState::Denied,
+            Err(SourceError::Failed(problem)) => FavoritesState::Failed(problem.to_string()),
+        };
+
+        if let Some(menu) = self.favorites_menu.as_ref().and_then(WeakEntity::upgrade) {
+            let state = self.favorites.clone();
+            let view = cx.weak_entity();
+            menu.update(cx, |menu, cx| {
+                menu.rebuild(window, cx, |menu, _, _| populate_favorites_menu(menu, &state, view));
+            });
+        }
+        cx.notify();
+    }
+
+    fn set_binary_mode(&mut self, as_bytes: bool, cx: &mut Context<Self>) {
+        if self.show_as_bytes != as_bytes {
+            self.show_as_bytes = as_bytes;
+            cx.notify();
+        }
+    }
+
+    fn set_binary_width(&mut self, width: Width, cx: &mut Context<Self>) {
+        if self.binary_width != width {
+            self.binary_width = width;
+            cx.notify();
         }
     }
 
@@ -1358,7 +1876,29 @@ impl Registry {
                     .disabled(!self.can_go_forward())
                     .on_click(cx.listener(|this, _, window, cx| this.go_forward(window, cx))),
             )
-            .child(div().flex_1().min_w_0().child(Input::new(&self.address).aria_label(words::ADDRESS)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .key_context(ADDRESS_CONTEXT)
+                    .child(Input::new(&self.address).aria_label(words::ADDRESS)),
+            )
+            .child(
+                Button::new("reg-find-btn")
+                    .debug_selector(|| "reg-find-btn".into())
+                    .ghost()
+                    .icon(IconName::Search)
+                    .label(words::FIND)
+                    .tooltip(words::FIND_HINT)
+                    .toggled(self.find.open)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if this.find.open {
+                            this.close_find(window, cx);
+                        } else {
+                            this.open_find(window, cx);
+                        }
+                    })),
+            )
             .child(
                 Button::new("reg-copy-key")
                     .debug_selector(|| "reg-copy-key".into())
@@ -1386,7 +1926,7 @@ impl Registry {
                     .icon(IconName::Ellipsis)
                     .tooltip(words::MORE)
                     .accessibility_label(words::MORE)
-                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
                         let counterpart = words::go_to_counterpart(&selected);
                         let other_view = words::go_to_other_view(&selected);
                         let menu = match counterpart {
@@ -1413,6 +1953,38 @@ impl Registry {
                             }
                             None => menu.item(PopupMenuItem::new(words::GO_TO_32).disabled(true)),
                         };
+
+                        let fav_view = view.clone();
+                        let menu =
+                            menu.separator().submenu(words::FAVORITES, window, cx, move |sub, _, cx| {
+                                let sub_weak = cx.entity().downgrade();
+                                let state = fav_view
+                                    .update(cx, |this, cx| {
+                                        this.favorites_menu = Some(sub_weak);
+                                        this.ensure_favorites_requested(cx);
+                                        this.favorites.clone()
+                                    })
+                                    .unwrap_or(FavoritesState::Missing);
+                                populate_favorites_menu(sub, &state, fav_view.clone())
+                            });
+
+                        let export_key = selected.clone();
+                        let export_view = view.clone();
+                        let menu = menu.submenu(words::EXPORT, window, cx, move |sub, _, _| {
+                            export::FORMATS.into_iter().fold(sub, |sub, format| {
+                                let key = export_key.clone();
+                                let view = export_view.clone();
+                                sub.item(PopupMenuItem::new(words::export_format(format)).on_click(
+                                    move |_, window, cx| {
+                                        view.update(cx, |this, cx| {
+                                            this.begin_export(key.clone(), format, window, cx);
+                                        })
+                                        .ok();
+                                    },
+                                ))
+                            })
+                        });
+
                         let open = view.upgrade().and_then(|this| this.read(cx).open_editor.clone());
                         menu.separator().item(
                             PopupMenuItem::new(words::OPEN_REGEDIT)
@@ -1482,15 +2054,80 @@ impl Registry {
             .vertical_scrollbar(&self.tree_scroll)
     }
 
-    fn render_right(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_find_results(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let count = self.find.results.len();
+        let view = cx.weak_entity();
+        let on_click: find::ResultClickHandler = Rc::new(move |ix, window, cx| {
+            view.update(cx, |this, cx| this.select_find_result(ix, window, cx)).ok();
+        });
+
+        let list = uniform_list(
+            "reg-find-results-list",
+            count,
+            cx.processor(move |this, range: Range<usize>, _, cx| {
+                range
+                    .filter_map(|ix| {
+                        let found = this.find.results.get(ix)?;
+                        let selected = this.find.selected == Some(ix);
+                        Some(find::render_result_row(ix, found, selected, on_click.clone(), cx))
+                    })
+                    .collect()
+            }),
+        )
+        .track_scroll(&self.find.scroll)
+        .size_full();
+
+        v_flex()
+            .id("reg-find-results")
+            .test_support()
+            .role(Role::List)
+            .aria_label(words::FIND_RESULTS)
+            .size_full()
+            .bg(theme.background)
+            .border_t_1()
+            .border_color(theme.border)
+            .key_context(IN_FIND_RESULTS)
+            .track_focus(&self.find.results_focus)
+            .on_action(cx.listener(|this, _: &FindResultsUp, _, cx| {
+                this.find.move_selection(-1);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &FindResultsDown, _, cx| {
+                this.find.move_selection(1);
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &FindResultsOpen, window, cx| {
+                if let Some(ix) = this.find.selected {
+                    this.select_find_result(ix, window, cx);
+                }
+            }))
+            .child(find::render_results_header(cx))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_hidden()
+                    .child(list)
+                    .vertical_scrollbar(&self.find.scroll),
+            )
+            .child(find::render_summary_bar(self.find.summary(), cx))
+    }
+
+    fn render_right(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let (title, model, reading_banner) = if self.loading_content {
             let heading = words::reading_key(&self.loading_target());
             (heading.clone(), self.last_details.as_deref(), Some(heading))
         } else {
             (words::visible_path(&self.selected), self.details.as_deref(), None)
         };
-        let title_color = if self.loading_content { theme.muted_foreground } else { theme.foreground };
+        let (background, border, title_color) = {
+            let theme = cx.theme();
+            let title_color = if self.loading_content { theme.muted_foreground } else { theme.foreground };
+            (theme.background, theme.border, title_color)
+        };
 
         let table = DataTable::new(&self.values)
             .bordered(false)
@@ -1510,11 +2147,48 @@ impl Registry {
             }
         });
 
+        let view_mode = cx.weak_entity();
+        let view_width = cx.weak_entity();
+        let bytes_view = BytesView {
+            as_bytes: self.show_as_bytes,
+            width: self.binary_width,
+            scroll: &self.binary_scroll,
+            on_mode: Rc::new(move |as_bytes, _, cx| {
+                view_mode.update(cx, |this, cx| this.set_binary_mode(as_bytes, cx)).ok();
+            }),
+            on_width: Rc::new(move |width, _, cx| {
+                view_width.update(cx, |this, cx| this.set_binary_width(width, cx)).ok();
+            }),
+        };
+
+        let values_and_details = v_resizable("registry-v-split")
+            .child(resizable_panel().child(table_box))
+            .child(resizable_panel().size(px(240.)).size_range(px(120.)..px(520.)).child(details::render(
+                model,
+                reading_banner,
+                bytes_view,
+                cx,
+            )));
+
+        let body = if self.find.has_results_panel() {
+            v_resizable("registry-find-split")
+                .child(resizable_panel().child(values_and_details))
+                .child(
+                    resizable_panel()
+                        .size(px(210.))
+                        .size_range(px(120.)..px(420.))
+                        .child(self.render_find_results(cx)),
+                )
+                .into_any_element()
+        } else {
+            values_and_details.into_any_element()
+        };
+
         v_flex()
             .size_full()
-            .bg(theme.background)
+            .bg(background)
             .child(
-                h_flex().w_full().px_3().py_1p5().border_b_1().border_color(theme.border).child(
+                h_flex().w_full().px_3().py_1p5().border_b_1().border_color(border).child(
                     Label::new(title)
                         .id("reg-key-title")
                         .text_xs()
@@ -1522,15 +2196,43 @@ impl Registry {
                         .text_color(title_color),
                 ),
             )
-            .child(div().flex_1().min_h_0().w_full().child(
-                v_resizable("registry-v-split").child(resizable_panel().child(table_box)).child(
-                    resizable_panel().size(px(240.)).size_range(px(120.)..px(520.)).child(details::render(
-                        model,
-                        reading_banner,
-                        cx,
-                    )),
-                ),
-            ))
+            .child(div().flex_1().min_h_0().w_full().child(body))
+    }
+}
+
+/// Parses a `regedit` favorite target, stripping any localized "Computer\" prefix before `HKEY_`.
+pub(crate) fn parse_favorite_target(target: &str) -> Option<KeyPath> {
+    KeyPath::parse(target).or_else(|| {
+        let ix = target.to_ascii_uppercase().find("HKEY_")?;
+        KeyPath::parse(&target[ix..])
+    })
+}
+
+fn populate_favorites_menu(menu: PopupMenu, state: &FavoritesState, view: WeakEntity<Registry>) -> PopupMenu {
+    match state {
+        FavoritesState::NotAsked | FavoritesState::Queued | FavoritesState::Reading => {
+            menu.item(PopupMenuItem::new(words::READING).disabled(true))
+        }
+        FavoritesState::Missing => menu.item(PopupMenuItem::new(words::NO_FAVORITES).disabled(true)),
+        FavoritesState::Denied => menu.item(PopupMenuItem::new(words::DENIED).disabled(true)),
+        FavoritesState::Failed(msg) => menu.item(PopupMenuItem::new(msg.clone()).disabled(true)),
+        FavoritesState::Ready(items) if items.is_empty() => {
+            menu.item(PopupMenuItem::new(words::NO_FAVORITES).disabled(true))
+        }
+        FavoritesState::Ready(items) => items.iter().fold(menu, |menu, (name, target)| {
+            let view = view.clone();
+            let target = target.clone();
+            menu.item(PopupMenuItem::new(name.clone()).on_click(move |_, window, cx| {
+                view.update(cx, |this, cx| match parse_favorite_target(&target) {
+                    Some(path) => this.start_jump(path, true, window, cx),
+                    None => {
+                        this.notice = Some((words::NOT_A_KEY.to_owned(), true));
+                        cx.notify();
+                    }
+                })
+                .ok();
+            }))
+        }),
     }
 }
 
@@ -1585,6 +2287,16 @@ impl Render for Registry {
                 .into_any_element();
         }
 
+        let find_bar = self.find.open.then(|| {
+            let view = cx.weak_entity();
+            self.find.render_bar(
+                Rc::new(move |action, window, cx| {
+                    view.update(cx, |this, cx| this.handle_find_bar(action, window, cx)).ok();
+                }),
+                cx,
+            )
+        });
+
         v_flex()
             .size_full()
             .bg(theme.background)
@@ -1592,6 +2304,13 @@ impl Render for Registry {
             .on_action(cx.listener(|this, _: &FocusAddress, window, cx| this.focus_address(window, cx)))
             .on_action(cx.listener(|this, _: &GoToAddress, window, cx| this.submit_address(window, cx)))
             .on_action(cx.listener(|this, _: &CancelAddress, window, cx| this.cancel_address(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenFind, window, cx| this.open_find(window, cx)))
+            .on_action(cx.listener(|this, _: &StartFind, _, cx| this.start_find(cx)))
+            .on_action(cx.listener(|this, _: &StopOrCloseFind, window, cx| {
+                this.stop_or_close_find(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FindNext, window, cx| this.step_find(true, window, cx)))
+            .on_action(cx.listener(|this, _: &FindPrev, window, cx| this.step_find(false, window, cx)))
             .on_action(cx.listener(|this, _: &GoBack, window, cx| this.go_back(window, cx)))
             .on_action(cx.listener(|this, _: &GoForward, window, cx| this.go_forward(window, cx)))
             .on_action(cx.listener(|this, _: &FocusNext, window, cx| this.cycle_focus(true, window, cx)))
@@ -1606,6 +2325,7 @@ impl Render for Registry {
                 cx.listener(|this, _, window, cx| this.go_forward(window, cx)),
             )
             .child(self.render_toolbar(cx))
+            .children(find_bar)
             .child(
                 div().w_full().flex_1().min_h_0().child(
                     h_resizable("registry-h-split")

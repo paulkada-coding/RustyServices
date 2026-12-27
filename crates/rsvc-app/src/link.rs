@@ -7,11 +7,12 @@ use rsvc_engine::{
     Engine, Request, Router, Sources, Timing,
     history::HistoryFile,
     registry::{Answer as RegistryAnswer, Ask as RegistryAsk, Reader},
+    registry_long::{Job as RegistryJob, Long, LongAnswer, LongSource},
     updates::{self, Ask, Rhythm, UpdateSource, Updates},
 };
 use rsvc_platform::{
     helper::Helper,
-    registry::WindowsRegistry,
+    registry::{WindowsRegistry, local_file_time, to_code_page},
     replacement::{self, Consoles, Replacement},
     update::{self, WindowsUpdates},
 };
@@ -33,6 +34,9 @@ pub struct Link {
     pub registry_answers: Receiver<RegistryAnswer>,
     /// Never waits.
     pub ask_registry: Rc<dyn Fn(RegistryAsk)>,
+    pub registry_long_answers: Receiver<LongAnswer>,
+    /// Never waits.
+    pub ask_registry_long: Rc<dyn Fn(RegistryJob)>,
     /// Otherwise the changes can only be previewed.
     pub can_change: bool,
     pub replace: Replace,
@@ -127,11 +131,23 @@ impl Link {
             // It fails only when the window is already closed.
             let _ = registry_sender.try_send(answer);
         });
+        let (long_sender, registry_long_answers) = async_channel::unbounded();
+        let long_source = LongSource {
+            source: Arc::new(|| Box::new(WindowsRegistry)),
+            to_code_page: Arc::new(to_code_page),
+            format_time: Arc::new(local_file_time),
+        };
+        let long = Long::start(long_source, move |answer| {
+            // It fails only when the window is already closed.
+            let _ = long_sender.try_send(answer);
+        });
         Self {
             snapshots,
             send: Rc::new(move |request| engine.send(request)),
             registry_answers,
             ask_registry: Rc::new(move |ask| reader.ask(ask)),
+            registry_long_answers,
+            ask_registry_long: Rc::new(move |job| long.ask(job)),
             can_change: cfg!(feature = "changes"),
             replace: Arc::new(|wanted| wanted.map_or_else(replacement::read, replacement::ask)),
             updates: update::is_possible().then(UpdateLink::to_windows),
