@@ -14,6 +14,7 @@
 mod entries;
 mod events;
 mod origins;
+mod registry;
 mod scheduler;
 mod services;
 mod startup;
@@ -86,6 +87,14 @@ fn main() -> windows::core::Result<()> {
         ["--records-as-in", file] => std::process::exit(events::compare_records(file) as i32),
         ["--is-vm"] => {
             println!("{}", vm::is_virtual_machine());
+            return Ok(());
+        }
+        ["--registry"] => {
+            registry::measure();
+            return Ok(());
+        }
+        ["--registry", key] => {
+            registry::dump(key);
             return Ok(());
         }
         _ => {}

@@ -11,6 +11,7 @@ pub mod origin;
 pub mod outline;
 pub mod policy;
 pub mod protocol;
+pub mod registry;
 pub mod row;
 pub mod source;
 pub mod startup;

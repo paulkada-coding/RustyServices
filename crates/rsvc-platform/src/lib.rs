@@ -16,6 +16,7 @@ pub mod package;
 pub mod pipe;
 pub mod privilege;
 pub mod process;
+pub mod registry;
 pub mod replacement;
 pub mod safety;
 pub mod seal;
