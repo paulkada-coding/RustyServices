@@ -85,11 +85,20 @@ impl MainWindow {
         let is_installed = matches!(state.stage, Stage::Installed(_));
         self.updates.state = state;
         if is_installed && let Some(link) = &self.updates.link {
-            match (link.open_new)() {
-                // The new one waits for this one to end.
-                Ok(()) => cx.quit(),
-                Err(problem) => self.notice = Some(text::cannot_open_new(&problem)),
-            }
+            let open_new = link.open_new.clone();
+            let opened = cx.background_spawn(async move { open_new() });
+            cx.spawn(async move |this: WeakEntity<Self>, cx| {
+                let result = opened.await;
+                this.update(cx, |this, cx| match result {
+                    Ok(()) => cx.quit(),
+                    Err(problem) => {
+                        this.notice = Some(text::cannot_open_new(&problem));
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
         }
         cx.notify();
     }

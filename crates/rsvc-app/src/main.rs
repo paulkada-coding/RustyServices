@@ -32,16 +32,19 @@ fn main() {
     // The argument comes from `rsvc-launcher`, in place of a console of Windows.
     let argument = std::env::args_os().nth(1);
     let show = Show::from_argument(argument.as_deref());
-    // Before looking for another copy: the previous version is about to end.
-    let is_new = update::wait_for_previous(argument.as_deref());
-    let instance = match instance::start(show) {
-        Ok(None) => return,
-        Ok(instance) => instance,
-        // One window more is better than none.
-        Err(_) => None,
+    // Open until this one has its window. It is not another copy to bring to the front.
+    let previous = update::previous(argument.as_deref());
+    let instance = match previous {
+        Some(_) => None,
+        None => match instance::start(show) {
+            Ok(None) => return,
+            Ok(instance) => instance,
+            // One window more is better than none.
+            Err(_) => None,
+        },
     };
     // Before the interface, which takes some time to start: the services are read meanwhile.
-    let link = Link::to_windows(is_new);
+    let link = Link::to_windows(previous.is_some());
 
     gpui_kit::application().with_assets(icons::Assets).run(move |cx| {
         #[cfg(feature = "bench")]
@@ -78,6 +81,10 @@ fn main() {
             if let Some(instance) = instance {
                 come_forward_when_asked(instance, view.downgrade(), window, cx);
             }
+            if let Some(previous) = previous {
+                window.activate_window();
+                take_the_place_of(previous, view.downgrade(), window, cx);
+            }
             #[cfg(feature = "bench")]
             if let Some(mut options) = bench {
                 options.step("window created");
@@ -87,6 +94,22 @@ fn main() {
         })
         .detach_and_log_err(cx);
     });
+}
+
+/// After an update: from when the previous version has ended, who opens the app again gets this window.
+fn take_the_place_of(previous: u32, view: WeakEntity<MainWindow>, window: &Window, cx: &App) {
+    let instance = cx.background_spawn(async move {
+        update::wait_for_previous(previous);
+        instance::start(Show::Window)
+    });
+    window
+        .spawn(cx, async move |cx| {
+            // Another copy may have been opened meanwhile: then there are two windows, as after an error.
+            if let Ok(Some(instance)) = instance.await {
+                cx.update(|window, cx| come_forward_when_asked(instance, view, window, cx)).ok();
+            }
+        })
+        .detach();
 }
 
 /// The app was opened again: this window takes the place of a second one.

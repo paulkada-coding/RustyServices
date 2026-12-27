@@ -5,6 +5,7 @@
 //! app can stay open until the end, tell how it went and open the new one, without any rights. See `docs/security.md`.
 
 use crate::{
+    approval::let_others_come_forward,
     download::{RELEASES, fetch},
     error::problem,
     helper::{APP_FILE, HELPER_FILE, Start, open_helper},
@@ -25,11 +26,11 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use windows::{
     Win32::{
-        Foundation::{ERROR_NO_MORE_FILES, HANDLE},
+        Foundation::{ERROR_NO_MORE_FILES, HANDLE, HWND, LPARAM},
         Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom},
         Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW},
         System::{
@@ -39,14 +40,20 @@ use windows::{
             },
             Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject},
         },
+        UI::WindowsAndMessaging::{
+            EnumWindows, GetForegroundWindow, GetWindowThreadProcessId, IsWindowVisible,
+        },
     },
-    core::{HSTRING, PCWSTR},
+    core::{BOOL, HSTRING, PCWSTR},
 };
 
 /// How the app is opened after an update, followed by the number of the process that opens it.
 const AFTER: &str = "--after-update=";
-/// The previous copy has only to close its window.
-const CLOSE_PATIENCE: Duration = Duration::from_secs(15);
+/// The previous copy closes when the new one has its window, or after `OPEN_PATIENCE`.
+const CLOSE_PATIENCE: Duration = Duration::from_secs(40);
+const OPEN_PATIENCE: Duration = Duration::from_secs(20);
+/// From when a window is there to when it is in front. It may never be: the user can be in another program.
+const FRONT_PATIENCE: Duration = Duration::from_secs(3);
 const PROGRAMS: [&str; 3] = [APP_FILE, HELPER_FILE, LAUNCHER_FILE];
 /// In the folder of the app. One folder inside it for each update.
 const FOLDER: &str = "update";
@@ -107,22 +114,71 @@ fn problem_of(error: io::Error) -> Problem {
     }
 }
 
-/// For the app, after an update: opens the new one, which waits for this one to end.
+/// For the app, after an update: opens the new one, and waits until its window is there. Only then this one can close: Windows
+/// lets a window come to the front only while the program that allows it is in front. It waits: never from the UI thread.
 pub fn open_new() -> Result<(), Problem> {
     let program = std::env::current_exe().map_err(problem_of)?;
     let argument = format!("{AFTER}{}", std::process::id());
-    Command::new(program).arg(argument).spawn().map(drop).map_err(problem_of)
+    let mut new = Command::new(program).arg(argument).spawn().map_err(problem_of)?;
+    let begin = Instant::now();
+    let mut shown = None;
+    while begin.elapsed() < OPEN_PATIENCE {
+        let_others_come_forward();
+        if let Some(status) = new.try_wait().map_err(problem_of)? {
+            return Err(problem_of(io::Error::other(format!("it ended by itself ({status})."))));
+        }
+        if shown.is_none() && has_window(new.id()) {
+            shown = Some(Instant::now());
+        }
+        if shown.is_some_and(|shown| is_in_front(new.id()) || shown.elapsed() > FRONT_PATIENCE) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
 }
 
-/// For the app that has just been opened: whether it is the new version, after waiting for the other one to end. Otherwise it
-/// would only bring that window to the front.
-pub fn wait_for_previous(argument: Option<&OsStr>) -> bool {
-    let process = argument.and_then(OsStr::to_str).and_then(|text| text.strip_prefix(AFTER)?.parse().ok());
-    let Some(process) = process else { return false };
+fn owner(window: HWND) -> u32 {
+    let mut process = 0;
+    // SAFETY: the number lives until the end of the call. A window that is gone gives zero.
+    unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
+    process
+}
+
+fn is_in_front(process: u32) -> bool {
+    // SAFETY: no pointers.
+    owner(unsafe { GetForegroundWindow() }) == process
+}
+
+/// Whether the program has a window that can be seen.
+fn has_window(process: u32) -> bool {
+    struct Search {
+        process: u32,
+        is_found: bool,
+    }
+    unsafe extern "system" fn look(window: HWND, search: LPARAM) -> BOOL {
+        // SAFETY: it is the search below, which lives until the end of the enumeration.
+        let search = unsafe { &mut *(search.0 as *mut Search) };
+        // SAFETY: no pointers.
+        search.is_found = owner(window) == search.process && unsafe { IsWindowVisible(window) }.as_bool();
+        (!search.is_found).into()
+    }
+    let mut search = Search { process, is_found: false };
+    // SAFETY: `look` is called only during the call. It gives an error also when `look` stops it.
+    let _ = unsafe { EnumWindows(Some(look), LPARAM((&raw mut search) as isize)) };
+    search.is_found
+}
+
+/// For the app that has just been opened by the previous version: the number of its process.
+pub fn previous(argument: Option<&OsStr>) -> Option<u32> {
+    argument?.to_str()?.strip_prefix(AFTER)?.parse().ok()
+}
+
+/// Until the previous version has ended. It waits: never from the UI thread.
+pub fn wait_for_previous(process: u32) {
     if let Some(process) = open_process(process) {
         wait_for(&process, CLOSE_PATIENCE);
     }
-    true
 }
 
 /// `None`: it has already ended, or it is not of this user.
@@ -461,11 +517,12 @@ mod tests {
 
     #[test]
     fn the_app_knows_when_it_was_opened_by_the_previous_one() {
-        assert!(!wait_for_previous(None));
-        assert!(!wait_for_previous(Some("--tasks".as_ref())));
-        assert!(!wait_for_previous(Some("--after-update=x".as_ref())));
+        assert_eq!(previous(None), None);
+        assert_eq!(previous(Some("--tasks".as_ref())), None);
+        assert_eq!(previous(Some("--after-update=x".as_ref())), None);
         // A number that no process has.
-        assert!(wait_for_previous(Some("--after-update=3".as_ref())));
+        assert_eq!(previous(Some("--after-update=3".as_ref())), Some(3));
+        wait_for_previous(3);
     }
 
     #[test]

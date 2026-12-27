@@ -106,7 +106,8 @@ try {
         Push-Button '^Update to 99\.0\.0'
         Find-NewApp $before
         [void](Wait-Element '^Updated to version 99\.0\.0$' 30)
-        if (Get-Process -Id $before -ErrorAction SilentlyContinue) { throw 'the app of before is still open' }
+        # It closes when the new one is in front, or some seconds after it has a window.
+        Wait-For 'the app of before closes' { -not (Get-Process -Id $before -ErrorAction SilentlyContinue) } | Out-Null
         Assert 'the version' (Get-Version) '99.0.0'
         foreach ($name in 'rsvc-helper.exe', 'rsvc-launcher.exe') { Assert $name (Get-Item "$folder\$name").VersionInfo.ProductVersion.Trim() '99.0.0' }
     }

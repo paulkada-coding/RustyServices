@@ -41,8 +41,8 @@ pub struct UpdateLink {
     pub states: Receiver<Updates>,
     /// Never waits.
     pub ask: Rc<dyn Fn(Ask)>,
-    /// Opens the version that was just installed, which waits for this one to end.
-    pub open_new: Rc<dyn Fn() -> Result<(), Problem>>,
+    /// Opens the version that was just installed, and waits for its window.
+    pub open_new: Arc<dyn Fn() -> Result<(), Problem> + Send + Sync>,
 }
 
 impl UpdateLink {
@@ -63,7 +63,7 @@ impl UpdateLink {
             // It fails only after an update, when there is nothing more to ask.
             let _ = ask.send(what);
         });
-        Self { states, ask, open_new: Rc::new(update::open_new) }
+        Self { states, ask, open_new: Arc::new(update::open_new) }
     }
 }
 

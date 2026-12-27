@@ -74,7 +74,8 @@ accept no update.
 5. It moves the three programs aside and puts a copy in their place. Windows does not let a program that is running be replaced, but
    lets it be moved: so the app can stay open.
 6. It runs the installer, silent. If it fails, or a program is missing, those of before go back.
-7. The app opens the new one, as the user and without administrator rights, and closes. The helper deletes what was moved aside; its own
+7. The app opens the new one, as the user and without administrator rights, and closes when that window is in front: Windows lets a
+   window come forward only if the program in front allows it. The helper deletes what was moved aside; its own
    file is deleted by Windows at the next start, or when the app is removed.
 
 The rules are in `rsvc_core::update`, and are applied twice, by the app and by the helper. The search and the download are in

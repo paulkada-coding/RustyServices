@@ -12,7 +12,14 @@ use rsvc_core::{
 };
 use rsvc_engine::updates::Trouble;
 use rsvc_platform::replacement::Replacement;
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
 struct Test {
     view: Entity<MainWindow>,
@@ -20,7 +27,7 @@ struct Test {
     states: async_channel::Sender<Updates>,
     requests: Rc<RefCell<Vec<Request>>>,
     asked: Rc<RefCell<Vec<Ask>>>,
-    opened: Rc<RefCell<usize>>,
+    opened: Arc<AtomicUsize>,
     snapshot: Snapshot,
 }
 
@@ -35,7 +42,7 @@ fn open(is_new: bool, cx: &mut TestAppContext) -> (Test, &mut VisualTestContext)
     let (states, updates) = async_channel::unbounded();
     let requests = Rc::new(RefCell::new(Vec::new()));
     let asked = Rc::new(RefCell::new(Vec::new()));
-    let opened = Rc::new(RefCell::new(0));
+    let opened = Arc::new(AtomicUsize::new(0));
     let link = Link {
         snapshots: receiver,
         send: {
@@ -52,8 +59,8 @@ fn open(is_new: bool, cx: &mut TestAppContext) -> (Test, &mut VisualTestContext)
             },
             open_new: {
                 let opened = opened.clone();
-                Rc::new(move || {
-                    *opened.borrow_mut() += 1;
+                Arc::new(move || {
+                    opened.fetch_add(1, Ordering::Relaxed);
                     Ok(())
                 })
             },
@@ -140,9 +147,9 @@ fn the_new_version_is_opened_once_it_is_installed(cx: &mut TestAppContext) {
     test.tell(Stage::Ready(version()), None, cx);
     press(cx);
     test.tell(Stage::Installing(version()), None, cx);
-    assert_eq!(*test.opened.borrow(), 0);
+    assert_eq!(test.opened.load(Ordering::Relaxed), 0);
     test.tell(Stage::Installed(version()), None, cx);
-    assert_eq!(*test.opened.borrow(), 1);
+    assert_eq!(test.opened.load(Ordering::Relaxed), 1);
 }
 
 #[gpui_kit::test]

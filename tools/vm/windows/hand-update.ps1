@@ -31,13 +31,19 @@ Step 'U accept it: the new app opens in front, without administrator rights' {
     $before = $script:app.Id
     Push-Button '^Update to 99\.0\.0'
     Answer-Prompt $true
-    Wait-For 'the app of before closes' { -not (Get-Process -Id $before -ErrorAction SilentlyContinue) } 120 | Out-Null
+    # Which windows were in front, one after the other: it explains a failure.
+    $fronts = [Collections.Generic.List[string]]::new()
+    Wait-For 'the app of before closes' {
+        $front = Get-Front
+        if (-not $fronts.Count -or $fronts[-1] -ne $front) { $fronts.Add($front) }
+        -not (Get-Process -Id $before -ErrorAction SilentlyContinue)
+    } 120 | Out-Null
     Find-App
     [void](Wait-Element '^Updated to version 99\.0\.0$' 30)
-    Test-Front
     Assert 'the version' (Get-AppVersion) '99.0.0'
     Assert 'the rights of the new app' (Test-Raised $script:app.Id) $false
     Wait-For 'the helper ends' { -not (Get-Process 'rsvc-helper' -ErrorAction SilentlyContinue) } 60 | Out-Null
+    try { Test-Front } catch { throw "$_ Before: $($fronts -join ', then ')" }
 }
 Step 'U a normal user cannot write where the update was prepared' {
     foreach ($place in "$env:ProgramFiles\RustyServices", "$env:ProgramFiles\RustyServices\update") {
