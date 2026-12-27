@@ -7,6 +7,8 @@ use crate::{
     event_log::{self, Event, LONGEST_SENTENCE, LONGEST_XML, PATIENCE},
 };
 use rsvc_core::{
+    event_filter::{MAX_PUBLISHER_ITEMS, MAX_PUBLISHERS as MAX_SOURCE_LIST},
+    log_event::clean_inline,
     logs::{LogInfo, LogKind},
     model::Loadable,
     source::{Problem, SourceError},
@@ -14,21 +16,27 @@ use rsvc_core::{
 use std::collections::{HashMap, VecDeque};
 use windows::{
     Win32::{
-        Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_ITEMS},
+        Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_ITEMS, WIN32_ERROR},
         System::EventLog::{
-            EVT_FORMAT_MESSAGE_FLAGS, EVT_HANDLE, EVT_SYSTEM_PROPERTY_ID, EVT_VARIANT,
-            EvtChannelConfigEnabled, EvtChannelConfigType, EvtChannelTypeAdmin, EvtChannelTypeAnalytic,
-            EvtChannelTypeDebug, EvtChannelTypeOperational, EvtCreateBookmark, EvtCreateRenderContext,
-            EvtFormatMessage, EvtFormatMessageEvent, EvtFormatMessageKeyword, EvtFormatMessageLevel,
-            EvtFormatMessageOpcode, EvtFormatMessageTask, EvtGetChannelConfigProperty, EvtGetLogInfo,
-            EvtLogNumberOfLogRecords, EvtNext, EvtNextChannelPath, EvtOpenChannelConfig, EvtOpenChannelEnum,
-            EvtOpenChannelPath, EvtOpenLog, EvtOpenPublisherMetadata, EvtQuery, EvtQueryChannelPath,
-            EvtQueryForwardDirection, EvtQueryReverseDirection, EvtRender, EvtRenderContextSystem,
-            EvtRenderContextValues, EvtRenderEventValues, EvtSeek, EvtSeekRelativeToBookmark, EvtSeekStrict,
-            EvtSystemActivityID, EvtSystemChannel, EvtSystemComputer, EvtSystemEventID,
-            EvtSystemEventRecordId, EvtSystemKeywords, EvtSystemLevel, EvtSystemOpcode, EvtSystemProcessID,
-            EvtSystemProviderName, EvtSystemRelatedActivityID, EvtSystemTask, EvtSystemThreadID,
-            EvtSystemTimeCreated, EvtSystemUserID, EvtSystemVersion, EvtVarTypeBoolean, EvtVarTypeByte,
+            EVT_FORMAT_MESSAGE_FLAGS, EVT_HANDLE, EVT_PUBLISHER_METADATA_PROPERTY_ID, EVT_SYSTEM_PROPERTY_ID,
+            EVT_VARIANT, EvtChannelConfigEnabled, EvtChannelConfigType, EvtChannelTypeAdmin,
+            EvtChannelTypeAnalytic, EvtChannelTypeDebug, EvtChannelTypeOperational, EvtCreateBookmark,
+            EvtCreateRenderContext, EvtFormatMessage, EvtFormatMessageEvent, EvtFormatMessageId,
+            EvtFormatMessageKeyword, EvtFormatMessageLevel, EvtFormatMessageOpcode, EvtFormatMessageTask,
+            EvtGetChannelConfigProperty, EvtGetExtendedStatus, EvtGetLogInfo, EvtGetObjectArrayProperty,
+            EvtGetObjectArraySize, EvtGetPublisherMetadataProperty, EvtLogNumberOfLogRecords, EvtNext,
+            EvtNextChannelPath, EvtNextPublisherId, EvtOpenChannelConfig, EvtOpenChannelEnum,
+            EvtOpenChannelPath, EvtOpenLog, EvtOpenPublisherEnum, EvtOpenPublisherMetadata,
+            EvtPublisherMetadataKeywordMessageID, EvtPublisherMetadataKeywordName,
+            EvtPublisherMetadataKeywordValue, EvtPublisherMetadataKeywords,
+            EvtPublisherMetadataTaskMessageID, EvtPublisherMetadataTaskName, EvtPublisherMetadataTaskValue,
+            EvtPublisherMetadataTasks, EvtQuery, EvtQueryChannelPath, EvtQueryForwardDirection,
+            EvtQueryReverseDirection, EvtRender, EvtRenderContextSystem, EvtRenderContextValues,
+            EvtRenderEventValues, EvtSeek, EvtSeekRelativeToBookmark, EvtSeekStrict, EvtSystemActivityID,
+            EvtSystemChannel, EvtSystemComputer, EvtSystemEventID, EvtSystemEventRecordId, EvtSystemKeywords,
+            EvtSystemLevel, EvtSystemOpcode, EvtSystemProcessID, EvtSystemProviderName,
+            EvtSystemRelatedActivityID, EvtSystemTask, EvtSystemThreadID, EvtSystemTimeCreated,
+            EvtSystemUserID, EvtSystemVersion, EvtVarTypeBoolean, EvtVarTypeByte, EvtVarTypeEvtHandle,
             EvtVarTypeFileTime, EvtVarTypeGuid, EvtVarTypeHexInt32, EvtVarTypeHexInt64, EvtVarTypeInt32,
             EvtVarTypeInt64, EvtVarTypeNull, EvtVarTypeSid, EvtVarTypeString, EvtVarTypeUInt16,
             EvtVarTypeUInt32, EvtVarTypeUInt64,
@@ -43,6 +51,10 @@ const TOGETHER: usize = 64;
 const MAX_VALUES_BYTES: usize = 1024 * 1024;
 /// Maximum length of a channel name in UTF-16 units.
 const MAX_CHANNEL_NAME: usize = 4096;
+/// Maximum characters kept from `EvtGetExtendedStatus`.
+const MAX_EXTENDED_STATUS: usize = 1_000;
+/// Maximum buffer size for `EvtGetObjectArrayProperty` string values, in bytes.
+const MAX_ARRAY_PROP_BYTES: usize = 64 * 1024;
 /// Maximum number of publisher metadata handles (and failures) cached while a log is open.
 const MAX_PUBLISHERS: usize = 200;
 /// Maximum number of formatted task, opcode and keyword names cached while a log is open.
@@ -124,6 +136,239 @@ pub enum RawEventRead {
     Ready(Box<RawEvent>),
     Gone,
     Failed(Problem),
+}
+
+/// Raw task category declared by an event publisher.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawTask {
+    pub value: u32,
+    pub name: String,
+}
+
+/// Raw keyword declared by an event publisher.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawKeyword {
+    pub mask: u64,
+    pub name: String,
+}
+
+/// Tasks and keywords declared by one event publisher.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RawPublisherDetails {
+    pub tasks: Vec<RawTask>,
+    pub keywords: Vec<RawKeyword>,
+}
+
+/// Every event source (publisher) registered on this PC, at most 10,000.
+pub fn publishers() -> Result<Vec<String>, SourceError> {
+    // SAFETY: no external pointer; Windows returns a valid enumeration handle on success.
+    let list = unsafe { Owned::new(EvtOpenPublisherEnum(None, 0).map_err(source_error)?) };
+    let mut names = Vec::new();
+    while names.len() < MAX_SOURCE_LIST {
+        let next = event_log::text(MAX_CHANNEL_NAME, |buffer, used| {
+            // SAFETY: the handle is live, the buffer lives until the end of the call, and its length is passed.
+            unsafe { EvtNextPublisherId(*list, Some(buffer), used) }
+        });
+        match next {
+            Ok(name) => names.push(name),
+            Err(SourceError::Failed(problem)) if problem.code == ERROR_NO_MORE_ITEMS.0 => break,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(names)
+}
+
+/// Tasks and keywords declared by one event source, at most 1,000 each.
+pub fn publisher_details(source: &str) -> Result<RawPublisherDetails, SourceError> {
+    let name = HSTRING::from(source);
+    // SAFETY: `name` lives until the end of the call. Null path uses the registered publisher metadata.
+    let publisher = unsafe {
+        Owned::new(EvtOpenPublisherMetadata(None, &name, PCWSTR::null(), 0, 0).map_err(source_error)?)
+    };
+    let tasks = read_publisher_tasks(*publisher);
+    let keywords = read_publisher_keywords(*publisher);
+    Ok(RawPublisherDetails { tasks, keywords })
+}
+
+fn publisher_array(
+    publisher: EVT_HANDLE,
+    property: EVT_PUBLISHER_METADATA_PROPERTY_ID,
+) -> Option<Owned<EVT_HANDLE>> {
+    let mut value = EVT_VARIANT::default();
+    let mut used = 0u32;
+    // SAFETY: `publisher` is live, `value` lives until the end of the call, and its byte size is passed.
+    unsafe {
+        EvtGetPublisherMetadataProperty(
+            publisher,
+            property,
+            0,
+            size_of::<EVT_VARIANT>() as u32,
+            Some(&mut value),
+            &mut used,
+        )
+        .ok()?;
+    }
+    if value.Type != EvtVarTypeEvtHandle.0 as u32 {
+        return None;
+    }
+    // SAFETY: `Type` was checked to be `EvtVarTypeEvtHandle` (non-array).
+    let raw = unsafe { value.Anonymous.EvtHandleVal };
+    if raw.is_invalid() {
+        return None;
+    }
+    // SAFETY: Windows returned a valid object-array handle, closed once on drop.
+    Some(unsafe { Owned::new(raw) })
+}
+
+fn read_array_property(
+    array: EVT_HANDLE,
+    property: EVT_PUBLISHER_METADATA_PROPERTY_ID,
+    index: u32,
+    buffer: &mut Vec<u64>,
+) -> Option<(&EVT_VARIANT, usize, usize)> {
+    const { assert!(align_of::<EVT_VARIANT>() <= align_of::<u64>()) };
+    let mut used = 0u32;
+    for attempt in 0..2 {
+        let size = (buffer.len() * size_of::<u64>()) as u32;
+        // SAFETY: `array` is live, `buffer` lives until the end of the call, and `size` is its byte length.
+        let res = unsafe {
+            EvtGetObjectArrayProperty(
+                array.0,
+                property.0 as u32,
+                index,
+                0,
+                size,
+                Some(buffer.as_mut_ptr().cast()),
+                &mut used,
+            )
+        };
+        match res {
+            Ok(()) => break,
+            Err(error)
+                if attempt == 0
+                    && error.code() == ERROR_INSUFFICIENT_BUFFER.to_hresult()
+                    && (used as usize) <= MAX_ARRAY_PROP_BYTES =>
+            {
+                let words = (used as usize).div_ceil(size_of::<u64>());
+                buffer.resize(words, 0);
+            }
+            Err(_) => return None,
+        }
+    }
+    let bytes = (used as usize).min(buffer.len() * size_of::<u64>());
+    if bytes < size_of::<EVT_VARIANT>() {
+        return None;
+    }
+    let buf_start = buffer.as_ptr() as usize;
+    let buf_end = buf_start + bytes;
+    // SAFETY: `buffer` is `u64`-aligned (>= `EVT_VARIANT`) and holds at least one `EVT_VARIANT`.
+    let variant = unsafe { &*buffer.as_ptr().cast::<EVT_VARIANT>() };
+    Some((variant, buf_start, buf_end))
+}
+
+fn format_message_id(publisher: EVT_HANDLE, message_id: u32) -> Option<String> {
+    if message_id == 0 || message_id == u32::MAX {
+        return None;
+    }
+    let text = event_log::text(MAX_CHANNEL_NAME, |buffer, used| {
+        // SAFETY: `publisher` and `buffer` live until the end of the call, and buffer length is passed.
+        unsafe {
+            EvtFormatMessage(
+                Some(publisher),
+                None,
+                message_id,
+                None,
+                EvtFormatMessageId.0,
+                Some(buffer),
+                used,
+            )
+        }
+    })
+    .ok()?;
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+fn read_publisher_tasks(publisher: EVT_HANDLE) -> Vec<RawTask> {
+    let Some(array) = publisher_array(publisher, EvtPublisherMetadataTasks) else {
+        return Vec::new();
+    };
+    let mut count = 0u32;
+    // SAFETY: `*array` is a valid object-array handle and `count` lives until the end of the call.
+    if unsafe { EvtGetObjectArraySize(array.0, &mut count) }.is_err() {
+        return Vec::new();
+    }
+    let limit = (count as usize).min(MAX_PUBLISHER_ITEMS);
+    let mut tasks = Vec::with_capacity(limit);
+    let mut buffer = vec![0u64; 64];
+    for ix in 0..limit as u32 {
+        let Some(value) = read_array_property(*array, EvtPublisherMetadataTaskValue, ix, &mut buffer)
+            .and_then(|(v, s, e)| read_opt_u32(v, s, e))
+        else {
+            continue;
+        };
+        if value == 0 {
+            continue;
+        }
+        let msg_id = read_array_property(*array, EvtPublisherMetadataTaskMessageID, ix, &mut buffer)
+            .and_then(|(v, s, e)| read_opt_u32(v, s, e));
+        let formatted = msg_id.and_then(|id| format_message_id(publisher, id));
+        let name = formatted.or_else(|| {
+            read_array_property(*array, EvtPublisherMetadataTaskName, ix, &mut buffer)
+                .and_then(|(v, s, e)| read_opt_string(v, s, e))
+        });
+        let name = name.unwrap_or_else(|| value.to_string());
+        tasks.push(RawTask { value, name });
+    }
+    tasks
+}
+
+fn read_publisher_keywords(publisher: EVT_HANDLE) -> Vec<RawKeyword> {
+    let Some(array) = publisher_array(publisher, EvtPublisherMetadataKeywords) else {
+        return Vec::new();
+    };
+    let mut count = 0u32;
+    // SAFETY: `*array` is a valid object-array handle and `count` lives until the end of the call.
+    if unsafe { EvtGetObjectArraySize(array.0, &mut count) }.is_err() {
+        return Vec::new();
+    }
+    let limit = (count as usize).min(MAX_PUBLISHER_ITEMS);
+    let mut keywords = Vec::with_capacity(limit);
+    let mut buffer = vec![0u64; 64];
+    for ix in 0..limit as u32 {
+        let Some(mask) = read_array_property(*array, EvtPublisherMetadataKeywordValue, ix, &mut buffer)
+            .and_then(|(v, s, e)| read_opt_u64(v, s, e))
+        else {
+            continue;
+        };
+        if mask == 0 {
+            continue;
+        }
+        let msg_id = read_array_property(*array, EvtPublisherMetadataKeywordMessageID, ix, &mut buffer)
+            .and_then(|(v, s, e)| read_opt_u32(v, s, e));
+        let formatted = msg_id.and_then(|id| format_message_id(publisher, id));
+        let name = formatted.or_else(|| {
+            read_array_property(*array, EvtPublisherMetadataKeywordName, ix, &mut buffer)
+                .and_then(|(v, s, e)| read_opt_string(v, s, e))
+        });
+        let name = name.unwrap_or_else(|| format!("0x{mask:X}"));
+        keywords.push(RawKeyword { mask, name });
+    }
+    keywords
+}
+
+fn extended_status() -> Option<String> {
+    let text = event_log::text(MAX_CHANNEL_NAME, |buffer, used| {
+        // SAFETY: `buffer` lives until the end of the call and its length is passed.
+        WIN32_ERROR(unsafe { EvtGetExtendedStatus(Some(buffer), used) }).ok()
+    })
+    .ok()?;
+    let cleaned = clean_inline(&text, MAX_EXTENDED_STATUS);
+    (!cleaned.is_empty()).then_some(cleaned)
+}
+
+fn is_query_error_code(code: u32) -> bool {
+    matches!(code, 13 | 87 | 15000..=15001 | 15008 | 15013..=15021 | 15026)
 }
 
 /// Every event log channel registered on this PC.
@@ -261,13 +506,41 @@ pub struct Channel {
 }
 
 impl Channel {
-    pub fn open(name: &str, kind: LogKind, more: bool) -> Result<Self, SourceError> {
+    pub fn open(name: &str, kind: LogKind, more: bool, query: Option<&str>) -> Result<Self, SourceError> {
         let direction = if kind.is_direct() { EvtQueryForwardDirection } else { EvtQueryReverseDirection };
+        // Never set `EvtQueryTolerateQueryErrors`: refused filters must report an error.
         let flags = EvtQueryChannelPath.0 | direction.0;
-        let path = HSTRING::from(name);
-        let query = HSTRING::from("*");
-        // SAFETY: both strings live until the end of the call.
-        let results = unsafe { Owned::new(EvtQuery(None, &path, &query, flags).map_err(source_error)?) };
+        let results = match query {
+            None => {
+                let path = HSTRING::from(name);
+                let all = HSTRING::from("*");
+                // SAFETY: both strings live until the end of the call.
+                unsafe { Owned::new(EvtQuery(None, &path, &all, flags).map_err(source_error)?) }
+            }
+            Some(xml) => {
+                let query_text = HSTRING::from(xml);
+                // SAFETY: null path tells Windows to read target log paths from the `QueryList` XML;
+                // `query_text` lives until the end of the call.
+                match unsafe { EvtQuery(None, PCWSTR::null(), &query_text, flags) } {
+                    // SAFETY: Windows returned a valid query handle, closed once on drop.
+                    Ok(handle) => unsafe { Owned::new(handle) },
+                    Err(error) => {
+                        let detail = extended_status();
+                        let mapped = source_error(error);
+                        if mapped == SourceError::Denied {
+                            return Err(SourceError::Denied);
+                        }
+                        let is_refusal = detail.is_some()
+                            || matches!(&mapped, SourceError::Failed(p) if is_query_error_code(p.code));
+                        if is_refusal {
+                            let reason = detail.unwrap_or_else(|| Problem::from(mapped).to_string());
+                            return Err(SourceError::InvalidQuery(reason.into()));
+                        }
+                        return Err(mapped);
+                    }
+                }
+            }
+        };
         // SAFETY: `None` with `EvtRenderContextSystem` requests all system properties.
         let context = unsafe {
             let context = EvtCreateRenderContext(None, EvtRenderContextSystem.0).map_err(source_error)?;
@@ -1012,7 +1285,7 @@ mod tests {
         assert!(info.is_on);
         assert!(matches!(info.events, Loadable::Ready(count) if count > 0));
 
-        let mut channel = Channel::open("System", LogKind::Admin, false).unwrap();
+        let mut channel = Channel::open("System", LogKind::Admin, false, None).unwrap();
         let block = channel.next(10).unwrap();
         assert!(!block.lines.is_empty());
         assert!(block.lines.iter().all(|line| line.more.is_none()));

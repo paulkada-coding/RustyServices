@@ -1,7 +1,7 @@
 //! What the tab of the logs costs, for its design in `docs/events.md`: the list of the logs, blocks of events, their sentences, the
 //! memory, the kinds of question. It only reads: no log is written, cleared or turned on.
 //!
-//! With `--logs`. `--logs lines <log>` prints what the tab shows of a log, `--logs events <log>` its newest events whole, `--logs columns <log>` every column. `--logs wait` waits for new events; `--logs count` prints instead each log with the number of its events, to be compared with `Get-WinEvent`.
+//! With `--logs`. `--logs lines <log>` prints what the tab shows of a log, `--logs events <log>` its newest events whole, `--logs columns <log>` every column, `--logs filters <log>` the events that each kind of filter finds. `--logs wait` waits for new events; `--logs count` prints instead each log with the number of its events, to be compared with `Get-WinEvent`.
 
 use crate::milliseconds;
 use std::{
@@ -668,4 +668,91 @@ pub fn columns(name: &str) {
         let values: Vec<_> = columns.iter().map(|column| event_view::value(line, *column)).collect();
         println!("{}\t{}", line.number, values.join("\t"));
     }
+}
+
+/// The numbers of the events that each kind of filter finds in a log.
+pub fn filters(name: &str) {
+    use rsvc_core::{
+        event_filter::{self, EventIds, Filter, FilterLevel, Logged, Query},
+        logs::{LogKind, LogName, LogSource as _},
+    };
+    let time = |date: &str, time: &str| event_filter::parse_date_time(date, time).ok();
+    let ids = |text: &str| EventIds::parse(text).unwrap_or_default();
+    let scm = || vec![String::from("Service Control Manager")];
+    let none = Filter::default;
+    let computer = std::env::var("COMPUTERNAME").unwrap_or_default();
+    let winter = Logged::Custom { from: time("2026-12-20", "12:00:00"), to: time("2026-12-24", "18:30:15") };
+    let summer = Logged::Custom { from: time("2026-07-01", "00:00:00"), to: time("2026-08-01", "00:00:00") };
+    let all = Filter {
+        logged: Logged::Last30Days,
+        levels: vec![FilterLevel::Information, FilterLevel::Error],
+        sources: scm(),
+        event_ids: ids("7000-7045,-7036"),
+        keywords: 0x0080_0000_0000_0000,
+        computers: vec![computer.clone()],
+        ..none()
+    };
+    let cases = [
+        ("information", Filter { levels: vec![FilterLevel::Information], ..none() }),
+        ("problems", Filter { levels: FilterLevel::ALL[..3].to_vec(), ..none() }),
+        ("ids", Filter { event_ids: ids("1-20,7040,-7"), ..none() }),
+        ("not ids", Filter { event_ids: ids("-1,-10-20"), ..none() }),
+        ("source", Filter { sources: scm(), ..none() }),
+        (
+            "two sources",
+            Filter { sources: vec![scm().remove(0), "Microsoft-Windows-Kernel-General".into()], ..none() },
+        ),
+        (
+            "task",
+            Filter { sources: vec!["Microsoft-Windows-Kernel-General".into()], tasks: vec![5, 11], ..none() },
+        ),
+        ("classic", Filter { keywords: 0x0080_0000_0000_0000, ..none() }),
+        ("sid", Filter { users: vec!["S-1-5-18".into()], ..none() }),
+        ("user", Filter { users: vec!["SYSTEM".into()], ..none() }),
+        ("computer", Filter { computers: vec![computer], ..none() }),
+        ("quote", Filter { sources: vec!["it's] or *[System".into()], ..none() }),
+        ("day", Filter { logged: Logged::Last24Hours, ..none() }),
+        ("winter", Filter { logged: winter, ..none() }),
+        ("summer", Filter { logged: summer, ..none() }),
+        ("all", all),
+    ];
+    let mut logs = rsvc_events::logs::WindowsLogs::default();
+    let log = LogName(name.into());
+    let kind = logs.info(&log).map_or(LogKind::Operational, |info| info.kind);
+    for (case, filter) in cases {
+        let start = Instant::now();
+        if let Err(error) = logs.open_query(&log, kind, false, Some(&Query::Fields(filter))) {
+            println!("{case}\trefused {error:?}");
+            continue;
+        }
+        let mut numbers = Vec::new();
+        while let Ok(block) = logs.next(2_000) {
+            numbers.extend(block.lines.iter().map(|line| line.number.to_string()));
+            if block.is_end {
+                break;
+            }
+        }
+        eprintln!("{case}: {} events in {:.0} ms", numbers.len(), milliseconds(start));
+        println!("{case}\t{}", numbers.join(","));
+    }
+    let start = Instant::now();
+    let sources = logs.publishers().unwrap_or_default();
+    eprintln!("{} sources in {:.0} ms", sources.len(), milliseconds(start));
+    let start = Instant::now();
+    let (mut tasks, mut keywords, mut refused, mut slowest) = (0, 0, 0, 0.0_f64);
+    for source in &sources {
+        let one = Instant::now();
+        match logs.publisher_details(source) {
+            Ok(details) => {
+                tasks += details.tasks.len();
+                keywords += details.keywords.len();
+            }
+            Err(_) => refused += 1,
+        }
+        slowest = slowest.max(milliseconds(one));
+    }
+    eprintln!(
+        "{tasks} tasks, {keywords} keywords, {refused} sources without in {:.0} ms, slowest {slowest:.0} ms",
+        milliseconds(start)
+    );
 }

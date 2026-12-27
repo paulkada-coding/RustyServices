@@ -81,11 +81,13 @@ pub fn to_items(nodes: &[Node], expanded: &HashSet<String>, expand_all: bool) ->
         .collect()
 }
 
-/// Draws one row of the tree: folder arrow + icon, or log name with its event count, "off" or lock icon.
+/// Draws one row of the tree: folder arrow + icon, or log name with its filter mark, event count, "off" or
+/// lock icon.
 pub fn render_item(
     ix: usize,
     entry: &TreeEntry,
     infos: &Rc<HashMap<LogName, Loadable<LogInfo>>>,
+    filtered: &Rc<HashSet<LogName>>,
     cx: &App,
 ) -> ListItem {
     let theme = cx.theme();
@@ -104,8 +106,10 @@ pub fn render_item(
             .child(Icon::new(folder).xsmall().flex_none().text_color(muted))
             .child(div().flex_1().min_w_0().truncate().text_sm().child(entry.item().label.clone()))
     } else {
-        let info = log_of_entry(entry).and_then(|log| infos.get(&log));
-        leaf_a11y = Some(words::tree_leaf_a11y(&entry.item().label, info));
+        let log = log_of_entry(entry);
+        let info = log.as_ref().and_then(|log| infos.get(log));
+        let is_filtered = log.as_ref().is_some_and(|log| filtered.contains(log));
+        leaf_a11y = Some(words::tree_leaf_a11y(&entry.item().label, info, is_filtered));
         let (is_off, is_denied, count) = match info {
             Some(Loadable::Denied) => (false, true, None),
             Some(Loadable::Ready(info)) => {
@@ -120,6 +124,12 @@ pub fn render_item(
             Some(Loadable::Failed(_)) => (false, false, Some(words::UNKNOWN.to_owned())),
             Some(Loadable::Pending) | None => (false, false, None),
         };
+        let filter_mark = is_filtered.then(|| {
+            div()
+                .debug_selector(move || format!("log-filtered-{ix}"))
+                .flex_none()
+                .child(Icon::new(icons::FILTER).xsmall().text_color(theme.primary))
+        });
         let off = is_off.then(|| div().flex_none().text_xs().text_color(muted).child(words::OFF));
         let lock = is_denied.then(|| Icon::new(icons::LOCK).xsmall().flex_none().text_color(muted));
         let count = count.map(|n| div().flex_none().text_xs().text_color(muted).child(n));
@@ -130,6 +140,7 @@ pub fn render_item(
             // Align leaf text past the folder chevron space.
             .pl(px(14.))
             .child(div().flex_1().min_w_0().truncate().text_sm().child(entry.item().label.clone()))
+            .children(filter_mark)
             .children(off)
             .children(lock)
             .children(count)

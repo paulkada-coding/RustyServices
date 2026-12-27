@@ -2,11 +2,12 @@
 
 use roxmltree::{Document, Node};
 use rsvc_core::{
+    event_filter::{MAX_XML_QUERY_CHARS, XmlError},
     events::Event,
     log_event::{
         EventTime, EventValue, Field, FullEvent, MAX_VALUE_CHARS, clean_inline, clean_multiline, clean_xml,
     },
-    logs::{Level, Sentence},
+    logs::{Level, LogName, Sentence},
     time::LocalTime,
 };
 
@@ -371,6 +372,40 @@ fn hex_bytes(text: &str) -> Option<Vec<u8>> {
     high.is_none().then_some(bytes)
 }
 
+/// Checks a hand-written XML filter query before sending it to Windows: length limit, no control characters
+/// other than tabs and line breaks, well-formed XML (no DTD), `QueryList` root, and every `Path` attribute
+/// matching `open_log` (ignoring case) with no `file://` paths.
+pub fn validate_query_xml(text: &str, open_log: &LogName) -> Result<(), XmlError> {
+    if text.trim().is_empty() {
+        return Err(XmlError::Empty);
+    }
+    if text.chars().count() > MAX_XML_QUERY_CHARS {
+        return Err(XmlError::TooLong);
+    }
+    if text.chars().any(|c| c.is_control() && !matches!(c, '\t' | '\r' | '\n')) {
+        return Err(XmlError::ControlChar);
+    }
+    let document = Document::parse(text).map_err(|_| XmlError::Malformed)?;
+    let root = document.root_element();
+    if !root.has_tag_name_like("QueryList") {
+        return Err(XmlError::WrongRoot);
+    }
+    for node in document.descendants().filter(|node| node.is_element()) {
+        for attr in node.attributes() {
+            if attr.name().eq_ignore_ascii_case("path") {
+                let value = attr.value().trim();
+                if value.get(..7).is_some_and(|start| start.eq_ignore_ascii_case("file://")) {
+                    return Err(XmlError::FilePath);
+                }
+                if !value.eq_ignore_ascii_case(&open_log.0) {
+                    return Err(XmlError::OtherLog(value.to_owned()));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -524,5 +559,51 @@ mod tests {
         let dtd = "<!DOCTYPE a [<!ENTITY b 'c'>]><Event><System><EventID>1</EventID></System></Event>";
         let parsed = full_event(dtd, "Sys", Sentence::Gone, FormattedNames::default(), |u| u, |s| s.into());
         assert!(parsed.is_none());
+    }
+
+    #[test]
+    fn manual_xml_validation_rules() {
+        let sys = LogName("System".into());
+
+        // Valid in another case.
+        let valid = concat!(
+            "<QueryList><Query Id=\"0\" Path=\"SYSTEM\">",
+            "<Select Path=\"system\">*</Select></Query></QueryList>",
+        );
+        assert_eq!(validate_query_xml(valid, &sys), Ok(()));
+
+        // Another log in Select or Suppress is refused.
+        let other = concat!(
+            "<QueryList><Query Id=\"0\" Path=\"System\">",
+            "<Select Path=\"Application\">*</Select></Query></QueryList>",
+        );
+        assert_eq!(validate_query_xml(other, &sys), Err(XmlError::OtherLog("Application".into())));
+        let suppress_other = concat!(
+            "<QueryList><Query Id=\"0\" Path=\"System\">",
+            "<Select Path=\"System\">*</Select>",
+            "<Suppress Path=\"Setup\">*</Suppress></Query></QueryList>",
+        );
+        assert_eq!(validate_query_xml(suppress_other, &sys), Err(XmlError::OtherLog("Setup".into())));
+
+        // file:// path is refused (any case).
+        let file = concat!(
+            "<QueryList><Query Id=\"0\" Path=\"file://C:/a.evtx\">",
+            "<Select Path=\"FILE://C:/a.evtx\">*</Select></Query></QueryList>",
+        );
+        assert_eq!(validate_query_xml(file, &sys), Err(XmlError::FilePath));
+
+        // Cutting it at a fixed place must not break a longer character.
+        let accents = "<QueryList><Query Id=\"0\" Path=\"abcdeféé\"/></QueryList>";
+        assert_eq!(validate_query_xml(accents, &sys), Err(XmlError::OtherLog("abcdeféé".into())));
+
+        // Broken XML, DTD, other root, empty, control char, too long.
+        assert_eq!(validate_query_xml("", &sys), Err(XmlError::Empty));
+        assert_eq!(validate_query_xml("<QueryList><Query>", &sys), Err(XmlError::Malformed));
+        assert_eq!(validate_query_xml("<!DOCTYPE a><QueryList/>", &sys), Err(XmlError::Malformed));
+        assert_eq!(validate_query_xml("<Query Id=\"0\" Path=\"System\"/>", &sys), Err(XmlError::WrongRoot));
+        assert_eq!(validate_query_xml("<QueryList>\u{0007}</QueryList>", &sys), Err(XmlError::ControlChar));
+
+        let too_long = format!("<QueryList><!-- {} --></QueryList>", "a".repeat(MAX_XML_QUERY_CHARS));
+        assert_eq!(validate_query_xml(&too_long, &sys), Err(XmlError::TooLong));
     }
 }

@@ -643,6 +643,7 @@ pub fn trouble(kind: EntryKind, progress: &Progress) -> Option<String> {
         let reason = match error {
             SourceError::Denied => DENIED.into(),
             SourceError::NotFound => "not found".into(),
+            SourceError::InvalidQuery(reason) => reason.to_string(),
             SourceError::Failed(problem) => problem.to_string(),
         };
         return Some(format!("{what} cannot be read: {reason}"));

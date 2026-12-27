@@ -87,6 +87,7 @@ impl<T> From<Result<T, SourceError>> for Loadable<T> {
             Ok(value) => Self::Ready(value),
             Err(SourceError::Denied) => Self::Denied,
             Err(SourceError::NotFound) => Self::Failed(Problem { code: 2, message: "Not found.".into() }),
+            Err(SourceError::InvalidQuery(reason)) => Self::Failed(Problem { code: 0, message: reason }),
             Err(SourceError::Failed(problem)) => Self::Failed(problem),
         }
     }

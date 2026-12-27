@@ -2,13 +2,17 @@
 //! event lines are never copied on service refreshes, and with no timers.
 
 use rsvc_core::{
+    event_filter::{Query, SourceDetails},
     log_event::EventRead,
     logs::{EventLine, LogInfo, LogKind, LogName, LogSource, Sentence},
     source::SourceError,
 };
 use std::{
     collections::VecDeque,
-    sync::mpsc::{Receiver, Sender, channel},
+    sync::{
+        Arc,
+        mpsc::{Receiver, Sender, channel},
+    },
 };
 
 const FIRST_BLOCK: usize = 200;
@@ -20,7 +24,7 @@ const COPY_GROUP: usize = 50;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LogRequest {
     List,
-    Open { opened: u64, log: LogName, kind: LogKind, more: bool },
+    Open { opened: u64, log: LogName, kind: LogKind, more: bool, query: Option<Arc<Query>> },
     Close,
     Pause,
     More,
@@ -28,6 +32,8 @@ pub enum LogRequest {
     Event { number: u64 },
     Copy { number_of_copy: u64, numbers: Vec<u64> },
     CancelCopy,
+    Publishers,
+    PublisherDetails(Arc<str>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +61,11 @@ pub enum LogUpdate {
         copy: u64,
         events: Vec<(u64, EventRead)>,
         is_end: bool,
+    },
+    Publishers(Result<Vec<Arc<str>>, SourceError>),
+    PublisherDetails {
+        source: Arc<str>,
+        details: Result<SourceDetails, SourceError>,
     },
 }
 
@@ -148,6 +159,14 @@ struct PendingCopy {
     remaining: VecDeque<u64>,
 }
 
+struct PendingOpen {
+    opened: u64,
+    log: LogName,
+    kind: LogKind,
+    more: bool,
+    query: Option<Arc<Query>>,
+}
+
 /// Pure scheduling of the log reader, without threads.
 struct Schedule {
     first_block: usize,
@@ -157,13 +176,15 @@ struct Schedule {
     copy_group: usize,
     list_wanted: bool,
     pending_infos: VecDeque<LogName>,
-    pending_open: Option<(u64, LogName, LogKind, bool)>,
+    pending_open: Option<PendingOpen>,
     pending_open_paused: bool,
     notify_paused: bool,
     open: Option<OpenLog>,
     pending_event: Option<u64>,
     pending_sentences: Option<Vec<u64>>,
     pending_copy: Option<PendingCopy>,
+    pending_publishers: bool,
+    pending_publisher_details: Option<Arc<str>>,
 }
 
 impl Default for Schedule {
@@ -183,6 +204,8 @@ impl Default for Schedule {
             pending_event: None,
             pending_sentences: None,
             pending_copy: None,
+            pending_publishers: false,
+            pending_publisher_details: None,
         }
     }
 }
@@ -196,6 +219,8 @@ impl Schedule {
                 && (self.pending_event.is_some()
                     || self.pending_sentences.is_some()
                     || self.pending_copy.is_some()))
+            || self.pending_publishers
+            || self.pending_publisher_details.is_some()
             || self.open.as_ref().is_some_and(|open| open.state == OpenState::Reading)
             || !self.pending_infos.is_empty()
     }
@@ -206,8 +231,8 @@ impl Schedule {
                 self.list_wanted = true;
                 self.pending_infos.clear();
             }
-            LogRequest::Open { opened, log, kind, more } => {
-                self.pending_open = Some((opened, log, kind, more));
+            LogRequest::Open { opened, log, kind, more, query } => {
+                self.pending_open = Some(PendingOpen { opened, log, kind, more, query });
                 self.pending_open_paused = false;
                 self.notify_paused = false;
                 self.open = None;
@@ -272,11 +297,17 @@ impl Schedule {
             LogRequest::CancelCopy => {
                 self.pending_copy = None;
             }
+            LogRequest::Publishers => {
+                self.pending_publishers = true;
+            }
+            LogRequest::PublisherDetails(source) => {
+                self.pending_publisher_details = Some(source);
+            }
         }
     }
 
-    /// Runs the single highest-priority piece of work: names, open, full event, sentences, copy batch, next
-    /// block of lines, infos.
+    /// Runs the single highest-priority piece of work: names, open, full event, sentences, copy batch,
+    /// filter source lists, next block of lines, infos.
     fn step(&mut self, source: &mut dyn LogSource) -> Option<LogUpdate> {
         if self.list_wanted {
             self.list_wanted = false;
@@ -287,9 +318,9 @@ impl Schedule {
             return Some(LogUpdate::Names(result));
         }
 
-        if let Some((opened, log, kind, more)) = self.pending_open.take() {
+        if let Some(PendingOpen { opened, log, kind, more, query }) = self.pending_open.take() {
             let start_paused = std::mem::take(&mut self.pending_open_paused);
-            return match source.open_more(&log, kind, more) {
+            return match source.open_query(&log, kind, more, query.as_deref()) {
                 Ok(()) => {
                     let state = if start_paused {
                         self.notify_paused = true;
@@ -363,6 +394,16 @@ impl Schedule {
                 }
             };
             return Some(LogUpdate::Copied { opened, copy, events, is_end });
+        }
+
+        if self.pending_publishers {
+            self.pending_publishers = false;
+            return Some(LogUpdate::Publishers(source.publishers()));
+        }
+
+        if let Some(publisher) = self.pending_publisher_details.take() {
+            let details = source.publisher_details(&publisher);
+            return Some(LogUpdate::PublisherDetails { source: publisher, details });
         }
 
         if self.notify_paused {
@@ -442,13 +483,14 @@ impl Schedule {
 mod tests {
     use super::*;
     use rsvc_core::{
+        event_filter::{Filter, FilterLevel, KeywordDef, TaskCategory},
         log_event::{EventTime, Field, FullEvent},
         logs::{Block, Level},
         model::Loadable,
         source::Problem,
         time::LocalTime,
     };
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
 
     struct FakeLogs {
         names: Vec<LogName>,
@@ -519,6 +561,42 @@ mod tests {
             } else {
                 self.open(log, kind)
             }
+        }
+
+        fn open_query(
+            &mut self,
+            log: &LogName,
+            kind: LogKind,
+            more: bool,
+            query: Option<&Query>,
+        ) -> Result<(), SourceError> {
+            if let Some(q) = query {
+                let tag = match q {
+                    Query::Fields(_) => "fields",
+                    Query::Xml(_) => "xml",
+                };
+                self.calls.push(format!("open:{}:{tag}", log.0));
+                if let Some(error) = &self.fail_open {
+                    return Err(error.clone());
+                }
+                self.cursor = 0;
+                Ok(())
+            } else {
+                self.open_more(log, kind, more)
+            }
+        }
+
+        fn publishers(&mut self) -> Result<Vec<Arc<str>>, SourceError> {
+            self.calls.push("publishers".into());
+            Ok(vec!["Service Control Manager".into()])
+        }
+
+        fn publisher_details(&mut self, source: &str) -> Result<SourceDetails, SourceError> {
+            self.calls.push(format!("details:{source}"));
+            Ok(SourceDetails {
+                tasks: vec![TaskCategory { value: 1, name: "Task 1".into() }],
+                keywords: vec![KeywordDef { mask: 0x1, name: "Kw 1".into() }],
+            })
         }
 
         fn next(&mut self, count: usize) -> Result<Block, SourceError> {
@@ -604,6 +682,7 @@ mod tests {
             log: LogName("System".into()),
             kind: LogKind::Admin,
             more: false,
+            query: None,
         });
         schedule.receive(LogRequest::Sentences(vec![10, 9]));
         // A newer sentence request replaces the older one.
@@ -647,6 +726,7 @@ mod tests {
             log: LogName("Log0".into()),
             kind: LogKind::Operational,
             more: false,
+            query: None,
         });
         let rest = drain(&mut schedule, &mut source);
         assert!(matches!(&rest[0], LogUpdate::Lines { opened: 2, state: Reading::Ended, .. }));
@@ -663,6 +743,7 @@ mod tests {
             log: LogName("Big".into()),
             kind: LogKind::Admin,
             more: false,
+            query: None,
         });
 
         let first = drain(&mut schedule, &mut source);
@@ -718,6 +799,7 @@ mod tests {
             log: LogName("A".into()),
             kind: LogKind::Admin,
             more: false,
+            query: None,
         });
         assert!(schedule.step(&mut source).is_none()); // open A
         assert!(matches!(
@@ -731,6 +813,7 @@ mod tests {
             log: LogName("B".into()),
             kind: LogKind::Admin,
             more: false,
+            query: None,
         });
         assert!(schedule.step(&mut source).is_none()); // open B
         assert!(matches!(
@@ -753,6 +836,7 @@ mod tests {
             log: LogName("Secret".into()),
             kind: LogKind::Admin,
             more: false,
+            query: None,
         });
         let updates = drain(&mut schedule, &mut source);
         assert_eq!(
@@ -772,6 +856,7 @@ mod tests {
             log: LogName("Half".into()),
             kind: LogKind::Admin,
             more: false,
+            query: None,
         });
         let updates = drain(&mut schedule, &mut source);
         assert_eq!(updates.len(), 2);
@@ -812,6 +897,7 @@ mod tests {
             log: LogName("System".into()),
             kind: LogKind::Admin,
             more: false,
+            query: None,
         });
         schedule.receive(LogRequest::Sentences(vec![5, 4]));
         // Last event requested wins and runs before sentences.
@@ -854,6 +940,7 @@ mod tests {
             log: LogName("System".into()),
             kind: LogKind::Admin,
             more: false,
+            query: None,
         });
         assert!(schedule.step(&mut source).is_none()); // open
 
@@ -892,6 +979,7 @@ mod tests {
             log: LogName("Big".into()),
             kind: LogKind::Admin,
             more: true,
+            query: None,
         });
         assert!(schedule.step(&mut source).is_none()); // open:Big:more
         assert!(source.calls.iter().any(|c| c == "open:Big:more"));
@@ -944,5 +1032,60 @@ mod tests {
             .sum();
         assert_eq!(tail_count, 30_000);
         assert!(matches!(tail.last(), Some(LogUpdate::Lines { state: Reading::Ended, .. })));
+    }
+
+    #[test]
+    fn filter_passed_on_opening_refused_and_lists_after_sentences() {
+        let query =
+            Arc::new(Query::Fields(Filter { levels: vec![FilterLevel::Error], ..Default::default() }));
+        let mut source = FakeLogs::new(&["System"], 10);
+        let mut schedule = Schedule::default();
+        schedule.receive(LogRequest::Open {
+            opened: 1,
+            log: LogName("System".into()),
+            kind: LogKind::Admin,
+            more: false,
+            query: Some(query.clone()),
+        });
+        schedule.receive(LogRequest::Sentences(vec![10]));
+        schedule.receive(LogRequest::Publishers);
+        // Requesting details for an older source then a newer one drops the older source.
+        schedule.receive(LogRequest::PublisherDetails("OldSource".into()));
+        schedule.receive(LogRequest::PublisherDetails("NewSource".into()));
+
+        let updates = drain(&mut schedule, &mut source);
+        assert_eq!(
+            source.calls,
+            ["open:System:fields", "sentences:[10]", "publishers", "details:NewSource", "next:200"]
+        );
+        assert!(matches!(updates[0], LogUpdate::Sentences { opened: 1, .. }));
+        assert!(matches!(updates[1], LogUpdate::Publishers(Ok(_))));
+        assert!(matches!(
+            &updates[2],
+            LogUpdate::PublisherDetails { source, details: Ok(_) } if &**source == "NewSource"
+        ));
+        assert!(matches!(updates[3], LogUpdate::Lines { opened: 1, state: Reading::Ended, .. }));
+
+        // Refused filter reports InvalidQuery and stops reading.
+        let mut refused_src = FakeLogs::new(&["System"], 10);
+        refused_src.fail_open = Some(SourceError::InvalidQuery("Bad query.".into()));
+        let mut schedule = Schedule::default();
+        schedule.receive(LogRequest::Open {
+            opened: 2,
+            log: LogName("System".into()),
+            kind: LogKind::Admin,
+            more: false,
+            query: Some(query),
+        });
+        let updates = drain(&mut schedule, &mut refused_src);
+        assert_eq!(
+            updates,
+            [LogUpdate::Lines {
+                opened: 2,
+                lines: Vec::new(),
+                unreadable: 0,
+                state: Reading::Failed(SourceError::InvalidQuery("Bad query.".into())),
+            }]
+        );
     }
 }

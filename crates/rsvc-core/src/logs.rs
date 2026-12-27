@@ -2,6 +2,7 @@
 //! tested on invented data.
 
 use crate::{
+    event_filter::{Query, SourceDetails},
     events::{MAX_SENTENCE, clean},
     log_event::EventRead,
     model::Loadable,
@@ -320,12 +321,30 @@ pub trait LogSource {
     fn open_more(&mut self, log: &LogName, kind: LogKind, _more: bool) -> Result<(), SourceError> {
         self.open(log, kind)
     }
+    /// Same as [`Self::open_more`], applying an optional filter query.
+    fn open_query(
+        &mut self,
+        log: &LogName,
+        kind: LogKind,
+        more: bool,
+        _query: Option<&Query>,
+    ) -> Result<(), SourceError> {
+        self.open_more(log, kind, more)
+    }
     /// The next lines of the open log. Fewer than `count`: it is the end.
     fn next(&mut self, count: usize) -> Result<Block, SourceError>;
     /// In the order asked. Never fails as a whole for one event.
     fn sentences(&mut self, numbers: &[u64]) -> Result<Vec<(u64, Sentence)>, SourceError>;
     /// Complete events in the order asked. Never fails as a whole for one event.
     fn events(&mut self, numbers: &[u64]) -> Result<Vec<(u64, EventRead)>, SourceError>;
+    /// Every event source registered on this PC, sorted without case, at most 10,000.
+    fn publishers(&mut self) -> Result<Vec<Arc<str>>, SourceError> {
+        Ok(Vec::new())
+    }
+    /// Tasks and keywords declared by one event source, at most 1,000 each.
+    fn publisher_details(&mut self, _source: &str) -> Result<SourceDetails, SourceError> {
+        Ok(SourceDetails::default())
+    }
 }
 
 #[cfg(test)]

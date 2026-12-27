@@ -3,14 +3,19 @@
 pub mod columns;
 mod copy;
 mod event;
+mod filter;
+mod filter_bar;
 mod table;
 mod tree;
 pub mod words;
 
 #[cfg(test)]
+mod filter_tests;
+#[cfg(test)]
 mod tests;
 
 use crate::{
+    icons,
     link::{LoadColumns, OpenPage, SaveColumns},
     look,
 };
@@ -32,11 +37,12 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use rsvc_core::{
+    event_filter::{Query, SourceDetails},
     event_view::{self, Arranged, EventColumn, EventSort},
     log_event::EventRead,
     logs::{self, EventLine, Log, LogInfo, LogKind, LogName, Node, WINDOWS_FOLDER},
     model::Loadable,
-    source::Problem,
+    source::{Problem, SourceError},
     time::LocalTime,
 };
 use rsvc_engine::{LogRequest, LogUpdate, Reading};
@@ -44,9 +50,17 @@ use rsvc_platform::browser::Page;
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
+    sync::Arc,
     time::Duration,
 };
 use table::EventTable;
+
+struct LogFilter {
+    query: Arc<Query>,
+    draft: filter::FilterDraft,
+    /// When Windows refused `query`, its reason: the log is shown whole, and the filter waits to be corrected.
+    refused: Option<Arc<str>>,
+}
 
 const TREE_WIDTH: Pixels = px(260.);
 /// Wait after selection stops moving before asking Windows for the full event.
@@ -134,6 +148,15 @@ pub struct EventLogs {
     pending_event: Task<()>,
     copy: CopyState,
     help_error: Option<String>,
+    /// Per-log active or refused filter, kept in memory until the app closes.
+    filters: HashMap<LogName, LogFilter>,
+    /// Shared with the tree renderer to mark filtered logs without cloning the map.
+    filtered_logs: Rc<HashSet<LogName>>,
+    publishers: Loadable<Arc<[Arc<str>]>>,
+    publishers_requested: bool,
+    publisher_details: HashMap<Arc<str>, Loadable<Arc<SourceDetails>>>,
+    wanted_source: Option<Arc<str>>,
+    filter_dialog: Option<WeakEntity<filter::FilterDialog>>,
     _receiver: Task<()>,
     _subscriptions: [Subscription; 5],
 }
@@ -273,6 +296,13 @@ impl EventLogs {
             pending_event: Task::ready(()),
             copy: CopyState::default(),
             help_error: None,
+            filters: HashMap::new(),
+            filtered_logs: Rc::new(HashSet::new()),
+            publishers: Loadable::Pending,
+            publishers_requested: false,
+            publisher_details: HashMap::new(),
+            wanted_source: None,
+            filter_dialog: None,
             _receiver: receiver,
             _subscriptions: subscriptions,
         }
@@ -724,6 +754,140 @@ impl EventLogs {
         cx.notify();
     }
 
+    pub(crate) fn open_filter_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(log) = self.open_log.clone() else {
+            return;
+        };
+        if !self.publishers_requested || self.publishers.is_unreadable() {
+            self.publishers_requested = true;
+            self.publishers = Loadable::Pending;
+            (self.send)(LogRequest::Publishers);
+        }
+        let draft = self.filters.get(&log).map(|f| f.draft.clone()).unwrap_or_default();
+        let initial_single = (draft.sources.len() == 1).then(|| Arc::<str>::from(draft.sources[0].as_str()));
+        let initial_details = initial_single.as_ref().map(|src| {
+            let state = self.request_source_details(src.clone());
+            (src.clone(), state)
+        });
+        self.wanted_source = initial_single;
+        let publishers = self.publishers.clone();
+        let view = cx.weak_entity();
+        window.defer(cx, move |window, cx| {
+            let single_view = view.clone();
+            let apply_view = view.clone();
+            let close_view = view.clone();
+            let log_for_apply = log.clone();
+            let dialog = filter::open(
+                log,
+                draft,
+                publishers,
+                initial_details,
+                move |source, cx| {
+                    // The answer goes back to the dialog, which is still being changed here.
+                    let view = single_view.clone();
+                    cx.defer(move |cx| {
+                        view.update(cx, |this, cx| this.on_filter_single_source(source, cx)).ok();
+                    });
+                },
+                move |draft, query, window, cx| {
+                    apply_view
+                        .update(cx, |this, cx| {
+                            this.apply_filter(log_for_apply.clone(), draft, query, window, cx);
+                        })
+                        .ok();
+                },
+                move |window, cx| {
+                    close_view
+                        .update(cx, |this, cx| {
+                            this.wanted_source = None;
+                            this.filter_dialog = None;
+                            this.focus_table(window, cx);
+                        })
+                        .ok();
+                },
+                window,
+                cx,
+            );
+            view.update(cx, |this, _| this.filter_dialog = Some(dialog.downgrade())).ok();
+        });
+    }
+
+    fn request_source_details(&mut self, source: Arc<str>) -> Loadable<Arc<SourceDetails>> {
+        if let Some(cached) = self.publisher_details.get(&source)
+            && cached.ready().is_some()
+        {
+            return cached.clone();
+        }
+        self.publisher_details.insert(source.clone(), Loadable::Pending);
+        (self.send)(LogRequest::PublisherDetails(source));
+        Loadable::Pending
+    }
+
+    fn on_filter_single_source(&mut self, source: Option<Arc<str>>, cx: &mut Context<Self>) {
+        self.wanted_source = source.clone();
+        let Some(source) = source else {
+            return;
+        };
+        let state = self.request_source_details(source.clone());
+        if let Some(dialog) = self.filter_dialog.as_ref().and_then(WeakEntity::upgrade) {
+            dialog.update(cx, |d, cx| d.set_source_details(source, state, cx));
+        }
+    }
+
+    pub(crate) fn apply_filter(
+        &mut self,
+        log: LogName,
+        draft: filter::FilterDraft,
+        query: Option<Query>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let same_log = self.open_log.as_ref() == Some(&log);
+        match query {
+            Some(query) if !query.is_empty() => {
+                self.filters.insert(log.clone(), LogFilter { query: Arc::new(query), draft, refused: None });
+                Rc::make_mut(&mut self.filtered_logs).insert(log.clone());
+            }
+            _ => {
+                self.filters.remove(&log);
+                Rc::make_mut(&mut self.filtered_logs).remove(&log);
+            }
+        }
+        if same_log {
+            self.open(log, false, cx);
+            self.focus_table(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn clear_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(log) = self.open_log.clone() else {
+            return;
+        };
+        self.filters.remove(&log);
+        Rc::make_mut(&mut self.filtered_logs).remove(&log);
+        self.open(log, false, cx);
+        self.focus_table(window, cx);
+        cx.notify();
+    }
+
+    fn is_filtered(&self) -> bool {
+        self.open_log
+            .as_ref()
+            .and_then(|log| self.filters.get(log))
+            .is_some_and(|filter| filter.refused.is_none())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn filter_dialog(&self) -> Option<Entity<filter::FilterDialog>> {
+        self.filter_dialog.as_ref().and_then(WeakEntity::upgrade)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn open_filter_for(&self, log: &LogName) -> Option<(Arc<Query>, Option<Arc<str>>)> {
+        self.filters.get(log).map(|f| (f.query.clone(), f.refused.clone()))
+    }
+
     #[cfg(test)]
     pub(crate) fn tree_state(&self) -> &Entity<TreeState> {
         &self.tree
@@ -961,6 +1125,7 @@ impl EventLogs {
         let kind =
             self.infos.get(&log).and_then(Loadable::ready).map_or(LogKind::Operational, |info| info.kind);
         let more = self.needs_more(cx);
+        let query = self.filters.get(&log).filter(|f| f.refused.is_none()).map(|f| f.query.clone());
         self.open_log = Some(log.clone());
         self.open_kind = kind;
         self.open_more = more;
@@ -990,7 +1155,7 @@ impl EventLogs {
             table::refresh(table, cx);
             cx.notify();
         });
-        (self.send)(LogRequest::Open { opened, log, kind, more });
+        (self.send)(LogRequest::Open { opened, log, kind, more, query });
         // By its number, without waiting for its line: that may be beyond the limit of what is read.
         if let Some(lead) = self.lead.as_ref().filter(|_| self.pane_open) {
             self.schedule_event_read(lead.number, cx);
@@ -1087,6 +1252,17 @@ impl EventLogs {
                 if opened != self.opened {
                     return;
                 }
+                if let Reading::Failed(SourceError::InvalidQuery(reason)) = &state
+                    && let Some(log) = self.open_log.clone()
+                {
+                    if let Some(entry) = self.filters.get_mut(&log) {
+                        entry.refused = Some(reason.clone());
+                    }
+                    Rc::make_mut(&mut self.filtered_logs).remove(&log);
+                    self.open(log, false, cx);
+                    cx.notify();
+                    return;
+                }
                 self.unreadable += unreadable;
                 if state == Reading::Going && self.pause_requested {
                     self.reading = Reading::UserPaused;
@@ -1150,6 +1326,24 @@ impl EventLogs {
                 }
                 cx.notify();
             }
+            LogUpdate::Publishers(result) => {
+                self.publishers = Loadable::from(result.map(Arc::<[Arc<str>]>::from));
+                if let Some(dialog) = self.filter_dialog.as_ref().and_then(WeakEntity::upgrade) {
+                    let publishers = self.publishers.clone();
+                    dialog.update(cx, |d, cx| d.set_publishers(publishers, cx));
+                }
+                cx.notify();
+            }
+            LogUpdate::PublisherDetails { source, details } => {
+                let loadable = Loadable::from(details.map(Arc::new));
+                self.publisher_details.insert(source.clone(), loadable.clone());
+                if self.wanted_source.as_ref() == Some(&source)
+                    && let Some(dialog) = self.filter_dialog.as_ref().and_then(WeakEntity::upgrade)
+                {
+                    dialog.update(cx, |d, cx| d.set_source_details(source, loadable, cx));
+                }
+                cx.notify();
+            }
         }
     }
 
@@ -1182,7 +1376,7 @@ impl EventLogs {
 
     fn empty_state(&self) -> words::EmptyState {
         let is_on = self.open_info().map(|info| info.is_on);
-        words::empty_state(self.open_log.is_some(), &self.reading, is_on, self.unreadable)
+        words::empty_state(self.open_log.is_some(), &self.reading, is_on, self.unreadable, self.is_filtered())
     }
 
     /// Left side of the window status bar while this tab is shown.
@@ -1220,7 +1414,12 @@ impl EventLogs {
         } else {
             lines.last().map(|line| line.time)
         };
-        let mut parts = vec![(words::status_events(lines.len(), total, since), false)];
+        let count_text = if self.is_filtered() {
+            words::status_matching(lines.len(), since)
+        } else {
+            words::status_events(lines.len(), total, since)
+        };
+        let mut parts = vec![(count_text, false)];
         if self.unreadable > 0 {
             parts.push((words::status_unreadable(self.unreadable), false));
         }
@@ -1243,6 +1442,7 @@ impl EventLogs {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let infos = self.infos.clone();
+        let filtered = self.filtered_logs.clone();
         let query = self.filter.read(cx).value();
         let has_tree_rows = self.tree.read(cx).entry(0).is_some();
 
@@ -1259,7 +1459,9 @@ impl EventLogs {
         let nothing = nothing.map(|message| div().p_3().text_sm().text_color(muted).child(message));
         let tree_body = v_flex().flex_1().min_h_0().w_full().children(nothing).child(
             div().id("event-logs-tree").aria_label(words::LOGS_TREE).flex_1().min_h_0().w_full().child(
-                tree_view(&self.tree, move |ix, entry, _, _, cx| tree::render_item(ix, entry, &infos, cx)),
+                tree_view(&self.tree, move |ix, entry, _, _, cx| {
+                    tree::render_item(ix, entry, &infos, &filtered, cx)
+                }),
             ),
         );
 
@@ -1355,6 +1557,17 @@ impl EventLogs {
                 columns::fill_group_menu(menu, group_by, has_groups, view.clone())
             });
 
+        let filter_button = self.open_log.as_ref().map(|_| {
+            Button::new("event-filter")
+                .debug_selector(|| "event-filter".into())
+                .outline()
+                .xsmall()
+                .icon(icons::FILTER)
+                .label(words::FILTER)
+                .accessibility_label(words::FILTER)
+                .on_click(cx.listener(|this, _, window, cx| this.open_filter_dialog(window, cx)))
+        });
+
         let pause_resume = self.open_log.as_ref().and_then(|_| match self.reading {
             Reading::Going => Some(
                 Button::new("pause-reading")
@@ -1389,16 +1602,30 @@ impl EventLogs {
             .child(columns_button)
             .child(sort_button)
             .child(group_button)
+            .children(filter_button)
             .child(div().flex_1())
             .children(pause_resume)
+    }
+
+    fn render_filter_strip(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let log = self.open_log.as_ref()?;
+        let entry = self.filters.get(log)?;
+        let details = match entry.query.as_ref() {
+            Query::Fields(f) if f.sources.len() == 1 => {
+                self.publisher_details.get(f.sources[0].as_str()).and_then(Loadable::ready).map(Arc::as_ref)
+            }
+            _ => None,
+        };
+        Some(filter_bar::render_strip(&entry.query, entry.refused.as_deref(), details, cx.weak_entity(), cx))
     }
 
     fn render_banners(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let lines_len = self.table.read(cx).delegate().lines().len();
         let is_on = self.open_info().map(|info| info.is_on);
+        let total = (!self.is_filtered()).then(|| self.open_total()).flatten();
         let banners = words::banners(
             lines_len,
-            self.open_total(),
+            total,
             &self.reading,
             is_on,
             self.open_kind.is_direct(),
@@ -1518,6 +1745,7 @@ impl Render for EventLogs {
                     .min_w_0()
                     .h_full()
                     .child(self.render_list_bar(cx))
+                    .children(self.render_filter_strip(cx))
                     .child(self.render_banners(cx))
                     .child(div().flex_1().min_h_0().w_full().child(main)),
             )

@@ -216,6 +216,11 @@ Every column of the same five logs (`rsvc-probe --logs columns <log>`), 2026-12-
 0.9 s for 26,371 events, against 0.6 s with the usual ones, and ordering them in groups 35 ms. The names of task, operational code and keywords depend on the number and version of
 the event too, not only on its source: the same code can have a name in one event and none in another.
 
+Sixteen filters on the same five logs (`rsvc-probe --logs filters <log>`), 2026-12-27, against the same choice made on every event of `Get-WinEvent`: the same events in all the 80
+comparisons. They are levels, ID with ranges and exclusions, one source and more, task, keywords, user by name and by SID, computer, last day, a range of dates, and many together. In
+48 of them events were found; in the other 32 neither finds any. A question written as XML was tried by hand, on one log. The slowest filter takes 0.5 s, on 26,378 events. The names of the 1,178 sources take 16 ms, and the tasks and keywords of
+one at most 0.1 s: the 10.8 s above were for all of them, which the filter never needs.
+
 What a normal user, without administrator rights, can do according to the permissions of each log and to the reads done:
 
 | Log | On | Read | Write |
@@ -258,6 +263,12 @@ service or a task stays only there. The details keep what they have, plus "Show 
 - **Columns, order, groups.** The columns beyond the usual ones are read only if one is shown, or orders or groups the list. While the log is being read the lines stay in their
   order of arrival, and are ordered at the end, or when the user pauses. The columns chosen are [remembered](decisions.md), the order and the groups are not.
 - **Filter**: time, level, source, number (also ranges and exclusions), task, keywords, user, computer; or the question written by hand, as XML. It can be saved as a view.
+  - The numbers are written as in Windows: `1, 3, 5-99, -76`. A mistake is told next to its field, and "Apply" stays off.
+  - The tasks, and the keywords beyond the usual ones, belong to a source: they are offered when only one is chosen.
+  - The XML tab shows the question made from the fields, with the times already in UTC. "Edit by hand" takes it from there, and the fields are no longer used.
+  - A user written by name becomes a SID before Windows gets the question. In the XML only the SID works, and the app says so.
+  - Each log keeps its filter until the app closes. It is always written above the list, and marked in the tree. If it cannot be used the whole log is shown, with the reason.
+  - In the XML only the open log can be named, until there are the views.
 - **Find** looks for a text in the sentences too. It takes long on a large log, so it shows how far it is and can be stopped.
 - New events do not move the list under the pointer: a line says how many there are, and shows them when pressed, as Windows does.
 - A log that needs the permission has the button "Show with administrator rights". The app never asks by itself.

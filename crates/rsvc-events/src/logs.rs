@@ -3,14 +3,18 @@
 
 use crate::xml::{self, FormattedNames};
 use rsvc_core::{
+    event_filter::{
+        self, KeywordDef, MAX_PUBLISHER_ITEMS, MAX_PUBLISHERS, Query, SourceDetails, TaskCategory,
+    },
     log_event::{
-        EventRead, MAX_VALUE_CHARS, clean_inline, clean_multiline, format_keywords, format_opcode,
+        EventRead, EventTime, MAX_VALUE_CHARS, clean_inline, clean_multiline, format_keywords, format_opcode,
         format_task,
     },
     logs::{
         Block, EventLine, Level, LogInfo, LogKind, LogName, LogSource, MoreFields, Sentence, clean_sentence,
     },
     source::{Problem, SourceError},
+    text::fold,
     time::LocalTime,
 };
 use rsvc_platform::{
@@ -144,16 +148,45 @@ impl LogSource for WindowsLogs {
     }
 
     fn open(&mut self, log: &LogName, kind: LogKind) -> Result<(), SourceError> {
-        self.open_more(log, kind, false)
+        self.open_query(log, kind, false, None)
     }
 
     fn open_more(&mut self, log: &LogName, kind: LogKind, more: bool) -> Result<(), SourceError> {
-        self.open_log = None;
-        self.channel = None;
+        self.open_query(log, kind, more, None)
+    }
+
+    fn open_query(
+        &mut self,
+        log: &LogName,
+        kind: LogKind,
+        more: bool,
+        query: Option<&Query>,
+    ) -> Result<(), SourceError> {
+        let query_xml = match query {
+            None => None,
+            Some(Query::Fields(filter)) if filter.is_empty() => None,
+            Some(Query::Fields(filter)) => {
+                let xml = filter
+                    .to_xml_resolved(
+                        log,
+                        |local| EventTime { time: clock::local_to_utc(local.time), second: local.second },
+                        resolve_user_to_sid,
+                    )
+                    .map_err(|reason| SourceError::InvalidQuery(reason.into()))?;
+                Some(xml)
+            }
+            Some(Query::Xml(xml)) => {
+                xml::validate_query_xml(xml, log)
+                    .map_err(|error| SourceError::InvalidQuery(error.to_string().into()))?;
+                Some(xml.clone())
+            }
+        };
+        // Open before replacing `self.channel` so a refused filter never drops the open log.
+        let channel = Channel::open(&log.0, kind, more, query_xml.as_deref())?;
         self.sources.clear();
         self.users.clear();
         self.texts.clear();
-        self.channel = Some(Channel::open(&log.0, kind, more)?);
+        self.channel = Some(channel);
         self.open_log = Some(log.clone());
         Ok(())
     }
@@ -241,6 +274,53 @@ impl LogSource for WindowsLogs {
         }
         Ok(mapped)
     }
+
+    fn publishers(&mut self) -> Result<Vec<Arc<str>>, SourceError> {
+        let mut names: Vec<String> = event_lines::publishers()?
+            .into_iter()
+            .map(|name| clean_inline(&name, MAX_VALUE_CHARS))
+            .filter(|name| !name.is_empty())
+            .collect();
+        names.sort_by(|a, b| fold(a).cmp(&fold(b)).then_with(|| a.cmp(b)));
+        names.dedup();
+        names.truncate(MAX_PUBLISHERS);
+        Ok(names.into_iter().map(Arc::<str>::from).collect())
+    }
+
+    fn publisher_details(&mut self, source: &str) -> Result<SourceDetails, SourceError> {
+        let raw = event_lines::publisher_details(source)?;
+        let mut tasks = Vec::new();
+        for item in raw.tasks {
+            let name = clean_inline(&item.name, MAX_VALUE_CHARS);
+            if !name.is_empty() && !tasks.iter().any(|t: &TaskCategory| t.value == item.value) {
+                tasks.push(TaskCategory { value: item.value, name: name.into() });
+                if tasks.len() >= MAX_PUBLISHER_ITEMS {
+                    break;
+                }
+            }
+        }
+        tasks.sort_by(|a, b| fold(&a.name).cmp(&fold(&b.name)).then_with(|| a.value.cmp(&b.value)));
+
+        let mut keywords = Vec::new();
+        for item in raw.keywords {
+            let name = clean_inline(&item.name, MAX_VALUE_CHARS);
+            if !name.is_empty() && !keywords.iter().any(|k: &KeywordDef| k.mask == item.mask) {
+                keywords.push(KeywordDef { mask: item.mask, name: name.into() });
+                if keywords.len() >= MAX_PUBLISHER_ITEMS {
+                    break;
+                }
+            }
+        }
+        keywords.sort_by(|a, b| fold(&a.name).cmp(&fold(&b.name)).then_with(|| a.mask.cmp(&b.mask)));
+        Ok(SourceDetails { tasks, keywords })
+    }
+}
+
+fn resolve_user_to_sid(user: &str) -> Result<String, String> {
+    if let Some(sid) = event_filter::normalize_sid(user) {
+        return Ok(sid);
+    }
+    account::find_identifier(user).ok_or_else(|| format!("Unknown user: {user}."))
 }
 
 fn not_open() -> SourceError {
@@ -395,5 +475,40 @@ mod tests {
             }
         }
         assert!(compared > 0, "expected at least one readable System event");
+    }
+
+    #[test]
+    fn filter_information_on_system_returns_only_information() {
+        use rsvc_core::event_filter::{Filter, FilterLevel};
+
+        let mut logs = WindowsLogs::default();
+        let system = LogName("System".into());
+        let query = Query::Fields(Filter { levels: vec![FilterLevel::Information], ..Default::default() });
+        logs.open_query(&system, LogKind::Admin, false, Some(&query)).unwrap();
+        let block = logs.next(50).unwrap();
+        assert!(!block.lines.is_empty(), "System should have Information events");
+        assert!(
+            block.lines.iter().all(|line| line.level == Level::Information),
+            "every returned event must be Information: {:?}",
+            block.lines.iter().map(|l| l.level).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn invalid_xml_filter_is_refused_with_a_reason() {
+        let mut logs = WindowsLogs::default();
+        let system = LogName("System".into());
+        let bad = Query::Xml(
+            concat!(
+                "<QueryList><Query Id=\"0\" Path=\"System\">",
+                "<Select Path=\"System\">*[System[</Select></Query></QueryList>",
+            )
+            .into(),
+        );
+        let result = logs.open_query(&system, LogKind::Admin, false, Some(&bad));
+        assert!(
+            matches!(result, Err(SourceError::InvalidQuery(ref reason)) if !reason.is_empty()),
+            "expected InvalidQuery with reason, got {result:?}"
+        );
     }
 }

@@ -1,6 +1,7 @@
 //! Every word of the Event logs tab, and the rules that turn the state of a log into what the user reads.
 
 use rsvc_core::{
+    event_filter::{Query, SourceDetails},
     event_view::{EventColumn, EventSort},
     log_event::{FIELD_ID, FIELD_LEVEL, FIELD_LOG, FIELD_RECORD_NUMBER, FIELD_SOURCE, FIELD_TIME},
     logs::{EventLine, LogInfo, LogName, Sentence},
@@ -81,6 +82,75 @@ pub const BINARY_DATA: &str = "Binary data";
 pub const EVENT_GONE: &str = "This event is no longer in the log.";
 pub const COPY_READING: &str = "Reading the events to copy…";
 
+pub const FILTER: &str = "Filter";
+pub const FILTER_TAB: &str = "Filter";
+pub const XML_TAB: &str = "XML";
+pub const APPLY: &str = "Apply";
+pub const CANCEL: &str = "Cancel";
+pub const CLEAR: &str = "Clear";
+pub const EDIT: &str = "Edit";
+pub const CLEAR_FILTER: &str = "Clear filter";
+
+pub const LOGGED: &str = "Logged";
+pub const LOGGED_ANY: &str = "Any time";
+pub const LOGGED_HOUR: &str = "Last hour";
+pub const LOGGED_12H: &str = "Last 12 hours";
+pub const LOGGED_24H: &str = "Last 24 hours";
+pub const LOGGED_7D: &str = "Last 7 days";
+pub const LOGGED_30D: &str = "Last 30 days";
+pub const LOGGED_CUSTOM: &str = "Custom range";
+pub const FROM: &str = "From";
+pub const TO: &str = "To";
+pub const FIRST_EVENT: &str = "First event";
+pub const LAST_EVENT: &str = "Last event";
+pub const DATE_EXAMPLE: &str = "2026-12-27";
+pub const TIME_EXAMPLE: &str = "00:00:00";
+pub const FROM_DATE_A11Y: &str = "From date";
+pub const FROM_TIME_A11Y: &str = "From time";
+pub const TO_DATE_A11Y: &str = "To date";
+pub const TO_TIME_A11Y: &str = "To time";
+
+pub const LEVEL: &str = "Level";
+pub const SOURCES: &str = "Sources";
+pub const FIND_OR_TYPE_SOURCE: &str = "Find or type a source…";
+pub const ADD_SOURCE: &str = "Add";
+pub const NO_MATCHING_SOURCES: &str = "No source matches the search.";
+pub const SOURCES_UNREADABLE: &str =
+    "The list of sources could not be read. You can still type a source name.";
+pub const EVENT_IDS: &str = "Event IDs";
+pub const EVENT_IDS_EXAMPLE: &str = "1, 3, 5-99, -76";
+pub const TASK_CATEGORIES: &str = "Task categories";
+pub const TASKS_NEED_ONE_SOURCE: &str = "Choose one source to filter by task category.";
+pub const NO_TASKS: &str = "This source declares no task categories.";
+pub const DETAILS_UNREADABLE: &str = "Task categories and keywords of this source could not be read.";
+pub const KEYWORDS: &str = "Keywords";
+pub const KEYWORDS_HINT: &str = "One matching keyword is enough for an event to pass.";
+pub const USER: &str = "User";
+pub const USERS_EXAMPLE: &str = "Names or SIDs, separated by commas";
+pub const COMPUTERS: &str = "Computers";
+pub const COMPUTERS_EXAMPLE: &str = "Computer names, separated by commas";
+
+pub const EDIT_BY_HAND: &str = "Edit by hand";
+pub const BACK_TO_FIELDS: &str = "Back to the fields";
+pub const CONFIRM_EDIT_XML: &str =
+    "Editing the XML by hand stops using the Filter tab. Changes to the fields will no longer be used.";
+pub const EDIT_XML_ACTION: &str = "Edit XML";
+pub const CONFIRM_BACK_TO_FIELDS: &str = "Going back to the fields will lose what you wrote in the XML.";
+pub const DISCARD_XML_ACTION: &str = "Discard XML";
+pub const XML_MANUAL_NOTICE: &str = concat!(
+    "This filter is edited in XML. ",
+    "Switch to the XML tab and choose “Back to the fields” to use these fields again.",
+);
+pub const XML_USER_SID_NOTE: &str = "User names become their SID when the filter is applied.";
+pub const XML_TIME_UTC_NOTE: &str = "Here dates and times are in UTC, as Windows wants them.";
+pub const XML_NAMES_NOTE: &str =
+    "In XML a user has to be written as a SID, such as S-1-5-18: with a name nothing is found.";
+pub const XML_QUERY_A11Y: &str = "Filter query in XML";
+
+pub const FILTERED_XML: &str = "Filtered by a query in XML";
+pub const NO_EVENT_MATCHES: &str = "No event matches the filter.";
+pub const FILTERED_A11Y: &str = "filtered";
+
 /// What is shown when there are no event lines in the table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EmptyState {
@@ -89,6 +159,7 @@ pub enum EmptyState {
     Paused,
     EmptyOn,
     EmptyOff,
+    NoMatch,
     /// It has events, but none could be read.
     AllUnreadable,
     Denied,
@@ -103,6 +174,7 @@ impl EmptyState {
             Self::Paused => READING_PAUSED,
             Self::EmptyOn => EMPTY_ON,
             Self::EmptyOff => EMPTY_OFF,
+            Self::NoMatch => NO_EVENT_MATCHES,
             Self::AllUnreadable => ALL_UNREADABLE,
             Self::Denied => ACCESS_DENIED,
             Self::Failed(message) => message,
@@ -125,6 +197,7 @@ pub fn empty_state(
     reading: &Reading,
     is_on: Option<bool>,
     unreadable_count: usize,
+    is_filtered: bool,
 ) -> EmptyState {
     if !has_log {
         return EmptyState::NoLog;
@@ -135,6 +208,8 @@ pub fn empty_state(
         Reading::Paused | Reading::Ended => {
             if unreadable_count > 0 {
                 EmptyState::AllUnreadable
+            } else if is_filtered {
+                EmptyState::NoMatch
             } else if is_on == Some(false) {
                 EmptyState::EmptyOff
             } else {
@@ -296,6 +371,34 @@ pub fn status_events(read: usize, total: Option<u64>, since: Option<LocalTime>) 
     }
 }
 
+pub fn status_matching(read: usize, since: Option<LocalTime>) -> String {
+    let count =
+        if read == 1 { "1 event matches".into() } else { format!("{} events match", number(read as u64)) };
+    match since {
+        Some(since) => format!("{count} since {}", date(since)),
+        None => count,
+    }
+}
+
+pub fn filter_dialog_title(log: &LogName) -> String {
+    format!("Filter {}", log.0)
+}
+
+pub fn filter_strip_summary(query: &Query, details: Option<&SourceDetails>) -> String {
+    match query {
+        Query::Fields(filter) => format!("Filtered: {}", filter.summary_with(details)),
+        Query::Xml(_) => FILTERED_XML.into(),
+    }
+}
+
+pub fn filter_refused(reason: &str) -> String {
+    format!("Every event is shown, because this filter cannot be used. {reason}")
+}
+
+pub fn remove_source_a11y(name: &str) -> String {
+    format!("Remove source {name}")
+}
+
 pub fn status_unreadable(count: usize) -> String {
     format!("{} unreadable", number(count as u64))
 }
@@ -344,9 +447,13 @@ pub fn copy_result(copied: usize, unreadable: usize) -> String {
     }
 }
 
-/// Accessible name of a leaf in the tree of logs: includes "off", "access denied", or the event count.
-pub fn tree_leaf_a11y(label: &str, info: Option<&Loadable<LogInfo>>) -> String {
+/// Accessible name of a leaf in the tree of logs: includes "filtered", "off", "access denied", or the event
+/// count.
+pub fn tree_leaf_a11y(label: &str, info: Option<&Loadable<LogInfo>>, is_filtered: bool) -> String {
     let mut parts = vec![label.to_owned()];
+    if is_filtered {
+        parts.push(FILTERED_A11Y.into());
+    }
     match info {
         Some(Loadable::Denied) => parts.push("access denied".into()),
         Some(Loadable::Ready(info)) => {
@@ -412,14 +519,15 @@ mod tests {
     fn every_right_side_state_is_distinct() {
         let error = SourceError::Failed(Problem { code: 1722, message: "RPC unavailable.".into() });
         let states = [
-            empty_state(false, &Reading::Ended, None, 0),
-            empty_state(true, &Reading::Going, Some(true), 0),
-            empty_state(true, &Reading::UserPaused, Some(true), 0),
-            empty_state(true, &Reading::Ended, Some(true), 0),
-            empty_state(true, &Reading::Ended, Some(false), 0),
-            empty_state(true, &Reading::Ended, Some(true), 3),
-            empty_state(true, &Reading::Failed(SourceError::Denied), Some(true), 0),
-            empty_state(true, &Reading::Failed(error.clone()), Some(true), 0),
+            empty_state(false, &Reading::Ended, None, 0, false),
+            empty_state(true, &Reading::Going, Some(true), 0, false),
+            empty_state(true, &Reading::UserPaused, Some(true), 0, false),
+            empty_state(true, &Reading::Ended, Some(true), 0, false),
+            empty_state(true, &Reading::Ended, Some(false), 0, false),
+            empty_state(true, &Reading::Ended, Some(false), 0, true),
+            empty_state(true, &Reading::Ended, Some(true), 3, false),
+            empty_state(true, &Reading::Failed(SourceError::Denied), Some(true), 0, false),
+            empty_state(true, &Reading::Failed(error.clone()), Some(true), 0, false),
         ];
         let messages: Vec<&str> = states.iter().map(EmptyState::message).collect();
         for (i, a) in messages.iter().enumerate() {
@@ -429,8 +537,9 @@ mod tests {
                 }
             }
         }
-        assert_eq!(states[6].message(), ACCESS_DENIED);
-        assert!(states[7].message().contains("RPC unavailable. (error 1722)"));
+        assert_eq!(states[5].message(), NO_EVENT_MATCHES);
+        assert_eq!(states[7].message(), ACCESS_DENIED);
+        assert!(states[8].message().contains("RPC unavailable. (error 1722)"));
 
         let b = banners(100_000, None, &Reading::Paused, Some(false), false, false, 3);
         assert_eq!(b.off_with_events.as_deref(), Some(OFF_WITH_EVENTS));
@@ -471,28 +580,39 @@ mod tests {
         assert_eq!(status_events(12_397, Some(12_397), Some(since)), "12,397 events since 2026-05-26");
         assert_eq!(status_events(1, None, None), "1 event");
         assert_eq!(status_events(0, Some(0), None), "0 events");
+        assert_eq!(status_matching(320, Some(since)), "320 events match since 2026-05-26");
+        assert_eq!(status_matching(1, None), "1 event matches");
+        assert_eq!(status_matching(0, None), "0 events match");
     }
 
     #[test]
     fn tree_leaf_accessible_names_and_copy_messages() {
         use rsvc_core::logs::LogKind;
         let ready = |is_on, events| Loadable::Ready(LogInfo { kind: LogKind::Admin, is_on, events });
-        assert_eq!(tree_leaf_a11y("System", None), "System");
+        assert_eq!(tree_leaf_a11y("System", None, false), "System");
+        assert_eq!(tree_leaf_a11y("System", None, true), "System, filtered");
         assert_eq!(
-            tree_leaf_a11y("System", Some(&ready(true, Loadable::Ready(12_397)))),
+            tree_leaf_a11y("System", Some(&ready(true, Loadable::Ready(12_397))), false),
             "System, 12,397 events"
         );
-        assert_eq!(tree_leaf_a11y("System", Some(&ready(true, Loadable::Ready(1)))), "System, 1 event");
         assert_eq!(
-            tree_leaf_a11y("Security", Some(&ready(true, Loadable::Denied))),
+            tree_leaf_a11y("System", Some(&ready(true, Loadable::Ready(12_397))), true),
+            "System, filtered, 12,397 events"
+        );
+        assert_eq!(
+            tree_leaf_a11y("System", Some(&ready(true, Loadable::Ready(1))), false),
+            "System, 1 event"
+        );
+        assert_eq!(
+            tree_leaf_a11y("Security", Some(&ready(true, Loadable::Denied)), false),
             "Security, access denied"
         );
         assert_eq!(
-            tree_leaf_a11y("Operational", Some(&ready(false, Loadable::Ready(0)))),
+            tree_leaf_a11y("Operational", Some(&ready(false, Loadable::Ready(0))), false),
             "Operational, off, 0 events"
         );
         assert_eq!(
-            tree_leaf_a11y("Analytic", Some(&ready(false, Loadable::Denied))),
+            tree_leaf_a11y("Analytic", Some(&ready(false, Loadable::Denied)), false),
             "Analytic, off, access denied"
         );
 

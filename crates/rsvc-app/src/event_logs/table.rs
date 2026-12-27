@@ -6,7 +6,9 @@ use crate::event_logs::{
     words::{self, EmptyState},
 };
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, SelectionKey, Sizable as _, h_flex,
+    ActiveTheme as _, Icon, IconName, SelectionKey, Sizable as _,
+    button::Button,
+    h_flex,
     menu::{PopupMenu, PopupMenuItem},
     table::{Column, ColumnSort, TableDelegate, TableState},
     v_flex,
@@ -618,6 +620,18 @@ impl TableDelegate for EventTable {
             EmptyState::Failed(_) => (Some(Icon::new(IconName::TriangleAlert)), theme.danger),
             _ => (None, theme.muted_foreground),
         };
+        let clear = (self.empty == EmptyState::NoMatch).then(|| {
+            let view = self.view.clone();
+            Button::new("empty-clear-filter")
+                .debug_selector(|| "empty-clear-filter".into())
+                .outline()
+                .small()
+                .label(words::CLEAR_FILTER)
+                .accessibility_label(words::CLEAR_FILTER)
+                .on_click(move |_, window, cx| {
+                    view.update(cx, |this, cx| this.clear_filter(window, cx)).ok();
+                })
+        });
         v_flex()
             .size_full()
             .items_center()
@@ -632,6 +646,7 @@ impl TableDelegate for EventTable {
                     .text_color(color)
                     .child(self.empty.message().to_owned()),
             )
+            .children(clear)
     }
 
     fn render_td(

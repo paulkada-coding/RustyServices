@@ -131,7 +131,7 @@ impl<T> Field<T> {
 }
 
 /// Local date and time of an event, down to the second.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct EventTime {
     pub time: LocalTime,
     pub second: u8,

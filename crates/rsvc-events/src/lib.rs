@@ -4,6 +4,8 @@
 pub mod logs;
 mod xml;
 
+pub use xml::validate_query_xml;
+
 use rsvc_core::{
     events::{
         self, Event, LogState, Records, ServiceInLogs, crash_window, knows_service_event, knows_task_event,

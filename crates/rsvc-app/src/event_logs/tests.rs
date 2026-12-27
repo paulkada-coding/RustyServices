@@ -313,7 +313,7 @@ fn shows_names_before_infos_and_choosing_a_log_asks_for_it(cx: &mut TestAppConte
     let opened = test.opened_id(cx);
     assert!(matches!(
         test.log_requests.borrow().last(),
-        Some(LogRequest::Open { opened: id, log, kind: LogKind::Operational, more: false })
+        Some(LogRequest::Open { opened: id, log, kind: LogKind::Operational, more: false, query: None })
             if *id == opened && &*log.0 == "System"
     ));
     assert_eq!(test.empty_state(cx), words::EmptyState::Reading);

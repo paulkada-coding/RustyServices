@@ -28,6 +28,7 @@ icon_assets!(
         Hand,
         FileX,
         FolderOpen,
+        Funnel,
         KeyRound,
         List,
         ListTree,
@@ -70,6 +71,7 @@ pub const DELETE: IconName = IconName::Trash;
 pub const EDIT: IconName = IconName::Pencil;
 pub const EVENT_LOGS: IconName = IconName::FileText;
 pub const HISTORY: IconName = IconName::RotateCcwClock;
+pub const FILTER: IconName = IconName::Funnel;
 pub const FOLDER: IconName = IconName::FolderOpen;
 pub const LOCK: IconName = IconName::Lock;
 pub const NEW: IconName = IconName::Plus;
