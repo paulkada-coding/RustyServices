@@ -11,7 +11,7 @@ use gpui_kit::*;
 
 /// Under this width of the window the bar has only the icons.
 pub const NARROW_BELOW: Pixels = px(900.);
-pub const WIDE: Pixels = px(176.);
+pub const WIDE: Pixels = px(192.);
 pub const ICONS_ONLY: Pixels = px(52.);
 
 /// The height of a line.
@@ -43,7 +43,7 @@ impl Line {
             content.justify_center()
         } else {
             let count = self.count.map(|count| div().text_xs().text_color(color).child(count.to_string()));
-            content.child(div().flex_1().whitespace_nowrap().child(self.name)).children(count)
+            content.child(div().flex_1().min_w_0().whitespace_nowrap().child(self.name)).children(count)
         };
         let button = Button::new(id)
             .debug_selector(move || id.into())

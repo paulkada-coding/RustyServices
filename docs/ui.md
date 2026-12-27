@@ -26,7 +26,7 @@ This is the complete design. The buttons open a preview, but in the normal versi
 
 - **Each kind of entry has its tab**, a line of the bar on the left, with its icon, name and number. The line of the open tab has a small
   accent bar. "History" and "Settings" are at the bottom of the bar. In a window narrower than 900 px the bar has only the icons, 52 px
-  instead of 176, and the names appear under the pointer. A screen reader always says them, as tabs. Services have the columns Memory and CPU, tasks have Last run and Next run, startup apps have For
+  instead of 192, and the names appear under the pointer. A screen reader always says them, as tabs. Services have the columns Memory and CPU, tasks have Last run and Next run, startup apps have For
   (you or everyone) and Made by. Each tab keeps its own selection, order and width of the columns until the app closes; search, filter and
   view are the same for all.
 - During a search the number of each tab says how many of its entries match. If the open tab has none, the list says how many are in
