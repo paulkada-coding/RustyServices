@@ -131,6 +131,7 @@ says so.
 | 184 | 2026-12-27 | The favorites of the registry are those of `regedit` | Confirmed by the user. Two lists would never agree |
 | 185 | 2026-12-27 | The two read-only parts of the registry are done now. When to do the changes is decided after them | Confirmed by the user. Reading cannot do damage, and helps to understand services and startup apps |
 | 186 | 2026-12-27 | The tests that make an invented registry inside a temporary key of the user run only on GitHub. Elsewhere `cargo test` lists them as ignored | Confirmed by the user: nothing is written in the registry of a real PC, not even as a test |
+| 187 | 2026-12-27 | Find and export in the registry go through the links, as Windows does, except in a circle. A deletion does not | Follows from 92. The design said no, but then the exported files had less than those of `regedit`. To be confirmed by the user |
 
 ## Open questions
 

@@ -172,8 +172,8 @@ Targets: a key under 50 ms, `Interface` under 500 ms while the window stays smoo
 
 - **64 and 32 bits.** `regedit` shows the view of 64 bits, where that of the 32-bit programs is the key `WOW6432Node`. The app does the same: `SOFTWARE` has 28 keys, and 15 seen from a 32-bit program. On a
   key that has its double, "Go to the 32-bit one" and back.
-- **Links.** 87 keys lead elsewhere, such as `WOW6432Node\AppID` inside the classes. They open like any key, and say where they go. Find, export and a deletion do not go through a link: otherwise the same
-  keys would be found twice, and a deletion would empty another place. Deleting a link removes the link.
+- **Links.** 87 keys lead elsewhere, such as `WOW6432Node\AppID` inside the classes. They open like any key, and say where they go. Find and export go through a link, because Windows does ([decision 187](decisions.md)): only one that leads back to a key above it, or that was already
+  followed on the same path, is left out, and counted. A deletion does not go through: it would empty another place. Deleting a link removes the link.
 - **`HKEY_CLASSES_ROOT` is not a place**: Windows makes it from the classes of the PC and those of the user (4,026 and 636 here). `regedit` does not say which. The app says for each key and value where it is really written, and a change
   names the real place, because it decides [who can make it](#who-makes-a-change).
 - `HKEY_CURRENT_USER` is `HKEY_USERS\` and the identifier of the user of the app, never of who answered the permission prompt.
@@ -284,9 +284,9 @@ price of having the tool.
 | Any program writes in `HKEY_CURRENT_USER` a name or a text made to deceive | Shown as text, in one line. Control and invisible characters, and those that reverse the order, appear as visible signs (`␀`, `‹202E›`), not removed: here who looks must see them |
 | A name with a zero character inside, which the usual functions cannot open: a known way to hide | Shown, with the sign and a warning. Like `regedit`, part 1 does not open it |
 | Text that Windows would take from a library, or a path in a value | Never resolved, never opened, never run. A path on the network is only text |
-| Very long or very many data | A value over 1 MB is read only if asked; at most 200,000 keys or values for one key, then "there are more". A search stops at 10,000 results |
+| Very long or very many data | A value over 1 MB is read only if asked, by a search or by an export, up to 64 MB; at most 200,000 keys or values for one key, then "there are more". A search stops at 10,000 results |
 | Data that lies about its kind or length | The length that Windows gives counts, never a final zero that may not be there |
-| A circle of links | Links are not followed by what walks through the keys; at most 512 levels, which is the limit of Windows |
+| A circle of links | A link that leads back to a key above it, or already followed on the same path, is not followed again; at most 512 levels, which is the limit of Windows |
 | A key that never answers, on another PC | Its worker waits, the rest goes on, and the tab says so |
 | Exported files with secrets | The preview of the export says that every program of the user can read the file |
 | What the user looked at | Not in the history nor in the logs. Only the last key, to open there again; it can be turned off |
@@ -345,6 +345,14 @@ pub trait RegistrySource {
 
 Part 1 was compared with Windows on 12 branches, about 129,000 keys and 197,000 values, through a second reader written apart: 11 are identical. In `Services` the only difference is
 `ADOVMPPackage\Final`, whose values can be read but whose keys cannot be listed: the tab shows the values, and says that the rest is denied.
+
+Part 2, so far: find, export, bytes, resource lists and the favorites are in the tab. Still missing: "Export everything", permissions, print, second window, what is remembered, export from the command line.
+
+- **Export**: compared with `reg export` on 8 branches, up to 26 MB: 7 are identical byte by byte. In `Services` the app also writes the values of the key that Windows leaves out because it cannot list it all.
+- **Find**: the same number of results as `reg query /f` in 9 searches on 3 branches.
+- **Not compared yet**: the format of Windows 9x, the text, and texts that already have the line breaks of Windows inside.
+
+How Windows writes a text in a `.reg`, seen on about 770 unusual values: always as text, up to the first zero, without an odd byte at the end, and with a line feed alone turned into the line break of Windows.
 
 The first two are the read-only half. The order with respect to the other milestones is a [choice](#choices). M9 is finished only with all of them: at the end each line of the [complete list](#what-regedit-does) is tried next to `regedit`.
 
