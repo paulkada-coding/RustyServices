@@ -23,5 +23,6 @@ pub mod task_draft;
 mod task_plan;
 pub mod text;
 pub mod time;
+pub mod update;
 pub mod view;
 pub mod words;

@@ -85,6 +85,8 @@ fn open_with_columns(
         save_columns,
         can_change: true,
         replace: Arc::new(|_| Ok(Replacement::Off)),
+        updates: None,
+        is_new: false,
     };
     let mut main_view = None;
     let (_, cx) = cx.add_window_view(|window, cx| {

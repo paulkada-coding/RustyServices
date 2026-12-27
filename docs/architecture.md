@@ -37,9 +37,9 @@ Three rules hold everywhere:
 | `rsvc-tasks` | Reads and changes tasks through the Task Scheduler COM API | allowed |
 | `rsvc-startup` | Reads the [startup apps](startup.md) from the registry, the folders and the packages, and turns them on and off | denied |
 | `rsvc-events` | Reads from the logs of Windows [what went wrong](events.md) with the selected service or task | denied |
-| `rsvc-platform` | Reading the logs, error messages, clock, account names, opening the Windows consoles, memory and CPU of the processes, what opens in place of the consoles, the only window, file signatures, named pipe, elevation, the questions of the helper to the user | allowed |
-| `rsvc-engine` | Workers, refresh schedule, snapshots, change history | denied |
-| `rsvc-helper` | Elevated executable: receives, checks and executes commands | denied |
+| `rsvc-platform` | Reading the logs, error messages, clock, account names, opening the Windows consoles, memory and CPU of the processes, what opens in place of the consoles, the only window, file signatures, named pipe, elevation, the questions of the helper to the user, download, signature and installation of a [new version](updates.md) | allowed |
+| `rsvc-engine` | Workers, refresh schedule, snapshots, change history, search for new versions | denied |
+| `rsvc-helper` | Elevated executable: receives, checks and executes commands, installs a new version | denied |
 | `rsvc-app` | GPUI interface | denied |
 | `rsvc-launcher` | Started by Windows instead of `mmc.exe`, [if the user wants](security.md#replacing-the-windows-consoles): opens the app or passes the request on | denied |
 

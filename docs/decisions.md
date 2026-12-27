@@ -124,10 +124,17 @@ says so.
 | 127 | 2026-12-27 | The second part of M6 also has the properties of a log (read-only), the choice and copy of several events, pause, every column, all groups open or closed, one event in a larger window | Confirmed by the user. They are in the texts of the Event Viewer and were missing from the list |
 | 128 | 2026-12-27 | The columns of the tab, with their order and width, are kept in `%LOCALAPPDATA%\RustyServices\event-columns.txt`. Order and groups are not | Windows remembers them too. A missing or damaged file means the usual columns. An order or a group of yesterday would make the next log look wrong |
 | 129 | 2026-12-27 | Next to a click on the header there is a menu "Sort by", and a new column goes before the sentence. Hiding the column of the order puts back the newest first | The header needs the mouse; Windows has the menu too. After the sentence, which is wide, a new column would be out of sight, and so would be an order without its column |
+| 160 | 2026-12-26 | A version is published only by the workflow "Release", which builds the installer once and does every test on that file | Asked by the user: an update must not come out before its tests. Checking old results would leave out a file built again later |
+| 161 | 2026-12-26 | The app looks for new versions by itself, downloads and checks them, and installs only after a click and the permission of Windows. It can be turned off | Confirmed by the user. Without the click something with full rights would always have to be running |
+| 162 | 2026-12-26 | The new versions are signed with a key of the project, on GitHub, with a copy kept by the owner | Confirmed by the user. It protects the updates also without a certificate, which Windows needs for its own warnings |
+| 163 | 2026-12-26 | The first version comes out without a certificate. SignPath is asked after it | Confirmed by the user. SignPath wants a project that is already released |
+| 164 | 2026-12-26 | The helper has a second task, installing a signed update, and does only that when it is started for it | Something with administrator rights has to check the file, or another program could change it between the check and the start |
+| 165 | 2026-12-27 | No approval on GitHub at the end of the tests: starting "Release" is the decision to publish | Asked by the user, to make a release simpler. A failed or missing test still stops it, and the key is only for `main` |
+| 166 | 2026-12-27 | The first version published is 0.1.1, not 0.1.0 | Chosen by the user: 0.1.0 was already installed on a PC from a test build, and with the same number it would not update itself |
 
 ## Open questions
 
 | Question | Proposal | Needed by |
 |---|---|---|
-| **Code signing**: which certificate, and at what cost | SignPath Foundation, free; otherwise Certum ([comparison](distribution.md#signature)) | M3 |
+| **Code signing**: which certificate, and at what cost | SignPath Foundation, free; otherwise Certum ([comparison](distribution.md#signature)). To be asked after the first release (163) | After 0.1.1 |
 | **Tasks that only administrators can see**: show them while unlocked? | First count them in a virtual machine and on a real PC. If they are few or only of Windows, just say that some can be missing; otherwise names first, and the rest only for the selected one | After M3 |

@@ -1,7 +1,8 @@
 # Distribution
 
 **Status:** the installer passes its [test](https://github.com/paulkada-coding/RustyServices/actions/runs/51608269990) on Windows Server 2025 (2026-12-24, 7.6 MB). It has
-not been tried by hand with its pages; silently it installs on Windows 11 too. Nothing is published: that needs the signature.
+not been tried by hand with its pages; silently it installs on Windows 11 too. The first release is 0.1.1, without a certificate.
+How a version is published, and how the app updates itself, is in [Updates](updates.md).
 
 ## Installer
 
@@ -12,10 +13,10 @@ Made with [Inno Setup](https://jrsoftware.org/isinfo.php): `tools/installer`.
 - Three programs (`rsvc-app.exe`, `rsvc-helper.exe` and `rsvc-launcher.exe`), the license, and the licenses of the libraries that are inside them. Nothing
   starts by itself: no service, no task, no startup entry.
 - The programs hold the C library they need (`.cargo/config.toml`), so a new Windows needs nothing else.
-- A new version installs over the old one, closing the app if it is open.
+- A new version installs over the old one, closing the app if it is open. The app can also [do it by itself](updates.md).
 - Uninstalling first gives the [consoles](security.md#replacing-the-windows-consoles) back to Windows, if the app was in their place.
-- Uninstalling removes everything except the history of the changes (`%LOCALAPPDATA%\RustyServices`), which belongs to each user and is
-  needed to know what was changed.
+- Uninstalling removes everything except what belongs to each user in `%LOCALAPPDATA%\RustyServices`: the history of the changes, needed to know what was changed, and
+  the columns chosen for the events.
 
 To build it, on a PC with Inno Setup 6:
 
@@ -24,7 +25,7 @@ powershell -ExecutionPolicy Bypass -File tools\installer\build.ps1
 ```
 
 On GitHub, Actions > Installer > Run workflow builds it, and on that disposable virtual machine installs it, checks that a normal
-user cannot replace its files, installs it again over itself with the app open, and removes it. It also puts the app in place of the
+user cannot replace its files, installs it again over itself with the app open, and removes it. On another machine it [updates it](updates.md#tests) to a later version. It also puts the app in place of the
 Windows consoles, opens every console, breaks the app on purpose, and checks that at the end everything is as before. All of it
 [passed](https://github.com/paulkada-coding/RustyServices/actions/runs/51776109123) on 2026-12-25, on Windows Server 2025, where there is no permission prompt.
 
@@ -43,5 +44,5 @@ Options for a single developer in the European Union, checked on 2026-12-24:
 | Certificate from another authority | 150-300 dollars a year | The holder | |
 | Azure Artifact Signing | About 10 dollars a month | The holder | Not available to single developers in the European Union |
 
-Proposal: ask SignPath, after a first release marked as a preview. If they refuse, Certum. The programs already have the product name
+Decided: the first release comes out without, then SignPath is asked. If they refuse, Certum. The programs already have the product name
 and version that SignPath requires.

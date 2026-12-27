@@ -41,6 +41,16 @@ const END_PATIENCE: Duration = Duration::from_secs(10);
 /// Second argument of the other program, after the name of the pipe: it does not end when nobody needs it. It is said only
 /// here, before the user gives the permission: no message can ask it later.
 pub const UNTIL_LOCKED: &str = "--until-locked";
+/// In the same place: it only installs a new version of the app, and accepts no change.
+pub const UPDATE: &str = "--update";
+
+/// What a new helper is started for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Start {
+    Change,
+    UntilLocked,
+    Update,
+}
 
 /// Started at the first change, and again if it went away because nobody needed it; or when the user asks for it, and then
 /// it stays.
@@ -72,7 +82,7 @@ impl ChangeSource for Helper {
         {
             return self.answer(channel);
         }
-        let mut channel = self.start(false)?;
+        let mut channel = self.start(Start::Change)?;
         if asks_user {
             let_others_come_forward();
         }
@@ -83,7 +93,7 @@ impl ChangeSource for Helper {
     fn unlock(&mut self) -> Result<(), ChangeError> {
         // It cannot be told to stay any more: a new one takes its place.
         self.lock();
-        self.channel = Some(self.start(true)?);
+        self.channel = Some(self.start(Start::UntilLocked)?);
         Ok(())
     }
 
@@ -109,13 +119,14 @@ impl Helper {
     }
 
     /// A new one, ready for the first request.
-    fn start(&mut self, until_locked: bool) -> Result<File, ChangeError> {
-        let (mut channel, process) = start(until_locked)?;
+    fn start(&mut self, what: Start) -> Result<File, ChangeError> {
+        let (mut channel, process) = open_helper(what)?;
         protocol::greet(&mut channel).map_err(not_sent)?;
         let watched = process.try_clone().map_err(not_sent)?;
         // SAFETY: the process handle is open.
         let id = unsafe { GetProcessId(HANDLE(process.as_raw_handle())) };
         self.process = Some(process);
+        let until_locked = what == Start::UntilLocked;
         (self.announce)(HelperEvent::Started(model::Helper { process: id, until_locked }));
         let announce = self.announce.clone();
         // It says when it ends, whoever made it end.
@@ -214,10 +225,13 @@ fn has_ended(process: &OwnedHandle, patience: u32) -> bool {
 }
 
 /// A new helper, to which nothing has been said yet. It returns when the user has answered the prompt.
-pub fn start(until_locked: bool) -> Result<(File, OwnedHandle), ChangeError> {
+pub fn open_helper(what: Start) -> Result<(File, OwnedHandle), ChangeError> {
     let listener = Listener::new().map_err(not_sent)?;
-    let argument =
-        if until_locked { format!("{} {UNTIL_LOCKED}", listener.name) } else { listener.name.clone() };
+    let argument = match what {
+        Start::Change => listener.name.clone(),
+        Start::UntilLocked => format!("{} {UNTIL_LOCKED}", listener.name),
+        Start::Update => format!("{} {UPDATE}", listener.name),
+    };
     let process = match ask_elevated(&argument).map_err(not_sent)? {
         Prompt::Accepted(process) => process,
         Prompt::Declined => return Err(ChangeError::Declined),

@@ -2,6 +2,8 @@
 
 #[path = "task_editor.rs"]
 mod task_editor;
+#[path = "updates.rs"]
+mod updates;
 
 use crate::{
     actions::{self, Action, Actions, Actor},
@@ -48,6 +50,7 @@ use rsvc_platform::{
 };
 use std::rc::Rc;
 use task_editor::TaskEditor;
+use updates::Updater;
 
 /// Above the dialogs, which have less than this: the window can be moved and closed while one is open.
 const TITLE_BAR_PRIORITY: usize = 1_000_000;
@@ -138,6 +141,7 @@ pub struct MainWindow {
     replace: Replace,
     /// Whether the app opens in place of the Windows consoles. `None`: not known.
     replacement: Option<Replacement>,
+    updates: Updater,
     /// The last change whose result the user has closed.
     closed_change: Option<u64>,
     _receiver: Task<()>,
@@ -157,6 +161,8 @@ impl MainWindow {
             save_columns,
             can_change,
             replace,
+            updates,
+            is_new,
         } = link;
         let event_logs = cx.new(|cx| {
             EventLogs::new(log_updates, send_log, open_page, load_columns, save_columns, window, cx)
@@ -199,6 +205,7 @@ impl MainWindow {
                 (this.send)(Request::Active(is_active));
             }),
         ];
+        let updates = Updater::new(updates, is_new, cx);
         let early = snapshots.try_recv().ok();
         let receiver = cx.spawn(async move |this, cx| {
             while let Ok(mut snapshot) = snapshots.recv().await {
@@ -231,6 +238,7 @@ impl MainWindow {
             can_change,
             replace,
             replacement: None,
+            updates,
             closed_change: None,
             _receiver: receiver,
             _subscriptions: subscriptions,
@@ -277,6 +285,7 @@ impl MainWindow {
         self.snapshot = snapshot;
         self.change_list(cx, |list, snapshot| list.update(snapshot));
         self.select_created(cx);
+        self.continue_update(cx);
         if let Some(preview) = self.preview.as_ref().and_then(WeakEntity::upgrade) {
             preview.update(cx, |preview, cx| {
                 preview.update(&self.snapshot);
@@ -890,8 +899,12 @@ impl MainWindow {
                                 view.update(cx, |this, cx| this.open_windows(kind, cx)).ok();
                             }))
                         });
-                        match replace {
+                        let menu = match replace {
                             Some(items) => items.into_iter().fold(menu.separator(), PopupMenu::item),
+                            None => menu,
+                        };
+                        match view.upgrade() {
+                            Some(this) => this.read(cx).update_items(&view, menu),
                             None => menu,
                         }
                     }),
@@ -1134,6 +1147,7 @@ impl MainWindow {
         parts.extend(changes.problem.as_ref().map(|problem| (text::history_problem(problem), true)));
         parts.extend(self.snapshot.own.problem.as_ref().map(|problem| (text::switch_problem(problem), true)));
         parts.extend(self.notice.clone().map(|notice| (notice, true)));
+        parts.extend(self.updates.status());
         let origins = &self.snapshot.origins_progress;
         if origins.stalled {
             parts.push((text::CHECKING_SLOW.into(), true));
@@ -1182,6 +1196,7 @@ impl Render for MainWindow {
             .accessibility_label(text::kind(self.kind(cx)));
         let details = self.details(cx).map(|details| self.render_details(details, cx).into_any_element());
         let last_change = history::render_last(&self.snapshot.changes, self.closed_change, cx);
+        let update = self.render_update(cx);
         let theme = cx.theme();
         let status_parts =
             if self.logs_shown { self.event_logs.read(cx).status(cx) } else { self.status(cx) };
@@ -1206,6 +1221,7 @@ impl Render for MainWindow {
             .text_xs()
             // A long message does not push away what is on the right.
             .child(h_flex().flex_1().min_w_0().gap_4().overflow_hidden().children(status))
+            .children(update)
             .child(status_bar::render(
                 &self.snapshot.own,
                 self.changes().running.is_some(),
@@ -1425,6 +1441,8 @@ mod tests {
             save_columns: Arc::new(|_| {}),
             can_change,
             replace: answer,
+            updates: None,
+            is_new: false,
         };
         // As in the real app: the dialogs live in the root of the window.
         let mut view = None;

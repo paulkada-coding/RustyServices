@@ -9,7 +9,7 @@ services, here every change shows its effects first and can be undone.
 
 > **Status: early development (M3).** The app lists the real services and scheduled tasks with their memory, CPU, origin and
 > details, and can hide what belongs to Windows. It previews changes, makes them after a
-> confirmation, and undoes them ([tests](docs/vm-tests.md)). There is nothing to download yet.
+> confirmation, and undoes them ([tests](docs/vm-tests.md)). The first version is 0.1.1: [download](https://github.com/paulkada-coding/RustyServices/releases/latest).
 
 ## What it will do
 
@@ -32,6 +32,7 @@ services, here every change shows its effects first and can be undone.
 | [Why it failed](docs/events.md) | What Windows recorded about a service or a task: what it reads, what it says, and what is not tested |
 | [Who uses the network](docs/network.md) | Design: the ports, the connections and the firewall, in a tab and in the details of a service |
 | [Distribution](docs/distribution.md) | Installer and code signing |
+| [Updates](docs/updates.md) | How a version is published, and how the app updates itself |
 | [Security](docs/security.md) | Elevation, helper process, protected services |
 | [Windows APIs](docs/windows-apis.md) | APIs used, measured costs, known pitfalls |
 | [Decisions](docs/decisions.md) | What was decided and why, open questions |

@@ -39,7 +39,10 @@ function Open-App {
     Wait-For 'the list is read' { Find-All '^Everything read at' } 240 | Out-Null
     Test-Front
 }
-function Test-Front { Wait-For 'the app is in front' { [Rsvc.Window]::GetForegroundWindow() -eq $script:window } 10 | Out-Null }
+function Test-Front {
+    try { Wait-For 'the app is in front' { [Rsvc.Window]::GetForegroundWindow() -eq $script:window } 10 | Out-Null }
+    catch { throw "$_ In front there is $(Get-Front)" }
+}
 function Get-Tab {
     foreach ($tab in (Find-All '^(Services|Scheduled tasks|Startup apps),')) {
         $state = $null
@@ -292,6 +295,8 @@ try {
         }
         . "$PSScriptRoot\hand-unlock.ps1"
         . "$PSScriptRoot\hand-startup.ps1"
+        # The last one: from here on the app is another version.
+        . "$PSScriptRoot\hand-update.ps1"
         return
     }
 

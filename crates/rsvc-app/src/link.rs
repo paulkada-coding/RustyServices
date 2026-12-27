@@ -1,14 +1,18 @@
 //! What connects the window to the engine. The tests replace it with invented data.
 
 use async_channel::Receiver;
+use rsvc_core::update::{Package, Reply, Seal};
 use rsvc_core::{model::Snapshot, source::Problem};
 use rsvc_engine::{
-    Engine, LogReader, LogRequest, LogUpdate, Request, Router, Sources, Timing, history::HistoryFile,
+    Engine, LogReader, LogRequest, LogUpdate, Request, Router, Sources, Timing,
+    history::HistoryFile,
+    updates::{self, Ask, Rhythm, UpdateSource, Updates},
 };
 use rsvc_platform::{
     browser::{self, Page},
     helper::Helper,
     replacement::{self, Consoles, Replacement},
+    update::{self, WindowsUpdates},
 };
 use rsvc_tasks::WindowsTasks;
 use std::{path::PathBuf, rc::Rc, sync::Arc};
@@ -43,6 +47,63 @@ pub struct Link {
     /// Otherwise the changes can only be previewed.
     pub can_change: bool,
     pub replace: Replace,
+    /// `None`: this copy cannot be updated, because it was not installed.
+    pub updates: Option<UpdateLink>,
+    /// This version has just taken the place of the previous one.
+    pub is_new: bool,
+}
+
+pub struct UpdateLink {
+    pub states: Receiver<Updates>,
+    /// Never waits.
+    pub ask: Rc<dyn Fn(Ask)>,
+    /// Opens the version that was just installed, and waits for its window.
+    pub open_new: Arc<dyn Fn() -> Result<(), Problem> + Send + Sync>,
+}
+
+impl UpdateLink {
+    fn to_windows() -> Self {
+        let (sender, states) = async_channel::unbounded();
+        let source = Source(WindowsUpdates::default());
+        let ask = updates::start(
+            source,
+            &data_folder(),
+            update::installed_version(),
+            Rhythm::default(),
+            move |state| {
+                // It fails only when the window is already closed.
+                let _ = sender.try_send(state);
+            },
+        );
+        let ask = Rc::new(move |what| {
+            // It fails only after an update, when there is nothing more to ask.
+            let _ = ask.send(what);
+        });
+        Self { states, ask, open_new: Arc::new(update::open_new) }
+    }
+}
+
+/// The engine does not know Windows, and Windows does not know the engine.
+struct Source(WindowsUpdates);
+
+impl Seal for Source {
+    fn is_ours(&self, text: &[u8], signature: &[u8]) -> bool {
+        self.0.is_ours(text, signature)
+    }
+
+    fn sha256(&self, bytes: &[u8]) -> Option<[u8; 32]> {
+        self.0.sha256(bytes)
+    }
+}
+
+impl UpdateSource for Source {
+    fn fetch(&mut self, address: &str, limit: usize) -> Result<Vec<u8>, Problem> {
+        self.0.fetch(address, limit)
+    }
+
+    fn install(&mut self, package: &Package) -> Result<Option<Reply>, Problem> {
+        self.0.install(package)
+    }
 }
 
 /// `%LOCALAPPDATA%\RustyServices`. Without that variable the path is not valid, and the history says so.
@@ -51,7 +112,7 @@ fn data_folder() -> PathBuf {
 }
 
 impl Link {
-    pub fn to_windows() -> Self {
+    pub fn to_windows(is_new: bool) -> Self {
         let (sender, snapshots) = async_channel::unbounded();
         let sources = Sources {
             services: Box::new(|| Box::new(rsvc_services::WindowsServices::default())),
@@ -91,6 +152,8 @@ impl Link {
             save_columns: Arc::new(move |text| crate::event_logs::columns::write_file(&save_folder, &text)),
             can_change: cfg!(feature = "changes"),
             replace: Arc::new(|wanted| wanted.map_or_else(replacement::read, replacement::ask)),
+            updates: update::is_possible().then(UpdateLink::to_windows),
+            is_new,
         }
     }
 }

@@ -20,6 +20,7 @@ mod records;
 mod router;
 #[cfg(test)]
 mod tests;
+pub mod updates;
 
 pub use logs::{LogReader, LogRequest, LogUpdate, Reading};
 pub use router::Router;
