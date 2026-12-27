@@ -6,7 +6,7 @@
 use crate::error::source_error;
 use rsvc_core::{
     registry::{
-        KeyInfo, MOST_DATA, MOST_ENTRIES, RegistrySource,
+        KeyInfo, MOST_DATA, MOST_ENTRIES, MOST_WHOLE, RegistrySource,
         path::{KeyPath, Name, Root},
         too_many_entries,
         value::{Kind, Meaning, ValueSeen, meaning, utf16_units},
@@ -14,21 +14,27 @@ use rsvc_core::{
     },
     source::SourceError,
 };
-use std::sync::Arc;
+use std::{ptr, sync::Arc};
 use windows::{
     Win32::{
         Foundation::{
             ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS,
-            FILETIME, WIN32_ERROR,
+            FILETIME, SYSTEMTIME, WIN32_ERROR,
         },
-        System::Registry::{
-            HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_CONFIG, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKEY_USERS,
-            KEY_ENUMERATE_SUB_KEYS, KEY_QUERY_VALUE, KEY_READ, KEY_WOW64_64KEY, REG_LINK,
-            REG_OPTION_OPEN_LINK, REG_SAM_FLAGS, REG_VALUE_TYPE, RegCloseKey, RegEnumKeyExW, RegEnumValueW,
-            RegOpenKeyExW, RegQueryInfoKeyW, RegQueryValueExW,
+        Globalization::{
+            CP_ACP, DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS, WideCharToMultiByte,
+        },
+        System::{
+            Registry::{
+                HKEY, HKEY_CLASSES_ROOT, HKEY_CURRENT_CONFIG, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
+                HKEY_USERS, KEY_ENUMERATE_SUB_KEYS, KEY_QUERY_VALUE, KEY_READ, KEY_WOW64_64KEY, REG_LINK,
+                REG_OPTION_OPEN_LINK, REG_SAM_FLAGS, REG_VALUE_TYPE, RegCloseKey, RegEnumKeyExW,
+                RegEnumValueW, RegOpenKeyExW, RegQueryInfoKeyW, RegQueryValueExW,
+            },
+            Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTimeEx},
         },
     },
-    core::{PCWSTR, PWSTR, w},
+    core::{PCSTR, PCWSTR, PWSTR, w},
 };
 
 /// Maximum UTF-16 units of a registry key name (Windows limit).
@@ -54,52 +60,11 @@ impl Drop for OwnedKey {
 
 impl RegistrySource for WindowsRegistry {
     fn key(&mut self, key: &KeyPath) -> Result<KeyInfo, SourceError> {
-        let handle = open_key(key, KEY_QUERY_VALUE)?;
-        let mut class = vec![0u16; MAX_KEY_NAME + 1];
-        let (mut subkeys, mut values) = (0u32, 0u32);
-        let mut written = FILETIME::default();
-        for _ in 0..RETRY_ATTEMPTS {
-            let mut class_len = class.len() as u32;
-            // SAFETY: `class` has `class_len` units and all output pointers refer to live local variables.
-            let status = unsafe {
-                RegQueryInfoKeyW(
-                    handle.0,
-                    Some(PWSTR(class.as_mut_ptr())),
-                    Some(&mut class_len),
-                    None,
-                    Some(&mut subkeys),
-                    None,
-                    None,
-                    Some(&mut values),
-                    None,
-                    None,
-                    None,
-                    Some(&mut written),
-                )
-            };
-            if status == ERROR_MORE_DATA {
-                let needed = (class_len as usize).saturating_add(1);
-                if needed > MAX_VALUE_NAME + 1 {
-                    return Err(reg_error(status));
-                }
-                class.resize(needed.max(class.len() * 2), 0);
-                continue;
-            }
-            if status != ERROR_SUCCESS {
-                return Err(reg_error(status));
-            }
-            let class_name = Name::from_units(&class[..(class_len as usize).min(class.len())]);
-            let written = (u64::from(written.dwHighDateTime) << 32) | u64::from(written.dwLowDateTime);
-            return Ok(KeyInfo {
-                keys: subkeys as usize,
-                values: values as usize,
-                class: class_name,
-                written,
-                link: read_link(key),
-                places: hkcr_places(key),
-            });
-        }
-        Err(reg_error(ERROR_MORE_DATA))
+        query_key(key, true)
+    }
+
+    fn key_quick(&mut self, key: &KeyPath) -> Result<KeyInfo, SourceError> {
+        query_key(key, false)
     }
 
     fn keys(&mut self, key: &KeyPath) -> Result<Vec<Name>, SourceError> {
@@ -145,11 +110,42 @@ impl RegistrySource for WindowsRegistry {
     fn values(&mut self, key: &KeyPath, most: usize) -> Result<Vec<ValueSeen>, SourceError> {
         let handle = open_key(key, KEY_QUERY_VALUE)?;
         let most = most.min(MOST_DATA);
-        let mut name_buf = vec![0u16; MAX_VALUE_NAME + 1];
-        let mut data_buf = vec![0u8; most];
+        // Size both buffers from `RegQueryInfoKeyW` so typical keys do not allocate and zero 1 MB.
+        let (mut value_count, mut max_name_len, mut max_data_len) = (0u32, 0u32, 0u32);
+        // SAFETY: all output pointers refer to live local variables.
+        let info_status = unsafe {
+            RegQueryInfoKeyW(
+                handle.0,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Some(&mut value_count),
+                Some(&mut max_name_len),
+                Some(&mut max_data_len),
+                None,
+                None,
+            )
+        };
+        let (name_cap, data_cap) = if info_status == ERROR_SUCCESS {
+            if value_count == 0 {
+                return Ok(Vec::new());
+            }
+            let name_cap = (max_name_len as usize).saturating_add(1).clamp(1, MAX_VALUE_NAME + 1);
+            // Keep at least 1 byte when `most > 0` so a newly added non-empty value triggers ERROR_MORE_DATA.
+            let data_cap = if most == 0 { 0 } else { (max_data_len as usize).clamp(1, most) };
+            (name_cap, data_cap)
+        } else {
+            (MAX_VALUE_NAME + 1, most)
+        };
+        let mut name_buf = vec![0u16; name_cap];
+        let mut data_buf = vec![0u8; data_cap];
         let mut whole_buf = Vec::new();
-        let mut out = Vec::new();
-        for index in 0u32.. {
+        let mut out = Vec::with_capacity((value_count as usize).min(MOST_ENTRIES));
+        let mut index = 0u32;
+        loop {
             let mut name_len = name_buf.len() as u32;
             let mut kind = 0u32;
             let mut data_len = data_buf.len() as u32;
@@ -181,6 +177,7 @@ impl RegistrySource for WindowsRegistry {
                         Arc::from([])
                     };
                     out.push(ValueSeen { name, kind: Kind(kind), size, data });
+                    index += 1;
                 }
                 ERROR_MORE_DATA => {
                     if out.len() == MOST_ENTRIES {
@@ -206,6 +203,10 @@ impl RegistrySource for WindowsRegistry {
                     };
                     match size_status {
                         ERROR_NO_MORE_ITEMS => return Ok(out),
+                        ERROR_MORE_DATA if name_buf.len() <= MAX_VALUE_NAME => {
+                            // A longer value name appeared since `RegQueryInfoKeyW`; widen and retry.
+                            name_buf.resize(MAX_VALUE_NAME + 1, 0);
+                        }
                         ERROR_SUCCESS => {
                             let name = Name::from_units(&name_buf[..(name_len as usize).min(name_buf.len())]);
                             let real_size = real_size as usize;
@@ -217,7 +218,7 @@ impl RegistrySource for WindowsRegistry {
                                     data: Arc::from([]),
                                 });
                             } else if let Some((q_kind, q_size, has_data)) =
-                                read_value_into(handle.0, &name, real_size, &mut whole_buf)?
+                                read_value_into(handle.0, &name, real_size, MOST_DATA, &mut whole_buf)?
                             {
                                 let data: Arc<[u8]> = if has_data {
                                     Arc::from(&whole_buf[..q_size.min(most)])
@@ -226,6 +227,7 @@ impl RegistrySource for WindowsRegistry {
                                 };
                                 out.push(ValueSeen { name, kind: q_kind, size: q_size, data });
                             }
+                            index += 1;
                         }
                         other => return Err(reg_error(other)),
                     }
@@ -233,38 +235,14 @@ impl RegistrySource for WindowsRegistry {
                 other => return Err(reg_error(other)),
             }
         }
-        Ok(out)
     }
 
     fn value(&mut self, key: &KeyPath, name: &Name) -> Result<ValueSeen, SourceError> {
-        if name.has_zero() {
-            return Err(zero_name_error());
-        }
-        let handle = open_key(key, KEY_QUERY_VALUE)?;
-        let wide = wide_name(name);
-        let mut kind = REG_VALUE_TYPE::default();
-        let mut size = 0u32;
-        // SAFETY: `wide` ends with a zero and lives until the end of the call.
-        let status = unsafe {
-            RegQueryValueExW(handle.0, PCWSTR(wide.as_ptr()), None, Some(&mut kind), None, Some(&mut size))
-        };
-        if status != ERROR_SUCCESS {
-            return Err(reg_error(status));
-        }
-        let size = size as usize;
-        if size == 0 || size > MOST_DATA {
-            return Ok(ValueSeen { name: name.clone(), kind: Kind(kind.0), size, data: Arc::from([]) });
-        }
-        let mut buf = Vec::new();
-        let (q_kind, q_size, has_data) =
-            read_value_into(handle.0, name, size, &mut buf)?.ok_or(SourceError::NotFound)?;
-        let data: Arc<[u8]> = if has_data {
-            buf.truncate(q_size);
-            buf.into()
-        } else {
-            Arc::from([])
-        };
-        Ok(ValueSeen { name: name.clone(), kind: q_kind, size: q_size, data })
+        read_one(key, name, MOST_DATA)
+    }
+
+    fn whole(&mut self, key: &KeyPath, name: &Name) -> Result<ValueSeen, SourceError> {
+        read_one(key, name, MOST_WHOLE)
     }
 
     fn is_forbidden(&mut self) -> bool {
@@ -285,6 +263,168 @@ impl RegistrySource for WindowsRegistry {
         }
         false
     }
+}
+
+/// Converts raw UTF-16 units to the PC's ANSI code page (`CP_ACP`), substituting the code page's default
+/// character for anything that cannot be represented, as `regedit` does for `REGEDIT4`.
+pub fn to_code_page(units: &[u16]) -> Vec<u8> {
+    if units.is_empty() {
+        return Vec::new();
+    }
+    // SAFETY: `units` is a valid slice; passing `None` queries the exact output byte count.
+    let needed = unsafe { WideCharToMultiByte(CP_ACP, 0, units, None, PCSTR::null(), None) };
+    let Ok(len) = usize::try_from(needed) else {
+        return Vec::new();
+    };
+    if len == 0 {
+        return Vec::new();
+    }
+    let mut out = vec![0u8; len];
+    // SAFETY: `out` has `len` bytes as queried above and lives until the end of the call.
+    let written = unsafe { WideCharToMultiByte(CP_ACP, 0, units, Some(&mut out), PCSTR::null(), None) };
+    let Ok(written) = usize::try_from(written) else {
+        return Vec::new();
+    };
+    out.truncate(written);
+    out
+}
+
+/// Formats a UTC Windows file time using the user's short local date and time, as in `regedit` text export.
+pub fn local_file_time(file_time: u64) -> String {
+    if file_time == 0 {
+        return String::new();
+    }
+    let ft = FILETIME { dwLowDateTime: file_time as u32, dwHighDateTime: (file_time >> 32) as u32 };
+    let mut utc = SYSTEMTIME::default();
+    // SAFETY: both structures live until the end of the call.
+    if unsafe { FileTimeToSystemTime(&ft, &mut utc) }.is_err() {
+        return String::new();
+    }
+    let mut local = SYSTEMTIME::default();
+    // SAFETY: both structures live until the end of the call; `None` selects this PC's time zone.
+    if unsafe { SystemTimeToTzSpecificLocalTimeEx(None, &utc, &mut local) }.is_err() {
+        return String::new();
+    }
+    match (format_date(&local), format_time(&local)) {
+        (Some(date), Some(time)) => format!("{date} - {time}"),
+        _ => format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}",
+            local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute
+        ),
+    }
+}
+
+fn format_date(local: &SYSTEMTIME) -> Option<String> {
+    let mut buf = [0u16; 128];
+    // SAFETY: `local` and `buf` live until the end of the call; null locale selects the user default.
+    let len = unsafe {
+        GetDateFormatEx(
+            PCWSTR::null(),
+            DATE_SHORTDATE,
+            Some(ptr::from_ref(local)),
+            PCWSTR::null(),
+            Some(&mut buf),
+            PCWSTR::null(),
+        )
+    };
+    let len = usize::try_from(len).ok()?.checked_sub(1)?;
+    Some(String::from_utf16_lossy(&buf[..len.min(buf.len())]))
+}
+
+fn format_time(local: &SYSTEMTIME) -> Option<String> {
+    let mut buf = [0u16; 128];
+    // SAFETY: `local` and `buf` live until the end of the call; null locale selects the user default.
+    let len = unsafe {
+        GetTimeFormatEx(
+            PCWSTR::null(),
+            TIME_NOSECONDS,
+            Some(ptr::from_ref(local)),
+            PCWSTR::null(),
+            Some(&mut buf),
+        )
+    };
+    let len = usize::try_from(len).ok()?.checked_sub(1)?;
+    Some(String::from_utf16_lossy(&buf[..len.min(buf.len())]))
+}
+
+fn query_key(key: &KeyPath, include_places: bool) -> Result<KeyInfo, SourceError> {
+    let handle = open_key(key, KEY_QUERY_VALUE)?;
+    let mut class = vec![0u16; MAX_KEY_NAME + 1];
+    let (mut subkeys, mut values) = (0u32, 0u32);
+    let mut written = FILETIME::default();
+    for _ in 0..RETRY_ATTEMPTS {
+        let mut class_len = class.len() as u32;
+        // SAFETY: `class` has `class_len` units and all output pointers refer to live local variables.
+        let status = unsafe {
+            RegQueryInfoKeyW(
+                handle.0,
+                Some(PWSTR(class.as_mut_ptr())),
+                Some(&mut class_len),
+                None,
+                Some(&mut subkeys),
+                None,
+                None,
+                Some(&mut values),
+                None,
+                None,
+                None,
+                Some(&mut written),
+            )
+        };
+        if status == ERROR_MORE_DATA {
+            let needed = (class_len as usize).saturating_add(1);
+            if needed > MAX_VALUE_NAME + 1 {
+                return Err(reg_error(status));
+            }
+            class.resize(needed.max(class.len() * 2), 0);
+            continue;
+        }
+        if status != ERROR_SUCCESS {
+            return Err(reg_error(status));
+        }
+        let class_name = Name::from_units(&class[..(class_len as usize).min(class.len())]);
+        let written = (u64::from(written.dwHighDateTime) << 32) | u64::from(written.dwLowDateTime);
+        return Ok(KeyInfo {
+            keys: subkeys as usize,
+            values: values as usize,
+            class: class_name,
+            written,
+            link: read_link(key),
+            places: if include_places { hkcr_places(key) } else { Vec::new() },
+        });
+    }
+    Err(reg_error(ERROR_MORE_DATA))
+}
+
+fn read_one(key: &KeyPath, name: &Name, limit: usize) -> Result<ValueSeen, SourceError> {
+    if name.has_zero() {
+        return Err(zero_name_error());
+    }
+    let handle = open_key(key, KEY_QUERY_VALUE)?;
+    let wide = wide_name(name);
+    let mut kind = REG_VALUE_TYPE::default();
+    let mut size = 0u32;
+    // SAFETY: `wide` ends with a zero and lives until the end of the call.
+    let status = unsafe {
+        RegQueryValueExW(handle.0, PCWSTR(wide.as_ptr()), None, Some(&mut kind), None, Some(&mut size))
+    };
+    if status != ERROR_SUCCESS {
+        return Err(reg_error(status));
+    }
+    let size = size as usize;
+    if size == 0 || size > limit {
+        return Ok(ValueSeen { name: name.clone(), kind: Kind(kind.0), size, data: Arc::from([]) });
+    }
+    let mut buf = Vec::new();
+    let (q_kind, q_size, has_data) =
+        read_value_into(handle.0, name, size, limit, &mut buf)?.ok_or(SourceError::NotFound)?;
+    let data: Arc<[u8]> = if has_data {
+        buf.truncate(q_size);
+        buf.into()
+    } else {
+        Arc::from([])
+    };
+    Ok(ValueSeen { name: name.clone(), kind: q_kind, size: q_size, data })
 }
 
 fn root_hkey(root: Root) -> HKEY {
@@ -346,12 +486,13 @@ fn wide_name(name: &Name) -> Vec<u16> {
     wide
 }
 
-/// Reads `name` into `buf` (up to `MOST_DATA`). Returns `Ok(None)` if the value vanished; otherwise
-/// `Ok(Some((kind, real_size, filled)))`, with `filled == false` when the value exceeds `MOST_DATA`.
+/// Reads `name` into `buf` (up to `limit`). Returns `Ok(None)` if the value vanished; otherwise
+/// `Ok(Some((kind, real_size, filled)))`, with `filled == false` when the value exceeds `limit`.
 fn read_value_into(
     handle: HKEY,
     name: &Name,
     initial_size: usize,
+    limit: usize,
     buf: &mut Vec<u8>,
 ) -> Result<Option<(Kind, usize, bool)>, SourceError> {
     let wide = wide_name(name);
@@ -369,14 +510,14 @@ fn read_value_into(
         };
         match status {
             ERROR_SUCCESS if data_ptr.is_none() && len > 0 => {
-                if len as usize > MOST_DATA {
+                if len as usize > limit {
                     return Ok(Some((Kind(kind.0), len as usize, false)));
                 }
                 expected = len as usize;
             }
             ERROR_SUCCESS => return Ok(Some((Kind(kind.0), len as usize, true))),
             ERROR_MORE_DATA => {
-                if len as usize > MOST_DATA {
+                if len as usize > limit {
                     return Ok(Some((Kind(kind.0), len as usize, false)));
                 }
                 expected = len as usize;
@@ -547,5 +688,26 @@ mod tests {
         let info = reg.key(&clsid).unwrap();
         let machine = KeyPath::parse(r"HKLM\SOFTWARE\Classes\CLSID").unwrap();
         assert!(info.places.contains(&machine), "{:?}", info.places);
+
+        let quick = reg.key_quick(&clsid).unwrap();
+        assert!(quick.places.is_empty());
+        assert_eq!(quick.keys, info.keys);
+    }
+
+    #[test]
+    fn whole_code_page_and_local_file_time_work() {
+        let mut reg = WindowsRegistry;
+        let path = KeyPath::parse(r"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion").unwrap();
+        let seen = reg.whole(&path, &Name::from("CurrentBuildNumber")).unwrap();
+        assert!(seen.is_whole());
+
+        assert!(to_code_page(&[]).is_empty());
+        let ascii: Vec<u16> = "Hello\0World".encode_utf16().collect();
+        assert_eq!(to_code_page(&ascii), b"Hello\0World");
+
+        assert_eq!(local_file_time(0), "");
+        let formatted = local_file_time(134_426_898_590_000_000);
+        assert!(formatted.contains(" - "), "{formatted:?}");
+        assert!(formatted.contains("26"), "{formatted:?}");
     }
 }

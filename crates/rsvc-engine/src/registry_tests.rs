@@ -224,7 +224,7 @@ fn nothing_is_read_before_the_first_ask() {
     drop(test.reader.take());
     assert_eq!(test.done.recv_timeout(PATIENCE), Err(RecvTimeoutError::Disconnected));
     assert!(test.calls().is_empty());
-    assert_eq!(test.answers.try_recv(), Err(TryRecvError::Disconnected));
+    assert_eq!(test.answers.recv_timeout(PATIENCE), Err(RecvTimeoutError::Disconnected));
 }
 
 #[test]

@@ -5,13 +5,20 @@ use crate::milliseconds;
 use rsvc_core::{
     registry::{
         MOST_DATA, RegistrySource,
+        export::{Exporter, Format},
+        find::{Query, Search, What},
         path::{KeyPath, Name, Root, cmp_names},
+        resources::{decode_full_descriptor, decode_requirements_list, decode_resource_list},
+        shown::visible,
         tree::Tree,
+        value::Kind,
+        walk::{Step, Walk},
     },
     source::SourceError,
 };
-use rsvc_platform::registry::WindowsRegistry;
+use rsvc_platform::registry::{WindowsRegistry, local_file_time, to_code_page};
 use std::{
+    fs::OpenOptions,
     io::{self, BufWriter, Write},
     time::Instant,
 };
@@ -113,6 +120,236 @@ pub fn dump(text: &str) {
         eprintln!("Failed to write output: {error}");
         std::process::exit(1);
     }
+}
+
+/// Exports `key` to a new `file` in `.reg` v5 (default), `.reg` v4 (`"4"`), or text (`"text"`).
+pub fn export(key: &str, file: &str, format: Option<&str>) {
+    let root = parse_key_or_exit(key);
+    let export_format = match format {
+        None => Format::Reg5,
+        Some("4") => Format::Reg4 { encode: &to_code_page },
+        Some("text") => Format::Text { format_time: &local_file_time },
+        Some(other) => {
+            eprintln!("Unknown export format {other:?}: expected 4 or text.");
+            std::process::exit(1);
+        }
+    };
+    let handle = match OpenOptions::new().write(true).create_new(true).open(file) {
+        Ok(handle) => handle,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            eprintln!("Refusing to overwrite existing file: {file}");
+            std::process::exit(1);
+        }
+        Err(error) => {
+            eprintln!("Failed to create {file}: {error}");
+            std::process::exit(1);
+        }
+    };
+    let mut reg = WindowsRegistry;
+    let mut out = BufWriter::new(handle);
+    let mut exporter = Exporter::new(&root, export_format);
+    let start = Instant::now();
+    let result = (|| -> io::Result<()> {
+        while exporter.step(&mut reg, &mut out)? {}
+        out.flush()
+    })();
+    if let Err(error) = result {
+        eprintln!("Export failed: {error}");
+        std::process::exit(1);
+    }
+    let elapsed = milliseconds(start);
+    let report = exporter.into_report();
+    println!(
+        "Exported {} keys, {} values, {} closed, {} links, {} too big in {elapsed:.1} ms",
+        report.keys, report.values, report.closed_count, report.links_count, report.too_big
+    );
+}
+
+/// Searches `key` for `text` and prints each match as `key\tkind\tname`, then counters and duration.
+pub fn find(key: &str, text: &str, options: &[&str]) {
+    let root = parse_key_or_exit(key);
+    let Some(query) = parse_find_query(text, options) else {
+        eprintln!("Usage: --registry-find <key> <text> [keys|names|data|all] [whole]");
+        std::process::exit(1);
+    };
+    let mut reg = WindowsRegistry;
+    let stdout = io::stdout();
+    let mut out = BufWriter::new(stdout.lock());
+    let start = Instant::now();
+    let result = find_to(&mut reg, &root, query, &mut out).and_then(|search| {
+        let elapsed = milliseconds(start);
+        writeln!(
+            out,
+            "Found {} ({} keys read, {} closed, {} not searched{}) in {elapsed:.1} ms",
+            search.found_count(),
+            search.keys_read(),
+            search.closed(),
+            search.not_searched(),
+            if search.reached_limit() { ", limit reached" } else { "" },
+        )?;
+        out.flush()
+    });
+    if let Err(error) = result
+        && error.kind() != io::ErrorKind::BrokenPipe
+    {
+        eprintln!("Failed to write output: {error}");
+        std::process::exit(1);
+    }
+}
+
+/// Walks `key` and decodes every hardware resource value (kinds 8, 9, and 10), reporting any errors.
+pub fn resources(key: &str) {
+    let root = parse_key_or_exit(key);
+    let mut reg = WindowsRegistry;
+    let stdout = io::stdout();
+    let mut out = BufWriter::new(stdout.lock());
+    let start = Instant::now();
+    let result = check_resources(&mut reg, &root, &mut out).and_then(|summary| {
+        let elapsed = milliseconds(start);
+        writeln!(
+            out,
+            "Decoded {}, {} errors ({} keys read, {} closed) in {elapsed:.1} ms",
+            summary.decoded, summary.errors, summary.keys_read, summary.closed
+        )?;
+        out.flush()
+    });
+    if let Err(error) = result
+        && error.kind() != io::ErrorKind::BrokenPipe
+    {
+        eprintln!("Failed to write output: {error}");
+        std::process::exit(1);
+    }
+}
+
+fn parse_key_or_exit(text: &str) -> KeyPath {
+    match KeyPath::parse(text) {
+        Some(root) => root,
+        None => {
+            eprintln!("Not a valid registry key path: {text}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn parse_find_query(text: &str, options: &[&str]) -> Option<Query> {
+    let (scope, whole) = match options {
+        [] => ("all", false),
+        ["whole"] => ("all", true),
+        [scope @ ("keys" | "names" | "data" | "all")] => (*scope, false),
+        [scope @ ("keys" | "names" | "data" | "all"), "whole"] => (*scope, true),
+        _ => return None,
+    };
+    Some(Query {
+        text: text.to_owned(),
+        keys: matches!(scope, "keys" | "all"),
+        values: matches!(scope, "names" | "all"),
+        data: matches!(scope, "data" | "all"),
+        whole,
+    })
+}
+
+fn find_to(
+    source: &mut impl RegistrySource,
+    root: &KeyPath,
+    query: Query,
+    out: &mut impl Write,
+) -> io::Result<Search> {
+    let mut search = Search::new(root, query);
+    loop {
+        let step = search.step(source);
+        for item in step.found {
+            let key_text = visible_path(&item.key);
+            match item.what {
+                What::Key => writeln!(out, "{key_text}\tkey\t")?,
+                What::Value(name) => writeln!(out, "{key_text}\tvalue\t{}", visible(name.units()))?,
+                What::Data(name) => writeln!(out, "{key_text}\tdata\t{}", visible(name.units()))?,
+            }
+        }
+        if step.done {
+            return Ok(search);
+        }
+    }
+}
+
+#[derive(Default)]
+struct ResourceSummary {
+    decoded: usize,
+    errors: usize,
+    keys_read: usize,
+    closed: usize,
+}
+
+fn check_resources(
+    source: &mut impl RegistrySource,
+    root: &KeyPath,
+    out: &mut impl Write,
+) -> io::Result<ResourceSummary> {
+    let mut walk = Walk::new(root);
+    let mut summary = ResourceSummary::default();
+    while let Some(step) = walk.next(source) {
+        match step {
+            Step::Closed { .. } => summary.closed += 1,
+            Step::Key { path, values, .. } => {
+                summary.keys_read += 1;
+                let Ok(values) = values else { continue };
+                for value in values {
+                    if !matches!(
+                        value.kind,
+                        Kind::RESOURCE_LIST
+                            | Kind::FULL_RESOURCE_DESCRIPTOR
+                            | Kind::RESOURCE_REQUIREMENTS_LIST
+                    ) {
+                        continue;
+                    }
+                    let name = value.name.clone();
+                    let kind = value.kind;
+                    let size = value.size;
+                    let whole = if value.is_whole() {
+                        Ok(value)
+                    } else {
+                        source.whole(&path, &name).map_err(|err| format!("{err:?}"))
+                    };
+                    let check = match whole {
+                        Ok(seen) if !seen.is_whole() => Err("value exceeds 64 MB".to_owned()),
+                        Ok(seen) => {
+                            let res = match seen.kind {
+                                Kind::RESOURCE_LIST => decode_resource_list(&seen.data).map(|_| ()),
+                                Kind::FULL_RESOURCE_DESCRIPTOR => {
+                                    decode_full_descriptor(&seen.data).map(|_| ())
+                                }
+                                _ => decode_requirements_list(&seen.data).map(|_| ()),
+                            };
+                            res.map_err(|err| err.to_string())
+                        }
+                        Err(err) => Err(err),
+                    };
+                    match check {
+                        Ok(()) => summary.decoded += 1,
+                        Err(err) => {
+                            summary.errors += 1;
+                            writeln!(
+                                out,
+                                "{}\t{}\t{}\t{size}\t{err}",
+                                visible_path(&path),
+                                visible(name.units()),
+                                kind.name(),
+                            )?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(summary)
+}
+
+fn visible_path(path: &KeyPath) -> String {
+    let mut out = path.root.name().to_owned();
+    for part in path.names.iter() {
+        out.push('\\');
+        out.push_str(&visible(part.units()));
+    }
+    out
 }
 
 fn dump_from(source: &mut impl RegistrySource, path: &KeyPath, out: &mut impl Write) -> io::Result<()> {
@@ -310,5 +547,46 @@ mod tests {
                 format!("L\t{link_hex}\t{target_hex}"),
             ]
         );
+    }
+
+    #[test]
+    fn parse_find_query_handles_scopes_and_whole() {
+        assert_eq!(
+            parse_find_query("abc", &[]),
+            Some(Query { text: "abc".into(), keys: true, values: true, data: true, whole: false })
+        );
+        assert_eq!(
+            parse_find_query("abc", &["whole"]),
+            Some(Query { text: "abc".into(), keys: true, values: true, data: true, whole: true })
+        );
+        assert_eq!(
+            parse_find_query("abc", &["names", "whole"]),
+            Some(Query { text: "abc".into(), keys: false, values: true, data: false, whole: true })
+        );
+        assert_eq!(parse_find_query("abc", &["bad"]), None);
+        assert_eq!(parse_find_query("abc", &["keys", "extra"]), None);
+    }
+
+    #[test]
+    fn find_and_resources_helpers_format_lines_and_errors() {
+        let mut reg = Invented::new();
+        let base = KeyPath::parse(r"HKLM\Probe").unwrap();
+        let child = base.child(&Name::from("Match"));
+        reg.set_value(&base, "GoodList", Kind::RESOURCE_LIST, 0u32.to_le_bytes())
+            .set_value(&base, "BadFull", Kind::FULL_RESOURCE_DESCRIPTOR, [1, 2, 3])
+            .set_value(&child, "Val", Kind::DWORD, 42u32.to_le_bytes());
+
+        let mut find_out = Vec::new();
+        let q = parse_find_query("match", &["keys"]).unwrap();
+        let search = find_to(&mut reg, &base, q, &mut find_out).unwrap();
+        assert_eq!(search.found_count(), 1);
+        assert_eq!(String::from_utf8(find_out).unwrap(), "HKEY_LOCAL_MACHINE\\Probe\\Match\tkey\t\n");
+
+        let mut res_out = Vec::new();
+        let summary = check_resources(&mut reg, &base, &mut res_out).unwrap();
+        assert_eq!(summary.decoded, 1);
+        assert_eq!(summary.errors, 1);
+        let text = String::from_utf8(res_out).unwrap();
+        assert!(text.starts_with("HKEY_LOCAL_MACHINE\\Probe\tBadFull\tREG_FULL_RESOURCE_DESCRIPTOR\t3\t"));
     }
 }

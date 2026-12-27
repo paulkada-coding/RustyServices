@@ -17,6 +17,7 @@ pub mod history;
 mod plan;
 mod records;
 pub mod registry;
+pub mod registry_long;
 mod router;
 #[cfg(test)]
 mod tests;

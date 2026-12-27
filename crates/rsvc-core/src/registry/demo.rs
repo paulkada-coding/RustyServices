@@ -2,7 +2,7 @@
 
 use crate::{
     registry::{
-        KeyInfo, MOST_DATA, MOST_ENTRIES, RegistrySource,
+        KeyInfo, MOST_DATA, MOST_ENTRIES, MOST_WHOLE, RegistrySource,
         path::{KeyPath, Name, Root},
         too_many_entries,
         value::{Kind, ValueSeen},
@@ -298,6 +298,18 @@ impl Invented {
         !matches!(self.find(path), Err(SourceError::NotFound))
     }
 
+    fn read_one(&self, key: &KeyPath, name: &Name, limit: usize) -> Result<ValueSeen, SourceError> {
+        if name.has_zero() {
+            return Err(zero_name_error());
+        }
+        let node = self.find(key)?;
+        let ix = node.value_index(name).ok_or(SourceError::NotFound)?;
+        let value = &node.values[ix];
+        let data: Arc<[u8]> =
+            if value.data.len() > limit { Arc::from([]) } else { Arc::from(value.data.as_slice()) };
+        Ok(ValueSeen { name: value.name.clone(), kind: value.kind, size: value.data.len(), data })
+    }
+
     fn places(&self, path: &KeyPath) -> Vec<KeyPath> {
         if path.root != Root::ClassesRoot {
             return Vec::new();
@@ -359,15 +371,11 @@ impl RegistrySource for Invented {
     }
 
     fn value(&mut self, key: &KeyPath, name: &Name) -> Result<ValueSeen, SourceError> {
-        if name.has_zero() {
-            return Err(zero_name_error());
-        }
-        let node = self.find(key)?;
-        let ix = node.value_index(name).ok_or(SourceError::NotFound)?;
-        let value = &node.values[ix];
-        let data: Arc<[u8]> =
-            if value.data.len() > MOST_DATA { Arc::from([]) } else { Arc::from(value.data.as_slice()) };
-        Ok(ValueSeen { name: value.name.clone(), kind: value.kind, size: value.data.len(), data })
+        self.read_one(key, name, MOST_DATA)
+    }
+
+    fn whole(&mut self, key: &KeyPath, name: &Name) -> Result<ValueSeen, SourceError> {
+        self.read_one(key, name, MOST_WHOLE)
     }
 
     fn is_forbidden(&mut self) -> bool {

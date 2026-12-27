@@ -5,9 +5,16 @@
 //! The rest is for `tools/vm`: a service made for the tests, and the tests that change it, which refuse to run outside a
 //! virtual machine.
 //!
-//! With `--entries`, `--plans`, `--processes` or `--origins` it prints instead what the app would show, for `tools/compare.ps1`.
-//! With `--startup` it measures only the programs that start at sign-in, and prints them. With `--events`, what Windows recorded
-//! about each service and task.
+//! With `--entries`, `--plans`, `--processes` or `--origins` it prints instead what the app would show, for
+//! `tools/compare.ps1`. With `--startup` it measures only the programs that start at sign-in, and prints
+//! them. With `--events`, what Windows recorded about each service and task.
+//!
+//! Registry switches (all read-only):
+//! - `--registry`                                         measures key and value reads
+//! - `--registry <key>`                                   lossless dump of a branch
+//! - `--registry-export <key> <file> [4|text]`            exports a branch (refuses existing files)
+//! - `--registry-find <key> <text> [keys|names|data|all] [whole]`  searches a branch
+//! - `--registry-resources <key>`                         decodes hardware resource values (kinds 8, 9, 10)
 
 #![allow(unsafe_code)] // it exists to call Windows directly
 
@@ -89,12 +96,44 @@ fn main() -> windows::core::Result<()> {
             println!("{}", vm::is_virtual_machine());
             return Ok(());
         }
+        ["--help"] | ["-h"] => {
+            print_help();
+            return Ok(());
+        }
         ["--registry"] => {
             registry::measure();
             return Ok(());
         }
         ["--registry", key] => {
             registry::dump(key);
+            return Ok(());
+        }
+        ["--registry-export", key, file] => {
+            registry::export(key, file, None);
+            return Ok(());
+        }
+        ["--registry-export", key, file, format] => {
+            registry::export(key, file, Some(format));
+            return Ok(());
+        }
+        ["--registry-find", key, text] => {
+            registry::find(key, text, &[]);
+            return Ok(());
+        }
+        ["--registry-find", key, text, opt1] => {
+            registry::find(key, text, &[opt1]);
+            return Ok(());
+        }
+        ["--registry-find", key, text, opt1, opt2] => {
+            registry::find(key, text, &[opt1, opt2]);
+            return Ok(());
+        }
+        ["--registry-find", ..] => {
+            eprintln!("Usage: --registry-find <key> <text> [keys|names|data|all] [whole]");
+            std::process::exit(1);
+        }
+        ["--registry-resources", key] => {
+            registry::resources(key);
             return Ok(());
         }
         _ => {}
@@ -128,4 +167,21 @@ fn main() -> windows::core::Result<()> {
     origins::measure(false);
     startup::measure(false);
     Ok(())
+}
+
+fn print_help() {
+    println!(
+        "\
+rsvc-probe [switch]
+
+  (none)                                                   measure services, tasks, origins, startup
+  --entries | --plans | --processes | --origins            print app views for tools/compare.ps1
+  --startup | --events                                     measure startup apps or event logs
+  --registry                                               measure registry reads
+  --registry <key>                                         lossless dump of a registry branch
+  --registry-export <key> <file> [4|text]                  export a branch (refuses existing files)
+  --registry-find <key> <text> [keys|names|data|all] [whole]
+                                                           search a registry branch
+  --registry-resources <key>                               decode hardware resource values (8, 9, 10)"
+    );
 }

@@ -1,10 +1,15 @@
 //! Types, rules, tree state, and an in-memory registry for the Registry tab. No Windows calls here.
 
+pub mod binary;
 pub mod demo;
+pub mod export;
+pub mod find;
 pub mod path;
+pub mod resources;
 pub mod shown;
 pub mod tree;
 pub mod value;
+pub mod walk;
 
 #[cfg(test)]
 mod tests;
@@ -19,6 +24,8 @@ use crate::{
 
 /// Largest value read automatically: 1 MB.
 pub const MOST_DATA: usize = 1024 * 1024;
+/// Largest value read whole on demand (export and search): 64 MB.
+pub const MOST_WHOLE: usize = 64 * 1024 * 1024;
 /// Beyond this many keys or values in one key, enumeration stops with an error.
 pub const MOST_ENTRIES: usize = 200_000;
 
@@ -54,11 +61,20 @@ pub struct KeyInfo {
 /// Used by one worker thread. The tests use [`demo::Invented`].
 pub trait RegistrySource {
     fn key(&mut self, key: &KeyPath) -> Result<KeyInfo, SourceError>;
+    /// Like [`key`](Self::key), skipping extra lookups (such as `HKEY_CLASSES_ROOT` backing places)
+    /// that bulk walks do not need.
+    fn key_quick(&mut self, key: &KeyPath) -> Result<KeyInfo, SourceError> {
+        self.key(key)
+    }
     fn keys(&mut self, key: &KeyPath) -> Result<Vec<Name>, SourceError>;
     /// The data of each value up to `most` bytes.
     fn values(&mut self, key: &KeyPath, most: usize) -> Result<Vec<ValueSeen>, SourceError>;
     /// Reads one value, keeping at most [`MOST_DATA`] bytes (1 MB).
     fn value(&mut self, key: &KeyPath, name: &Name) -> Result<ValueSeen, SourceError>;
+    /// Reads one value whole, keeping at most [`MOST_WHOLE`] bytes (64 MB).
+    fn whole(&mut self, key: &KeyPath, name: &Name) -> Result<ValueSeen, SourceError> {
+        self.value(key, name)
+    }
     /// `true`: `regedit` is forbidden by an administrator, and this app follows.
     fn is_forbidden(&mut self) -> bool;
 }
