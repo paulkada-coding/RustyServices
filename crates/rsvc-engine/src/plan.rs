@@ -274,6 +274,8 @@ impl Plan {
             Request::Change(request) => {
                 if !self.changing {
                     self.changing = true;
+                    // The problem of the change before is not one of this one.
+                    self.changed |= self.changes.not_started.take().is_some();
                     self.change_jobs.push_back(ChangeJob::Make(request));
                 }
             }

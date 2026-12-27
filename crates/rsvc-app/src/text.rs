@@ -743,6 +743,48 @@ pub fn replace_console(console: Console, state: Option<Replacement>, can_change:
     format!("{name} ({reason})")
 }
 
+// Several tasks at once.
+pub const CLEAR_SELECTION: &str = "Clear the selection (Esc)";
+pub const BULK_ONE_BY_ONE: &str = "They are changed one after the other, and each can be undone from History if it can \
+                                   be undone at all. It stops at the first that does not go through.";
+
+pub fn bulk_verb(change: &Change) -> &'static str {
+    match change {
+        Change::RunTask => "Run",
+        Change::StopTask => "Stop",
+        Change::EnableTask => "Enable",
+        Change::DisableTask => "Disable",
+        Change::DeleteTask => "Delete",
+        _ => change.label(),
+    }
+}
+
+pub fn bulk_button(change: &Change, count: usize) -> String {
+    format!("{} {count}", bulk_verb(change))
+}
+
+pub fn bulk_confirm(change: &Change, count: usize) -> String {
+    let tasks = if count == 1 { "task" } else { "tasks" };
+    format!("{} {count} {tasks}", bulk_verb(change))
+}
+
+pub fn bulk_selected(count: usize) -> String {
+    format!("{count} tasks selected")
+}
+
+pub fn bulk_skipped(count: usize) -> String {
+    let tasks = if count == 1 { "task is" } else { "tasks are" };
+    format!("{count} selected {tasks} left as they are: it is not possible for them now.")
+}
+
+pub fn bulk_progress(number: usize, total: usize) -> String {
+    format!("Changing {number} of {total}…")
+}
+
+pub fn bulk_stopped(done: usize, total: usize) -> String {
+    format!("Stopped after {done} of {total} changes: see History. The others were not made.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,5 +1,7 @@
 //! The main window: a tab for each kind of entry, search and filters, the list, the details and a status bar.
 
+#[path = "bulk.rs"]
+mod bulk;
 #[path = "filters.rs"]
 mod filters;
 #[path = "panel.rs"]
@@ -26,6 +28,7 @@ use crate::{
     table::{self, EntryList},
     text,
 };
+use gpui_kit::base::SelectionChange;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _, TitleBar,
     button::{Button, ButtonGroup, ButtonVariants as _},
@@ -151,8 +154,10 @@ pub struct MainWindow {
     updates: Updater,
     /// The last change whose result the user has closed.
     closed_change: Option<u64>,
+    /// The changes for several tasks, still to make.
+    bulk: bulk::Queue,
     _receiver: Task<()>,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 6],
 }
 
 impl MainWindow {
@@ -183,14 +188,19 @@ impl MainWindow {
             }
             None => menu,
         }));
-        let table =
-            cx.new(|cx| TableState::new(list, window, cx).col_selectable(false).loop_selection(false));
+        let table = cx.new(|cx| {
+            TableState::new(list, window, cx).col_selectable(false).loop_selection(false).multiple(true)
+        });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(text::SEARCH));
         // From the start the arrows move in the list, and typing searches.
         table.focus_handle(cx).focus(window, cx);
 
         let subscriptions = [
             cx.subscribe(&table, Self::on_table_event),
+            // A row added to the selection or taken from it.
+            cx.subscribe(&table.read(cx).selection_events().clone(), |this, _, _: &SelectionChange, cx| {
+                this.on_selection_change(cx)
+            }),
             cx.subscribe(&search, |this, search, event, cx| {
                 if matches!(event, InputEvent::Change) {
                     let value = search.read(cx).value();
@@ -247,6 +257,7 @@ impl MainWindow {
             replacement: None,
             updates,
             closed_change: None,
+            bulk: Default::default(),
             _receiver: receiver,
             _subscriptions: subscriptions,
         };
@@ -293,6 +304,7 @@ impl MainWindow {
         self.change_list(cx, |list, snapshot| list.update(snapshot));
         self.select_created(cx);
         self.continue_update(cx);
+        self.continue_bulk(cx);
         if let Some(preview) = self.preview.as_ref().and_then(WeakEntity::upgrade) {
             preview.update(cx, |preview, cx| {
                 preview.update(&self.snapshot);
@@ -332,6 +344,20 @@ impl MainWindow {
             _ => return,
         }
         self.details_changed(cx);
+    }
+
+    /// With Ctrl a line can be taken away, and the table still calls it the current one.
+    fn on_selection_change(&mut self, cx: &mut Context<Self>) {
+        let table = self.table.read(cx);
+        let lines = table.selected_rows(cx);
+        if lines.len() < 2 {
+            let selected = lines.first().and_then(|&line| Some(table.delegate().row(line)?.id.clone()));
+            if self.selected != selected {
+                self.selected = selected;
+                self.details_changed(cx);
+            }
+        }
+        cx.notify();
     }
 
     /// The selected entry is read often only while its details can be seen.
@@ -1097,6 +1123,7 @@ impl MainWindow {
         parts.extend(self.snapshot.own.problem.as_ref().map(|problem| (text::switch_problem(problem), true)));
         parts.extend(self.notice.clone().map(|notice| (notice, true)));
         parts.extend(self.updates.status());
+        parts.extend(self.bulk.status().map(|status| (status, false)));
         let origins = &self.snapshot.origins_progress;
         if origins.stalled {
             parts.push((text::CHECKING_SLOW.into(), true));
@@ -1119,7 +1146,12 @@ impl Render for MainWindow {
             .bordered(false)
             .stripe(true)
             .accessibility_label(text::kind(self.kind(cx)));
-        let details = self.details(cx).map(|details| self.render_details(details, cx).into_any_element());
+        let several = self.selected_tasks(cx);
+        let details = if several.is_empty() {
+            self.details(cx).map(|details| self.render_details(details, cx).into_any_element())
+        } else {
+            Some(self.render_bulk(several, cx).into_any_element())
+        };
         let last_change = history::render_last(&self.snapshot.changes, self.closed_change, cx);
         let update = self.render_update(cx);
         let theme = cx.theme();
@@ -2777,5 +2809,51 @@ mod tests {
         let other = EntryId::Service(test.demo.snapshot().services[1].status.name.clone());
         test.select(&other, cx);
         assert!(cx.debug_bounds("record-times-0").is_none());
+    }
+
+    #[gpui_kit::test]
+    fn several_tasks_are_changed_one_at_a_time(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        cx.simulate_keystrokes("ctrl-2");
+        draw(cx);
+        let line = test.table.read_with(cx, |table, _| table.delegate().first_entry()).unwrap();
+        test.table.update(cx, |table, cx| {
+            let lines =
+                (line..table.delegate().rows_count(cx)).filter(|&line| table.delegate().row(line).is_some());
+            let lines: Vec<_> = lines.take(6).collect();
+            table.set_selected_rows(lines, cx);
+        });
+        draw(cx);
+        assert_eq!(test.view.read_with(cx, |view, cx| view.selected_tasks(cx).len()), 6);
+
+        // Some of the six can be disabled: the dialog asks once, for all of them.
+        click("bulk-Disable".into(), cx);
+        assert!(asked(&test).is_empty());
+        cx.simulate_keystrokes("enter");
+        assert!(asked(&test).is_empty(), "only the button confirms");
+        click("bulk-confirm".into(), cx);
+        assert_eq!(asked(&test).len(), 1, "the next one waits for this one");
+
+        let mut snapshot = test.demo.snapshot();
+        let answer = |snapshot: &mut Snapshot, outcome, cx: &mut VisualTestContext| {
+            let request = asked(&test).pop().unwrap();
+            let history = Arc::make_mut(&mut snapshot.changes.history);
+            let id = history.next_id();
+            let time = LocalTime { year: 2026, month: 12, day: 27, hour: 10, minute: 0 };
+            let ChangeRequest { name, commands, undoes } = request;
+            history.put(Record { id, time, name, commands, outcome, undoes });
+            test.snapshots.try_send(snapshot.clone()).unwrap();
+            draw(cx);
+        };
+        answer(&mut snapshot, Outcome::Done, cx);
+        assert_eq!(asked(&test).len(), 2);
+        assert_ne!(asked(&test)[0].commands, asked(&test)[1].commands);
+
+        // Whoever says no to Windows is not asked again for the others.
+        answer(&mut snapshot, Outcome::NotDone, cx);
+        assert_eq!(asked(&test).len(), 2);
+        assert!(
+            test.view.read_with(cx, |view, _| view.notice.clone().unwrap().starts_with("Stopped after 1 of"))
+        );
     }
 }

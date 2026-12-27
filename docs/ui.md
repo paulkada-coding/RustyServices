@@ -54,6 +54,11 @@ This is the complete design. The buttons open a preview, but in the normal versi
   Windows does if a service fails, who made it and the file that says so.
 - **"Recorded by Windows"**, after the first box of the details of services and tasks, says what went wrong, how many times, since when, and why.
   "Not known" and "no problem" are two different answers ([all the cases](events.md#what-the-details-say)). "Open Event Viewer" is under it.
+- **Several tasks at once** (tab of the tasks only): `Ctrl`+click adds or removes one, `Shift`+click or `Shift` with the arrows takes a
+  range, `Ctrl+A` takes all, `Esc` clears. In place of the details are the number of tasks selected, "Run", "Stop", "Enable", "Disable" and
+  "Delete", each with the number of tasks for which it is possible now, and their names. A button opens one confirmation that lists every
+  task with its warnings; `Enter` does not confirm. The tasks are changed one after the other, each with its own line in History and its
+  own undo, and it stops at the first that does not go through. A change of one task (keys, menu of the right button) still acts on one.
 - **Memory and CPU** are those of the process. If it hosts several services the number has a star, and the details name the others.
   CPU is a percentage of the whole PC, like in Task Manager.
 - **Clicking a column** sorts by it; again, reverses the order. Numbers start from the largest.
@@ -138,7 +143,7 @@ In all of them:
 - **State is never shown by color alone**: there is always a symbol and a word.
 - **Search** matches every word typed, in any order, ignoring case and accents. It covers the name, display
   name, path and description.
-- **Hide Windows** is the button with the logo of Windows crossed out: its name appears under the pointer, and a screen reader says it. It is
+- **Hide Windows** is the button with four squares, the last one replaced by a cross: its name appears under the pointer, and a screen reader says it. It is
   off at first start, so the first view is complete. The status bar says how many entries
   are hidden, and the button stays colored. It hides only what is
   [certainly part of Windows](architecture.md#origin): programs of Microsoft that are not part of it, and what could not be checked,
@@ -227,6 +232,7 @@ back.
 | `Enter` or `↓` in the search | Move to the list |
 | `Esc` | Clear the search, then close the details |
 | `↑` `↓` | Move in the list |
+| `Shift+↑` `Shift+↓`, `Ctrl+A` | In the list: select more than one line |
 | `←` `→` | Close or open a heading, a folder or a service with others under it. Otherwise move to what holds it, or to the first inside |
 | `Enter` | Open or close the details. On a heading or a folder, close or open it |
 | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Services / scheduled tasks / startup apps. `Ctrl+Tab` goes to the next |

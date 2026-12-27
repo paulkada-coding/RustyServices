@@ -137,6 +137,9 @@ says so.
 | 200 | 2026-12-27 | The tabs are lines of a bar on the left, as in HyperTask, with "History" and "Settings" at the bottom. It replaces the tabs on top of 45; in a narrow window only the icons are left | Asked by the user. The list gains the height of the tabs, and there is room for the next tools |
 | 201 | 2026-12-27 | The filters are icons in the toolbar, next to those of the view. Their numbers are in the hint and for screen readers | Asked by the user. The column of the filters made room for the bar of the tabs |
 | 202 | 2026-12-27 | The menu "More" is gone: an icon after "Refresh" opens the Windows tool of the open tab, and the rest is in a dialog of settings | Asked by the user. More settings will come, and a menu does not hold them |
+| 203 | 2026-12-27 | The details of an entry are in boxes, one for each subject. The button for the Windows tool is no longer in them | Asked by the user: they looked like lines of text. The icon of the toolbar already opens the tool (202) |
+| 204 | 2026-12-27 | The icon of "Hide Windows" is three squares and a cross in place of the fourth, instead of the logo crossed out of 100 | Chosen by the user |
+| 205 | 2026-12-27 | Several tasks can be selected and run, stopped, enabled, disabled or deleted together, with one confirmation that lists them all. It is a queue of ordinary changes, which stops at the first that does not go through | Asked by the user, deletion included. Nothing below the window changes: each task keeps the same checks, line in the history and undo. Whoever says no to Windows is not asked again for each of the others |
 
 ## Open questions
 
