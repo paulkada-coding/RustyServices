@@ -305,6 +305,11 @@ fn is_closed(path: &Path, nothing_new: bool) -> Answer<bool> {
     Ok(permissions.are_closed(if nothing_new { WRITE | REPLACE } else { REPLACE }))
 }
 
+/// Whether only administrators can write in a folder or replace it. The folders above are not looked at.
+pub(crate) fn only_administrators_write(folder: &Path) -> bool {
+    is_closed(folder, true).unwrap_or(false)
+}
+
 struct Permissions {
     /// An owner can always change the rest.
     owner: String,

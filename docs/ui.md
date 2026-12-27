@@ -84,6 +84,10 @@ the program with administrator rights is running, the hint also has its numbers,
 - In a version that only shows previews the button is off.
 - Nothing is remembered: each time the app starts with "Standard".
 
+**A new version.** When one is downloaded and checked, "Update to 0.2.0" appears before these two, with the accent. It opens nothing by itself.
+After the click a dialog covers the window until the app closes and opens again, or says why nothing was installed. In the menu "More" there are
+the version of the app, "Check for updates now", whose answer is in the status bar, and "Check for updates automatically" ([updates](updates.md)).
+
 ## Menu of the right mouse button
 
 On an entry it selects it and shows what can be done with it: the same actions as in the details, the start types with the present one

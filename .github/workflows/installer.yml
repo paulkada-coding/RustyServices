@@ -1,23 +1,51 @@
-# Builds the installer, installs it on a virtual machine of GitHub that is thrown away afterwards, and removes it.
+# Installs the app on a virtual machine of GitHub that is thrown away afterwards, removes it, and updates it from one version to the next.
 # Started by hand: Actions > Installer > Run workflow. See docs/distribution.md.
 name: Installer
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      built:
+        description: 'The programs are already built by who calls'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
+  build:
+    if: ${{ !inputs.built }}
+    uses: ./.github/workflows/build.yml
   installer:
+    needs: build
+    if: ${{ !cancelled() && (inputs.built || needs.build.result == 'success') }}
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v8
         with:
-          # A failed test does not mean that compiling was useless.
-          cache-on-failure: true
-      - name: Build
+          name: vm-kit
+          path: vm-kit
+      - name: Install, install again and remove
         shell: powershell
-        run: .\tools\installer\build.ps1
-      - name: Install, update and remove
+        run: .\tools\installer\test.ps1 -Setup (Resolve-Path vm-kit\setup.exe)
+  update:
+    needs: build
+    if: ${{ !cancelled() && (inputs.built || needs.build.result == 'success') }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: vm-kit
+          path: vm-kit
+      - name: From one version to the next
         shell: powershell
-        run: .\tools\installer\test.ps1 -Setup (Get-Item target\installer\*-setup.exe).FullName
+        run: .\tools\installer\test-update.ps1 -Kit (Resolve-Path vm-kit) -Pictures pictures
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-update
+          path: pictures
+          retention-days: 14

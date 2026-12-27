@@ -10,7 +10,7 @@ use rsvc_core::{
 };
 use rsvc_platform::{
     approval,
-    helper::{self, HELPER_FILE, Helper, UNTIL_LOCKED},
+    helper::{self, HELPER_FILE, Helper, Start, UNTIL_LOCKED},
     pipe::Listener,
 };
 use std::{
@@ -609,7 +609,8 @@ impl Test {
         let both = messages.iter().flat_map(|message| [(false, message.clone()), (true, message.clone())]);
         for (until_locked, (what, greeting, message)) in both {
             // The one that stays is not more patient than the other.
-            let (mut pipe, _) = helper::start(until_locked).expect("the helper starts");
+            let start = if until_locked { Start::UntilLocked } else { Start::Change };
+            let (mut pipe, _) = helper::open_helper(start).expect("the helper starts");
             protocol::send(&mut pipe, &Hello { version: greeting }).unwrap();
             let hello = protocol::receive::<Hello>(&mut pipe);
             self.check(&format!("{what}: the helper is there"), hello.is_ok(), &hello);

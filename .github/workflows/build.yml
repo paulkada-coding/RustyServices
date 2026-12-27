@@ -1,0 +1,45 @@
+# Builds once what the other workflows test, and what a release publishes. It is never started by itself.
+name: Build
+on:
+  workflow_call:
+    inputs:
+      installer:
+        description: 'Also the installer, and what is needed to test an update'
+        type: boolean
+        default: true
+      clean:
+        description: 'Without anything kept from the builds of before'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        if: ${{ !inputs.clean }}
+        with:
+          cache-on-failure: true
+      - name: The app and the tests
+        shell: powershell
+        run: .\tools\vm\build-kit.ps1
+      - name: The installer
+        if: ${{ inputs.installer }}
+        shell: powershell
+        run: |
+          .\tools\installer\build.ps1
+          Copy-Item target\installer\*-setup.exe target\vm-kit\setup.exe
+      # After the installer: it changes the version, and leaves programs that must not be published.
+      - name: Two versions to test an update
+        if: ${{ inputs.installer }}
+        shell: powershell
+        run: .\tools\installer\build-update-kit.ps1 -Out target\vm-kit\update
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vm-kit
+          path: target/vm-kit
+          retention-days: 3

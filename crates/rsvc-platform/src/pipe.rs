@@ -182,6 +182,14 @@ pub fn connect(name: &str, is_trusted: impl Fn(&Path) -> bool) -> io::Result<Fil
     }
 }
 
+/// The process of the program that made the pipe.
+pub(crate) fn peer_process(channel: &File) -> io::Result<u32> {
+    let mut process = 0;
+    // SAFETY: the pipe is open until the end of the call.
+    unsafe { GetNamedPipeServerProcessId(HANDLE(channel.as_raw_handle()), &mut process)? };
+    Ok(process)
+}
+
 /// The identifier of the user of the program that made the pipe. It is read from the pipe, not from the program: on a standard
 /// account that one belongs to another user, and Windows would not let it be opened. Nobody can write there the name of
 /// somebody else, except an administrator.
@@ -196,7 +204,7 @@ pub fn peer_user(channel: &File) -> io::Result<String> {
     }
 }
 
-fn program_of(process: u32) -> io::Result<PathBuf> {
+pub(crate) fn program_of(process: u32) -> io::Result<PathBuf> {
     let mut path = [0u16; 1024];
     let mut length = path.len() as u32;
     // SAFETY: the buffer has the declared length, and the handle is closed after its last use.

@@ -118,11 +118,23 @@ says so.
 | 121 | 2026-12-26 | `Security`, and the other logs that Windows refuses to a normal user, are read after the button "Show with administrator rights" | Confirmed by the user. As for the [firewall](network.md#choices) (137) |
 | 122 | 2026-12-26 | In the tab the events have the sentences of Windows, in the details those of the app | Confirmed by the user. There the user looks for the event as Windows wrote it. It is also what is found online |
 | 123 | 2026-12-26 | M7 is done after the fifth part of M6; subscriptions and other PCs, the last two parts of M6, after M7 | Confirmed by the user. Subscriptions and other PCs are useful to few people and need two virtual machines. Until then M6 is not called finished |
+| 160 | 2026-12-26 | A version is published only by the workflow "Release", which builds the installer once and does every test on that file | Asked by the user: an update must not come out before its tests. Checking old results would leave out a file built again later |
+| 161 | 2026-12-26 | The app looks for new versions by itself, downloads and checks them, and installs only after a click and the permission of Windows. It can be turned off | Confirmed by the user. Without the click something with full rights would always have to be running |
+| 162 | 2026-12-26 | The new versions are signed with a key of the project, on GitHub, with a copy kept by the owner | Confirmed by the user. It protects the updates also without a certificate, which Windows needs for its own warnings |
+| 163 | 2026-12-26 | The first version, 0.1.0, comes out without a certificate. SignPath is asked after it | Confirmed by the user. SignPath wants a project that is already released |
+| 164 | 2026-12-26 | The helper has a second task, installing a signed update, and does only that when it is started for it | Something with administrator rights has to check the file, or another program could change it between the check and the start |
+| 165 | 2026-12-27 | No approval on GitHub at the end of the tests: starting "Release" is the decision to publish | Asked by the user, to make a release simpler. A failed or missing test still stops it, and the key is only for `main` |
 | 180 | 2026-12-27 | The registry editor enters the app, with at least everything that `regedit` does, after M8 and in parts that first only read ([design](registry.md)). It changes 86 for the registry; disks stay out | Asked by the user. What starts by itself, and how, is written there, and `regedit` has neither a preview nor an undo |
+| 181 | 2026-12-27 | In the registry the helper asks for a yes for every change outside the part of the user, also when unlocked ([why](registry.md#the-helper-and-the-closed-list)) | Confirmed by the user. With one yes for the whole time, every program could take control of the PC while the app is unlocked |
+| 182 | 2026-12-27 | The keys that Windows shows only to administrators are read after a button, and one yes in the window of the helper, valid until it ends | Confirmed by the user. As 121, plus the yes, because there can be secrets |
+| 183 | 2026-12-27 | An import without questions, as `regedit /s` does, is not offered: the command opens the preview | Confirmed by the user, as the only exception to 92. It would be a door for every program; `regedit` stays in Windows for the scripts |
+| 184 | 2026-12-27 | The favorites of the registry are those of `regedit` | Confirmed by the user. Two lists would never agree |
+| 185 | 2026-12-27 | The two read-only parts of the registry are done now. When to do the changes is decided after them | Confirmed by the user. Reading cannot do damage, and helps to understand services and startup apps |
+| 186 | 2026-12-27 | The tests that make an invented registry inside a temporary key of the user run only on GitHub. Elsewhere `cargo test` lists them as ignored | Confirmed by the user: nothing is written in the registry of a real PC, not even as a test |
 
 ## Open questions
 
 | Question | Proposal | Needed by |
 |---|---|---|
-| **Code signing**: which certificate, and at what cost | SignPath Foundation, free; otherwise Certum ([comparison](distribution.md#signature)) | M3 |
+| **Code signing**: which certificate, and at what cost | SignPath Foundation, free; otherwise Certum ([comparison](distribution.md#signature)). To be asked after the first release (163) | After 0.1.0 |
 | **Tasks that only administrators can see**: show them while unlocked? | First count them in a virtual machine and on a real PC. If they are few or only of Windows, just say that some can be missing; otherwise names first, and the rest only for the selected one | After M3 |

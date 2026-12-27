@@ -135,8 +135,8 @@ table and its undo work, also after a restart.
 
 ## M9: The registry
 
-What `regedit` does, in a tab, asked by the user on 2026-12-27 ([decision 180](decisions.md)). The [design](registry.md) and the measurements are done; the code is
-not written, and starts when the user agrees with the [choices](registry.md#choices). In seven [parts](registry.md#parts): the first two only read, and may come before M7 and M8.
+What `regedit` does, in a tab, asked by the user on 2026-12-27 ([decision 180](decisions.md)). The [design](registry.md) and the measurements are done; the first
+part is being written. In seven [parts](registry.md#parts): the first two only read, and come before the rest of the other milestones ([decision 185](decisions.md)).
 
 - Nothing is read before the tab is opened, and the keys inside a key only when it is opened: here there are 400,000, and one has 26,750.
 - A key that Windows refuses is shown as such, never as empty.

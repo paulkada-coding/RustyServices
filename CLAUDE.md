@@ -11,7 +11,7 @@ also from the window, with the account of a service, and on Windows 11 for ARM;
 the tests by hand (permission prompt, standard account) pass too, done by scripts on Windows 11 (workflow "Windows 11 in a virtual machine").
 The confirm button is on (feature `changes`, now default): before `main` a new command has to pass both workflows, complete.
 Creating, editing and deleting tasks, and unlocking the administrator rights from the status bar, pass all of them.
-Part 3: [installer](docs/distribution.md) passes its test on GitHub, signature to be chosen. M4 (opening in place
+Part 3: [installer](docs/distribution.md) passes its test on GitHub, signature to be chosen. [Updates](docs/updates.md) are written, not yet tested in the workflows; the first release will be 0.1.0. M4 (opening in place
 of the Windows consoles) is written and passes its tests, in the workflows "Installer" and "Windows 11 in a virtual machine".
 M5 ([startup apps](docs/startup.md)) done: the tab, with turning on and off, passes its tests in both workflows.
 M6 ([why it failed](docs/events.md)): its first part, in the details, is done and passes its tests in both workflows. The other parts, and M7 ([who uses the network](docs/network.md)) and M9 ([the registry](docs/registry.md)), are only designed. See

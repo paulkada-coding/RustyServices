@@ -9,7 +9,7 @@ services, here every change shows its effects first and can be undone.
 
 > **Status: early development (M3).** The app lists the real services and scheduled tasks with their memory, CPU, origin and
 > details, and can hide what belongs to Windows. It previews changes, makes them after a
-> confirmation, and undoes them ([tests](docs/vm-tests.md)). There is nothing to download yet.
+> confirmation, and undoes them ([tests](docs/vm-tests.md)). There is nothing to download yet: the first version will be 0.1.0.
 
 ## What it will do
 
@@ -33,6 +33,7 @@ services, here every change shows its effects first and can be undone.
 | [Who uses the network](docs/network.md) | Design: the ports, the connections and the firewall, in a tab and in the details of a service |
 | [The registry](docs/registry.md) | Design: what `regedit` does, in a tab, with preview and undo |
 | [Distribution](docs/distribution.md) | Installer and code signing |
+| [Updates](docs/updates.md) | How a version is published, and how the app updates itself |
 | [Security](docs/security.md) | Elevation, helper process, protected services |
 | [Windows APIs](docs/windows-apis.md) | APIs used, measured costs, known pitfalls |
 | [Decisions](docs/decisions.md) | What was decided and why, open questions |

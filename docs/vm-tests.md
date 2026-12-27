@@ -165,6 +165,8 @@ time, each with its Windows. While writing, the box "only" takes the names of th
 Unlocking (24 to 32) is in `hand-unlock.ps1`. It does not repeat the wait of more than 5 minutes of 24, which the automatic
 tests do, nor the task of 31, which is the same as 14. The end of the 5 minutes (27) is checked together with 7.
 
+An update from one version to the next is in `hand-update.ps1`, at the end of `standard` ([updates](updates.md#tests)).
+
 The startup apps (33 to 41) are in `hand-startup.ps1`: what is changed before the PC is turned off is looked at after the next sign-in. For 36 it
 only takes two pictures, `startup-in-task-manager` and `startup-in-settings`, that a person has to compare. The entries are made by
 `run.ps1 -Prepare` (`startup.ps1`), with two packages of ours without a signature, for which it turns on the mode for developers of Windows.

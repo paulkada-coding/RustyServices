@@ -1,7 +1,7 @@
 # The registry
 
-Design of milestone [M9](roadmap.md#m9-the-registry): what `regedit` does, inside the app. **Nothing is written yet**: the code starts when the user agrees
-with the [choices](#choices). When a part is done, what it says moves to the document it belongs to, and here only a link remains.
+Design of milestone [M9](roadmap.md#m9-the-registry): what `regedit` does, inside the app. The user has confirmed the [choices](#choices); the first
+[part](#parts) is being written. When a part is done, what it says moves to the document it belongs to, and here only a link remains.
 
 ## Why
 
@@ -108,8 +108,8 @@ that are not written there, such as the keys of the keyboard, [are to be checked
 ### What cannot be the same
 
 - **Importing without questions.** `regedit /s` started by a normal program of an administrator still opens the permission prompt. Here the same command, while the app is [unlocked](security.md#unlocked), would let every
-  program write anything with administrator rights and without a word. The proposal: the command opens the preview, and never writes by itself. `regedit /s` stays in Windows for the scripts that use it. It is a
-  [choice](#choices) of the user.
+  program write anything with administrator rights and without a word. So the command opens the preview, and never writes by itself. `regedit /s` stays in Windows for the scripts that use it. The user
+  [agreed](#choices).
 - **Taking the place of `regedit`.** The consoles open here because of the association of the `.msc` files. `regedit.exe` is a program, and the only way to replace it is the one that the
   [security rules](security.md#replacing-the-windows-consoles) exclude. `regedit` does not need it to be equalled, so it is not proposed.
 - **What `regedit` cannot do either**: open the keys that belong to Windows alone (`SAM`, `SECURITY`), unless their permissions are changed first.
@@ -331,7 +331,7 @@ pub trait RegistrySource {
 
 | Part | What | Done when |
 |---|---|---|
-| 0 | Measurements, this design | The user agrees with the [choices](#choices) |
+| 0 (done) | Measurements, this design | The user agreed with the [choices](#choices) |
 | 1 | The tab, read-only: tree, address, values, details, copy, links, refused keys | Names, kinds and data are the same as those of Windows on several branches; `Interface` opens while the window stays smooth |
 | 2 | The rest of the reading: find, binary view, resource lists, permissions, export and print, favorites, second window, what is remembered | A `.reg` exported here is the same as that of `regedit`, byte by byte; a search finds the same |
 | 3 | Changes to keys and values, with copy and undo; favorites; "Show with administrator rights" | The [tests](#tests) of the changes pass |
@@ -349,7 +349,7 @@ others inside; when the engine reads and when it does not; `.reg` files written 
 **No test of this milestone creates a key, not even a temporary one in `HKEY_CURRENT_USER`.**
 
 > Three older groups of tests do it: `replacement.rs`, and in `rsvc-startup` `registry.rs` and `package.rs`, make an invented registry inside a temporary key `HKEY_CURRENT_USER\Software\rsvc-test-…` and delete it. So
-> `cargo test --workspace` writes in the registry of who starts it. What to do is among the [choices](#choices).
+> `cargo test --workspace` wrote in the registry of who started it. They [run only on GitHub](#choices).
 
 **In the virtual machine.** To be added to [vm-tests.md](vm-tests.md) with the code:
 
@@ -379,9 +379,9 @@ others inside; when the engine reads and when it does not; `.reg` files written 
 
 ## Choices
 
-The first is of the user, from 2026-12-27, and is in [decisions.md](decisions.md). The others are **proposals**: they go there, with these numbers, when the user confirms them.
+Confirmed by the user on 2026-12-27, and in [decisions.md](decisions.md) with these numbers.
 
-| # | About | Proposal | Why |
+| # | About | Choice | Why |
 |---|---|---|---|
 | 180 | What is offered | The registry editor enters the app, with everything that `regedit` does | Asked by the user. It changes 86 |
 | 181 | When the helper asks for a yes | **For every change outside the part of the user, also when unlocked** | With one yes for the whole time, while the app is unlocked every program could take control of the PC. The price is a click more for each change |

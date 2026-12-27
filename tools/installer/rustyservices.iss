@@ -73,4 +73,6 @@ begin
     SuppressibleMsgBox('The consoles of Windows could not be put back, so {#Name} was not removed. Try again after restarting the PC.', mbError, MB_OK, IDOK);
     Abort;
   end;
+  { Left by an update: its last file goes away only when Windows restarts, and would keep the folder here. }
+  DelTree(ExpandConstant('{app}\update'), True, True, True);
 end;
