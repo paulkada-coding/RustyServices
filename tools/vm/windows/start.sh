@@ -19,6 +19,8 @@ for attempt in 1 2 3 4 5; do
   echo "Stopped at $(stat -c %s windows.iso 2>/dev/null || echo 0) bytes"; sleep 10
 done
 ls -l windows.iso
+# Meanwhile. If an installation fails every time, it says whether the file is the same as in the other runs.
+sha256sum windows.iso > windows.iso.sha256 &
 
 mkdir answers
 cp -r "$kit" answers/kit

@@ -60,7 +60,7 @@ jobs:
         run: python3 tools/vm/windows/hand.py "$VM" pictures "$PARTS"
       - name: At the end
         if: always()
-        run: ls -lsh "$VM" || true; df -h "$VM" || true
+        run: cat "$VM/windows.iso.sha256" || true; ls -lsh "$VM" || true; df -h "$VM" || true
       - uses: actions/upload-artifact@v7
         if: always()
         with:

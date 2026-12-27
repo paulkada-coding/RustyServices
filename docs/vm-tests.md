@@ -156,7 +156,8 @@ time, each with its Windows. While writing, the box "only" takes the names of th
 
 
 - `start.sh` downloads the evaluation version of Windows 11 Enterprise from Microsoft on a Linux computer of GitHub, and installs it in a
-  virtual machine without network. A download that stops goes on from there, and an installation that hangs begins again. Who starts the
+  virtual machine without network. A download that stops goes on from there, and an installation that hangs begins again, after 6 minutes
+  without anything moving on the screen. The fingerprint of the downloaded file is written at the end of the run. Who starts the
   workflow accepts its license. Nothing of Windows is kept: the repository is public.
 - `hand.ps1`, inside, uses the installed app as a normal program. It cannot press the buttons of the permission prompt, so it asks
   `hand.py`, outside, which has the keyboard of the machine.

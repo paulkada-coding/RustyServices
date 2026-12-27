@@ -17,6 +17,8 @@ SHIFTED = dict(zip('!@#$%^&*()', "1234567890")) | {
 
 # Seconds without a word after which the screen is looked at. Some steps wait for more than 5 minutes.
 SILENCE = 600
+# While Windows is being installed: how many pictures in a row can be the same. Something nearly always moves on those screens.
+STILL = 3
 
 
 class Machine:
@@ -182,7 +184,7 @@ class Machine:
         not the last attempt."""
         end = time.monotonic() + minutes * 60
         next_picture = time.monotonic() + picture_every
-        next_look, screen = time.monotonic() + SILENCE, None
+        next_look, screen, still = time.monotonic() + SILENCE, None, 1
         while time.monotonic() < end:
             line = self.listen()
             if line:
@@ -206,10 +208,15 @@ class Machine:
             if picture_every and time.monotonic() >= next_picture:
                 self.picture("waiting")
                 next_picture += picture_every
+                before, screen = screen, self.look()
+                still = still + 1 if screen == before else 1
+                if still == STILL:
+                    end = 0
+                    self.say(f"nothing has moved on the screen for {(STILL - 1) * picture_every // 60} minutes")
         self.picture("too-late")
         if not is_last:
             return False
         self.is_late = True
         self.failed += 1
-        self.say(f"FAILED  nobody said '{until}' in {minutes} minutes")
+        self.say(f"FAILED  nobody said '{until}'" + (f" in {minutes} minutes" if end else ""))
         return False
