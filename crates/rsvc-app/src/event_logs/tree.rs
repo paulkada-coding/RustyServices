@@ -7,7 +7,7 @@ use gpui_kit::component::{
     list::ListItem,
     tree::{TreeEntry, TreeItem},
 };
-use gpui_kit::*;
+use gpui_kit::{prelude::FluentBuilder as _, *};
 use rsvc_core::{
     logs::{LogInfo, LogName, Node},
     model::Loadable,
@@ -92,6 +92,7 @@ pub fn render_item(
     let muted = theme.muted_foreground;
     let indent = px(entry.depth() as f32 * 14. + 6.);
 
+    let mut leaf_a11y = None;
     let row = if entry.is_folder() {
         let chevron = if entry.is_expanded() { IconName::ChevronDown } else { IconName::ChevronRight };
         let folder = if entry.is_expanded() { IconName::FolderOpen } else { IconName::Folder };
@@ -104,6 +105,7 @@ pub fn render_item(
             .child(div().flex_1().min_w_0().truncate().text_sm().child(entry.item().label.clone()))
     } else {
         let info = log_of_entry(entry).and_then(|log| infos.get(&log));
+        leaf_a11y = Some(words::tree_leaf_a11y(&entry.item().label, info));
         let (is_off, is_denied, count) = match info {
             Some(Loadable::Denied) => (false, true, None),
             Some(Loadable::Ready(info)) => {
@@ -134,6 +136,7 @@ pub fn render_item(
     };
 
     ListItem::new(ix)
+        .when_some(leaf_a11y, |item, label| item.aria_label(label))
         .h(px(26.))
         .child(div().w_full().pl(indent).pr_2().debug_selector(move || format!("log-tree-{ix}")).child(row))
 }

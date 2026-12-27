@@ -67,6 +67,10 @@ impl EventTable {
         &self.lines
     }
 
+    pub fn line(&self, row_ix: usize) -> Option<&EventLine> {
+        self.lines.get(row_ix)
+    }
+
     pub fn set_empty(&mut self, empty: EmptyState) {
         self.empty = empty;
     }
@@ -161,7 +165,7 @@ fn evict_far(sentences: &mut HashMap<u64, (usize, Sentence)>, visible: Range<usi
     }
 }
 
-fn level_color(level: Level, cx: &App) -> Hsla {
+pub(crate) fn level_color(level: Level, cx: &App) -> Hsla {
     let theme = cx.theme();
     match level {
         Level::Critical | Level::Error | Level::AuditFailure => theme.danger,

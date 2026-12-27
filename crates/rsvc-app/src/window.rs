@@ -106,6 +106,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", FocusList, Some(IN_SEARCH)),
         KeyBinding::new("down", FocusList, Some(IN_SEARCH)),
     ]);
+    event_logs::bind_keys(cx);
 }
 
 pub struct MainWindow {
@@ -146,8 +147,8 @@ pub struct MainWindow {
 impl MainWindow {
     pub fn new(link: Link, window: &mut Window, cx: &mut Context<Self>) -> Self {
         look::apply(window, cx);
-        let Link { snapshots, send, log_updates, send_log, can_change, replace } = link;
-        let event_logs = cx.new(|cx| EventLogs::new(log_updates, send_log, window, cx));
+        let Link { snapshots, send, log_updates, send_log, open_page, can_change, replace } = link;
+        let event_logs = cx.new(|cx| EventLogs::new(log_updates, send_log, open_page, window, cx));
         let mut list = EntryList::new(send.clone());
         let view = cx.weak_entity();
         list.menu = Some(Rc::new(move |entry, menu, cx| match view.upgrade() {
@@ -1407,6 +1408,7 @@ mod tests {
             send,
             log_updates,
             send_log: Rc::new(|_| {}),
+            open_page: Arc::new(|_| Ok(())),
             can_change,
             replace: answer,
         };

@@ -3,6 +3,7 @@
 
 use crate::{
     events::{MAX_SENTENCE, clean},
+    log_event::EventRead,
     model::Loadable,
     source::{Problem, SourceError},
     text::fold,
@@ -295,6 +296,8 @@ pub trait LogSource {
     fn next(&mut self, count: usize) -> Result<Block, SourceError>;
     /// In the order asked. Never fails as a whole for one event.
     fn sentences(&mut self, numbers: &[u64]) -> Result<Vec<(u64, Sentence)>, SourceError>;
+    /// Complete events in the order asked. Never fails as a whole for one event.
+    fn events(&mut self, numbers: &[u64]) -> Result<Vec<(u64, EventRead)>, SourceError>;
 }
 
 #[cfg(test)]

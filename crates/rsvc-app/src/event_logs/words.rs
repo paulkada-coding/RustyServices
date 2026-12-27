@@ -1,7 +1,8 @@
 //! Every word of the Event logs tab, and the rules that turn the state of a log into what the user reads.
 
 use rsvc_core::{
-    logs::{EventLine, Sentence},
+    logs::{EventLine, LogInfo, LogName, Sentence},
+    model::Loadable,
     source::{Problem, SourceError},
     time::LocalTime,
 };
@@ -39,6 +40,33 @@ pub const ALL_UNREADABLE: &str = "None of the events of this log could be read."
 pub const OFF_WITH_EVENTS: &str = "This log is turned off. These events were recorded before.";
 pub const ACCESS_DENIED: &str = "Access denied. Windows shows this log only to administrators.";
 pub const READ_MORE: &str = "Read more";
+
+pub const PREVIOUS: &str = "Previous";
+pub const PREVIOUS_HINT: &str = "Previous event (Alt+Up)";
+pub const NEXT: &str = "Next";
+pub const NEXT_HINT: &str = "Next event (Alt+Down)";
+pub const COPY: &str = "Copy";
+pub const COPY_TEXT: &str = "Copy as text";
+pub const COPY_TABLE: &str = "Copy as table";
+pub const COPY_XML: &str = "Copy XML";
+pub const ONLINE_HELP: &str = "Online help";
+pub const HELP_WINDOWS: &str = "Event Log Online Help";
+pub const HELP_WINDOWS_DETAIL: &str =
+    "Opens support.microsoft.com and sends the source, the event ID and the version of Windows";
+pub const HELP_LEARN: &str = "Search on Microsoft Learn";
+pub const HELP_LEARN_DETAIL: &str = "Opens learn.microsoft.com and searches for the source and the event ID";
+pub const ENLARGE: &str = "Enlarge";
+pub const CLOSE: &str = "Close";
+pub const CLOSE_HINT: &str = "Close (Esc)";
+
+pub const TAB_GENERAL: &str = "General";
+pub const TAB_VALUES: &str = "Values";
+pub const TAB_XML: &str = "XML";
+pub const NO_VALUES: &str = "This event has no values.";
+pub const REST_OF_BINARY: &str = "The rest is in the XML.";
+pub const BINARY_DATA: &str = "Binary data";
+pub const EVENT_GONE: &str = "This event is no longer in the log.";
+pub const COPY_READING: &str = "Reading the events to copy…";
 
 /// What is shown when there are no event lines in the table.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -206,6 +234,85 @@ pub fn status_failed(problem: &Problem) -> String {
     format!("Cannot be read: {problem}")
 }
 
+pub fn event_failed(problem: &Problem) -> String {
+    format!("This event could not be read: {problem}")
+}
+
+pub fn cannot_open(problem: &Problem) -> String {
+    format!("Windows could not open the browser: {problem}")
+}
+
+pub fn event_id_badge(id: u32) -> String {
+    format!("Event {id}")
+}
+
+pub fn selected_count(count: usize) -> String {
+    format!("{} chosen", number(count as u64))
+}
+
+pub fn copy_too_many(selected: usize, limit: usize) -> String {
+    format!(
+        "Too many events chosen ({}). At most {} can be copied at once.",
+        number(selected as u64),
+        number(limit as u64),
+    )
+}
+
+pub fn copy_result(copied: usize, unreadable: usize) -> String {
+    if copied == 0 {
+        return "None of the chosen events could be read.".into();
+    }
+    let copied_text = if copied == 1 {
+        "Copied 1 event.".into()
+    } else {
+        format!("Copied {} events.", number(copied as u64))
+    };
+    match unreadable {
+        0 => copied_text,
+        1 => format!("{copied_text} 1 could not be read."),
+        n => format!("{copied_text} {} could not be read.", number(n as u64)),
+    }
+}
+
+/// Accessible name of a leaf in the tree of logs: includes "off", "access denied", or the event count.
+pub fn tree_leaf_a11y(label: &str, info: Option<&Loadable<LogInfo>>) -> String {
+    let mut parts = vec![label.to_owned()];
+    match info {
+        Some(Loadable::Denied) => parts.push("access denied".into()),
+        Some(Loadable::Ready(info)) => {
+            if !info.is_on {
+                parts.push(OFF.into());
+            }
+            match info.events {
+                Loadable::Denied => parts.push("access denied".into()),
+                Loadable::Ready(1) => parts.push("1 event".into()),
+                Loadable::Ready(count) => parts.push(format!("{} events", number(count))),
+                Loadable::Failed(_) => parts.push("unknown".into()),
+                Loadable::Pending => {}
+            }
+        }
+        Some(Loadable::Failed(_)) => parts.push("unknown".into()),
+        Some(Loadable::Pending) | None => {}
+    }
+    parts.join(", ")
+}
+
+/// Fields already known from the table line while the full event is being read.
+pub fn line_fields(line: &EventLine, log: Option<&LogName>) -> Vec<(&'static str, String)> {
+    let mut fields = Vec::with_capacity(6);
+    if let Some(log) = log {
+        fields.push(("Log", log.0.to_string()));
+    }
+    if !line.source.is_empty() {
+        fields.push(("Source", line.source.to_string()));
+    }
+    fields.push(("Event ID", line.id.to_string()));
+    fields.push(("Level", line.level.label().into_owned()));
+    fields.push(("Date and time", event_time(line)));
+    fields.push(("Record number", line.number.to_string()));
+    fields
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,5 +387,38 @@ mod tests {
         assert_eq!(status_events(12_397, Some(12_397), Some(since)), "12,397 events since 2026-05-26");
         assert_eq!(status_events(1, None, None), "1 event");
         assert_eq!(status_events(0, Some(0), None), "0 events");
+    }
+
+    #[test]
+    fn tree_leaf_accessible_names_and_copy_messages() {
+        use rsvc_core::logs::LogKind;
+        let ready = |is_on, events| Loadable::Ready(LogInfo { kind: LogKind::Admin, is_on, events });
+        assert_eq!(tree_leaf_a11y("System", None), "System");
+        assert_eq!(
+            tree_leaf_a11y("System", Some(&ready(true, Loadable::Ready(12_397)))),
+            "System, 12,397 events"
+        );
+        assert_eq!(tree_leaf_a11y("System", Some(&ready(true, Loadable::Ready(1)))), "System, 1 event");
+        assert_eq!(
+            tree_leaf_a11y("Security", Some(&ready(true, Loadable::Denied))),
+            "Security, access denied"
+        );
+        assert_eq!(
+            tree_leaf_a11y("Operational", Some(&ready(false, Loadable::Ready(0)))),
+            "Operational, off, 0 events"
+        );
+        assert_eq!(
+            tree_leaf_a11y("Analytic", Some(&ready(false, Loadable::Denied))),
+            "Analytic, off, access denied"
+        );
+
+        assert_eq!(copy_result(1, 0), "Copied 1 event.");
+        assert_eq!(copy_result(12, 0), "Copied 12 events.");
+        assert_eq!(copy_result(10, 2), "Copied 10 events. 2 could not be read.");
+        assert_eq!(copy_result(0, 3), "None of the chosen events could be read.");
+        assert_eq!(
+            copy_too_many(1_500, 1_000),
+            "Too many events chosen (1,500). At most 1,000 can be copied at once."
+        );
     }
 }

@@ -15,17 +15,19 @@ use windows::{
     Win32::{
         Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_ITEMS},
         System::EventLog::{
-            EVT_HANDLE, EVT_SYSTEM_PROPERTY_ID, EVT_VARIANT, EvtChannelConfigEnabled, EvtChannelConfigType,
-            EvtChannelTypeAdmin, EvtChannelTypeAnalytic, EvtChannelTypeDebug, EvtChannelTypeOperational,
-            EvtCreateBookmark, EvtCreateRenderContext, EvtFormatMessage, EvtFormatMessageEvent,
-            EvtGetChannelConfigProperty, EvtGetLogInfo, EvtLogNumberOfLogRecords, EvtNext,
-            EvtNextChannelPath, EvtOpenChannelConfig, EvtOpenChannelEnum, EvtOpenChannelPath, EvtOpenLog,
-            EvtOpenPublisherMetadata, EvtQuery, EvtQueryChannelPath, EvtQueryForwardDirection,
-            EvtQueryReverseDirection, EvtRender, EvtRenderContextSystem, EvtRenderEventValues, EvtSeek,
-            EvtSeekRelativeToBookmark, EvtSeekStrict, EvtSystemEventID, EvtSystemEventRecordId,
-            EvtSystemKeywords, EvtSystemLevel, EvtSystemProviderName, EvtSystemTimeCreated,
-            EvtVarTypeBoolean, EvtVarTypeByte, EvtVarTypeFileTime, EvtVarTypeHexInt64, EvtVarTypeInt64,
-            EvtVarTypeNull, EvtVarTypeString, EvtVarTypeUInt16, EvtVarTypeUInt32, EvtVarTypeUInt64,
+            EVT_FORMAT_MESSAGE_FLAGS, EVT_HANDLE, EVT_SYSTEM_PROPERTY_ID, EVT_VARIANT,
+            EvtChannelConfigEnabled, EvtChannelConfigType, EvtChannelTypeAdmin, EvtChannelTypeAnalytic,
+            EvtChannelTypeDebug, EvtChannelTypeOperational, EvtCreateBookmark, EvtCreateRenderContext,
+            EvtFormatMessage, EvtFormatMessageEvent, EvtFormatMessageKeyword, EvtFormatMessageLevel,
+            EvtFormatMessageOpcode, EvtFormatMessageTask, EvtGetChannelConfigProperty, EvtGetLogInfo,
+            EvtLogNumberOfLogRecords, EvtNext, EvtNextChannelPath, EvtOpenChannelConfig, EvtOpenChannelEnum,
+            EvtOpenChannelPath, EvtOpenLog, EvtOpenPublisherMetadata, EvtQuery, EvtQueryChannelPath,
+            EvtQueryForwardDirection, EvtQueryReverseDirection, EvtRender, EvtRenderContextSystem,
+            EvtRenderEventValues, EvtSeek, EvtSeekRelativeToBookmark, EvtSeekStrict, EvtSystemEventID,
+            EvtSystemEventRecordId, EvtSystemKeywords, EvtSystemLevel, EvtSystemProviderName,
+            EvtSystemTimeCreated, EvtVarTypeBoolean, EvtVarTypeByte, EvtVarTypeFileTime, EvtVarTypeHexInt64,
+            EvtVarTypeInt64, EvtVarTypeNull, EvtVarTypeString, EvtVarTypeUInt16, EvtVarTypeUInt32,
+            EvtVarTypeUInt64,
         },
     },
     core::{HSTRING, Owned, PCWSTR},
@@ -63,6 +65,24 @@ pub enum RawSentence {
     Text(String),
     Missing(Problem),
     Gone,
+}
+
+/// Complete raw data read from Windows for one event, before XML parsing and SID resolution.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawEvent {
+    pub xml: String,
+    pub sentence: RawSentence,
+    pub level_name: Option<String>,
+    pub task_name: Option<String>,
+    pub opcode_name: Option<String>,
+    pub keyword_names: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RawEventRead {
+    Ready(Box<RawEvent>),
+    Gone,
+    Failed(Problem),
 }
 
 /// Every event log channel registered on this PC.
@@ -257,6 +277,28 @@ impl Channel {
     /// Formats sentences for the given event record numbers, in the order asked. Never fails as a whole for one
     /// event.
     pub fn sentences(&mut self, numbers: &[u64]) -> Result<Vec<(u64, RawSentence)>, SourceError> {
+        self.visit_records(numbers, |this, found| match found {
+            Some((event, source)) => this.format_sentence(event, source),
+            None => RawSentence::Gone,
+        })
+    }
+
+    /// Reads complete XML, sentence and formatted field names for the given record numbers, in the order asked.
+    /// Never fails as a whole for one event.
+    pub fn events(&mut self, numbers: &[u64]) -> Result<Vec<(u64, RawEventRead)>, SourceError> {
+        self.visit_records(numbers, |this, found| match found {
+            Some((event, source)) => this.read_raw_event(event, source),
+            None => RawEventRead::Gone,
+        })
+    }
+
+    /// Seeks to each requested record number by bookmark and calls `read` with the event and its source name, or
+    /// `None` if the event is gone.
+    fn visit_records<T>(
+        &mut self,
+        numbers: &[u64],
+        mut read: impl FnMut(&mut Self, Option<(&Event, &str)>) -> T,
+    ) -> Result<Vec<(u64, T)>, SourceError> {
         if numbers.is_empty() {
             return Ok(Vec::new());
         }
@@ -289,14 +331,14 @@ impl Channel {
                     // SAFETY: Windows returned this handle, and it is closed once on drop.
                     Ok(handle) => unsafe { Owned::new(handle) },
                     Err(_) => {
-                        results.push((wanted, RawSentence::Gone));
+                        results.push((wanted, read(self, None)));
                         continue;
                     }
                 };
                 let flags = EvtSeekRelativeToBookmark.0 | EvtSeekStrict.0;
                 // SAFETY: `seeker` and `bookmark` are live handles.
                 if unsafe { EvtSeek(seeker, 0, Some(*bookmark), None, flags) }.is_err() {
-                    results.push((wanted, RawSentence::Gone));
+                    results.push((wanted, read(self, None)));
                     continue;
                 }
                 let batch = (numbers.len() - ix).min(TOGETHER);
@@ -310,7 +352,7 @@ impl Channel {
                     .map(|handle| Event { event: unsafe { Owned::new(EVT_HANDLE(*handle)) } })
                     .collect();
                 if next.is_err() && events.is_empty() {
-                    results.push((wanted, RawSentence::Gone));
+                    results.push((wanted, read(self, None)));
                     continue;
                 }
                 for event in events {
@@ -321,35 +363,77 @@ impl Channel {
             }
 
             if let Some((event, _, source)) = queued.pop_front().filter(|(_, number, _)| *number == wanted) {
-                let sentence = self.format_sentence(&event, &source);
-                results.push((wanted, sentence));
+                let value = read(self, Some((&event, &source)));
+                results.push((wanted, value));
             } else {
-                results.push((wanted, RawSentence::Gone));
+                results.push((wanted, read(self, None)));
             }
         }
         Ok(results)
     }
 
-    fn format_sentence(&mut self, event: &Event, source: &str) -> RawSentence {
+    fn with_publisher<R>(
+        &mut self,
+        source: &str,
+        use_handle: impl FnOnce(Result<EVT_HANDLE, &Problem>) -> R,
+    ) -> R {
         if source.is_empty() {
-            return RawSentence::Missing(Problem { code: 0, message: "No source.".into() });
+            let problem = Problem { code: 0, message: "No source.".into() };
+            return use_handle(Err(&problem));
         }
         if !self.publishers.contains_key(source) {
             let opened = open_publisher(source);
             if self.publishers.len() < MAX_PUBLISHERS {
                 self.publishers.insert(source.to_owned(), opened);
             } else {
-                return match opened {
-                    Ok(publisher) => format_with(*publisher, event),
-                    Err(problem) => RawSentence::Missing(problem),
+                return match &opened {
+                    Ok(publisher) => use_handle(Ok(**publisher)),
+                    Err(problem) => use_handle(Err(problem)),
                 };
             }
         }
         match self.publishers.get(source) {
-            Some(Ok(publisher)) => format_with(**publisher, event),
-            Some(Err(problem)) => RawSentence::Missing(problem.clone()),
-            None => RawSentence::Missing(Problem { code: 0, message: "No source.".into() }),
+            Some(Ok(publisher)) => use_handle(Ok(**publisher)),
+            Some(Err(problem)) => use_handle(Err(problem)),
+            None => {
+                let problem = Problem { code: 0, message: "No source.".into() };
+                use_handle(Err(&problem))
+            }
         }
+    }
+
+    fn format_sentence(&mut self, event: &Event, source: &str) -> RawSentence {
+        self.with_publisher(source, |publisher| match publisher {
+            Ok(publisher) => format_with(publisher, event),
+            Err(problem) => RawSentence::Missing(problem.clone()),
+        })
+    }
+
+    fn read_raw_event(&mut self, event: &Event, source: &str) -> RawEventRead {
+        let xml = match event.xml() {
+            Ok(xml) => xml,
+            Err(error) => return RawEventRead::Failed(error.into()),
+        };
+        self.with_publisher(source, |publisher| {
+            let (sentence, level_name, task_name, opcode_name, keyword_names) = match publisher {
+                Ok(publisher) => (
+                    format_with(publisher, event),
+                    format_name(publisher, event, EvtFormatMessageLevel),
+                    format_name(publisher, event, EvtFormatMessageTask),
+                    format_name(publisher, event, EvtFormatMessageOpcode),
+                    format_keywords(publisher, event),
+                ),
+                Err(problem) => (RawSentence::Missing(problem.clone()), None, None, None, Vec::new()),
+            };
+            RawEventRead::Ready(Box::new(RawEvent {
+                xml,
+                sentence,
+                level_name,
+                task_name,
+                opcode_name,
+                keyword_names,
+            }))
+        })
     }
 }
 
@@ -379,9 +463,56 @@ fn format_with(publisher: EVT_HANDLE, event: &Event) -> RawSentence {
         }
     });
     match formatted {
-        Ok(text) => RawSentence::Text(cut_chars(text, LONGEST_SENTENCE)),
+        // Keep one extra character past `LONGEST_SENTENCE` so callers know when a long sentence was cut.
+        Ok(text) => RawSentence::Text(cut_chars(text, LONGEST_SENTENCE + 1)),
         Err(error) => RawSentence::Missing(error.into()),
     }
+}
+
+fn format_name(publisher: EVT_HANDLE, event: &Event, what: EVT_FORMAT_MESSAGE_FLAGS) -> Option<String> {
+    let text = event_log::text(MAX_CHANNEL_NAME, |buffer, used| {
+        // SAFETY: handles and buffer live until the end of the call, and the buffer length is passed.
+        unsafe { EvtFormatMessage(Some(publisher), Some(*event.event), 0, None, what.0, Some(buffer), used) }
+    })
+    .ok()?;
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+fn format_keywords(publisher: EVT_HANDLE, event: &Event) -> Vec<String> {
+    let Ok(units) = event_log::units(MAX_CHANNEL_NAME, |buffer, used| {
+        // SAFETY: handles and buffer live until the end of the call, and the buffer length is passed.
+        unsafe {
+            EvtFormatMessage(
+                Some(publisher),
+                Some(*event.event),
+                0,
+                None,
+                EvtFormatMessageKeyword.0,
+                Some(buffer),
+                used,
+            )
+        }
+    }) else {
+        return Vec::new();
+    };
+    split_multi_utf16(&units)
+}
+
+/// Splits a double-zero-terminated UTF-16 sequence returned by `EvtFormatMessageKeyword` into individual names.
+fn split_multi_utf16(units: &[u16]) -> Vec<String> {
+    let mut names = Vec::new();
+    for part in units.split(|&unit| unit == 0) {
+        if part.is_empty() {
+            break;
+        }
+        let text = String::from_utf16_lossy(part);
+        let trimmed = text.trim();
+        if !trimmed.is_empty() {
+            names.push(trimmed.to_owned());
+        }
+    }
+    names
 }
 
 fn cut_chars(text: String, longest: usize) -> String {
@@ -583,5 +714,30 @@ mod tests {
         let sentences = channel.sentences(&asked).unwrap();
         assert_eq!(sentences.len(), asked.len());
         assert_eq!(sentences.last(), Some(&(u64::MAX, RawSentence::Gone)));
+
+        let events = channel.events(&asked).unwrap();
+        assert_eq!(events.len(), asked.len());
+        assert_eq!(events.last(), Some(&(u64::MAX, RawEventRead::Gone)));
+        for (line, (number, read)) in block.lines.iter().take(3).zip(&events) {
+            assert_eq!(*number, line.number);
+            let RawEventRead::Ready(raw) = read else { panic!("expected Ready, got {read:?}") };
+            assert!(raw.xml.contains(&format!(">{}</EventID>", line.id)), "{}", raw.xml);
+        }
+    }
+
+    #[test]
+    fn multi_zero_keywords_are_all_split() {
+        let mut units: Vec<u16> = "Classic".encode_utf16().collect();
+        units.push(0);
+        units.extend("Audit Success".encode_utf16());
+        units.push(0);
+        units.push(0);
+        units.extend("Ignored".encode_utf16());
+        assert_eq!(split_multi_utf16(&units), ["Classic", "Audit Success"]);
+
+        assert!(split_multi_utf16(&[]).is_empty());
+        assert!(split_multi_utf16(&[0, 0]).is_empty());
+        let single: Vec<u16> = "Only".encode_utf16().chain([0]).collect();
+        assert_eq!(split_multi_utf16(&single), ["Only"]);
     }
 }

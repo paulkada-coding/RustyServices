@@ -1,23 +1,31 @@
 //! Reads every event log of this PC for the Event logs tab. It only reads; all `unsafe` calls stay in
 //! `rsvc_platform::event_lines`.
 
+use crate::xml::{self, FormattedNames};
 use rsvc_core::{
+    log_event::{EventRead, MAX_VALUE_CHARS, clean_multiline},
     logs::{Block, EventLine, Level, LogInfo, LogKind, LogName, LogSource, Sentence, clean_sentence},
     source::{Problem, SourceError},
     time::LocalTime,
 };
 use rsvc_platform::{
-    clock,
-    event_lines::{self, Channel, RawSentence},
+    account, clock,
+    event_lines::{self, Channel, RawEventRead, RawSentence},
 };
 use std::{collections::HashMap, sync::Arc};
+
+/// Maximum number of SID-to-account resolutions kept while a log is open.
+const MAX_USERS: usize = 1_000;
 
 /// The logs of this PC, as the user of this process can read them.
 #[derive(Default)]
 pub struct WindowsLogs {
+    open_log: Option<LogName>,
     channel: Option<Channel>,
     /// Shared source names while a log is open.
     sources: HashMap<String, Arc<str>>,
+    /// Cached SID -> account name lookups while a log is open.
+    users: HashMap<String, Arc<str>>,
     /// Cached UTC-to-local offset in minutes for the last quarter-hour bucket.
     offset_cache: OffsetCache,
 }
@@ -31,6 +39,17 @@ impl WindowsLogs {
         self.sources.insert(source, shared.clone());
         shared
     }
+
+    fn resolve_user(&mut self, sid: &str) -> String {
+        if let Some(cached) = self.users.get(sid) {
+            return cached.to_string();
+        }
+        let resolved = account::account_name(sid);
+        if self.users.len() < MAX_USERS {
+            self.users.insert(sid.to_owned(), Arc::from(resolved.as_str()));
+        }
+        resolved
+    }
 }
 
 impl LogSource for WindowsLogs {
@@ -43,9 +62,12 @@ impl LogSource for WindowsLogs {
     }
 
     fn open(&mut self, log: &LogName, kind: LogKind) -> Result<(), SourceError> {
+        self.open_log = None;
         self.channel = None;
         self.sources.clear();
+        self.users.clear();
         self.channel = Some(Channel::open(&log.0, kind)?);
+        self.open_log = Some(log.clone());
         Ok(())
     }
 
@@ -84,6 +106,50 @@ impl LogSource for WindowsLogs {
                 (number, sentence)
             })
             .collect();
+        Ok(mapped)
+    }
+
+    fn events(&mut self, numbers: &[u64]) -> Result<Vec<(u64, EventRead)>, SourceError> {
+        let raw = self.channel.as_mut().ok_or_else(not_open)?.events(numbers)?;
+        let default_log = self.open_log.as_ref().map_or("", |log| &*log.0).to_owned();
+        let mut mapped = Vec::with_capacity(raw.len());
+        for (number, read) in raw {
+            let read = match read {
+                RawEventRead::Gone => EventRead::Gone,
+                RawEventRead::Failed(problem) => EventRead::Failed(problem),
+                RawEventRead::Ready(raw) => {
+                    let sentence = match raw.sentence {
+                        RawSentence::Text(text) => {
+                            Sentence::Text(clean_multiline(&text, MAX_VALUE_CHARS).into())
+                        }
+                        RawSentence::Missing(problem) => Sentence::Missing(problem),
+                        RawSentence::Gone => Sentence::Gone,
+                    };
+                    let names = FormattedNames {
+                        level: raw.level_name,
+                        task: raw.task_name,
+                        opcode: raw.opcode_name,
+                        keywords: raw.keyword_names,
+                    };
+                    let parsed = xml::full_event(
+                        &raw.xml,
+                        &default_log,
+                        sentence,
+                        names,
+                        |utc| utc.plus_minutes(clock::utc_offset(utc).unwrap_or_default()),
+                        |sid| self.resolve_user(sid),
+                    );
+                    match parsed {
+                        Some(event) => EventRead::Ready(Box::new(event)),
+                        None => EventRead::Failed(Problem {
+                            code: 0,
+                            message: "The event XML could not be read.".into(),
+                        }),
+                    }
+                }
+            };
+            mapped.push((number, read));
+        }
         Ok(mapped)
     }
 }
@@ -182,6 +248,16 @@ mod tests {
             .iter()
             .any(|(_, sentence)| matches!(sentence, Sentence::Text(text) if !text.is_empty()));
         assert!(has_text, "expected at least one formatted sentence in System: {sentences:?}");
+
+        let full = logs.events(&numbers).unwrap();
+        assert_eq!(full.len(), numbers.len());
+        for (line, (number, read)) in block.lines.iter().take(5).zip(&full) {
+            assert_eq!(*number, line.number);
+            let EventRead::Ready(event) = read else { panic!("expected Ready, got {read:?}") };
+            assert_eq!(event.id, line.id);
+            assert_eq!(event.record_number.value(), Some(&line.number));
+            assert!(event.xml.contains(&format!(">{}</EventID>", line.id)), "{}", event.xml);
+        }
     }
 
     #[test]

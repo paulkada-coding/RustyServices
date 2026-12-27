@@ -2,6 +2,7 @@
 //! event lines are never copied on service refreshes, and with no timers.
 
 use rsvc_core::{
+    log_event::EventRead,
     logs::{EventLine, LogInfo, LogKind, LogName, LogSource, Sentence},
     source::SourceError,
 };
@@ -14,6 +15,7 @@ const FIRST_BLOCK: usize = 200;
 const BLOCK: usize = 2_000;
 const LIMIT: usize = 100_000;
 const INFO_GROUP: usize = 50;
+const COPY_GROUP: usize = 50;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LogRequest {
@@ -22,6 +24,9 @@ pub enum LogRequest {
     Close,
     More,
     Sentences(Vec<u64>),
+    Event { number: u64 },
+    Copy { number_of_copy: u64, numbers: Vec<u64> },
+    CancelCopy,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +43,17 @@ pub enum LogUpdate {
     Sentences {
         opened: u64,
         sentences: Vec<(u64, Sentence)>,
+    },
+    Event {
+        opened: u64,
+        number: u64,
+        read: EventRead,
+    },
+    Copied {
+        opened: u64,
+        copy: u64,
+        events: Vec<(u64, EventRead)>,
+        is_end: bool,
     },
 }
 
@@ -123,17 +139,25 @@ struct OpenLog {
     state: OpenState,
 }
 
+struct PendingCopy {
+    copy: u64,
+    remaining: VecDeque<u64>,
+}
+
 /// Pure scheduling of the log reader, without threads.
 struct Schedule {
     first_block: usize,
     block: usize,
     limit_step: usize,
     info_group: usize,
+    copy_group: usize,
     list_wanted: bool,
     pending_infos: VecDeque<LogName>,
     pending_open: Option<(u64, LogName, LogKind)>,
     open: Option<OpenLog>,
+    pending_event: Option<u64>,
     pending_sentences: Option<Vec<u64>>,
+    pending_copy: Option<PendingCopy>,
 }
 
 impl Default for Schedule {
@@ -143,11 +167,14 @@ impl Default for Schedule {
             block: BLOCK,
             limit_step: LIMIT,
             info_group: INFO_GROUP,
+            copy_group: COPY_GROUP,
             list_wanted: false,
             pending_infos: VecDeque::new(),
             pending_open: None,
             open: None,
+            pending_event: None,
             pending_sentences: None,
+            pending_copy: None,
         }
     }
 }
@@ -156,7 +183,10 @@ impl Schedule {
     fn has_work(&self) -> bool {
         self.list_wanted
             || self.pending_open.is_some()
-            || (self.open.is_some() && self.pending_sentences.is_some())
+            || (self.open.is_some()
+                && (self.pending_event.is_some()
+                    || self.pending_sentences.is_some()
+                    || self.pending_copy.is_some()))
             || self.open.as_ref().is_some_and(|open| open.state == OpenState::Reading)
             || !self.pending_infos.is_empty()
     }
@@ -170,12 +200,16 @@ impl Schedule {
             LogRequest::Open { opened, log, kind } => {
                 self.pending_open = Some((opened, log, kind));
                 self.open = None;
+                self.pending_event = None;
                 self.pending_sentences = None;
+                self.pending_copy = None;
             }
             LogRequest::Close => {
                 self.pending_open = None;
                 self.open = None;
+                self.pending_event = None;
                 self.pending_sentences = None;
+                self.pending_copy = None;
             }
             LogRequest::More => {
                 if let Some(open) = &mut self.open
@@ -191,10 +225,26 @@ impl Schedule {
                 }
                 self.pending_sentences = (!numbers.is_empty()).then_some(numbers);
             }
+            LogRequest::Event { number } => {
+                if self.open.is_none() && self.pending_open.is_none() {
+                    return;
+                }
+                self.pending_event = Some(number);
+            }
+            LogRequest::Copy { number_of_copy, numbers } => {
+                if self.open.is_none() && self.pending_open.is_none() {
+                    return;
+                }
+                self.pending_copy = Some(PendingCopy { copy: number_of_copy, remaining: numbers.into() });
+            }
+            LogRequest::CancelCopy => {
+                self.pending_copy = None;
+            }
         }
     }
 
-    /// Runs the single highest-priority piece of work: names, open, sentences, next block of lines, infos.
+    /// Runs the single highest-priority piece of work: names, open, full event, sentences, copy batch, next
+    /// block of lines, infos.
     fn step(&mut self, source: &mut dyn LogSource) -> Option<LogUpdate> {
         if self.list_wanted {
             self.list_wanted = false;
@@ -214,7 +264,9 @@ impl Schedule {
                 }
                 Err(error) => {
                     self.open = None;
+                    self.pending_event = None;
                     self.pending_sentences = None;
+                    self.pending_copy = None;
                     Some(LogUpdate::Lines {
                         opened,
                         lines: Vec::new(),
@@ -223,6 +275,15 @@ impl Schedule {
                     })
                 }
             };
+        }
+
+        if let (Some(open), Some(number)) = (self.open.as_ref(), self.pending_event.take()) {
+            let opened = open.opened;
+            let read = match source.events(&[number]) {
+                Ok(mut events) => events.pop().map_or(EventRead::Gone, |(_, read)| read),
+                Err(error) => EventRead::Failed(error.into()),
+            };
+            return Some(LogUpdate::Event { opened, number, read });
         }
 
         if let (Some(open), Some(numbers)) = (self.open.as_ref(), self.pending_sentences.take()) {
@@ -235,6 +296,34 @@ impl Schedule {
                 }
             };
             return Some(LogUpdate::Sentences { opened, sentences });
+        }
+
+        if let (Some(open), Some(pending)) = (self.open.as_ref(), self.pending_copy.as_mut()) {
+            let opened = open.opened;
+            let copy = pending.copy;
+            let take = self.copy_group.min(pending.remaining.len());
+            let mut batch = Vec::with_capacity(take);
+            for _ in 0..take {
+                if let Some(number) = pending.remaining.pop_front() {
+                    batch.push(number);
+                }
+            }
+            let is_end = pending.remaining.is_empty();
+            if is_end {
+                self.pending_copy = None;
+            }
+            let events = if batch.is_empty() {
+                Vec::new()
+            } else {
+                match source.events(&batch) {
+                    Ok(events) => events,
+                    Err(error) => {
+                        let problem: rsvc_core::source::Problem = error.into();
+                        batch.into_iter().map(|n| (n, EventRead::Failed(problem.clone()))).collect()
+                    }
+                }
+            };
+            return Some(LogUpdate::Copied { opened, copy, events, is_end });
         }
 
         if let Some(open) = self.open.as_mut().filter(|open| open.state == OpenState::Reading) {
@@ -302,6 +391,7 @@ impl Schedule {
 mod tests {
     use super::*;
     use rsvc_core::{
+        log_event::{EventTime, Field, FullEvent},
         logs::{Block, Level},
         model::Loadable,
         source::Problem,
@@ -381,6 +471,50 @@ mod tests {
         fn sentences(&mut self, numbers: &[u64]) -> Result<Vec<(u64, Sentence)>, SourceError> {
             self.calls.push(format!("sentences:{numbers:?}"));
             Ok(numbers.iter().map(|&n| (n, Sentence::Text(format!("Event {n}").into()))).collect())
+        }
+
+        fn events(&mut self, numbers: &[u64]) -> Result<Vec<(u64, EventRead)>, SourceError> {
+            self.calls.push(format!("events:{numbers:?}"));
+            Ok(numbers.iter().map(|&n| (n, EventRead::Ready(Box::new(full_event(n))))).collect())
+        }
+    }
+
+    fn full_event(number: u64) -> FullEvent {
+        FullEvent {
+            log: "System".into(),
+            source: "TestSource".into(),
+            id: 100,
+            level: Level::Information,
+            level_raw: 4,
+            level_name: Some("Information".into()),
+            task: Field::Absent,
+            task_name: None,
+            opcode: Field::Absent,
+            opcode_name: None,
+            keywords: Field::Absent,
+            keyword_names: Vec::new(),
+            user: Field::Absent,
+            computer: Field::Value("PC1".into()),
+            time: Field::Value(EventTime {
+                time: LocalTime { year: 2026, month: 12, day: 26, hour: 12, minute: 38 },
+                second: 28,
+            }),
+            record_number: Field::Value(number),
+            process_id: Field::Absent,
+            thread_id: Field::Absent,
+            processor_id: Field::Absent,
+            session_id: Field::Absent,
+            kernel_time: Field::Absent,
+            user_time: Field::Absent,
+            processor_time: Field::Absent,
+            activity_id: Field::Absent,
+            related_activity_id: Field::Absent,
+            version: Field::Absent,
+            qualifiers: Field::Absent,
+            sentence: Sentence::Text(format!("Full event {number}").into()),
+            values: Vec::new(),
+            binary: Vec::new(),
+            xml: format!("<Event><System><EventRecordID>{number}</EventRecordID></System></Event>").into(),
         }
     }
 
@@ -570,5 +704,72 @@ mod tests {
         let updates = got.lock().unwrap();
         assert!(matches!(&updates[0], LogUpdate::Names(Ok(names)) if names.len() == 1));
         assert!(matches!(&updates[1], LogUpdate::Infos(infos) if infos.len() == 1));
+    }
+
+    #[test]
+    fn event_overtakes_sentences_and_copy_runs_in_groups_of_50_before_lines() {
+        let mut source = FakeLogs::new(&["System"], 500);
+        let mut schedule = Schedule::default();
+        schedule.receive(LogRequest::Open { opened: 1, log: LogName("System".into()), kind: LogKind::Admin });
+        schedule.receive(LogRequest::Sentences(vec![5, 4]));
+        // Last event requested wins and runs before sentences.
+        schedule.receive(LogRequest::Event { number: 1 });
+        schedule.receive(LogRequest::Event { number: 9 });
+        let numbers: Vec<u64> = (1..=120).collect();
+        schedule.receive(LogRequest::Copy { number_of_copy: 7, numbers });
+
+        let updates = drain(&mut schedule, &mut source);
+        assert_eq!(source.calls[0], "open:System");
+        assert_eq!(source.calls[1], "events:[9]");
+        assert_eq!(source.calls[2], "sentences:[5, 4]");
+        assert!(source.calls[3].starts_with("events:[1, 2,"));
+        assert!(source.calls[4].starts_with("events:[51, 52,"));
+        assert!(source.calls[5].starts_with("events:[101, 102,"));
+        assert_eq!(source.calls[6], "next:200");
+
+        assert!(matches!(updates[0], LogUpdate::Event { opened: 1, number: 9, read: EventRead::Ready(_) }));
+        assert!(matches!(updates[1], LogUpdate::Sentences { opened: 1, .. }));
+        assert!(matches!(
+            &updates[2],
+            LogUpdate::Copied { opened: 1, copy: 7, events, is_end: false } if events.len() == 50
+        ));
+        assert!(matches!(
+            &updates[3],
+            LogUpdate::Copied { opened: 1, copy: 7, events, is_end: false } if events.len() == 50
+        ));
+        assert!(matches!(
+            &updates[4],
+            LogUpdate::Copied { opened: 1, copy: 7, events, is_end: true } if events.len() == 20
+        ));
+    }
+
+    #[test]
+    fn new_copy_or_cancel_stops_the_old_copy() {
+        let mut source = FakeLogs::new(&["System"], 500);
+        let mut schedule = Schedule::default();
+        schedule.receive(LogRequest::Open { opened: 1, log: LogName("System".into()), kind: LogKind::Admin });
+        assert!(schedule.step(&mut source).is_none()); // open
+
+        schedule.receive(LogRequest::Copy { number_of_copy: 1, numbers: (1..=120).collect() });
+        let first = schedule.step(&mut source);
+        assert!(matches!(
+            first,
+            Some(LogUpdate::Copied { copy: 1, events, is_end: false, .. }) if events.len() == 50
+        ));
+
+        // A new copy replaces the old one.
+        schedule.receive(LogRequest::Copy { number_of_copy: 2, numbers: vec![99, 98] });
+        let second = schedule.step(&mut source);
+        assert!(matches!(
+            second,
+            Some(LogUpdate::Copied { copy: 2, events, is_end: true, .. }) if events.len() == 2
+        ));
+
+        // CancelCopy stops a copy mid-flight.
+        schedule.receive(LogRequest::Copy { number_of_copy: 3, numbers: (1..=120).collect() });
+        let _ = schedule.step(&mut source);
+        schedule.receive(LogRequest::CancelCopy);
+        let next = schedule.step(&mut source);
+        assert!(matches!(next, Some(LogUpdate::Lines { .. })));
     }
 }

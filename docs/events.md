@@ -209,6 +209,9 @@ The lines of the tab compared with `Get-WinEvent` (`rsvc-probe --logs lines <log
 `Setup` (795), Wi-Fi (728) and Store (26,397, 20 MB) have the same number, order, time, level, source and ID in every line, and the same sentence in
 the 582 compared; for the other 18 Windows has none either. `Security` is denied to both. With `System` open the app uses 61 MB.
 
+The whole events compared in the same way (`rsvc-probe --logs events <log>`), the newest 300 of the same five logs: 21,470 fields, none different. They are the names
+of level, task, code and keywords, user, computer, processes, version, activity, date, and the number of values and of bytes. Reading one, with its sentence and XML, takes 1-2 ms.
+
 What a normal user, without administrator rights, can do according to the permissions of each log and to the reads done:
 
 | Log | On | Read | Write |

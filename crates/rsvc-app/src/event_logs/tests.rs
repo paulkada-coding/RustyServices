@@ -1,22 +1,28 @@
 //! Headless UI tests for the Event logs tab, using invented data.
 
 use crate::{
-    event_logs::{EventLogs, tree, words},
+    event_logs::{EventLogs, event::EventTab, tree, words},
     link::Link,
     window::{self, MainWindow},
 };
-use gpui_kit::component::table::TableDelegate as _;
-use gpui_kit::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, base::Root};
+use gpui_kit::component::{WindowExt as _, table::TableDelegate as _};
+use gpui_kit::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, base::Root, px};
 use rsvc_core::{
     demo::Demo,
+    log_event::{EventRead, EventTime, EventValue, Field, FullEvent},
     logs::{EventLine, Level, LogInfo, LogKind, LogName, Sentence},
     model::Loadable,
     source::{Problem, SourceError},
     time::LocalTime,
 };
 use rsvc_engine::{LogRequest, LogUpdate, Reading, Request};
-use rsvc_platform::replacement::Replacement;
-use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
+use rsvc_platform::{browser::Page, replacement::Replacement};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::{Arc, mpsc},
+    time::Duration,
+};
 
 struct Test {
     window: Entity<MainWindow>,
@@ -24,6 +30,7 @@ struct Test {
     updates: async_channel::Sender<LogUpdate>,
     log_requests: Rc<RefCell<Vec<LogRequest>>>,
     engine_requests: Rc<RefCell<Vec<Request>>>,
+    opened_pages: mpsc::Receiver<Page>,
 }
 
 fn open(cx: &mut TestAppContext) -> (Test, &mut VisualTestContext) {
@@ -45,11 +52,17 @@ fn open(cx: &mut TestAppContext) -> (Test, &mut VisualTestContext) {
         let requests = log_requests.clone();
         Rc::new(move |request| requests.borrow_mut().push(request))
     };
+    let (page_tx, opened_pages) = mpsc::channel();
+    let open_page = Arc::new(move |page: Page| {
+        let _ = page_tx.send(page);
+        Ok(())
+    });
     let link = Link {
         snapshots,
         send,
         log_updates,
         send_log,
+        open_page,
         can_change: true,
         replace: Arc::new(|_| Ok(Replacement::Off)),
     };
@@ -62,10 +75,11 @@ fn open(cx: &mut TestAppContext) -> (Test, &mut VisualTestContext) {
     let window = main_view.unwrap();
     let logs = window.read_with(cx, |view, _| view.event_logs().clone());
     logs.update(cx, |logs, cx| {
+        logs.set_event_delay(Duration::ZERO);
         logs.table_state().update(cx, |table, _| table.delegate_mut().set_sentence_delay(Duration::ZERO));
     });
     draw(cx);
-    (Test { window, logs, updates, log_requests, engine_requests }, cx)
+    (Test { window, logs, updates, log_requests, engine_requests, opened_pages }, cx)
 }
 
 fn draw(cx: &mut VisualTestContext) {
@@ -89,7 +103,76 @@ fn event_line(number: u64) -> EventLine {
     }
 }
 
+fn full_event(number: u64) -> FullEvent {
+    let xml = format!(
+        "<Event><System><EventID>7034</EventID><EventRecordID>{number}</EventRecordID></System></Event>"
+    );
+    FullEvent {
+        log: "System".into(),
+        source: "Service Control Manager".into(),
+        id: 7034,
+        level: Level::Error,
+        level_raw: 2,
+        level_name: Some("Error".into()),
+        task: Field::Value(12),
+        task_name: Some("Service".into()),
+        opcode: Field::Value(0),
+        opcode_name: Some("Info".into()),
+        keywords: Field::Value(0x8080_0000_0000_0000),
+        keyword_names: vec!["Classic".into()],
+        user: Field::Value(r"NT AUTHORITY\SYSTEM".into()),
+        computer: Field::Value("WORKSTATION".into()),
+        time: Field::Value(EventTime {
+            time: LocalTime { year: 2026, month: 12, day: 26, hour: 12, minute: 38 },
+            second: (number % 60) as u8,
+        }),
+        record_number: Field::Value(number),
+        process_id: Field::Value(420),
+        thread_id: Field::Value(88),
+        processor_id: Field::Absent,
+        session_id: Field::Absent,
+        kernel_time: Field::Absent,
+        user_time: Field::Absent,
+        processor_time: Field::Absent,
+        activity_id: Field::Absent,
+        related_activity_id: Field::Absent,
+        version: Field::Value(0),
+        qualifiers: Field::Absent,
+        sentence: Sentence::Text(format!("Event {number} stopped unexpectedly.").into()),
+        values: vec![EventValue { name: Some("Service".into()), value: format!("Svc{number}") }],
+        binary: vec![0x41, 0x42, 0x00, 0xFF],
+        xml: rsvc_core::log_event::clean_xml(&xml).into(),
+    }
+}
+
+fn click(selector: &'static str, cx: &mut VisualTestContext) {
+    let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("missing selector {selector}")).center();
+    cx.simulate_click(at, Modifiers::default());
+    draw(cx);
+}
+
+fn clipboard(cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+}
+
 impl Test {
+    fn open_system(&self, numbers: &[u64], cx: &mut VisualTestContext) -> u64 {
+        cx.simulate_keystrokes("ctrl-4");
+        draw(cx);
+        self.send(LogUpdate::Names(Ok(vec![log_name("System")])), cx);
+        self.select_log("System", cx);
+        let opened = self.opened_id(cx);
+        let lines = numbers.iter().copied().map(event_line).collect();
+        self.send(LogUpdate::Lines { opened, lines, unreadable: 0, state: Reading::Ended }, cx);
+        self.focus_table(cx);
+        opened
+    }
+
+    fn focus_table(&self, cx: &mut VisualTestContext) {
+        self.logs.update_in(cx, |logs, window, cx| logs.focus(window, cx));
+        draw(cx);
+    }
+
     fn send(&self, update: LogUpdate, cx: &mut VisualTestContext) {
         self.updates.try_send(update).unwrap();
         draw(cx);
@@ -456,4 +539,309 @@ fn events_that_cannot_be_read_are_not_an_empty_log(cx: &mut TestAppContext) {
     let opened = test.opened_id(cx);
     test.send(LogUpdate::Lines { opened, lines: Vec::new(), unreadable: 7, state: Reading::Ended }, cx);
     assert_eq!(test.empty_state(cx), words::EmptyState::AllUnreadable);
+}
+
+#[gpui_kit::test]
+fn choosing_an_event_shows_pane_and_tabs_and_discards_late_answers(cx: &mut TestAppContext) {
+    let (test, cx) = open(cx);
+    let opened = test.open_system(&[30, 20, 10], cx);
+    assert!(!test.logs.read_with(cx, |logs, _| logs.pane_open()));
+    assert!(cx.debug_bounds("event-detail-pane").is_none());
+
+    // Choosing row 0 opens the pane, shows "Reading…" and asks for event 30.
+    test.logs.update(cx, |logs, cx| {
+        logs.table_state().update(cx, |table, cx| table.set_selected_row(0, cx));
+    });
+    draw(cx);
+    assert!(test.logs.read_with(cx, |logs, _| logs.pane_open()));
+    assert!(cx.debug_bounds("event-detail-pane").is_some());
+    assert!(cx.debug_bounds("pane-reading").is_some());
+    assert!(test.log_requests.borrow().contains(&LogRequest::Event { number: 30 }));
+
+    // A late answer for an old opened id or another record number is thrown away.
+    test.send(
+        LogUpdate::Event { opened: opened + 9, number: 30, read: EventRead::Ready(Box::new(full_event(30))) },
+        cx,
+    );
+    test.send(LogUpdate::Event { opened, number: 20, read: EventRead::Ready(Box::new(full_event(20))) }, cx);
+    assert!(cx.debug_bounds("pane-reading").is_some(), "late answers must not replace Reading");
+
+    // The matching answer fills General, Values and XML.
+    test.send(LogUpdate::Event { opened, number: 30, read: EventRead::Ready(Box::new(full_event(30))) }, cx);
+    // The pane is lower than its content: it scrolls, and does not squeeze the sentence.
+    let sentence = cx.debug_bounds("pane-sentence").expect("the sentence is shown");
+    assert!(sentence.size.height > px(30.), "{sentence:?}");
+    assert_eq!(test.logs.read_with(cx, |logs, _| logs.event_tab()), EventTab::General);
+
+    click("pane-event-tab-1", cx);
+    assert_eq!(test.logs.read_with(cx, |logs, _| logs.event_tab()), EventTab::Values);
+    assert!(cx.debug_bounds("pane-values").is_some());
+    assert!(cx.debug_bounds("pane-binary").is_some());
+
+    click("pane-event-tab-2", cx);
+    assert_eq!(test.logs.read_with(cx, |logs, _| logs.event_tab()), EventTab::Xml);
+    assert!(cx.debug_bounds("pane-xml").is_some());
+    assert!(test.logs.read_with(cx, |logs, _| logs.xml_lines().count()) > 1);
+}
+
+#[gpui_kit::test]
+fn previous_and_next_move_and_debounce_waits_80ms(cx: &mut TestAppContext) {
+    let (test, cx) = open(cx);
+    let _opened = test.open_system(&[30, 20, 10], cx);
+    test.logs.update(cx, |logs, _| logs.set_event_delay(Duration::from_millis(80)));
+
+    // Select row 0, then move quickly with Alt+Down before 80 ms elapses.
+    test.logs.update(cx, |logs, cx| {
+        logs.table_state().update(cx, |table, cx| table.set_selected_row(0, cx));
+    });
+    draw(cx);
+    cx.executor().advance_clock(Duration::from_millis(30));
+    cx.simulate_keystrokes("alt-down");
+    draw(cx);
+    cx.executor().advance_clock(Duration::from_millis(30));
+    cx.simulate_keystrokes("alt-down");
+    draw(cx);
+
+    let asked = |test: &Test| -> Vec<u64> {
+        test.log_requests
+            .borrow()
+            .iter()
+            .filter_map(|req| match req {
+                LogRequest::Event { number } => Some(*number),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(asked(&test), Vec::<u64>::new(), "still waiting for selection to settle");
+
+    cx.executor().advance_clock(Duration::from_millis(80));
+    draw(cx);
+    assert_eq!(asked(&test), vec![10], "only the final event is asked after 80 ms");
+
+    // Previous button moves back to row 1 (event 20), Alt+Up moves to row 0 (event 30).
+    test.logs.update(cx, |logs, _| logs.set_event_delay(Duration::ZERO));
+    click("pane-prev-event", cx);
+    assert_eq!(test.logs.read_with(cx, |logs, _| logs.current_lead().map(|l| l.number)), Some(20));
+    cx.simulate_keystrokes("alt-up");
+    draw(cx);
+    assert_eq!(test.logs.read_with(cx, |logs, _| logs.current_lead().map(|l| l.number)), Some(30));
+    click("pane-next-event", cx);
+    assert_eq!(test.logs.read_with(cx, |logs, _| logs.current_lead().map(|l| l.number)), Some(20));
+}
+
+#[gpui_kit::test]
+fn gone_and_failed_events_are_shown_and_f5_marks_disappeared_event_gone(cx: &mut TestAppContext) {
+    let (test, cx) = open(cx);
+    let opened = test.open_system(&[30, 20, 10], cx);
+    test.logs.update(cx, |logs, cx| {
+        logs.table_state().update(cx, |table, cx| table.set_selected_row(0, cx));
+    });
+    draw(cx);
+
+    test.send(LogUpdate::Event { opened, number: 30, read: EventRead::Gone }, cx);
+    assert!(cx.debug_bounds("pane-event-gone").is_some());
+
+    test.send(
+        LogUpdate::Event {
+            opened,
+            number: 30,
+            read: EventRead::Failed(Problem { code: 5, message: "Access denied.".into() }),
+        },
+        cx,
+    );
+    assert!(cx.debug_bounds("pane-event-failed").is_some());
+
+    // After F5, if event 30 is no longer in the reloaded log, the pane says it is gone.
+    cx.simulate_keystrokes("f5");
+    draw(cx);
+    let refreshed = test.opened_id(cx);
+    assert!(refreshed > opened);
+    test.send(
+        LogUpdate::Lines {
+            opened: refreshed,
+            lines: vec![event_line(20), event_line(10)],
+            unreadable: 0,
+            state: Reading::Ended,
+        },
+        cx,
+    );
+    assert!(test.logs.read_with(cx, |logs, _| logs.pane_open()));
+    assert!(cx.debug_bounds("pane-event-gone").is_some());
+}
+
+#[gpui_kit::test]
+fn multi_select_copy_ctrl_c_menu_and_over_1000_limit(cx: &mut TestAppContext) {
+    let (test, cx) = open(cx);
+    let opened = test.open_system(&[30, 20, 10], cx);
+
+    // Select all 3 events with Ctrl+A.
+    cx.simulate_keystrokes("ctrl-a");
+    draw(cx);
+    assert_eq!(test.logs.read_with(cx, |logs, cx| logs.table_state().read(cx).selected_row_count(cx)), 3);
+    assert!(cx.debug_bounds("pane-selected-count").is_some());
+
+    // Ctrl+C copies the selected events as text.
+    cx.simulate_keystrokes("ctrl-c");
+    draw(cx);
+    let copy_id = test
+        .log_requests
+        .borrow()
+        .iter()
+        .rev()
+        .find_map(|req| match req {
+            LogRequest::Copy { number_of_copy, numbers } if numbers == &[30, 20, 10] => Some(*number_of_copy),
+            _ => None,
+        })
+        .expect("Ctrl+C asks for all 3 selected events");
+    let reading_status = test.logs.read_with(cx, |logs, cx| logs.status(cx));
+    assert!(reading_status.iter().any(|(text, _)| text == words::COPY_READING));
+
+    // Deliver two ready and one gone across two batches.
+    test.send(
+        LogUpdate::Copied {
+            opened,
+            copy: copy_id,
+            events: vec![(30, EventRead::Ready(Box::new(full_event(30)))), (20, EventRead::Gone)],
+            is_end: false,
+        },
+        cx,
+    );
+    test.send(
+        LogUpdate::Copied {
+            opened,
+            copy: copy_id,
+            events: vec![(10, EventRead::Ready(Box::new(full_event(10))))],
+            is_end: true,
+        },
+        cx,
+    );
+    let copied = clipboard(cx).expect("clipboard populated");
+    assert!(copied.contains("Log Name:      System"));
+    assert!(copied.contains("Event 30 stopped unexpectedly."));
+    assert!(copied.contains("Event 10 stopped unexpectedly."));
+    let done_status = test.logs.read_with(cx, |logs, cx| logs.status(cx));
+    assert!(done_status.iter().any(|(text, _)| text == "Copied 2 events. 1 could not be read."));
+
+    // Copy menu -> "Copy as table" (second item) works on the 3 selected events too.
+    click("pane-copy-event", cx);
+    cx.simulate_keystrokes("down down enter");
+    draw(cx);
+    let table_copy_id = test
+        .log_requests
+        .borrow()
+        .iter()
+        .rev()
+        .find_map(|req| match req {
+            LogRequest::Copy { number_of_copy, .. } => Some(*number_of_copy),
+            _ => None,
+        })
+        .unwrap();
+    assert!(table_copy_id > copy_id);
+    test.send(
+        LogUpdate::Copied {
+            opened,
+            copy: table_copy_id,
+            events: vec![(30, EventRead::Ready(Box::new(full_event(30))))],
+            is_end: true,
+        },
+        cx,
+    );
+    let table_text = clipboard(cx).expect("table copied");
+    assert!(table_text.starts_with("Level\tDate and time\tSource\tEvent ID\tTask category\tSentence\n"));
+
+    // Selecting more than 1,000 events refuses to copy and sends no Copy request.
+    let many: Vec<EventLine> = (1..=1_005u64).rev().map(event_line).collect();
+    let before = test.log_requests.borrow().len();
+    test.send(LogUpdate::Lines { opened, lines: many, unreadable: 0, state: Reading::Ended }, cx);
+    test.logs.update(cx, |logs, cx| {
+        logs.table_state().update(cx, |table, cx| table.set_selected_rows(0..1_005, cx));
+    });
+    draw(cx);
+    test.focus_table(cx);
+    cx.simulate_keystrokes("ctrl-c");
+    draw(cx);
+    let new_copies =
+        test.log_requests.borrow()[before..].iter().any(|req| matches!(req, LogRequest::Copy { .. }));
+    assert!(!new_copies, "must not read more than 1,000 events to copy");
+    let over_status = test.logs.read_with(cx, |logs, cx| logs.status(cx));
+    assert!(over_status.iter().any(|(text, trouble)| *trouble && text.contains("1,000")));
+}
+
+#[gpui_kit::test]
+fn online_help_opens_only_when_pressed_with_right_page(cx: &mut TestAppContext) {
+    let (test, cx) = open(cx);
+    let opened = test.open_system(&[30], cx);
+    test.logs.update(cx, |logs, cx| {
+        logs.table_state().update(cx, |table, cx| table.set_selected_row(0, cx));
+    });
+    draw(cx);
+    test.send(LogUpdate::Event { opened, number: 30, read: EventRead::Ready(Box::new(full_event(30))) }, cx);
+    assert!(test.opened_pages.try_recv().is_err(), "help must never open by itself");
+
+    click("pane-online-help", cx);
+    click("pane-help-windows", cx);
+    let first = test.opened_pages.recv_timeout(Duration::from_secs(5)).expect("EventHelp opened");
+    assert_eq!(first, Page::EventHelp { source: "Service Control Manager".into(), id: 7034 });
+
+    click("pane-online-help", cx);
+    click("pane-help-learn", cx);
+    let second = test.opened_pages.recv_timeout(Duration::from_secs(5)).expect("LearnSearch opened");
+    assert_eq!(second, Page::LearnSearch { source: "Service Control Manager".into(), id: 7034 });
+}
+
+#[gpui_kit::test]
+fn escape_enlarge_dialog_and_shortcuts_keep_working_after_closing_pane(cx: &mut TestAppContext) {
+    let (test, cx) = open(cx);
+    let opened = test.open_system(&[30, 20, 10], cx);
+    test.logs.update(cx, |logs, cx| {
+        logs.table_state().update(cx, |table, cx| table.set_selected_row(0, cx));
+    });
+    draw(cx);
+    test.send(LogUpdate::Event { opened, number: 30, read: EventRead::Ready(Box::new(full_event(30))) }, cx);
+    assert!(test.logs.read_with(cx, |logs, _| logs.pane_open()));
+
+    // Enlarge opens the dialog; Alt+Down and Previous button work inside it; Esc closes the dialog.
+    click("enlarge-event", cx);
+    assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+    assert!(cx.debug_bounds("event-dialog-body").is_some());
+    cx.simulate_keystrokes("alt-down");
+    draw(cx);
+    assert_eq!(test.logs.read_with(cx, |logs, _| logs.current_lead().map(|l| l.number)), Some(20));
+    click("dialog-prev-event", cx);
+    assert_eq!(test.logs.read_with(cx, |logs, _| logs.current_lead().map(|l| l.number)), Some(30));
+
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(!cx.update(|window, cx| window.has_active_dialog(cx)));
+    assert!(test.logs.read_with(cx, |logs, _| logs.pane_open()), "Esc closed only the dialog");
+
+    // Esc now closes the pane; choosing a line opens it again.
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(!test.logs.read_with(cx, |logs, _| logs.pane_open()));
+
+    test.logs.update(cx, |logs, cx| {
+        logs.table_state().update(cx, |table, cx| table.set_selected_row(0, cx));
+    });
+    draw(cx);
+    assert!(test.logs.read_with(cx, |logs, _| logs.pane_open()), "choosing a line reopens the pane");
+
+    // Closing the pane via the Close button leaves keyboard shortcuts working (down, F5, Ctrl+1, Ctrl+4).
+    click("pane-close-event", cx);
+    assert!(!test.logs.read_with(cx, |logs, _| logs.pane_open()));
+    cx.simulate_keystrokes("down");
+    draw(cx);
+    assert_eq!(test.logs.read_with(cx, |logs, cx| logs.table_state().read(cx).selected_row()), Some(1));
+
+    let before_f5 = test.opened_id(cx);
+    cx.simulate_keystrokes("f5");
+    draw(cx);
+    assert!(test.opened_id(cx) > before_f5, "F5 still works after closing pane");
+
+    cx.simulate_keystrokes("ctrl-1");
+    draw(cx);
+    assert!(!test.window.read_with(cx, |view, _| view.logs_shown()), "Ctrl+1 still works");
+    cx.simulate_keystrokes("ctrl-4");
+    draw(cx);
+    assert!(test.window.read_with(cx, |view, _| view.logs_shown()), "Ctrl+4 still works");
 }

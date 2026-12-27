@@ -1,7 +1,14 @@
 //! The text of an event. It comes from other programs: what makes no sense is left out, never guessed.
 
 use roxmltree::{Document, Node};
-use rsvc_core::{events::Event, time::LocalTime};
+use rsvc_core::{
+    events::Event,
+    log_event::{
+        EventTime, EventValue, Field, FullEvent, MAX_VALUE_CHARS, clean_inline, clean_multiline, clean_xml,
+    },
+    logs::{Level, Sentence},
+    time::LocalTime,
+};
 
 /// `None` if it is not an event with a number and a time.
 pub fn event(text: &str, in_local_time: impl Fn(LocalTime) -> LocalTime) -> Option<Event> {
@@ -76,6 +83,283 @@ fn binary(text: &str) -> Option<String> {
     (!text.is_empty() && !text.chars().any(char::is_control)).then(|| text.into())
 }
 
+/// Formatted names resolved from publisher metadata for one full event.
+#[derive(Default)]
+pub struct FormattedNames {
+    pub level: Option<String>,
+    pub task: Option<String>,
+    pub opcode: Option<String>,
+    pub keywords: Vec<String>,
+}
+
+/// Parses a complete Windows Event XML into [`FullEvent`]. `None` if it is not a valid `<Event>` with a
+/// `<System>` block and numeric `<EventID>`. Refuses DTDs.
+pub fn full_event(
+    text: &str,
+    default_log: &str,
+    sentence: Sentence,
+    names: FormattedNames,
+    in_local_time: impl Fn(LocalTime) -> LocalTime,
+    mut resolve_user: impl FnMut(&str) -> String,
+) -> Option<FullEvent> {
+    let document = Document::parse(text).ok()?;
+    let root = document.root_element();
+    if !root.has_tag_name_like("Event") {
+        return None;
+    }
+    let system = child(root, "System")?;
+    let event_id_node = child(system, "EventID")?;
+    let id: u32 = content(event_id_node).trim().parse().ok()?;
+    let qualifiers = parse_u32_attr(Some(event_id_node), "Qualifiers");
+
+    let provider = child(system, "Provider");
+    let source = provider
+        .and_then(|node| node.attribute("Name"))
+        .map(|name| clean_inline(name, MAX_VALUE_CHARS))
+        .unwrap_or_default();
+    let log = child(system, "Channel")
+        .map(|node| clean_inline(&content(node), MAX_VALUE_CHARS))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| clean_inline(default_log, MAX_VALUE_CHARS));
+
+    let version = parse_u32_child(system, "Version");
+    let level_raw: u8 =
+        child(system, "Level").and_then(|node| content(node).trim().parse().ok()).unwrap_or(0);
+    let task = parse_u32_child(system, "Task");
+    let opcode = parse_u32_child(system, "Opcode");
+    let keywords = parse_u64_child(system, "Keywords");
+    let level = Level::from_raw(level_raw, keywords.value().copied().unwrap_or(0));
+
+    let time = match child(system, "TimeCreated").and_then(|node| node.attribute("SystemTime")) {
+        None => Field::Absent,
+        Some(raw) => match time_with_second(raw) {
+            Some((utc, second)) => Field::Value(EventTime { time: in_local_time(utc), second }),
+            None => Field::Unknown,
+        },
+    };
+    let record_number = parse_u64_child(system, "EventRecordID");
+
+    let execution = child(system, "Execution");
+    let process_id = parse_u32_attr(execution, "ProcessID");
+    let thread_id = parse_u32_attr(execution, "ThreadID");
+    let processor_id = parse_u32_attr(execution, "ProcessorID");
+    let session_id = parse_u32_attr(execution, "SessionID");
+    let kernel_time = parse_u64_attr(execution, "KernelTime");
+    let user_time = parse_u64_attr(execution, "UserTime");
+    let processor_time = parse_u64_attr(execution, "ProcessorTime");
+
+    let correlation = child(system, "Correlation");
+    let activity_id = parse_string_attr(correlation, "ActivityID");
+    let related_activity_id = parse_string_attr(correlation, "RelatedActivityID");
+
+    let computer = match child(system, "Computer") {
+        None => Field::Absent,
+        Some(node) => {
+            let cleaned = clean_inline(&content(node), MAX_VALUE_CHARS);
+            if cleaned.is_empty() { Field::Absent } else { Field::Value(cleaned) }
+        }
+    };
+    let user = match child(system, "Security").and_then(|node| node.attribute("UserID")) {
+        None => Field::Absent,
+        Some(raw) if raw.trim().is_empty() => Field::Absent,
+        Some(raw) => {
+            let resolved = resolve_user(raw.trim());
+            let cleaned = clean_inline(&resolved, MAX_VALUE_CHARS);
+            if cleaned.is_empty() { Field::Absent } else { Field::Value(cleaned) }
+        }
+    };
+
+    let mut values = Vec::new();
+    let mut binary = Vec::new();
+    for section in root.children().filter(|node| node.is_element()) {
+        if section.has_tag_name_like("EventData") {
+            collect_event_data(section, &mut values, &mut binary);
+        } else if section.has_tag_name_like("UserData") {
+            let mut path = Vec::new();
+            for item in section.children().filter(|node| node.is_element()) {
+                collect_nested(item, &mut path, &mut values);
+            }
+        }
+    }
+
+    let level_name = names.level.map(|s| clean_inline(&s, MAX_VALUE_CHARS)).filter(|s| !s.is_empty());
+    let task_name = names.task.map(|s| clean_inline(&s, MAX_VALUE_CHARS)).filter(|s| !s.is_empty());
+    let opcode_name = names.opcode.map(|s| clean_inline(&s, MAX_VALUE_CHARS)).filter(|s| !s.is_empty());
+    let keyword_names: Vec<String> = names
+        .keywords
+        .into_iter()
+        .map(|s| clean_inline(&s, MAX_VALUE_CHARS))
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    Some(FullEvent {
+        log,
+        source: source.into(),
+        id,
+        level,
+        level_raw,
+        level_name,
+        task,
+        task_name,
+        opcode,
+        opcode_name,
+        keywords,
+        keyword_names,
+        user,
+        computer,
+        time,
+        record_number,
+        process_id,
+        thread_id,
+        processor_id,
+        session_id,
+        kernel_time,
+        user_time,
+        processor_time,
+        activity_id,
+        related_activity_id,
+        version,
+        qualifiers,
+        sentence,
+        values,
+        binary,
+        xml: clean_xml(text).into(),
+    })
+}
+
+fn time_with_second(text: &str) -> Option<(LocalTime, u8)> {
+    let trimmed = text.trim();
+    let (time, zone) = LocalTime::parse(trimmed)?;
+    let seconds: u8 = trimmed.get(17..19)?.parse().ok().filter(|s| *s <= 60)?;
+    let utc = match zone {
+        Some(0) => time,
+        Some(offset) => time.plus_minutes(-offset),
+        None => return None,
+    };
+    Some((utc, seconds.min(59)))
+}
+
+fn parse_u32(raw: &str) -> Option<u32> {
+    let raw = raw.trim();
+    if let Some(hex) = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
+        u32::from_str_radix(hex, 16).ok()
+    } else {
+        raw.parse().ok()
+    }
+}
+
+fn parse_u64(raw: &str) -> Option<u64> {
+    let raw = raw.trim();
+    if let Some(hex) = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
+        u64::from_str_radix(hex, 16).ok()
+    } else {
+        raw.parse().ok()
+    }
+}
+
+fn parse_u32_attr(node: Option<Node>, attr: &str) -> Field<u32> {
+    match node.and_then(|node| node.attribute(attr)) {
+        None => Field::Absent,
+        Some(raw) => parse_u32(raw).map_or(Field::Unknown, Field::Value),
+    }
+}
+
+fn parse_u64_attr(node: Option<Node>, attr: &str) -> Field<u64> {
+    match node.and_then(|node| node.attribute(attr)) {
+        None => Field::Absent,
+        Some(raw) => parse_u64(raw).map_or(Field::Unknown, Field::Value),
+    }
+}
+
+fn parse_u32_child(parent: Node, name: &str) -> Field<u32> {
+    match child(parent, name) {
+        None => Field::Absent,
+        Some(node) => parse_u32(&content(node)).map_or(Field::Unknown, Field::Value),
+    }
+}
+
+fn parse_u64_child(parent: Node, name: &str) -> Field<u64> {
+    match child(parent, name) {
+        None => Field::Absent,
+        Some(node) => parse_u64(&content(node)).map_or(Field::Unknown, Field::Value),
+    }
+}
+
+fn parse_string_attr(node: Option<Node>, attr: &str) -> Field<String> {
+    match node.and_then(|node| node.attribute(attr)) {
+        None => Field::Absent,
+        Some(raw) => {
+            let cleaned = clean_inline(raw, MAX_VALUE_CHARS);
+            if cleaned.is_empty() { Field::Absent } else { Field::Value(cleaned) }
+        }
+    }
+}
+
+/// Without the text of the elements inside it.
+fn element_text(node: Node) -> String {
+    node.children().filter(|child| child.is_text()).filter_map(|child| child.text()).collect()
+}
+
+fn collect_event_data(section: Node, values: &mut Vec<EventValue>, binary: &mut Vec<u8>) {
+    let mut path = Vec::new();
+    for item in section.children().filter(|node| node.is_element()) {
+        if item.has_tag_name_like("Data") {
+            let name = item
+                .attribute("Name")
+                .map(|name| clean_inline(name, MAX_VALUE_CHARS))
+                .filter(|name| !name.is_empty());
+            let value = clean_multiline(&element_text(item), MAX_VALUE_CHARS);
+            values.push(EventValue { name, value });
+        } else if item.has_tag_name_like("Binary") {
+            if let Some(bytes) = hex_bytes(&element_text(item)) {
+                binary.extend_from_slice(&bytes);
+            }
+        } else {
+            collect_nested(item, &mut path, values);
+        }
+    }
+}
+
+fn collect_nested(node: Node, path: &mut Vec<String>, values: &mut Vec<EventValue>) {
+    let tag = clean_inline(node.tag_name().name(), MAX_VALUE_CHARS);
+    path.push(tag);
+    let has_child_elements = node.children().any(|child| child.is_element());
+    if has_child_elements {
+        let direct = element_text(node);
+        if !direct.trim().is_empty() {
+            values.push(EventValue {
+                name: Some(path.join(" / ")),
+                value: clean_multiline(&direct, MAX_VALUE_CHARS),
+            });
+        }
+        for child in node.children().filter(|child| child.is_element()) {
+            collect_nested(child, path, values);
+        }
+    } else {
+        values.push(EventValue {
+            name: Some(path.join(" / ")),
+            value: clean_multiline(&element_text(node), MAX_VALUE_CHARS),
+        });
+    }
+    path.pop();
+}
+
+fn hex_bytes(text: &str) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut high: Option<u8> = None;
+    for ch in text.chars() {
+        if ch.is_ascii_whitespace() {
+            continue;
+        }
+        let digit = ch.to_digit(16)? as u8;
+        match high.take() {
+            None => high = Some(digit),
+            Some(hi) => bytes.push((hi << 4) | digit),
+        }
+    }
+    high.is_none().then_some(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,5 +420,98 @@ mod tests {
         for wrong in ["2026-12-26T11:38:28+01:00", "2026-12-26T11:38", "2026-12-26T11:38:xxZ", ""] {
             assert_eq!(time(wrong), None, "{wrong}");
         }
+    }
+
+    #[test]
+    fn full_event_parses_all_fields_values_user_data_and_binary() {
+        let xml = format!(
+            "<Event xmlns='{SPACE}'><System>\
+             <Provider Name='Service Control Manager'/>\
+             <EventID Qualifiers='49152'>7034</EventID>\
+             <Version>1</Version>\
+             <Level>2</Level>\
+             <Task>5</Task>\
+             <Opcode>0</Opcode>\
+             <Keywords>0x8080000000000000</Keywords>\
+             <TimeCreated SystemTime='2026-12-26T11:38:28.123Z'/>\
+             <EventRecordID>99</EventRecordID>\
+             <Correlation ActivityID='{{AAA}}' RelatedActivityID='{{BBB}}'/>\
+             <Execution ProcessID='10' ThreadID='20' ProcessorID='1' SessionID='2' \
+               KernelTime='3' UserTime='4' ProcessorTime='7'/>\
+             <Channel>System</Channel>\
+             <Computer>PC1</Computer>\
+             <Security UserID='S-1-5-18'/>\
+             </System>\
+             <EventData>\
+             <Data Name='param1'>Line 1\nLine 2\u{202E}</Data>\
+             <Data>Unnamed value</Data>\
+             <Binary>486900</Binary>\
+             </EventData></Event>"
+        );
+        let names = FormattedNames {
+            level: Some("Error".into()),
+            task: Some("State".into()),
+            opcode: Some("Info".into()),
+            keywords: vec!["Classic".into(), "Audit".into()],
+        };
+        let ev = full_event(
+            &xml,
+            "Fallback",
+            Sentence::Text("Stopped.".into()),
+            names,
+            |utc| utc.plus_minutes(60),
+            |sid| if sid == "S-1-5-18" { r"NT AUTHORITY\SYSTEM".into() } else { sid.into() },
+        )
+        .unwrap();
+        assert_eq!(ev.log, "System");
+        assert_eq!(&*ev.source, "Service Control Manager");
+        assert_eq!(ev.id, 7034);
+        assert_eq!(ev.qualifiers, Field::Value(49152));
+        assert_eq!(ev.version, Field::Value(1));
+        assert_eq!(ev.record_number, Field::Value(99));
+        assert_eq!(ev.process_id, Field::Value(10));
+        assert_eq!(ev.thread_id, Field::Value(20));
+        assert_eq!(ev.processor_id, Field::Value(1));
+        assert_eq!(ev.session_id, Field::Value(2));
+        assert_eq!(ev.kernel_time, Field::Value(3));
+        assert_eq!(ev.user_time, Field::Value(4));
+        assert_eq!(ev.processor_time, Field::Value(7));
+        assert_eq!(ev.activity_id, Field::Value("{AAA}".into()));
+        assert_eq!(ev.related_activity_id, Field::Value("{BBB}".into()));
+        assert_eq!(ev.user, Field::Value(r"NT AUTHORITY\SYSTEM".into()));
+        assert_eq!(ev.computer, Field::Value("PC1".into()));
+        assert_eq!(ev.time.value().unwrap().format(), "2026-12-26 12:38:28");
+        assert_eq!(
+            ev.named_values(),
+            [("param1".into(), "Line 1\nLine 2?"), ("Value 1".into(), "Unnamed value")]
+        );
+        assert_eq!(ev.binary, b"Hi\x00");
+    }
+
+    #[test]
+    fn full_event_parses_nested_user_data_and_unknown_fields() {
+        let xml = format!(
+            "<Event xmlns='{SPACE}'><System>\
+             <Provider Name='App'/>\
+             <EventID>100</EventID>\
+             <Execution ProcessID='bad'/>\
+             </System>\
+             <UserData><EventXML><First>1</First><Parent><Child>2</Child></Parent></EventXML></UserData>\
+             </Event>"
+        );
+        let ev =
+            full_event(&xml, "MyLog", Sentence::Gone, FormattedNames::default(), |utc| utc, |sid| sid.into())
+                .unwrap();
+        assert_eq!(ev.log, "MyLog");
+        assert_eq!(ev.process_id, Field::Unknown);
+        assert_eq!(ev.thread_id, Field::Absent);
+        assert_eq!(
+            ev.named_values(),
+            [("EventXML / First".into(), "1"), ("EventXML / Parent / Child".into(), "2")]
+        );
+        // DTD is refused.
+        let dtd = "<!DOCTYPE a [<!ENTITY b 'c'>]><Event><System><EventID>1</EventID></System></Event>";
+        let parsed = full_event(dtd, "Sys", Sentence::Gone, FormattedNames::default(), |u| u, |s| s.into());
+        assert!(parsed.is_none());
     }
 }

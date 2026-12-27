@@ -4,6 +4,7 @@
 
 pub mod account;
 pub mod approval;
+pub mod browser;
 pub mod clock;
 pub mod console;
 pub mod error;

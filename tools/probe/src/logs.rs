@@ -1,7 +1,7 @@
 //! What the tab of the logs costs, for its design in `docs/events.md`: the list of the logs, blocks of events, their sentences, the
 //! memory, the kinds of question. It only reads: no log is written, cleared or turned on.
 //!
-//! With `--logs`. `--logs lines <log>` prints what the tab shows of a log. `--logs wait` waits for new events; `--logs count` prints instead each log with the number of its events, to be compared with `Get-WinEvent`.
+//! With `--logs`. `--logs lines <log>` prints what the tab shows of a log, `--logs events <log>` its newest events whole. `--logs wait` waits for new events; `--logs count` prints instead each log with the number of its events, to be compared with `Get-WinEvent`.
 
 use crate::milliseconds;
 use std::{
@@ -593,6 +593,40 @@ pub fn lines(name: &str) {
                 Sentence::Missing(problem) => println!("missing\t{number}\t{problem}"),
                 Sentence::Gone => println!("gone\t{number}"),
             }
+        }
+    }
+}
+
+/// The fields of the newest events of a log, as the tab shows them, to be compared with `Get-WinEvent`.
+pub fn whole_events(name: &str) {
+    use rsvc_core::{
+        log_event::EventRead,
+        logs::{LogKind, LogName, LogSource as _},
+    };
+    let mut logs = rsvc_events::logs::WindowsLogs::default();
+    let log = LogName(name.into());
+    let kind = logs.info(&log).map_or(LogKind::Operational, |info| info.kind);
+    if let Err(error) = logs.open(&log, kind) {
+        return println!("refused\t{error:?}");
+    }
+    let lines = logs.next(400).unwrap_or_default().lines;
+    let numbers: Vec<u64> = lines.iter().map(|line| line.number).collect();
+    let start = Instant::now();
+    let read = logs.events(&numbers).unwrap_or_default();
+    eprintln!("{name}: {} whole events in {:.1} ms", read.len(), milliseconds(start));
+    for (number, event) in read {
+        match event {
+            EventRead::Ready(event) => {
+                for (field, value) in event.fields() {
+                    println!("field\t{number}\t{field}\t{value}");
+                }
+                for (field, value) in event.named_values() {
+                    println!("value\t{number}\t{field}\t{}", value.escape_debug());
+                }
+                println!("binary\t{number}\t{}", event.binary.len());
+            }
+            EventRead::Gone => println!("gone\t{number}"),
+            EventRead::Failed(problem) => println!("failed\t{number}\t{problem}"),
         }
     }
 }

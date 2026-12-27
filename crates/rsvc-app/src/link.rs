@@ -6,6 +6,7 @@ use rsvc_engine::{
     Engine, LogReader, LogRequest, LogUpdate, Request, Router, Sources, Timing, history::HistoryFile,
 };
 use rsvc_platform::{
+    browser::{self, Page},
     helper::Helper,
     replacement::{self, Consoles, Replacement},
 };
@@ -20,6 +21,9 @@ const TASK_WORKERS: usize = 3;
 /// for the user.
 pub type Replace = Arc<dyn Fn(Option<Consoles>) -> Result<Replacement, Problem> + Send + Sync>;
 
+/// Opens a fixed Microsoft help address in the user's browser. May wait for the shell, so never call on the UI thread.
+pub type OpenPage = Arc<dyn Fn(Page) -> Result<(), Problem> + Send + Sync>;
+
 pub struct Link {
     pub snapshots: Receiver<Snapshot>,
     /// Never waits.
@@ -27,6 +31,7 @@ pub struct Link {
     pub log_updates: Receiver<LogUpdate>,
     /// Never waits.
     pub send_log: Rc<dyn Fn(LogRequest)>,
+    pub open_page: OpenPage,
     /// Otherwise the changes can only be previewed.
     pub can_change: bool,
     pub replace: Replace,
@@ -71,6 +76,7 @@ impl Link {
             send: Rc::new(move |request| engine.send(request)),
             log_updates,
             send_log: Rc::new(move |request| logs.send(request)),
+            open_page: Arc::new(browser::open),
             can_change: cfg!(feature = "changes"),
             replace: Arc::new(|wanted| wanted.map_or_else(replacement::read, replacement::ask)),
         }

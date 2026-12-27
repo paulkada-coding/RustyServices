@@ -187,8 +187,18 @@ impl Event {
 /// `write` fills the buffer and says how long the text is, with its final zero. If the buffer is too short it is asked again.
 pub(crate) fn text(
     longest: usize,
-    mut write: impl FnMut(&mut [u16], &mut u32) -> windows::core::Result<()>,
+    write: impl FnMut(&mut [u16], &mut u32) -> windows::core::Result<()>,
 ) -> Result<String, SourceError> {
+    let units = units(longest, write)?;
+    let end = units.iter().position(|letter| *letter == 0).unwrap_or(units.len());
+    Ok(String::from_utf16_lossy(&units[..end]))
+}
+
+/// Same as [`text`], returning the raw UTF-16 units so callers can split multi-zero strings (such as keywords).
+pub(crate) fn units(
+    longest: usize,
+    mut write: impl FnMut(&mut [u16], &mut u32) -> windows::core::Result<()>,
+) -> Result<Vec<u16>, SourceError> {
     let mut buffer = vec![0u16; 4096];
     let mut used = 0;
     if let Err(error) = write(&mut buffer, &mut used) {
@@ -199,9 +209,8 @@ pub(crate) fn text(
         buffer = vec![0u16; used as usize + 1];
         write(&mut buffer, &mut used).map_err(source_error)?;
     }
-    let text = buffer.get(..used as usize).ok_or_else(|| source_error(Error::empty()))?;
-    let end = text.iter().position(|letter| *letter == 0).unwrap_or(text.len());
-    Ok(String::from_utf16_lossy(&text[..end]))
+    let slice = buffer.get(..used as usize).ok_or_else(|| source_error(Error::empty()))?;
+    Ok(slice.to_vec())
 }
 
 /// They only read, and work on any PC.
