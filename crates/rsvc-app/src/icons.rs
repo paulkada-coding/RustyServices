@@ -71,6 +71,7 @@ pub const FOLDER: IconName = IconName::FolderOpen;
 pub const NEW: IconName = IconName::Plus;
 pub const OPEN_OUTSIDE: IconName = IconName::ExternalLink;
 pub const PROPERTIES: IconName = IconName::SlidersHorizontal;
+pub const SETTINGS: IconName = IconName::Settings;
 
 /// The four squares of Windows 11, crossed out. No collection of icons has it.
 pub fn hide_windows() -> Icon {
@@ -183,7 +184,7 @@ mod tests {
     /// One that is not in the program would leave an empty place, without any error.
     #[test]
     fn every_icon_is_in_the_program() {
-        let mut icons = vec![COPY, DELETE, EDIT, FOLDER, HISTORY, NEW, OPEN_OUTSIDE, PROPERTIES];
+        let mut icons = vec![COPY, DELETE, EDIT, FOLDER, HISTORY, NEW, OPEN_OUTSIDE, PROPERTIES, SETTINGS];
         icons.extend(EntryKind::ALL.map(kind));
         icons.extend(Section::ALL.map(section));
         icons.extend(View::ALL.map(view));
