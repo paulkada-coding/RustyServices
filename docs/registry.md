@@ -1,7 +1,7 @@
 # The registry
 
-Design of milestone [M9](roadmap.md#m9-the-registry): what `regedit` does, inside the app. The user has confirmed the [choices](#choices); the first
-[part](#parts) is being written. When a part is done, what it says moves to the document it belongs to, and here only a link remains.
+Design of milestone [M9](roadmap.md#m9-the-registry): what `regedit` does, inside the app. The user has confirmed the [choices](#choices).
+[Part](#parts) 1, the tab that reads, is written; part 2 is being written. When a part is done, what it says moves to the document it belongs to, and here only a link remains.
 
 ## Why
 
@@ -16,7 +16,7 @@ It is also the most dangerous tool of all. Who can write any value of the regist
 
 ## The tab
 
-A sixth tab, **Registry** (`Ctrl+6`), after "Network and firewall". Until that one is made, it takes its place and its number.
+A sixth tab, **Registry** (`Ctrl+6`), after "Network and firewall". Until that one is made, it takes its place and its number: `Ctrl+5`.
 
 ```text
 ┌───────────────────────────────────────────────────────────────────────────────────────┐
@@ -148,6 +148,9 @@ right after the PC starts have not been measured.
 | Longest path, name of a key, name of a value | 458, 223 and 252 characters. 25 levels |
 | Find a text in the names of the keys | `SYSTEM`, 44,089 keys: 1.8 s. `SOFTWARE\Classes`, 186,549: 5.9 s |
 | The same in names, values and data | **9.6 s and 22.5 s**. The searches were running together, so alone each can be faster |
+
+The same with the code of the app (`rsvc-probe --registry`, built without optimizations), on the same day: `Interface` 26,750 keys in 97-105 ms, `Winners` 19,574 in 70-106 ms, `HKEY_CLASSES_ROOT` 29 ms,
+`Services` 2.5 ms, 50 arrows 7 ms, the key with 1,988 values 10-50 ms. The app used 57-58 MB with the tab just opened, and 66 MB with `Interface` open, more than 31,000 lines in the tree. The memory after closing it has not been measured.
 
 What is strange, and so has to be in the tests:
 
@@ -332,13 +335,16 @@ pub trait RegistrySource {
 | Part | What | Done when |
 |---|---|---|
 | 0 (done) | Measurements, this design | The user agreed with the [choices](#choices) |
-| 1 | The tab, read-only: tree, address, values, details, copy, links, refused keys | Names, kinds and data are the same as those of Windows on several branches; `Interface` opens while the window stays smooth |
+| 1 (done) | The tab, read-only: tree, address, values, details, copy, links, refused keys | Names, kinds and data are the same as those of Windows on several branches; `Interface` opens while the window stays smooth |
 | 2 | The rest of the reading: find, binary view, resource lists, permissions, export and print, favorites, second window, what is remembered | A `.reg` exported here is the same as that of `regedit`, byte by byte; a search finds the same |
 | 3 | Changes to keys and values, with copy and undo; favorites; "Show with administrator rights" | The [tests](#tests) of the changes pass |
 | 4 | Import of `.reg`, also from the command line | The same, and the same result as `regedit` for the same file |
 | 5 | Permissions, owner, auditing | The same |
 | 6 | Hives: load, unload, export, import | The same |
 | 7 | Another PC | The same, with two virtual machines |
+
+Part 1 was compared with Windows on 12 branches, about 129,000 keys and 197,000 values, through a second reader written apart: 11 are identical. In `Services` the only difference is
+`ADOVMPPackage\Final`, whose values can be read but whose keys cannot be listed: the tab shows the values, and says that the rest is denied.
 
 The first two are the read-only half. The order with respect to the other milestones is a [choice](#choices). M9 is finished only with all of them: at the end each line of the [complete list](#what-regedit-does) is tried next to `regedit`.
 
