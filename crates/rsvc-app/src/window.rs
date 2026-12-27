@@ -1,5 +1,11 @@
 //! The main window: a tab for each kind of entry, search and filters, the list, the details and a status bar.
 
+#[path = "filters.rs"]
+mod filters;
+#[path = "rail.rs"]
+mod rail;
+#[path = "settings.rs"]
+mod settings;
 #[path = "task_editor.rs"]
 mod task_editor;
 #[path = "updates.rs"]
@@ -24,8 +30,7 @@ use gpui_kit::component::{
     h_flex,
     input::{Input, InputEvent, InputState},
     label::Label,
-    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
-    tab::{Tab, TabBar},
+    menu::{DropdownMenu as _, PopupMenuItem},
     table::{DataTable, TableEvent, TableState},
     v_flex,
 };
@@ -821,19 +826,7 @@ impl MainWindow {
         (is_on || self.can_change).then(|| now.with(console, !is_on))
     }
 
-    fn replace_item(&self, console: Console, view: WeakEntity<Self>) -> PopupMenuItem {
-        let wanted = self.can_replace(console);
-        let is_on = matches!(self.replacement, Some(Replacement::On(now)) if now.has(console));
-        PopupMenuItem::new(text::replace_console(console, self.replacement, self.can_change))
-            .checked(is_on)
-            .disabled(wanted.is_none())
-            .on_click(move |_, _, cx| {
-                view.update(cx, |this, cx| this.replace_consoles(wanted, cx)).ok();
-            })
-    }
-
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let view = cx.weak_entity();
         let hide_windows = self.table.read(cx).delegate().query().hide_windows;
         let new_task = (self.kind(cx) == EntryKind::Task).then(|| {
             Button::new("new-task")
@@ -849,7 +842,7 @@ impl MainWindow {
             .px_3()
             .py_3()
             .gap_2()
-            // One surface with the title bar and the tabs.
+            // One surface with the title bar and the bar on the left.
             .bg(cx.theme().title_bar)
             .border_b_1()
             .border_color(cx.theme().title_bar_border)
@@ -862,6 +855,7 @@ impl MainWindow {
                 ),
             )
             .child(self.render_views(cx))
+            .child(self.render_filters(cx))
             .child(div().flex_1())
             .children(new_task)
             .child(
@@ -881,34 +875,7 @@ impl MainWindow {
                     .tooltip(text::REFRESH)
                     .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
             )
-            .child(
-                Button::new("more")
-                    .debug_selector(|| "more".into())
-                    .ghost()
-                    .icon(IconName::Ellipsis)
-                    .tooltip(text::MORE)
-                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
-                        let replace = view.upgrade().map(|this| {
-                            [Console::Services, Console::TaskScheduler]
-                                .map(|console| this.read(cx).replace_item(console, view.clone()))
-                        });
-                        let menu = EntryKind::ALL.into_iter().fold(menu, |menu, kind| {
-                            let view = view.clone();
-                            let item = PopupMenuItem::new(text::open_windows(kind));
-                            menu.item(item.icon(IconName::ExternalLink).on_click(move |_, _, cx| {
-                                view.update(cx, |this, cx| this.open_windows(kind, cx)).ok();
-                            }))
-                        });
-                        let menu = match replace {
-                            Some(items) => items.into_iter().fold(menu.separator(), PopupMenu::item),
-                            None => menu,
-                        };
-                        match view.upgrade() {
-                            Some(this) => this.read(cx).update_items(&view, menu),
-                            None => menu,
-                        }
-                    }),
-            )
+            .child(self.render_open_windows(cx))
     }
 
     /// One choice among three, not three actions.
@@ -926,55 +893,59 @@ impl MainWindow {
         ButtonGroup::new("views").flex_none().outline().children(buttons)
     }
 
-    /// During a search each tab says how many entries match, so that nothing is missed in the others.
-    fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// During a search each line says how many entries match, so that nothing is missed in the others.
+    fn render_tabs(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let list = self.table.read(cx).delegate();
         let counts = if list.query().is_search() { list.counts().found } else { list.counts().all };
-        let muted = cx.theme().muted_foreground;
-        let tabs = EntryKind::ALL.map(|kind| {
+        let open = list.query().kind;
+        let lines = EntryKind::ALL.map(|kind| {
             let count = counts[kind as usize];
-            Tab::new()
-                .label(text::kind(kind))
-                .prefix(Icon::new(icons::kind(kind)).small())
-                .aria_label(text::kind_in_words(kind, count))
-                .suffix(div().text_xs().text_color(muted).child(count.to_string()))
+            let line = rail::Line {
+                id: match kind {
+                    EntryKind::Service => "tab-services",
+                    EntryKind::Task => "tab-tasks",
+                    EntryKind::Startup => "tab-startup",
+                },
+                name: text::kind(kind),
+                icon: Icon::new(icons::kind(kind)),
+                count: Some(count),
+                in_words: text::kind_in_words(kind, count),
+                selected: !self.logs_shown && kind == open,
+            };
+            let selected = line.selected;
+            let button = line.button(narrow, cx).role(Role::Tab).aria_selected(selected);
+            let button =
+                button.on_click(cx.listener(move |this, _, window, cx| this.open_kind(kind, window, cx)));
+            div().relative().child(button).children(selected.then(|| look::mark(cx)))
         });
-        let logs_tab = Tab::new()
-            .label(event_logs::words::TAB)
-            .prefix(Icon::new(icons::EVENT_LOGS).small())
-            .aria_label(event_logs::words::TAB);
-        TabBar::new("kinds")
-            .underline()
-            .px_3()
-            .selected_index(if self.logs_shown { EntryKind::COUNT } else { list.query().kind as usize })
-            .children(tabs.into_iter().chain([logs_tab]))
-            .on_click(cx.listener(|this, ix: &usize, window, cx| {
-                if *ix == EntryKind::COUNT {
-                    this.show_event_logs(window, cx);
-                } else {
-                    this.open_kind(EntryKind::ALL[*ix], window, cx);
-                }
-            }))
+        let logs = rail::Line {
+            id: "tab-event-logs",
+            name: event_logs::words::TAB,
+            icon: Icon::new(icons::EVENT_LOGS),
+            count: None,
+            in_words: event_logs::words::TAB.into(),
+            selected: self.logs_shown,
+        };
+        let logs = logs.button(narrow, cx).role(Role::Tab).aria_selected(self.logs_shown);
+        let logs = logs.on_click(cx.listener(|this, _, window, cx| this.show_event_logs(window, cx)));
+        let logs = div().relative().child(logs).children(self.logs_shown.then(|| look::mark(cx)));
+        v_flex().id("kinds").role(Role::TabList).gap(px(2.)).children(lines).child(logs)
     }
 
-    fn render_side(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let list = self.table.read(cx).delegate();
-        let (counts, query) = (*list.counts(), list.query().clone());
-        let marked = |button: Button, selected: bool, cx: &App| {
-            div().relative().child(button).children(selected.then(|| look::mark(cx)))
+    /// The bar on the left.
+    fn render_side(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let line = |id, name, in_words: &str, icon| rail::Line {
+            id,
+            name,
+            icon: Icon::new(icon),
+            count: None,
+            in_words: in_words.into(),
+            selected: false,
         };
-        let offered = Filter::ALL.into_iter().zip(counts.filters);
-        let offered = offered.filter(|(filter, _)| Filter::of(query.kind).contains(filter));
-        let filters = offered.map(|(filter, count)| {
-            let selected = query.filter == Some(filter);
-            let button = choice(text::filter(filter), icons::filter(filter), count, selected, cx)
-                .tooltip(text::filter_hint(filter))
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle_filter(filter, cx)));
-            marked(button, selected, cx)
-        });
-        let filters: Vec<_> = filters.collect();
+        let history = line("history", text::HISTORY_SHORT, text::HISTORY, icons::HISTORY).button(narrow, cx);
+        let settings = line("settings", text::SETTINGS, text::SETTINGS, icons::SETTINGS).button(narrow, cx);
         v_flex()
-            .w(px(176.))
+            .w(if narrow { rail::ICONS_ONLY } else { rail::WIDE })
             .h_full()
             .flex_none()
             .p_2()
@@ -982,26 +953,10 @@ impl MainWindow {
             .bg(cx.theme().sidebar)
             .border_r_1()
             .border_color(cx.theme().sidebar_border)
-            .child(look::caption("ONLY", cx).pt_1())
-            .children(filters)
+            .child(self.render_tabs(narrow, cx))
             .child(div().flex_1())
-            .child(
-                Button::new("history")
-                    .ghost()
-                    .small()
-                    .w_full()
-                    .h(SIDE_LINE)
-                    .tooltip(text::HISTORY)
-                    .accessibility_label(text::HISTORY)
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .gap_2()
-                            .child(Icon::new(icons::HISTORY).small().text_color(cx.theme().muted_foreground))
-                            .child("History"),
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| this.open_history(window, cx))),
-            )
+            .child(history.on_click(cx.listener(|this, _, window, cx| this.open_history(window, cx))))
+            .child(settings.on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))))
     }
 
     fn render_details(&self, details: Details, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1163,33 +1118,9 @@ impl MainWindow {
     }
 }
 
-/// The height of a line of the left column.
-const SIDE_LINE: Pixels = px(28.);
-
-/// One line of the left column: a name and how many entries it has.
-fn choice(name: &'static str, icon: assets::IconName, count: usize, selected: bool, cx: &App) -> Button {
-    let theme = cx.theme();
-    let color = if selected { theme.foreground } else { theme.muted_foreground };
-    Button::new(name)
-        .ghost()
-        .small()
-        .w_full()
-        .h(SIDE_LINE)
-        .selected(selected)
-        .toggled(selected)
-        .accessibility_label(format!("{name}, {count}"))
-        .child(
-            h_flex()
-                .w_full()
-                .gap_2()
-                .child(Icon::new(icon).small().text_color(color))
-                .child(div().flex_1().child(name))
-                .child(div().text_xs().text_color(color).child(count.to_string())),
-        )
-}
-
 impl Render for MainWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let narrow = window.viewport_size().width < rail::NARROW_BELOW;
         let list = DataTable::new(&self.table)
             .bordered(false)
             .stripe(true)
@@ -1235,6 +1166,30 @@ impl Render for MainWindow {
                 .child(look::logo())
                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(text::APP_NAME)),
         );
+        // The events have the whole room next to the bar: the tools of the lists are of no use there.
+        let page = if self.logs_shown {
+            div().flex_1().min_w_0().h_full().child(self.event_logs.clone())
+        } else {
+            v_flex().flex_1().min_w_0().h_full().child(self.render_toolbar(cx)).child(
+                h_flex()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .items_stretch()
+                    .child(
+                        div()
+                            .id("list")
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .on_hover(cx.listener(|this, hovered, _, cx| {
+                                this.change_list(cx, |list, _| list.set_pointed(*hovered));
+                            }))
+                            .child(list),
+                    )
+                    .children(details),
+            )
+        };
         v_flex()
             .size_full()
             .bg(cx.theme().background)
@@ -1310,32 +1265,15 @@ impl Render for MainWindow {
             .on_key_down(cx.listener(Self::on_key_down))
             // Without `occlude` Windows would find the dialog under the buttons.
             .child(deferred(div().occlude().child(title_bar)).with_priority(TITLE_BAR_PRIORITY))
-            .child(self.render_tabs(cx))
-            .when(self.logs_shown, |this| {
-                this.child(div().w_full().flex_1().min_h_0().child(self.event_logs.clone()))
-            })
-            .when(!self.logs_shown, |this| {
-                this.child(self.render_toolbar(cx)).child(
-                    h_flex()
-                        .w_full()
-                        .flex_1()
-                        .min_h_0()
-                        .items_stretch()
-                        .child(self.render_side(cx))
-                        .child(
-                            div()
-                                .id("list")
-                                .flex_1()
-                                .min_w_0()
-                                .h_full()
-                                .on_hover(cx.listener(|this, hovered, _, cx| {
-                                    this.change_list(cx, |list, _| list.set_pointed(*hovered));
-                                }))
-                                .child(list),
-                        )
-                        .children(details),
-                )
-            })
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .items_stretch()
+                    .child(self.render_side(narrow, cx))
+                    .child(page),
+            )
             .children(last_change)
             .child(status)
     }
@@ -2055,21 +1993,26 @@ mod tests {
         test.replace.lock().unwrap().0.clone()
     }
 
-    /// Only while both lines at the end of the menu can be chosen: those before open a real console.
+    /// Only while both switches can be used, and with the settings open.
     fn choose_replace(test: &Test, console: Console, cx: &mut VisualTestContext) {
         let is_possible = |console| test.view.read_with(cx, |view, _| view.can_replace(console).is_some());
         assert!(is_possible(Console::Services) && is_possible(Console::TaskScheduler));
-        click("more".into(), cx);
-        cx.simulate_keystrokes(if console == Console::Services { "up up enter" } else { "up enter" });
-        draw(cx);
+        let selector = match console {
+            Console::Services => "replace-services",
+            Console::TaskScheduler => "replace-tasks",
+        };
+        click(selector.into(), cx);
     }
 
     #[gpui_kit::test]
-    fn each_console_is_replaced_and_restored_from_the_menu(cx: &mut TestAppContext) {
+    fn each_console_is_replaced_and_restored_from_the_settings(cx: &mut TestAppContext) {
         let (test, cx) = open(cx);
         let state = |cx: &mut VisualTestContext| test.view.read_with(cx, |view, _| view.replacement);
         assert_eq!(state(cx), Some(Replacement::Off));
         assert!(asked_to_replace(&test).is_empty(), "opening the app only reads");
+        click("settings".into(), cx);
+        draw(cx);
+        assert!(asked_to_replace(&test).is_empty(), "opening the settings too");
 
         let steps = [
             (Console::Services, SERVICES_ONLY),
@@ -2109,6 +2052,32 @@ mod tests {
         }
         let restored = [Some(Consoles::NONE), None];
         assert_eq!(can_replace(false, Some(Replacement::On(SERVICES_ONLY))), restored, "always possible");
+    }
+
+    #[gpui_kit::test]
+    fn the_bar_on_the_left_and_the_icons_of_the_filters(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        click("tab-tasks".into(), cx);
+        assert_eq!(test.view.read_with(cx, |view, cx| view.kind(cx)), EntryKind::Task);
+        assert!(cx.debug_bounds("filter-Running").is_some());
+        click("tab-startup".into(), cx);
+        assert!(cx.debug_bounds("filter-Running").is_none(), "they are those of the tab");
+        click("filter-Missing".into(), cx);
+        let filter = |cx: &mut VisualTestContext| {
+            test.view.read_with(cx, |view, cx| view.table.read(cx).delegate().query().filter)
+        };
+        assert_eq!(filter(cx), Some(Filter::Missing));
+        click("filter-Missing".into(), cx);
+        assert_eq!(filter(cx), None);
+        assert!(cx.debug_bounds("open-windows").is_some(), "not pressed: it would open the real one");
+
+        // In a narrow window the bar has only the icons, and is still used.
+        let wide = cx.debug_bounds("tab-services").unwrap().size.width;
+        cx.simulate_resize(gpui_kit::size(px(800.), px(600.)));
+        draw(cx);
+        assert!(cx.debug_bounds("tab-services").unwrap().size.width < wide / 2.);
+        click("tab-services".into(), cx);
+        assert_eq!(test.view.read_with(cx, |view, cx| view.kind(cx)), EntryKind::Service);
     }
 
     #[gpui_kit::test]

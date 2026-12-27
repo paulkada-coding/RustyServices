@@ -14,8 +14,9 @@ Step 'U the app that looks for new versions on this PC' {
     Answer-Prompt $true
     Wait-For 'the installer ends' { -not (Get-Process 'old*' -ErrorAction SilentlyContinue) } 120 | Out-Null
     Open-App
-    Push-Button '^More$'
-    Push-Button '^Check for updates now$' 'MenuItem'
+    Push-Button '^Settings$'
+    Push-Button '^Check for updates now$' 'Button'
+    Send-Key 0x1B # the settings, which would cover the button of the status bar
     [void](Wait-Element '^Update to 99\.0\.0' 60)
 }
 Step 'U refuse the prompt: nothing is installed' {

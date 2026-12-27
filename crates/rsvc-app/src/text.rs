@@ -25,13 +25,20 @@ pub const REFRESH: &str = "Refresh everything (F5)";
 pub const HIDE_WINDOWS: &str = "Hide Windows";
 pub const HIDE_WINDOWS_HINT: &str =
     "Hide Windows: leaves out what is certainly part of it, according to the signature of its files (Ctrl+H)";
-pub const MORE: &str = "More";
 pub const CLOSE_DETAILS: &str = "Close the details (Esc)";
 pub const OPEN_SERVICES: &str = "Open Windows Services";
 pub const OPEN_TASKS: &str = "Open Windows Task Scheduler";
 pub const OPEN_STARTUP: &str = "Open Startup apps in Windows Settings";
 pub const REPLACE_SERVICES: &str = "Open in place of Windows Services";
 pub const REPLACE_TASKS: &str = "Open in place of Windows Task Scheduler";
+pub const SERVICES_OPENS: &str = "services.msc opens this app";
+pub const TASKS_OPENS: &str = "taskschd.msc opens this app";
+pub const SETTINGS: &str = "Settings";
+pub const WINDOWS_TOOLS: &str = "Windows tools";
+pub const UPDATES: &str = "Updates";
+pub const ONLY_INSTALLED: &str = "Only if installed";
+/// In the bar on the left; `HISTORY` says what it is the history of.
+pub const HISTORY_SHORT: &str = "History";
 
 pub const COLUMN_NAME: &str = "Name";
 pub const COLUMN_STATE: &str = "State";

@@ -218,7 +218,7 @@ the event too, not only on its source: the same code can have a name in one even
 
 Sixteen filters on the same five logs (`rsvc-probe --logs filters <log>`), 2026-12-27, against the same choice made on every event of `Get-WinEvent`: the same events in all the 80
 comparisons. They are levels, ID with ranges and exclusions, one source and more, task, keywords, user by name and by SID, computer, last day, a range of dates, and many together. In
-48 of them events were found; in the other 32 neither finds any. A question written as XML was tried by hand, on one log. The slowest filter takes 0.5 s, on 26,378 events. The names of the 1,178 sources take 16 ms, and the tasks and keywords of
+50 of them events were found, also with a minute of last May, in summer time; in the other 30 neither finds any. A question written as XML was tried by hand, on one log. The slowest filter takes 0.5 s, on 26,378 events. The names of the 1,178 sources take 16 ms, and the tasks and keywords of
 one at most 0.1 s: the 10.8 s above were for all of them, which the filter never needs.
 
 What a normal user, without administrator rights, can do according to the permissions of each log and to the reads done:
@@ -273,7 +273,7 @@ service or a task stays only there. The details keep what they have, plus "Show 
 - New events do not move the list under the pointer: a line says how many there are, and shows them when pressed, as Windows does.
 - A log that needs the permission has the button "Show with administrator rights". The app never asks by itself.
 - "Hide Windows" does not act here: almost everything is of Windows.
-- "Open Event Viewer" goes in the `⋯` menu too, as for the other tools.
+- "Open Event Viewer" goes among the buttons above the events too, as the tool of Windows does in the other tabs.
 
 **Cost.** Reading an event takes much less than 0.1 ms, its sentence 1-2 ms ([measurements](#measurements)). So the list is read in blocks, and the
 sentences are asked only for the lines on the screen. Ordering or grouping by anything but the time needs the whole log: the app says so and counts, up to

@@ -51,7 +51,7 @@ the helper are refused, and closing the app halfway through a change leaves a co
 
 ## M4: Replacement of the consoles
 
-`rsvc-launcher` and the two switches in the `⋯` menu are written, and pass their [automatic test](https://github.com/paulkada-coding/RustyServices/actions/runs/51776109123).
+`rsvc-launcher` and the two switches (now in the settings) are written, and pass their [automatic test](https://github.com/paulkada-coding/RustyServices/actions/runs/51776109123).
 On Windows 11, with the permission prompt, `Win+R` and the Start menu, [they pass too](https://github.com/paulkada-coding/RustyServices/actions/runs/51780555041).
 
 **Done when**, in a virtual machine, `services.msc` and `taskschd.msc` open the app from Start and from `Win+R`, every other

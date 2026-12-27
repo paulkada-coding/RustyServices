@@ -682,7 +682,7 @@ pub fn filters(name: &str) {
     let none = Filter::default;
     let computer = std::env::var("COMPUTERNAME").unwrap_or_default();
     let winter = Logged::Custom { from: time("2026-12-20", "12:00:00"), to: time("2026-12-24", "18:30:15") };
-    let summer = Logged::Custom { from: time("2026-07-01", "00:00:00"), to: time("2026-08-01", "00:00:00") };
+    let summer = Logged::Custom { from: time("2026-05-26", "03:29:00"), to: time("2026-05-26", "03:29:59") };
     let all = Filter {
         logged: Logged::Last30Days,
         levels: vec![FilterLevel::Information, FilterLevel::Error],

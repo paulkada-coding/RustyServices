@@ -1,15 +1,11 @@
 //! New versions of the app, as the main window shows them: a button in the status bar when one is ready, a dialog while it is
-//! being installed, and two lines in the menu.
+//! being installed, and what the settings need.
 
 use super::MainWindow;
 use crate::{link::UpdateLink, look, text};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
-    button::Button,
-    dialog::DialogFooter,
-    label::Label,
-    menu::{PopupMenu, PopupMenuItem},
-    v_flex,
+    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, button::Button, dialog::DialogFooter,
+    label::Label, v_flex,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use rsvc_core::{model::Access, update::Version};
@@ -103,7 +99,7 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn ask_updates(&mut self, ask: Ask, cx: &mut Context<Self>) {
+    pub(super) fn ask_updates(&mut self, ask: Ask, cx: &mut Context<Self>) {
         self.updates.asked = ask == Ask::Check;
         self.updates.is_new = false;
         self.updates.ask(ask);
@@ -164,25 +160,10 @@ impl MainWindow {
         )
     }
 
-    /// The last lines of the menu: the version, and how to look for another one.
-    pub fn update_items(&self, view: &WeakEntity<Self>, menu: PopupMenu) -> PopupMenu {
-        let is_possible = self.updates.link.is_some();
+    /// For the settings: whether this copy can be updated, whether nothing is going on, and whether it looks by itself.
+    pub(super) fn update_choices(&self) -> (bool, bool, bool) {
         let is_quiet = matches!(self.updates.state.stage, Stage::Idle | Stage::Ready(_));
-        let item = |label: String, ask: Ask| {
-            let view = view.clone();
-            PopupMenuItem::new(label).disabled(!is_possible || !is_quiet).on_click(move |_, _, cx| {
-                view.update(cx, |this, cx| this.ask_updates(ask, cx)).ok();
-            })
-        };
-        let automatic = self.updates.state.automatic;
-        menu.separator()
-            // Not a label: the library hides those from the screen readers.
-            .item(PopupMenuItem::new(text::version()).disabled(true))
-            .item(item(text::with_reason(text::CHECK_NOW, is_possible), Ask::Check))
-            .item(
-                item(text::with_reason(text::CHECK_ALWAYS, is_possible), Ask::Automatic(!automatic))
-                    .checked(automatic),
-            )
+        (self.updates.link.is_some(), is_quiet, self.updates.state.automatic)
     }
 }
 

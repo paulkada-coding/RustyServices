@@ -212,3 +212,20 @@ fn who_asks_gets_an_answer(cx: &mut TestAppContext) {
     assert_eq!(test.status(cx), None, "this time nobody asked");
     assert_eq!(test.asked(), [Ask::Check]);
 }
+
+#[gpui_kit::test]
+fn the_settings_ask_about_the_updates(cx: &mut TestAppContext) {
+    let (test, cx) = open(false, cx);
+    test.tell(Stage::Idle, None, cx);
+    let click = |selector: &'static str, cx: &mut VisualTestContext| {
+        let at = cx.debug_bounds(selector).expect("it is on the screen").center();
+        cx.simulate_click(at, Modifiers::none());
+        draw(cx);
+    };
+    click("settings", cx);
+    draw(cx);
+    assert!(has_dialog(cx));
+    click("check-now", cx);
+    click("check-always", cx);
+    assert_eq!(test.asked(), [Ask::Check, Ask::Automatic(false)]);
+}

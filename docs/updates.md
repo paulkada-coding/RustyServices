@@ -38,7 +38,7 @@ copy is kept by the owner.
 
 ## In the app
 
-- It looks for a new version 10 seconds after it opens, then every 24 hours; if it does not work, after an hour. In the menu "More" there are
+- It looks for a new version 10 seconds after it opens, then every 24 hours; if it does not work, after an hour. In the settings of the app there are
   the version, "Check for updates now" and "Check for updates automatically", which is on at first.
 - A new version is downloaded in `%LOCALAPPDATA%\RustyServices\update` and checked. Then "Update to 0.2.0" appears in the status bar. No window
   opens by itself.

@@ -154,9 +154,11 @@ function Get-Association {
     [string]$key.GetValue('', $null, 'DoNotExpandEnvironmentNames')
 }
 function Switch-Console([string]$Name) {
-    Push-Button '^More$'
-    Push-Button "^Open in place of Windows $Name$" 'MenuItem'
+    Push-Button '^Settings$'
+    Push-Button "^Open in place of Windows $Name$" 'Button|CheckBox'
 }
+# The settings stay open, to show the new state.
+function Close-Settings { Send-Key 0x1B; Start-Sleep 1 }
 
 # ---- Tasks
 
@@ -449,15 +451,18 @@ try {
         Answer-Prompt $false
         Start-Sleep 2
         Assert 'the association' (Get-Association) $windows
+        Close-Settings
     }
     Step 'C accept, first for one console and then for the other' {
         Switch-Console 'Services'
         Answer-Prompt $true
         Wait-For 'the services are replaced' { (Get-Association) -match '--consoles=services ' } | Out-Null
         Start-Sleep 2
+        Close-Settings
         Switch-Console 'Task Scheduler'
         Answer-Prompt $true
         Wait-For 'both are replaced' { (Get-Association) -match '--consoles=both ' } | Out-Null
+        Close-Settings
     }
     Step 'C services.msc with Win+R opens the app' {
         Close-App
@@ -500,6 +505,7 @@ try {
         Answer-Prompt $true
         Wait-For 'only the tasks are replaced' { (Get-Association) -match '--consoles=tasks ' } | Out-Null
         Start-Sleep 2
+        Close-Settings
         Switch-Console 'Task Scheduler'
         Answer-Prompt $true
         Wait-For 'the association is as before' { (Get-Association) -eq $windows } | Out-Null

@@ -134,6 +134,9 @@ says so.
 | 164 | 2026-12-26 | The helper has a second task, installing a signed update, and does only that when it is started for it | Something with administrator rights has to check the file, or another program could change it between the check and the start |
 | 165 | 2026-12-27 | No approval on GitHub at the end of the tests: starting "Release" is the decision to publish | Asked by the user, to make a release simpler. A failed or missing test still stops it, and the key is only for `main` |
 | 166 | 2026-12-27 | The first version published is 0.1.1, not 0.1.0 | Chosen by the user: 0.1.0 was already installed on a PC from a test build, and with the same number it would not update itself |
+| 200 | 2026-12-27 | The tabs are lines of a bar on the left, as in HyperTask, with "History" and "Settings" at the bottom. It replaces the tabs on top of 45; in a narrow window only the icons are left | Asked by the user. The list gains the height of the tabs, and there is room for the next tools |
+| 201 | 2026-12-27 | The filters are icons in the toolbar, next to those of the view. Their numbers are in the hint and for screen readers | Asked by the user. The column of the filters made room for the bar of the tabs |
+| 202 | 2026-12-27 | The menu "More" is gone: an icon after "Refresh" opens the Windows tool of the open tab, and the rest is in a dialog of settings | Asked by the user. More settings will come, and a menu does not hold them |
 
 ## Open questions
 
