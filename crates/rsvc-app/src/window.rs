@@ -147,8 +147,20 @@ pub struct MainWindow {
 impl MainWindow {
     pub fn new(link: Link, window: &mut Window, cx: &mut Context<Self>) -> Self {
         look::apply(window, cx);
-        let Link { snapshots, send, log_updates, send_log, open_page, can_change, replace } = link;
-        let event_logs = cx.new(|cx| EventLogs::new(log_updates, send_log, open_page, window, cx));
+        let Link {
+            snapshots,
+            send,
+            log_updates,
+            send_log,
+            open_page,
+            load_columns,
+            save_columns,
+            can_change,
+            replace,
+        } = link;
+        let event_logs = cx.new(|cx| {
+            EventLogs::new(log_updates, send_log, open_page, load_columns, save_columns, window, cx)
+        });
         let mut list = EntryList::new(send.clone());
         let view = cx.weak_entity();
         list.menu = Some(Rc::new(move |entry, menu, cx| match view.upgrade() {
@@ -1409,6 +1421,8 @@ mod tests {
             log_updates,
             send_log: Rc::new(|_| {}),
             open_page: Arc::new(|_| Ok(())),
+            load_columns: Arc::new(|| None),
+            save_columns: Arc::new(|_| {}),
             can_change,
             replace: answer,
         };

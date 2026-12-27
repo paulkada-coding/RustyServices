@@ -122,6 +122,8 @@ says so.
 | 125 | 2026-12-27 | The lines of a log are read in blocks up to 100,000, without their sentences. Then the app says so and offers to go on. Order, groups and find work on what was read | Confirmed by the user. 26,336 lines take 0.6 s and less than 3 MB: a normal log is read whole, and a huge one does not fill the memory |
 | 126 | 2026-12-27 | The tab has a reader of its own, with its thread and its messages, apart from the snapshots of the services and tasks | A slow log stops nothing else, and thousands of lines are not copied at every refresh of the services |
 | 127 | 2026-12-27 | The second part of M6 also has the properties of a log (read-only), the choice and copy of several events, pause, every column, all groups open or closed, one event in a larger window | Confirmed by the user. They are in the texts of the Event Viewer and were missing from the list |
+| 128 | 2026-12-27 | The columns of the tab, with their order and width, are kept in `%LOCALAPPDATA%\RustyServices\event-columns.txt`. Order and groups are not | Windows remembers them too. A missing or damaged file means the usual columns. An order or a group of yesterday would make the next log look wrong |
+| 129 | 2026-12-27 | Next to a click on the header there is a menu "Sort by", and a new column goes before the sentence. Hiding the column of the order puts back the newest first | The header needs the mouse; Windows has the menu too. After the sentence, which is wide, a new column would be out of sight, and so would be an order without its column |
 
 ## Open questions
 

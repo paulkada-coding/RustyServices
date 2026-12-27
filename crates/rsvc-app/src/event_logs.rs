@@ -1,5 +1,6 @@
 //! The "Event logs" tab: tree of logs on the left, events table and complete event pane on the right.
 
+pub mod columns;
 mod copy;
 mod event;
 mod table;
@@ -9,7 +10,10 @@ pub mod words;
 #[cfg(test)]
 mod tests;
 
-use crate::{link::OpenPage, look};
+use crate::{
+    link::{LoadColumns, OpenPage, SaveColumns},
+    look,
+};
 use async_channel::Receiver;
 use copy::{CopyFormat, CopyState, StartCopy};
 use event::{EventTab, XmlLines};
@@ -20,6 +24,7 @@ use gpui_kit::component::{
     h_flex,
     input::{Input, InputEvent, InputState},
     label::Label,
+    menu::{ContextMenuExt as _, DropdownMenu as _},
     resizable::{resizable_panel, v_resizable},
     table::{DataTable, TableEvent, TableState},
     tree::{TreeEvent, TreeState, tree as tree_view},
@@ -27,6 +32,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use rsvc_core::{
+    event_view::{self, Arranged, EventColumn, EventSort},
     log_event::EventRead,
     logs::{self, EventLine, Log, LogInfo, LogKind, LogName, Node, WINDOWS_FOLDER},
     model::Loadable,
@@ -45,12 +51,17 @@ use table::EventTable;
 const TREE_WIDTH: Pixels = px(260.);
 /// Wait after selection stops moving before asking Windows for the full event.
 const EVENT_DELAY: Duration = Duration::from_millis(80);
+/// Wait after the last column change before saving the columns file.
+const SAVE_COLUMNS_DELAY: Duration = Duration::from_secs(1);
 
 const CONTEXT: &str = "EventLogs";
 const IN_TABLE: &str = "EventLogs > DataTable";
 const IN_FILTER: &str = "EventLogs > Input";
 
-actions!(event_logs, [CloseEvent, PreviousEvent, NextEvent, CopyEvents]);
+actions!(
+    event_logs,
+    [CloseEvent, PreviousEvent, NextEvent, CopyEvents, ToggleGroup, ExpandGroup, CollapseGroup]
+);
 
 /// To be called after `MainWindow`'s own bindings so Event logs shortcuts take precedence inside the tab.
 pub fn bind_keys(cx: &mut App) {
@@ -63,6 +74,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-up", PreviousEvent, Some(event::DIALOG_CONTEXT)),
         KeyBinding::new("alt-down", NextEvent, Some(event::DIALOG_CONTEXT)),
         KeyBinding::new("ctrl-c", CopyEvents, Some(IN_TABLE)),
+        KeyBinding::new("enter", ToggleGroup, Some(IN_TABLE)),
+        KeyBinding::new("right", ExpandGroup, Some(IN_TABLE)),
+        KeyBinding::new("left", CollapseGroup, Some(IN_TABLE)),
     ]);
 }
 
@@ -72,6 +86,11 @@ pub struct EventLogs {
     table: Entity<TableState<EventTable>>,
     send: Rc<dyn Fn(LogRequest)>,
     open_page: OpenPage,
+    save_columns: SaveColumns,
+    save_delay: Duration,
+    columns_dirty: bool,
+    pending_save: Task<()>,
+    _load_columns: Task<()>,
     /// Whether the list of logs has been requested at least once.
     loaded: bool,
     listing: bool,
@@ -87,9 +106,19 @@ pub struct EventLogs {
     /// Currently open log and its generation number, to discard late answers.
     open_log: Option<LogName>,
     open_kind: LogKind,
+    /// Whether the currently open log was requested with extra columns (`MoreFields`).
+    open_more: bool,
     opened: u64,
     reading: Reading,
+    /// True after the user pressed Pause until the reader thread confirms or finishes.
+    pause_requested: bool,
     unreadable: usize,
+    /// Active ordering and grouping.
+    sort: Option<EventSort>,
+    group_by: Option<EventColumn>,
+    /// Generation of the current background ordering task so stale results are discarded.
+    view_gen: u64,
+    pending_view: Task<()>,
     /// Complete event pane state.
     pane_open: bool,
     event_tab: EventTab,
@@ -114,6 +143,8 @@ impl EventLogs {
         updates: Receiver<LogUpdate>,
         send: Rc<dyn Fn(LogRequest)>,
         open_page: OpenPage,
+        load_columns: LoadColumns,
+        save_columns: SaveColumns,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -123,8 +154,9 @@ impl EventLogs {
             let send = send.clone();
             Rc::new(move |numbers| send(LogRequest::Sentences(numbers)))
         };
+        let view = cx.weak_entity();
         let table = cx.new(|cx| {
-            TableState::new(EventTable::new(ask), window, cx)
+            TableState::new(EventTable::new(ask, view), window, cx)
                 .col_selectable(false)
                 .loop_selection(false)
                 .multiple(true)
@@ -175,6 +207,26 @@ impl EventLogs {
             }
         });
 
+        // Read the saved columns file off the UI thread.
+        let load_task = cx.background_executor().spawn(async move { load_columns() });
+        let load_columns_task = cx.spawn(async move |this, cx| {
+            if let Some(text) = load_task.await {
+                let parsed = event_view::parse_columns(&text);
+                let _ = this.update(cx, |this, cx| {
+                    if this.columns_dirty {
+                        return;
+                    }
+                    this.table.update(cx, |table, cx| {
+                        table.delegate_mut().set_columns(parsed);
+                        table::refresh_columns(table, cx);
+                        cx.notify();
+                    });
+                    this.maybe_reopen_for_more(cx);
+                    cx.notify();
+                });
+            }
+        });
+
         let mut expanded = HashSet::new();
         expanded.insert(WINDOWS_FOLDER.into());
 
@@ -184,6 +236,11 @@ impl EventLogs {
             table,
             send,
             open_page,
+            save_columns,
+            save_delay: SAVE_COLUMNS_DELAY,
+            columns_dirty: false,
+            pending_save: Task::ready(()),
+            _load_columns: load_columns_task,
             loaded: false,
             listing: false,
             list_error: None,
@@ -194,9 +251,15 @@ impl EventLogs {
             offered: 0,
             open_log: None,
             open_kind: LogKind::Operational,
+            open_more: false,
             opened: 0,
             reading: Reading::Ended,
+            pause_requested: false,
             unreadable: 0,
+            sort: None,
+            group_by: None,
+            view_gen: 0,
+            pending_view: Task::ready(()),
             pane_open: false,
             event_tab: EventTab::General,
             lead: None,
@@ -285,20 +348,29 @@ impl EventLogs {
         cx.notify();
     }
 
+    fn nav_anchor(&self, table: &TableState<EventTable>, cx: &App) -> Option<usize> {
+        let delegate = table.delegate();
+        let lead = self.lead_row(table, cx);
+        lead.filter(|&ix| delegate.event_at(ix).is_some())
+            .or_else(|| self.lead.as_ref().and_then(|lead| delegate.row_of_event(lead.number)))
+            .or(lead)
+    }
+
     pub(crate) fn navigation_state(&self, cx: &App) -> (bool, bool, usize) {
         let table = self.table.read(cx);
-        let total = table.delegate().lines().len();
-        let count = table.selected_row_count(cx);
-        let row = self.lead_row(table, cx);
-        let has_prev = row.is_some_and(|ix| ix > 0);
-        let has_next = row.is_some_and(|ix| ix + 1 < total);
+        let delegate = table.delegate();
+        let count = delegate.selected_event_count(table, cx);
+        let row = self.nav_anchor(table, cx);
+        let has_prev = row.and_then(|ix| delegate.prev_event_row(ix)).is_some();
+        let has_next = row.and_then(|ix| delegate.next_event_row(ix)).is_some();
         (has_prev, has_next, count)
     }
 
     pub(crate) fn select_prev(&mut self, cx: &mut Context<Self>) {
         let target = {
             let table = self.table.read(cx);
-            self.lead_row(table, cx).and_then(|ix| ix.checked_sub(1))
+            let delegate = table.delegate();
+            self.nav_anchor(table, cx).and_then(|ix| delegate.prev_event_row(ix))
         };
         if let Some(row) = target {
             self.table.update(cx, |table, cx| {
@@ -311,8 +383,8 @@ impl EventLogs {
     pub(crate) fn select_next(&mut self, cx: &mut Context<Self>) {
         let target = {
             let table = self.table.read(cx);
-            let total = table.delegate().lines().len();
-            self.lead_row(table, cx).map(|ix| ix + 1).filter(|&ix| ix < total)
+            let delegate = table.delegate();
+            self.nav_anchor(table, cx).and_then(|ix| delegate.next_event_row(ix))
         };
         if let Some(row) = target {
             self.table.update(cx, |table, cx| {
@@ -369,11 +441,11 @@ impl EventLogs {
     pub(crate) fn start_copy(&mut self, format: CopyFormat, cx: &mut Context<Self>) {
         let numbers: Vec<u64> = {
             let table = self.table.read(cx);
-            let lines = table.delegate().lines();
+            let delegate = table.delegate();
             table
                 .selected_rows(cx)
                 .into_iter()
-                .filter_map(|ix| lines.get(ix).map(|line| line.number))
+                .filter_map(|ix| delegate.event_at(ix).map(|line| line.number))
                 .collect()
         };
         let cached = (numbers.len() == 1)
@@ -422,6 +494,236 @@ impl EventLogs {
         cx.notify();
     }
 
+    pub(crate) fn toggle_column(&mut self, column: EventColumn, cx: &mut Context<Self>) {
+        let changed = self.table.update(cx, |table, cx| {
+            table::sync_widths(table);
+            if event_view::toggle_column(table.delegate_mut().columns_mut(), column) {
+                table::refresh_columns(table, cx);
+                cx.notify();
+                true
+            } else {
+                false
+            }
+        });
+        if changed {
+            self.schedule_save_columns(cx);
+            self.drop_hidden_sort(cx);
+            self.maybe_reopen_for_more(cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn restore_default_columns(&mut self, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, cx| {
+            table.delegate_mut().set_columns(event_view::default_columns());
+            table::refresh_columns(table, cx);
+            cx.notify();
+        });
+        self.schedule_save_columns(cx);
+        self.drop_hidden_sort(cx);
+        cx.notify();
+    }
+
+    /// An order by a column that is no longer there could not be seen.
+    fn drop_hidden_sort(&mut self, cx: &mut Context<Self>) {
+        let columns = self.table.read(cx).delegate().columns();
+        if self.sort.is_some_and(|sort| columns.iter().all(|spec| spec.column != sort.column)) {
+            self.set_sort(None, cx);
+        }
+    }
+
+    pub(crate) fn toggle_sort(&mut self, column: EventColumn, cx: &mut Context<Self>) {
+        self.set_sort(event_view::next_sort(self.sort, column), cx);
+    }
+
+    pub(crate) fn set_sort(&mut self, next: Option<EventSort>, cx: &mut Context<Self>) {
+        if next == self.sort {
+            return;
+        }
+        self.sort = next;
+        self.table.update(cx, |table, cx| {
+            table.delegate_mut().set_sort(next);
+            table::refresh(table, cx);
+            cx.notify();
+        });
+        if !self.maybe_reopen_for_more(cx) {
+            self.arrange_view(cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn set_group_by(&mut self, group_by: Option<EventColumn>, cx: &mut Context<Self>) {
+        if self.group_by == group_by {
+            return;
+        }
+        self.group_by = group_by;
+        self.table.update(cx, |table, _| {
+            table.delegate_mut().clear_closed_groups();
+        });
+        if !self.maybe_reopen_for_more(cx) {
+            self.arrange_view(cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn expand_all_groups(&mut self, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, cx| {
+            if table.delegate_mut().expand_all_groups() {
+                table::refresh(table, cx);
+                if !table.delegate().missing_visible().is_empty() {
+                    table.delegate_mut().schedule_sentences(cx);
+                }
+                cx.notify();
+            }
+        });
+    }
+
+    pub(crate) fn collapse_all_groups(&mut self, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, cx| {
+            if table.delegate_mut().collapse_all_groups() {
+                table::refresh(table, cx);
+                cx.notify();
+            }
+        });
+    }
+
+    fn pause(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.reading != Reading::Going {
+            return;
+        }
+        self.pause_requested = true;
+        self.reading = Reading::UserPaused;
+        (self.send)(LogRequest::Pause);
+        let empty = self.empty_state();
+        self.table.update(cx, |table, cx| {
+            table.delegate_mut().set_empty(empty);
+            cx.notify();
+        });
+        if self.sort.is_some() || self.group_by.is_some() {
+            self.arrange_view(cx);
+        }
+        self.focus_table(window, cx);
+        cx.notify();
+    }
+
+    fn resume(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.reading, Reading::Paused | Reading::UserPaused) {
+            return;
+        }
+        self.pause_requested = false;
+        self.reading = Reading::Going;
+        (self.send)(LogRequest::More);
+        if self.needs_whole_log() {
+            self.view_gen += 1;
+            self.pending_view = Task::ready(());
+            self.table.update(cx, |table, cx| {
+                table.delegate_mut().clear_view();
+                table::refresh(table, cx);
+                cx.notify();
+            });
+        }
+        self.focus_table(window, cx);
+        cx.notify();
+    }
+
+    fn needs_more(&self, cx: &App) -> bool {
+        let columns = self.table.read(cx).delegate().columns();
+        event_view::needs_more(columns, self.sort, self.group_by)
+    }
+
+    fn needs_whole_log(&self) -> bool {
+        event_view::needs_whole_log(self.sort, self.group_by, self.open_kind.is_direct())
+    }
+
+    /// Reopens the open log when the first extra column is needed, keeping chosen events. Turning extra
+    /// columns off reopens nothing.
+    fn maybe_reopen_for_more(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.open_more {
+            return false;
+        }
+        if let Some(log) = self.open_log.clone()
+            && self.needs_more(cx)
+        {
+            self.open(log, true, cx);
+            return true;
+        }
+        false
+    }
+
+    fn schedule_save_columns(&mut self, cx: &mut Context<Self>) {
+        self.columns_dirty = true;
+        let text = event_view::format_columns(self.table.read(cx).delegate().columns());
+        let save = self.save_columns.clone();
+        let delay = self.save_delay;
+        self.pending_save = cx.spawn(async move |_, cx| {
+            if !delay.is_zero() {
+                cx.background_executor().timer(delay).await;
+            }
+            cx.background_executor().spawn(async move { save(text) }).await;
+        });
+    }
+
+    fn arrange_view(&mut self, cx: &mut Context<Self>) {
+        self.view_gen += 1;
+        let generation = self.view_gen;
+        if self.sort.is_none() && self.group_by.is_none() {
+            self.pending_view = Task::ready(());
+            self.table.update(cx, |table, cx| {
+                table.delegate_mut().clear_view();
+                table::refresh(table, cx);
+                if let Some(row) = table.selected_row() {
+                    table.scroll_to_row(row, cx);
+                }
+                if !table.delegate().missing_visible().is_empty() {
+                    table.delegate_mut().schedule_sentences(cx);
+                }
+                cx.notify();
+            });
+            return;
+        }
+        // While reading goes on, keep showing lines in arrival order without sorting on each block.
+        if self.reading == Reading::Going {
+            self.pending_view = Task::ready(());
+            self.table.update(cx, |table, cx| {
+                table.delegate_mut().clear_view();
+                table::refresh(table, cx);
+                cx.notify();
+            });
+            return;
+        }
+        let opened = self.opened;
+        let sort = self.sort;
+        let group_by = self.group_by;
+        let lines = self.table.read(cx).delegate().shared_lines();
+        let work = cx.background_executor().spawn(async move { event_view::arrange(&lines, sort, group_by) });
+        self.pending_view = cx.spawn(async move |this, cx| {
+            let arranged = work.await;
+            let _ = this.update(cx, |this, cx| this.apply_arranged(opened, generation, arranged, cx));
+        });
+    }
+
+    fn apply_arranged(&mut self, opened: u64, generation: u64, arranged: Arranged, cx: &mut Context<Self>) {
+        if opened != self.opened || generation != self.view_gen {
+            return;
+        }
+        let lead_number = self.lead.as_ref().map(|line| line.number);
+        self.table.update(cx, |table, cx| {
+            table.delegate_mut().set_arranged(arranged);
+            table::refresh(table, cx);
+            let target =
+                table.selected_row().or_else(|| lead_number.and_then(|n| table.delegate().row_of_event(n)));
+            if let Some(row) = target {
+                table.scroll_to_row(row, cx);
+            }
+            if !table.delegate().missing_visible().is_empty() {
+                table.delegate_mut().schedule_sentences(cx);
+            }
+            cx.notify();
+        });
+        self.reconcile_lead_after_load(cx);
+        cx.notify();
+    }
+
     #[cfg(test)]
     pub(crate) fn tree_state(&self) -> &Entity<TreeState> {
         &self.tree
@@ -443,6 +745,22 @@ impl EventLogs {
     }
 
     #[cfg(test)]
+    pub(crate) fn view_gen(&self) -> u64 {
+        self.view_gen
+    }
+
+    #[cfg(test)]
+    pub(crate) fn apply_arranged_for_test(
+        &mut self,
+        opened: u64,
+        generation: u64,
+        arranged: Arranged,
+        cx: &mut Context<Self>,
+    ) {
+        self.apply_arranged(opened, generation, arranged, cx);
+    }
+
+    #[cfg(test)]
     pub(crate) fn pane_open(&self) -> bool {
         self.pane_open
     }
@@ -458,11 +776,19 @@ impl EventLogs {
         self.event_delay = delay;
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_save_delay(&mut self, delay: Duration) {
+        self.save_delay = delay;
+    }
+
     fn lead_row(&self, table: &TableState<EventTable>, cx: &App) -> Option<usize> {
         if table.selected_row_count(cx) == 0 {
             return None;
         }
-        table.selected_row().or_else(|| table.selected_rows(cx).last().copied())
+        table.selected_row().or_else(|| {
+            let delegate = table.delegate();
+            table.selected_rows(cx).into_iter().rev().find(|&ix| delegate.event_at(ix).is_some())
+        })
     }
 
     fn on_table_event(
@@ -474,16 +800,33 @@ impl EventLogs {
         match event {
             TableEvent::SelectRow(_) => self.sync_selection(true, cx),
             TableEvent::ClearSelection => self.sync_selection(false, cx),
+            TableEvent::ColumnWidthsChanged(widths) => {
+                let widths = widths.clone();
+                self.table.update(cx, |table, _| table.delegate_mut().apply_widths(&widths));
+                self.schedule_save_columns(cx);
+            }
+            TableEvent::MoveColumn(_, _) => self.schedule_save_columns(cx),
             _ => {}
         }
     }
 
     fn sync_selection(&mut self, reopen: bool, cx: &mut Context<Self>) {
-        let chosen = {
+        let (chosen, on_heading, lead_hidden) = {
             let table = self.table.read(cx);
-            self.lead_row(table, cx).and_then(|ix| table.delegate().line(ix).cloned())
+            let delegate = table.delegate();
+            let row = self.lead_row(table, cx);
+            let chosen = row.and_then(|ix| delegate.event_at(ix).cloned());
+            let on_heading = row.is_some_and(|ix| delegate.heading_at(ix).is_some());
+            let lead_hidden = self.pane_open
+                && self.lead.as_ref().is_some_and(|lead| delegate.is_event_hidden(lead.number));
+            (chosen, on_heading, lead_hidden)
         };
         let Some(line) = chosen else {
+            // A heading never opens the pane, and collapsing the lead's group keeps the pane as it is.
+            if on_heading || lead_hidden {
+                cx.notify();
+                return;
+            }
             // Keep the lead while reloading on F5 or while telling the user it is gone.
             let showing_gone = self.pane_open && matches!(self.current_read(), Some(EventRead::Gone));
             if self.reading != Reading::Going && !showing_gone {
@@ -539,15 +882,93 @@ impl EventLogs {
         }
     }
 
+    fn on_toggle_group(&mut self, cx: &mut Context<Self>) {
+        let toggled = self.table.update(cx, |table, cx| {
+            let Some(row) = table.selected_row() else {
+                return false;
+            };
+            let Some(key) = table.delegate().heading_at(row).map(|h| h.key.clone()) else {
+                return false;
+            };
+            if table.delegate_mut().toggle_group(&key) {
+                table::refresh(table, cx);
+                if !table.delegate().missing_visible().is_empty() {
+                    table.delegate_mut().schedule_sentences(cx);
+                }
+                cx.notify();
+                return true;
+            }
+            false
+        });
+        if !toggled {
+            cx.propagate();
+        }
+    }
+
+    fn on_expand_group(&mut self, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, cx| {
+            let Some(row) = table.selected_row() else {
+                return;
+            };
+            let Some((key, open)) = table
+                .delegate()
+                .heading_at(row)
+                .map(|h| (h.key.clone(), table.delegate().is_group_open(&h.key)))
+            else {
+                return;
+            };
+            if !open {
+                if table.delegate_mut().set_group_open(&key, true) {
+                    table::refresh(table, cx);
+                    if !table.delegate().missing_visible().is_empty() {
+                        table.delegate_mut().schedule_sentences(cx);
+                    }
+                    cx.notify();
+                }
+            } else if row + 1 < table.delegate().row_count() {
+                table.set_selected_row(row + 1, cx);
+                table.scroll_to_row(row + 1, cx);
+            }
+        });
+    }
+
+    fn on_collapse_group(&mut self, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, cx| {
+            let Some(row) = table.selected_row() else {
+                return;
+            };
+            if let Some((key, open)) = table
+                .delegate()
+                .heading_at(row)
+                .map(|h| (h.key.clone(), table.delegate().is_group_open(&h.key)))
+            {
+                if open && table.delegate_mut().set_group_open(&key, false) {
+                    table::refresh(table, cx);
+                    cx.notify();
+                }
+                return;
+            }
+            if let Some(parent) = table.delegate().parent_heading_of(row) {
+                table.set_selected_row(parent, cx);
+                table.scroll_to_row(parent, cx);
+            }
+        });
+    }
+
     fn open(&mut self, log: LogName, keep_selection: bool, cx: &mut Context<Self>) {
         self.opened += 1;
         let opened = self.opened;
         let kind =
             self.infos.get(&log).and_then(Loadable::ready).map_or(LogKind::Operational, |info| info.kind);
+        let more = self.needs_more(cx);
         self.open_log = Some(log.clone());
         self.open_kind = kind;
+        self.open_more = more;
         self.reading = Reading::Going;
+        self.pause_requested = false;
         self.unreadable = 0;
+        self.view_gen += 1;
+        self.pending_view = Task::ready(());
         self.requested_lead = None;
         self.pending_event = Task::ready(());
         self.lead_read = None;
@@ -562,13 +983,14 @@ impl EventLogs {
         self.table.update(cx, |table, cx| {
             table.delegate_mut().clear(empty);
             if !keep_selection {
+                table.delegate_mut().clear_closed_groups();
                 table.clear_selection(cx);
                 table.scroll_to_row(0, cx);
             }
             table::refresh(table, cx);
             cx.notify();
         });
-        (self.send)(LogRequest::Open { opened, log, kind });
+        (self.send)(LogRequest::Open { opened, log, kind, more });
         // By its number, without waiting for its line: that may be beyond the limit of what is read.
         if let Some(lead) = self.lead.as_ref().filter(|_| self.pane_open) {
             self.schedule_event_read(lead.number, cx);
@@ -576,13 +998,30 @@ impl EventLogs {
         cx.notify();
     }
 
-    fn read_more(&mut self, cx: &mut Context<Self>) {
-        if self.reading != Reading::Paused {
+    fn reconcile_lead_after_load(&mut self, cx: &mut Context<Self>) {
+        if !self.pane_open {
             return;
         }
-        self.reading = Reading::Going;
-        (self.send)(LogRequest::More);
-        cx.notify();
+        let Some(lead) = self.lead.clone() else {
+            return;
+        };
+        let found = self.table.read(cx).delegate().row_of_event(lead.number);
+        if let Some(row) = found {
+            // The widget keeps what is chosen, but forgets from where the arrows go on.
+            self.table.update(cx, |table, cx| {
+                if table.selected_row().is_none() && table.selected_row_count(cx) == 1 {
+                    table.set_selected_row(row, cx);
+                }
+            });
+            if self.requested_lead != Some((self.opened, lead.number)) {
+                self.schedule_event_read(lead.number, cx);
+            }
+        } else if self.reading == Reading::Ended
+            && self.lead_read.is_none()
+            && !self.table.read(cx).delegate().is_event_hidden(lead.number)
+        {
+            self.lead_read = Some((lead.number, EventRead::Gone));
+        }
     }
 
     fn apply(&mut self, update: LogUpdate, cx: &mut Context<Self>) {
@@ -649,45 +1088,34 @@ impl EventLogs {
                     return;
                 }
                 self.unreadable += unreadable;
-                self.reading = state;
+                if state == Reading::Going && self.pause_requested {
+                    self.reading = Reading::UserPaused;
+                } else {
+                    self.pause_requested = false;
+                    self.reading = state;
+                }
                 let empty = self.empty_state();
                 let had_new = !lines.is_empty();
+                let should_arrange =
+                    self.reading != Reading::Going && (self.sort.is_some() || self.group_by.is_some());
                 self.table.update(cx, |table, cx| {
                     let delegate = table.delegate_mut();
-                    let reaches_visible = delegate.lines().len() < delegate.visible_end();
+                    let reaches_visible = delegate.row_count() < delegate.visible_end();
                     delegate.append(lines);
                     delegate.set_empty(empty);
-                    // The blocks after the visible lines must not put off their sentences.
-                    if had_new && reaches_visible {
-                        delegate.schedule_sentences(cx);
+                    if !should_arrange {
+                        // The blocks after the visible lines must not put off their sentences.
+                        if had_new && reaches_visible {
+                            delegate.schedule_sentences(cx);
+                        }
+                        table::refresh(table, cx);
                     }
-                    table::refresh(table, cx);
                     cx.notify();
                 });
-                // After F5, re-read the kept lead event once its line returns, or mark it gone at end of log.
-                if self.pane_open
-                    && let Some(lead) = self.lead.clone()
-                {
-                    let found = self
-                        .table
-                        .read(cx)
-                        .delegate()
-                        .lines()
-                        .iter()
-                        .position(|line| line.number == lead.number);
-                    if let Some(row) = found {
-                        // The widget keeps what is chosen, but forgets from where the arrows go on.
-                        self.table.update(cx, |table, cx| {
-                            if table.selected_row().is_none() && table.selected_row_count(cx) == 1 {
-                                table.set_selected_row(row, cx);
-                            }
-                        });
-                        if self.requested_lead != Some((self.opened, lead.number)) {
-                            self.schedule_event_read(lead.number, cx);
-                        }
-                    } else if self.reading == Reading::Ended && self.lead_read.is_none() {
-                        self.lead_read = Some((lead.number, EventRead::Gone));
-                    }
+                if should_arrange {
+                    self.arrange_view(cx);
+                } else {
+                    self.reconcile_lead_after_load(cx);
                 }
                 cx.notify();
             }
@@ -748,6 +1176,10 @@ impl EventLogs {
         self.open_log.as_ref().and_then(|log| self.infos.get(log)?.ready())
     }
 
+    fn open_total(&self) -> Option<u64> {
+        self.open_info().and_then(|info| info.events.ready().copied())
+    }
+
     fn empty_state(&self) -> words::EmptyState {
         let is_on = self.open_info().map(|info| info.is_on);
         words::empty_state(self.open_log.is_some(), &self.reading, is_on, self.unreadable)
@@ -794,6 +1226,7 @@ impl EventLogs {
         }
         match &self.reading {
             Reading::Going => parts.push((words::READING.into(), false)),
+            Reading::UserPaused => parts.push((words::PAUSED.into(), false)),
             Reading::Failed(error) => parts.push((words::status_failed(&error.clone().into()), true)),
             Reading::Paused | Reading::Ended => {}
         }
@@ -875,18 +1308,105 @@ impl EventLogs {
             )
     }
 
+    fn render_list_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let view = cx.weak_entity();
+        let visible = self.table.read(cx).delegate().columns().to_vec();
+        let visible_for_sort = visible.clone();
+        let has_groups = !self.table.read(cx).delegate().headings().is_empty();
+        let group_by = self.group_by;
+        let group_label = words::group_by_button(group_by);
+
+        let columns_button = {
+            let view = view.clone();
+            Button::new("event-columns")
+                .debug_selector(|| "event-columns".into())
+                .outline()
+                .xsmall()
+                .label(words::COLUMNS)
+                .accessibility_label(words::COLUMNS)
+                .dropdown_caret(true)
+                .dropdown_menu(move |menu, _, _| columns::fill_columns_menu(menu, &visible, view.clone()))
+        };
+
+        let sort = self.sort;
+        let sort_button = {
+            let view = view.clone();
+            let visible = visible_for_sort;
+            let label = words::sort_by_button(sort);
+            Button::new("event-sort-by")
+                .debug_selector(|| "event-sort-by".into())
+                .outline()
+                .xsmall()
+                .label(label.clone())
+                .accessibility_label(label)
+                .dropdown_caret(true)
+                .dropdown_menu(move |menu, _, _| columns::fill_sort_menu(menu, sort, &visible, view.clone()))
+        };
+
+        let group_button = Button::new("event-group-by")
+            .debug_selector(|| "event-group-by".into())
+            .outline()
+            .xsmall()
+            .label(group_label.clone())
+            .accessibility_label(group_label)
+            .dropdown_caret(true)
+            .dropdown_menu(move |menu, _, _| {
+                columns::fill_group_menu(menu, group_by, has_groups, view.clone())
+            });
+
+        let pause_resume = self.open_log.as_ref().and_then(|_| match self.reading {
+            Reading::Going => Some(
+                Button::new("pause-reading")
+                    .debug_selector(|| "pause-reading".into())
+                    .outline()
+                    .xsmall()
+                    .label(words::PAUSE)
+                    .accessibility_label(words::PAUSE)
+                    .on_click(cx.listener(|this, _, window, cx| this.pause(window, cx))),
+            ),
+            Reading::UserPaused => Some(
+                Button::new("resume-reading")
+                    .debug_selector(|| "resume-reading".into())
+                    .outline()
+                    .xsmall()
+                    .label(words::RESUME)
+                    .accessibility_label(words::RESUME)
+                    .on_click(cx.listener(|this, _, window, cx| this.resume(window, cx))),
+            ),
+            _ => None,
+        });
+
+        h_flex()
+            .w_full()
+            .flex_none()
+            .px_3()
+            .py_1p5()
+            .gap_2()
+            .items_center()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(columns_button)
+            .child(sort_button)
+            .child(group_button)
+            .child(div().flex_1())
+            .children(pause_resume)
+    }
+
     fn render_banners(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let lines_len = self.table.read(cx).delegate().lines().len();
         let is_on = self.open_info().map(|info| info.is_on);
         let banners = words::banners(
-            lines_len > 0,
             lines_len,
+            self.open_total(),
             &self.reading,
             is_on,
             self.open_kind.is_direct(),
+            self.needs_whole_log(),
             self.unreadable,
         );
         let theme = cx.theme();
+        let action_label = if self.reading == Reading::UserPaused { words::RESUME } else { words::READ_MORE };
         let limit_bar = banners.limit_reached.map(|message| {
             h_flex()
                 .w_full()
@@ -906,13 +1426,14 @@ impl EventLogs {
                         .debug_selector(|| "read-more".into())
                         .outline()
                         .xsmall()
-                        .label(words::READ_MORE)
-                        .accessibility_label(words::READ_MORE)
-                        .on_click(cx.listener(|this, _, _, cx| this.read_more(cx))),
+                        .label(action_label)
+                        .accessibility_label(action_label)
+                        .on_click(cx.listener(|this, _, window, cx| this.resume(window, cx))),
                 )
         });
         let has_any = banners.off_with_events.is_some()
             || banners.failed_halfway.is_some()
+            || banners.reading_to_order.is_some()
             || limit_bar.is_some()
             || banners.unreadable.is_some();
 
@@ -926,6 +1447,14 @@ impl EventLogs {
             )
             .children(banners.failed_halfway.map(|message| {
                 div().px_3().pt_2().child(look::notice("log-failed-halfway", message, true, cx))
+            }))
+            .children(banners.reading_to_order.map(|message| {
+                div().px_3().pt_2().debug_selector(|| "reading-to-order".into()).child(look::notice(
+                    "reading-to-order",
+                    message,
+                    false,
+                    cx,
+                ))
             }))
             .children(
                 banners.unreadable.map(|message| {
@@ -948,18 +1477,28 @@ fn count_logs(nodes: &[Node]) -> usize {
 
 impl Render for EventLogs {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let table =
-            DataTable::new(&self.table).bordered(false).stripe(true).accessibility_label(words::EVENTS_TABLE);
+        let view = cx.weak_entity();
+        let visible = self.table.read(cx).delegate().columns().to_vec();
+        let table = div()
+            .id("event-table-wrap")
+            .size_full()
+            .context_menu(move |menu, _, _| columns::fill_columns_menu(menu, &visible, view.clone()))
+            .child(
+                DataTable::new(&self.table)
+                    .bordered(false)
+                    .stripe(true)
+                    .accessibility_label(words::EVENTS_TABLE),
+            );
         let main = if self.pane_open
             && let Some(line) = self.lead.as_ref()
         {
             let pane = event::render_pane(self, line, cx);
             v_resizable("event-logs-split")
-                .child(resizable_panel().child(div().size_full().child(table)))
+                .child(resizable_panel().child(table))
                 .child(resizable_panel().size(px(280.)).size_range(px(140.)..px(600.)).child(pane))
                 .into_any_element()
         } else {
-            div().size_full().child(table).into_any_element()
+            table.into_any_element()
         };
         h_flex()
             .size_full()
@@ -969,12 +1508,16 @@ impl Render for EventLogs {
             .on_action(cx.listener(|this, _: &PreviousEvent, _, cx| this.select_prev(cx)))
             .on_action(cx.listener(|this, _: &NextEvent, _, cx| this.select_next(cx)))
             .on_action(cx.listener(|this, _: &CopyEvents, _, cx| this.start_copy(CopyFormat::Text, cx)))
+            .on_action(cx.listener(|this, _: &ToggleGroup, _, cx| this.on_toggle_group(cx)))
+            .on_action(cx.listener(|this, _: &ExpandGroup, _, cx| this.on_expand_group(cx)))
+            .on_action(cx.listener(|this, _: &CollapseGroup, _, cx| this.on_collapse_group(cx)))
             .child(self.render_tree_pane(cx))
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
                     .h_full()
+                    .child(self.render_list_bar(cx))
                     .child(self.render_banners(cx))
                     .child(div().flex_1().min_h_0().w_full().child(main)),
             )

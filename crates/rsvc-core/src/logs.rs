@@ -119,6 +119,28 @@ impl Level {
     }
 }
 
+/// Extra fields of an event line, read only when a column beyond the default five is visible, ordered or
+/// grouped.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MoreFields {
+    pub keywords: Option<Arc<str>>,
+    pub task: Option<Arc<str>>,
+    pub user: Option<Arc<str>>,
+    pub opcode: Option<Arc<str>>,
+    pub log: Option<Arc<str>>,
+    pub computer: Option<Arc<str>>,
+    pub process_id: Option<u32>,
+    pub thread_id: Option<u32>,
+    pub processor_id: Option<u32>,
+    pub session_id: Option<u32>,
+    pub kernel_time: Option<u64>,
+    pub user_time: Option<u64>,
+    pub processor_time: Option<u64>,
+    pub correlation_id: Option<u128>,
+    pub relative_correlation_id: Option<u128>,
+    pub event_source_name: Option<Arc<str>>,
+}
+
 /// One event in the list, without its sentence.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EventLine {
@@ -129,6 +151,8 @@ pub struct EventLine {
     /// Shared across events of the same source.
     pub source: Arc<str>,
     pub id: u32,
+    /// Read only when asked so the default list stays compact.
+    pub more: Option<Box<MoreFields>>,
 }
 
 /// Untrusted text of an event: one line, hidden characters replaced with `?`, at most 1,000 characters then `…`.
@@ -292,6 +316,10 @@ pub trait LogSource {
     /// Starts from the most recent (from the oldest for analytic and debug logs, which Windows gives only in
     /// that order).
     fn open(&mut self, log: &LogName, kind: LogKind) -> Result<(), SourceError>;
+    /// Same as [`Self::open`], reading extra columns too when `more` is true.
+    fn open_more(&mut self, log: &LogName, kind: LogKind, _more: bool) -> Result<(), SourceError> {
+        self.open(log, kind)
+    }
     /// The next lines of the open log. Fewer than `count`: it is the end.
     fn next(&mut self, count: usize) -> Result<Block, SourceError>;
     /// In the order asked. Never fails as a whole for one event.

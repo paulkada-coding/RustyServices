@@ -20,8 +20,9 @@ const COPY_GROUP: usize = 50;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LogRequest {
     List,
-    Open { opened: u64, log: LogName, kind: LogKind },
+    Open { opened: u64, log: LogName, kind: LogKind, more: bool },
     Close,
+    Pause,
     More,
     Sentences(Vec<u64>),
     Event { number: u64 },
@@ -62,6 +63,8 @@ pub enum Reading {
     Going,
     /// The limit was reached; [`LogRequest::More`] reads the next 100,000.
     Paused,
+    /// Paused by the user; [`LogRequest::More`] resumes without raising the limit.
+    UserPaused,
     Ended,
     Failed(SourceError),
 }
@@ -128,7 +131,8 @@ fn run(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OpenState {
     Reading,
-    Paused,
+    LimitReached,
+    UserPaused,
     Done,
 }
 
@@ -153,7 +157,9 @@ struct Schedule {
     copy_group: usize,
     list_wanted: bool,
     pending_infos: VecDeque<LogName>,
-    pending_open: Option<(u64, LogName, LogKind)>,
+    pending_open: Option<(u64, LogName, LogKind, bool)>,
+    pending_open_paused: bool,
+    notify_paused: bool,
     open: Option<OpenLog>,
     pending_event: Option<u64>,
     pending_sentences: Option<Vec<u64>>,
@@ -171,6 +177,8 @@ impl Default for Schedule {
             list_wanted: false,
             pending_infos: VecDeque::new(),
             pending_open: None,
+            pending_open_paused: false,
+            notify_paused: false,
             open: None,
             pending_event: None,
             pending_sentences: None,
@@ -183,6 +191,7 @@ impl Schedule {
     fn has_work(&self) -> bool {
         self.list_wanted
             || self.pending_open.is_some()
+            || self.notify_paused
             || (self.open.is_some()
                 && (self.pending_event.is_some()
                     || self.pending_sentences.is_some()
@@ -197,8 +206,10 @@ impl Schedule {
                 self.list_wanted = true;
                 self.pending_infos.clear();
             }
-            LogRequest::Open { opened, log, kind } => {
-                self.pending_open = Some((opened, log, kind));
+            LogRequest::Open { opened, log, kind, more } => {
+                self.pending_open = Some((opened, log, kind, more));
+                self.pending_open_paused = false;
+                self.notify_paused = false;
                 self.open = None;
                 self.pending_event = None;
                 self.pending_sentences = None;
@@ -206,17 +217,38 @@ impl Schedule {
             }
             LogRequest::Close => {
                 self.pending_open = None;
+                self.pending_open_paused = false;
+                self.notify_paused = false;
                 self.open = None;
                 self.pending_event = None;
                 self.pending_sentences = None;
                 self.pending_copy = None;
             }
-            LogRequest::More => {
-                if let Some(open) = &mut self.open
-                    && open.state == OpenState::Paused
+            LogRequest::Pause => {
+                if self.pending_open.is_some() {
+                    self.pending_open_paused = true;
+                } else if let Some(open) = &mut self.open
+                    && open.state == OpenState::Reading
                 {
-                    open.limit = open.limit.saturating_add(self.limit_step);
-                    open.state = OpenState::Reading;
+                    open.state = OpenState::UserPaused;
+                    self.notify_paused = true;
+                }
+            }
+            LogRequest::More => {
+                if self.pending_open.is_some() {
+                    self.pending_open_paused = false;
+                } else if let Some(open) = &mut self.open {
+                    match open.state {
+                        OpenState::LimitReached => {
+                            open.limit = open.limit.saturating_add(self.limit_step);
+                            open.state = OpenState::Reading;
+                        }
+                        OpenState::UserPaused => {
+                            open.state = OpenState::Reading;
+                            self.notify_paused = false;
+                        }
+                        OpenState::Reading | OpenState::Done => {}
+                    }
                 }
             }
             LogRequest::Sentences(numbers) => {
@@ -255,15 +287,22 @@ impl Schedule {
             return Some(LogUpdate::Names(result));
         }
 
-        if let Some((opened, log, kind)) = self.pending_open.take() {
-            return match source.open(&log, kind) {
+        if let Some((opened, log, kind, more)) = self.pending_open.take() {
+            let start_paused = std::mem::take(&mut self.pending_open_paused);
+            return match source.open_more(&log, kind, more) {
                 Ok(()) => {
-                    self.open =
-                        Some(OpenLog { opened, read: 0, limit: self.limit_step, state: OpenState::Reading });
+                    let state = if start_paused {
+                        self.notify_paused = true;
+                        OpenState::UserPaused
+                    } else {
+                        OpenState::Reading
+                    };
+                    self.open = Some(OpenLog { opened, read: 0, limit: self.limit_step, state });
                     None
                 }
                 Err(error) => {
                     self.open = None;
+                    self.notify_paused = false;
                     self.pending_event = None;
                     self.pending_sentences = None;
                     self.pending_copy = None;
@@ -326,12 +365,24 @@ impl Schedule {
             return Some(LogUpdate::Copied { opened, copy, events, is_end });
         }
 
+        if self.notify_paused {
+            self.notify_paused = false;
+            if let Some(open) = &self.open {
+                return Some(LogUpdate::Lines {
+                    opened: open.opened,
+                    lines: Vec::new(),
+                    unreadable: 0,
+                    state: Reading::UserPaused,
+                });
+            }
+        }
+
         if let Some(open) = self.open.as_mut().filter(|open| open.state == OpenState::Reading) {
             let wanted = if open.read == 0 { self.first_block } else { self.block };
             let remaining = open.limit.saturating_sub(open.read);
             let count = wanted.min(remaining);
             if count == 0 {
-                open.state = OpenState::Paused;
+                open.state = OpenState::LimitReached;
                 return Some(LogUpdate::Lines {
                     opened: open.opened,
                     lines: Vec::new(),
@@ -347,7 +398,7 @@ impl Schedule {
                         open.state = OpenState::Done;
                         Reading::Ended
                     } else if open.read >= open.limit {
-                        open.state = OpenState::Paused;
+                        open.state = OpenState::LimitReached;
                         Reading::Paused
                     } else {
                         Reading::Going
@@ -429,6 +480,7 @@ mod tests {
             level: Level::Information,
             source: "TestSource".into(),
             id: 100,
+            more: None,
         }
     }
 
@@ -454,6 +506,19 @@ mod tests {
             }
             self.cursor = 0;
             Ok(())
+        }
+
+        fn open_more(&mut self, log: &LogName, kind: LogKind, more: bool) -> Result<(), SourceError> {
+            if more {
+                self.calls.push(format!("open:{}:more", log.0));
+                if let Some(error) = &self.fail_open {
+                    return Err(error.clone());
+                }
+                self.cursor = 0;
+                Ok(())
+            } else {
+                self.open(log, kind)
+            }
         }
 
         fn next(&mut self, count: usize) -> Result<Block, SourceError> {
@@ -509,6 +574,7 @@ mod tests {
             processor_time: Field::Absent,
             activity_id: Field::Absent,
             related_activity_id: Field::Absent,
+            event_source_name: Field::Absent,
             version: Field::Absent,
             qualifiers: Field::Absent,
             sentence: Sentence::Text(format!("Full event {number}").into()),
@@ -533,7 +599,12 @@ mod tests {
         let mut source = FakeLogs::new(&["System", "Application"], 500);
         let mut schedule = Schedule::default();
         schedule.receive(LogRequest::List);
-        schedule.receive(LogRequest::Open { opened: 1, log: LogName("System".into()), kind: LogKind::Admin });
+        schedule.receive(LogRequest::Open {
+            opened: 1,
+            log: LogName("System".into()),
+            kind: LogKind::Admin,
+            more: false,
+        });
         schedule.receive(LogRequest::Sentences(vec![10, 9]));
         // A newer sentence request replaces the older one.
         schedule.receive(LogRequest::Sentences(vec![5, 4]));
@@ -575,6 +646,7 @@ mod tests {
             opened: 2,
             log: LogName("Log0".into()),
             kind: LogKind::Operational,
+            more: false,
         });
         let rest = drain(&mut schedule, &mut source);
         assert!(matches!(&rest[0], LogUpdate::Lines { opened: 2, state: Reading::Ended, .. }));
@@ -586,7 +658,12 @@ mod tests {
     fn stops_at_100_000_lines_and_more_reads_100_000_more() {
         let mut source = FakeLogs::new(&["Big"], 205_000);
         let mut schedule = Schedule::default();
-        schedule.receive(LogRequest::Open { opened: 1, log: LogName("Big".into()), kind: LogKind::Admin });
+        schedule.receive(LogRequest::Open {
+            opened: 1,
+            log: LogName("Big".into()),
+            kind: LogKind::Admin,
+            more: false,
+        });
 
         let first = drain(&mut schedule, &mut source);
         let total: usize = first
@@ -636,7 +713,12 @@ mod tests {
     fn new_open_or_close_abandons_old_reading() {
         let mut source = FakeLogs::new(&["A", "B"], 10_000);
         let mut schedule = Schedule::default();
-        schedule.receive(LogRequest::Open { opened: 1, log: LogName("A".into()), kind: LogKind::Admin });
+        schedule.receive(LogRequest::Open {
+            opened: 1,
+            log: LogName("A".into()),
+            kind: LogKind::Admin,
+            more: false,
+        });
         assert!(schedule.step(&mut source).is_none()); // open A
         assert!(matches!(
             schedule.step(&mut source),
@@ -644,7 +726,12 @@ mod tests {
         ));
 
         // Open B abandons A.
-        schedule.receive(LogRequest::Open { opened: 2, log: LogName("B".into()), kind: LogKind::Admin });
+        schedule.receive(LogRequest::Open {
+            opened: 2,
+            log: LogName("B".into()),
+            kind: LogKind::Admin,
+            more: false,
+        });
         assert!(schedule.step(&mut source).is_none()); // open B
         assert!(matches!(
             schedule.step(&mut source),
@@ -661,7 +748,12 @@ mod tests {
         let mut source = FakeLogs::new(&["Secret"], 500);
         source.fail_open = Some(SourceError::Denied);
         let mut schedule = Schedule::default();
-        schedule.receive(LogRequest::Open { opened: 3, log: LogName("Secret".into()), kind: LogKind::Admin });
+        schedule.receive(LogRequest::Open {
+            opened: 3,
+            log: LogName("Secret".into()),
+            kind: LogKind::Admin,
+            more: false,
+        });
         let updates = drain(&mut schedule, &mut source);
         assert_eq!(
             updates,
@@ -675,7 +767,12 @@ mod tests {
 
         let mut source = FakeLogs::new(&["Half"], 1000);
         source.fail_next_at = Some(200);
-        schedule.receive(LogRequest::Open { opened: 4, log: LogName("Half".into()), kind: LogKind::Admin });
+        schedule.receive(LogRequest::Open {
+            opened: 4,
+            log: LogName("Half".into()),
+            kind: LogKind::Admin,
+            more: false,
+        });
         let updates = drain(&mut schedule, &mut source);
         assert_eq!(updates.len(), 2);
         let first_going = matches!(
@@ -710,7 +807,12 @@ mod tests {
     fn event_overtakes_sentences_and_copy_runs_in_groups_of_50_before_lines() {
         let mut source = FakeLogs::new(&["System"], 500);
         let mut schedule = Schedule::default();
-        schedule.receive(LogRequest::Open { opened: 1, log: LogName("System".into()), kind: LogKind::Admin });
+        schedule.receive(LogRequest::Open {
+            opened: 1,
+            log: LogName("System".into()),
+            kind: LogKind::Admin,
+            more: false,
+        });
         schedule.receive(LogRequest::Sentences(vec![5, 4]));
         // Last event requested wins and runs before sentences.
         schedule.receive(LogRequest::Event { number: 1 });
@@ -747,7 +849,12 @@ mod tests {
     fn new_copy_or_cancel_stops_the_old_copy() {
         let mut source = FakeLogs::new(&["System"], 500);
         let mut schedule = Schedule::default();
-        schedule.receive(LogRequest::Open { opened: 1, log: LogName("System".into()), kind: LogKind::Admin });
+        schedule.receive(LogRequest::Open {
+            opened: 1,
+            log: LogName("System".into()),
+            kind: LogKind::Admin,
+            more: false,
+        });
         assert!(schedule.step(&mut source).is_none()); // open
 
         schedule.receive(LogRequest::Copy { number_of_copy: 1, numbers: (1..=120).collect() });
@@ -771,5 +878,71 @@ mod tests {
         schedule.receive(LogRequest::CancelCopy);
         let next = schedule.step(&mut source);
         assert!(matches!(next, Some(LogUpdate::Lines { .. })));
+    }
+
+    #[test]
+    fn pause_and_resume_keeps_limit_and_answers_other_requests() {
+        let mut source = FakeLogs::new(&["Big", "Other"], 130_000);
+        let mut schedule = Schedule::default();
+        schedule.receive(LogRequest::List);
+        let _ = schedule.step(&mut source); // names (queues infos)
+
+        schedule.receive(LogRequest::Open {
+            opened: 1,
+            log: LogName("Big".into()),
+            kind: LogKind::Admin,
+            more: true,
+        });
+        assert!(schedule.step(&mut source).is_none()); // open:Big:more
+        assert!(source.calls.iter().any(|c| c == "open:Big:more"));
+
+        // Read first block (200), then pause.
+        let first = schedule.step(&mut source);
+        assert!(matches!(
+            first,
+            Some(LogUpdate::Lines { opened: 1, lines, state: Reading::Going, .. }) if lines.len() == 200
+        ));
+
+        schedule.receive(LogRequest::Pause);
+        let paused = schedule.step(&mut source);
+        assert!(matches!(
+            paused,
+            Some(LogUpdate::Lines { opened: 1, lines, state: Reading::UserPaused, .. }) if lines.is_empty()
+        ));
+
+        // Infos, sentences and events are still answered while paused, without reading more lines.
+        schedule.receive(LogRequest::Event { number: 130_000 });
+        schedule.receive(LogRequest::Sentences(vec![130_000]));
+        let while_paused = drain(&mut schedule, &mut source);
+        assert!(matches!(while_paused[0], LogUpdate::Event { opened: 1, number: 130_000, .. }));
+        assert!(matches!(while_paused[1], LogUpdate::Sentences { opened: 1, .. }));
+        assert!(matches!(while_paused[2], LogUpdate::Infos(_)));
+        assert_eq!(while_paused.len(), 3, "no lines read while paused");
+
+        // Resume with More: must NOT raise the 100,000 limit since it was not reached.
+        schedule.receive(LogRequest::More);
+        let resumed = drain(&mut schedule, &mut source);
+        let more_count: usize = resumed
+            .iter()
+            .map(|u| match u {
+                LogUpdate::Lines { lines, .. } => lines.len(),
+                _ => 0,
+            })
+            .sum();
+        assert_eq!(200 + more_count, 100_000, "resuming after pause stops at the original 100,000 limit");
+        assert!(matches!(resumed.last(), Some(LogUpdate::Lines { state: Reading::Paused, .. })));
+
+        // Now the limit was reached: More raises it and reads the remaining 30,000.
+        schedule.receive(LogRequest::More);
+        let tail = drain(&mut schedule, &mut source);
+        let tail_count: usize = tail
+            .iter()
+            .map(|u| match u {
+                LogUpdate::Lines { lines, .. } => lines.len(),
+                _ => 0,
+            })
+            .sum();
+        assert_eq!(tail_count, 30_000);
+        assert!(matches!(tail.last(), Some(LogUpdate::Lines { state: Reading::Ended, .. })));
     }
 }

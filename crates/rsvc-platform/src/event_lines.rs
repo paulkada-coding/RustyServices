@@ -2,6 +2,7 @@
 //! bookmark. It only reads: no function here writes, clears, enables or exports a log.
 
 use crate::{
+    account,
     error::source_error,
     event_log::{self, Event, LONGEST_SENTENCE, LONGEST_XML, PATIENCE},
 };
@@ -23,14 +24,17 @@ use windows::{
             EvtLogNumberOfLogRecords, EvtNext, EvtNextChannelPath, EvtOpenChannelConfig, EvtOpenChannelEnum,
             EvtOpenChannelPath, EvtOpenLog, EvtOpenPublisherMetadata, EvtQuery, EvtQueryChannelPath,
             EvtQueryForwardDirection, EvtQueryReverseDirection, EvtRender, EvtRenderContextSystem,
-            EvtRenderEventValues, EvtSeek, EvtSeekRelativeToBookmark, EvtSeekStrict, EvtSystemEventID,
-            EvtSystemEventRecordId, EvtSystemKeywords, EvtSystemLevel, EvtSystemProviderName,
-            EvtSystemTimeCreated, EvtVarTypeBoolean, EvtVarTypeByte, EvtVarTypeFileTime, EvtVarTypeHexInt64,
-            EvtVarTypeInt64, EvtVarTypeNull, EvtVarTypeString, EvtVarTypeUInt16, EvtVarTypeUInt32,
-            EvtVarTypeUInt64,
+            EvtRenderContextValues, EvtRenderEventValues, EvtSeek, EvtSeekRelativeToBookmark, EvtSeekStrict,
+            EvtSystemActivityID, EvtSystemChannel, EvtSystemComputer, EvtSystemEventID,
+            EvtSystemEventRecordId, EvtSystemKeywords, EvtSystemLevel, EvtSystemOpcode, EvtSystemProcessID,
+            EvtSystemProviderName, EvtSystemRelatedActivityID, EvtSystemTask, EvtSystemThreadID,
+            EvtSystemTimeCreated, EvtSystemUserID, EvtSystemVersion, EvtVarTypeBoolean, EvtVarTypeByte,
+            EvtVarTypeFileTime, EvtVarTypeGuid, EvtVarTypeHexInt32, EvtVarTypeHexInt64, EvtVarTypeInt32,
+            EvtVarTypeInt64, EvtVarTypeNull, EvtVarTypeSid, EvtVarTypeString, EvtVarTypeUInt16,
+            EvtVarTypeUInt32, EvtVarTypeUInt64,
         },
     },
-    core::{HSTRING, Owned, PCWSTR},
+    core::{GUID, HSTRING, Owned, PCWSTR, w},
 };
 
 /// How many event handles are taken from Windows in one call.
@@ -41,6 +45,42 @@ const MAX_VALUES_BYTES: usize = 1024 * 1024;
 const MAX_CHANNEL_NAME: usize = 4096;
 /// Maximum number of publisher metadata handles (and failures) cached while a log is open.
 const MAX_PUBLISHERS: usize = 200;
+/// Maximum number of formatted task, opcode and keyword names cached while a log is open.
+const MAX_NAMES: usize = 5_000;
+
+/// XPath queries for the extra system attributes not included in `EvtRenderContextSystem`.
+const EXTRA_PATHS: [PCWSTR; 6] = [
+    w!("Event/System/Execution/@ProcessorID"),
+    w!("Event/System/Execution/@SessionID"),
+    w!("Event/System/Execution/@KernelTime"),
+    w!("Event/System/Execution/@UserTime"),
+    w!("Event/System/Execution/@ProcessorTime"),
+    w!("Event/System/Provider/@EventSourceName"),
+];
+
+/// Extra raw fields of one event line, read only when requested.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RawMore {
+    pub version: Option<u32>,
+    pub task: Option<u32>,
+    pub task_name: Option<String>,
+    pub opcode: Option<u32>,
+    pub opcode_name: Option<String>,
+    pub keyword_names: Vec<String>,
+    pub channel: Option<String>,
+    pub computer: Option<String>,
+    pub user_sid: Option<String>,
+    pub process_id: Option<u32>,
+    pub thread_id: Option<u32>,
+    pub processor_id: Option<u32>,
+    pub session_id: Option<u32>,
+    pub kernel_time: Option<u64>,
+    pub user_time: Option<u64>,
+    pub processor_time: Option<u64>,
+    pub activity_id: Option<u128>,
+    pub related_activity_id: Option<u128>,
+    pub event_source_name: Option<String>,
+}
 
 /// Raw system properties of one event, before local-time conversion and string interning.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,6 +91,7 @@ pub struct RawLine {
     pub keywords: u64,
     pub source: String,
     pub id: u32,
+    pub more: Option<Box<RawMore>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -188,20 +229,39 @@ fn channel_property(
     Ok(value)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum NameKey {
+    Task(Definition, Option<u32>),
+    Opcode(Definition, Option<u32>, Option<u32>),
+    Keywords(Definition, u64),
+}
+
+/// Source, event ID and version. Windows looks for the names there first: the same code of the same source can
+/// have a name in one event, and none in another.
+type Definition = (String, u32, Option<u32>);
+
+enum CachedName {
+    Single(Option<String>),
+    Many(Vec<String>),
+}
+
 /// An open event log result set, with a second result set and publisher cache for formatting sentences.
 pub struct Channel {
     name: String,
     flags: u32,
     results: Owned<EVT_HANDLE>,
     context: Owned<EVT_HANDLE>,
+    extra_context: Option<Owned<EVT_HANDLE>>,
     seeker: Option<Owned<EVT_HANDLE>>,
     buffer: Vec<u64>,
+    extra_buffer: Vec<u64>,
     publishers: HashMap<String, Result<Owned<EVT_HANDLE>, Problem>>,
+    names: HashMap<NameKey, CachedName>,
     pending_error: Option<SourceError>,
 }
 
 impl Channel {
-    pub fn open(name: &str, kind: LogKind) -> Result<Self, SourceError> {
+    pub fn open(name: &str, kind: LogKind, more: bool) -> Result<Self, SourceError> {
         let direction = if kind.is_direct() { EvtQueryForwardDirection } else { EvtQueryReverseDirection };
         let flags = EvtQueryChannelPath.0 | direction.0;
         let path = HSTRING::from(name);
@@ -213,14 +273,27 @@ impl Channel {
             let context = EvtCreateRenderContext(None, EvtRenderContextSystem.0).map_err(source_error)?;
             Owned::new(context)
         };
+        let extra_context = if more {
+            // SAFETY: `EXTRA_PATHS` is a static array of null-terminated UTF-16 paths.
+            let handle = unsafe {
+                EvtCreateRenderContext(Some(&EXTRA_PATHS), EvtRenderContextValues.0).map_err(source_error)?
+            };
+            // SAFETY: Windows returned this handle, and it is closed once on drop.
+            Some(unsafe { Owned::new(handle) })
+        } else {
+            None
+        };
         Ok(Self {
             name: name.into(),
             flags,
             results,
             context,
+            extra_context,
             seeker: None,
             buffer: vec![0u64; 1024],
+            extra_buffer: if more { vec![0u64; 256] } else { Vec::new() },
             publishers: HashMap::new(),
+            names: HashMap::new(),
             pending_error: None,
         })
     }
@@ -264,9 +337,22 @@ impl Channel {
                 }
                 Ok(()) => {}
             }
+            let want_more = self.extra_context.is_some();
             for event in &events {
-                match render_system(*self.context, event, &mut self.buffer) {
-                    Some(line) => lines.push(line),
+                match render_system(*self.context, event, &mut self.buffer, want_more) {
+                    Some(mut line) => {
+                        if let (Some(extra_ctx), Some(more)) =
+                            (self.extra_context.as_ref().map(|h| **h), line.more.as_deref_mut())
+                        {
+                            render_extra(extra_ctx, event, &mut self.extra_buffer, more);
+                            let definition = (line.source.clone(), line.id, more.version);
+                            more.task_name = self.cached_task_name(event, &definition, more.task);
+                            more.opcode_name =
+                                self.cached_opcode_name(event, &definition, more.task, more.opcode);
+                            more.keyword_names = self.cached_keyword_names(event, &definition, line.keywords);
+                        }
+                        lines.push(line);
+                    }
                     None => unreadable += 1,
                 }
             }
@@ -356,7 +442,7 @@ impl Channel {
                     continue;
                 }
                 for event in events {
-                    if let Some(line) = render_system(*self.context, &event, &mut self.buffer) {
+                    if let Some(line) = render_system(*self.context, &event, &mut self.buffer, false) {
                         queued.push_back((event, line.number, line.source));
                     }
                 }
@@ -400,6 +486,62 @@ impl Channel {
                 use_handle(Err(&problem))
             }
         }
+    }
+
+    fn cached_task_name(
+        &mut self,
+        event: &Event,
+        definition: &Definition,
+        task: Option<u32>,
+    ) -> Option<String> {
+        let key = NameKey::Task(definition.clone(), task);
+        if let Some(CachedName::Single(name)) = self.names.get(&key) {
+            return name.clone();
+        }
+        let name = self.with_publisher(&definition.0, |publisher| match publisher {
+            Ok(publisher) => format_name(publisher, event, EvtFormatMessageTask),
+            Err(_) => None,
+        });
+        if self.names.len() < MAX_NAMES {
+            self.names.insert(key, CachedName::Single(name.clone()));
+        }
+        name
+    }
+
+    fn cached_opcode_name(
+        &mut self,
+        event: &Event,
+        definition: &Definition,
+        task: Option<u32>,
+        opcode: Option<u32>,
+    ) -> Option<String> {
+        let key = NameKey::Opcode(definition.clone(), task, opcode);
+        if let Some(CachedName::Single(name)) = self.names.get(&key) {
+            return name.clone();
+        }
+        let name = self.with_publisher(&definition.0, |publisher| match publisher {
+            Ok(publisher) => format_name(publisher, event, EvtFormatMessageOpcode),
+            Err(_) => None,
+        });
+        if self.names.len() < MAX_NAMES {
+            self.names.insert(key, CachedName::Single(name.clone()));
+        }
+        name
+    }
+
+    fn cached_keyword_names(&mut self, event: &Event, definition: &Definition, keywords: u64) -> Vec<String> {
+        let key = NameKey::Keywords(definition.clone(), keywords);
+        if let Some(CachedName::Many(names)) = self.names.get(&key) {
+            return names.clone();
+        }
+        let names = self.with_publisher(&definition.0, |publisher| match publisher {
+            Ok(publisher) => format_keywords(publisher, event),
+            Err(_) => Vec::new(),
+        });
+        if self.names.len() < MAX_NAMES {
+            self.names.insert(key, CachedName::Many(names.clone()));
+        }
+        names
     }
 
     fn format_sentence(&mut self, event: &Event, source: &str) -> RawSentence {
@@ -522,8 +664,12 @@ fn cut_chars(text: String, longest: usize) -> String {
     }
 }
 
-/// Renders the system properties of `event` into `buffer`, growing it up to 1 MB if needed.
-fn render_system(context: EVT_HANDLE, event: &Event, buffer: &mut Vec<u64>) -> Option<RawLine> {
+/// Renders `context` values of `event` into `buffer`, growing it up to 1 MB if needed.
+fn render_values<'a>(
+    context: EVT_HANDLE,
+    event: &Event,
+    buffer: &'a mut Vec<u64>,
+) -> Option<(&'a [EVT_VARIANT], usize, usize)> {
     const { assert!(align_of::<EVT_VARIANT>() <= align_of::<u64>()) };
     let mut used = 0u32;
     let mut properties = 0u32;
@@ -564,6 +710,18 @@ fn render_system(context: EVT_HANDLE, event: &Event, buffer: &mut Vec<u64>) -> O
 
     // SAFETY: `buffer` is `u64`-aligned (>= `EVT_VARIANT`) and holds at least `count` items within `bytes`.
     let values = unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast::<EVT_VARIANT>(), count) };
+    Some((values, buf_start, buf_end))
+}
+
+/// Renders the system properties of `event` into `buffer`. Extra properties are read only when `want_more` is
+/// true.
+fn render_system(
+    context: EVT_HANDLE,
+    event: &Event,
+    buffer: &mut Vec<u64>,
+    want_more: bool,
+) -> Option<RawLine> {
+    let (values, buf_start, buf_end) = render_values(context, event, buffer)?;
     let get = |id: EVT_SYSTEM_PROPERTY_ID| values.get(id.0 as usize);
 
     let source = read_string(get(EvtSystemProviderName)?, buf_start, buf_end)?;
@@ -573,7 +731,158 @@ fn render_system(context: EVT_HANDLE, event: &Event, buffer: &mut Vec<u64>) -> O
     let number = read_u64(get(EvtSystemEventRecordId)?)?;
     let file_time = read_file_time(get(EvtSystemTimeCreated)?)?;
 
-    Some(RawLine { number, file_time, level, keywords, source, id })
+    let more = want_more.then(|| {
+        Box::new(RawMore {
+            version: get(EvtSystemVersion).and_then(|v| read_opt_u32(v, buf_start, buf_end)),
+            task: get(EvtSystemTask).and_then(|v| read_opt_u32(v, buf_start, buf_end)),
+            opcode: get(EvtSystemOpcode).and_then(|v| read_opt_u32(v, buf_start, buf_end)),
+            channel: get(EvtSystemChannel).and_then(|v| read_opt_string(v, buf_start, buf_end)),
+            computer: get(EvtSystemComputer).and_then(|v| read_opt_string(v, buf_start, buf_end)),
+            user_sid: get(EvtSystemUserID).and_then(|v| read_opt_sid(v, buf_start, buf_end)),
+            process_id: get(EvtSystemProcessID).and_then(|v| read_opt_u32(v, buf_start, buf_end)),
+            thread_id: get(EvtSystemThreadID).and_then(|v| read_opt_u32(v, buf_start, buf_end)),
+            activity_id: get(EvtSystemActivityID).and_then(|v| read_opt_guid(v, buf_start, buf_end)),
+            related_activity_id: get(EvtSystemRelatedActivityID)
+                .and_then(|v| read_opt_guid(v, buf_start, buf_end)),
+            ..RawMore::default()
+        })
+    });
+
+    Some(RawLine { number, file_time, level, keywords, source, id, more })
+}
+
+/// Renders the extra `EvtRenderContextValues` attributes into `more`.
+fn render_extra(context: EVT_HANDLE, event: &Event, buffer: &mut Vec<u64>, more: &mut RawMore) {
+    let Some((values, buf_start, buf_end)) = render_values(context, event, buffer) else {
+        return;
+    };
+    more.processor_id = values.first().and_then(|v| read_opt_u32(v, buf_start, buf_end));
+    more.session_id = values.get(1).and_then(|v| read_opt_u32(v, buf_start, buf_end));
+    more.kernel_time = values.get(2).and_then(|v| read_opt_u64(v, buf_start, buf_end));
+    more.user_time = values.get(3).and_then(|v| read_opt_u64(v, buf_start, buf_end));
+    more.processor_time = values.get(4).and_then(|v| read_opt_u64(v, buf_start, buf_end));
+    more.event_source_name = values.get(5).and_then(|v| read_opt_string(v, buf_start, buf_end));
+}
+
+fn read_opt_string(variant: &EVT_VARIANT, buf_start: usize, buf_end: usize) -> Option<String> {
+    if variant.Type == EvtVarTypeNull.0 as u32 {
+        return None;
+    }
+    read_string(variant, buf_start, buf_end).filter(|s| !s.is_empty())
+}
+
+fn read_opt_u32(variant: &EVT_VARIANT, buf_start: usize, buf_end: usize) -> Option<u32> {
+    if variant.Type == EvtVarTypeNull.0 as u32 {
+        None
+    } else if variant.Type == EvtVarTypeByte.0 as u32 {
+        // SAFETY: `Type` was checked to be `EvtVarTypeByte` (non-array).
+        Some(u32::from(unsafe { variant.Anonymous.ByteVal }))
+    } else if variant.Type == EvtVarTypeUInt16.0 as u32 {
+        // SAFETY: `Type` was checked to be `EvtVarTypeUInt16` (non-array).
+        Some(u32::from(unsafe { variant.Anonymous.UInt16Val }))
+    } else if variant.Type == EvtVarTypeUInt32.0 as u32 || variant.Type == EvtVarTypeHexInt32.0 as u32 {
+        // SAFETY: `Type` was checked to be `EvtVarTypeUInt32` or `EvtVarTypeHexInt32` (non-array).
+        Some(unsafe { variant.Anonymous.UInt32Val })
+    } else if variant.Type == EvtVarTypeInt32.0 as u32 {
+        // SAFETY: `Type` was checked to be `EvtVarTypeInt32` (non-array).
+        u32::try_from(unsafe { variant.Anonymous.Int32Val }).ok()
+    } else if variant.Type == EvtVarTypeUInt64.0 as u32 || variant.Type == EvtVarTypeHexInt64.0 as u32 {
+        // SAFETY: `Type` was checked to be `EvtVarTypeUInt64` or `EvtVarTypeHexInt64` (non-array).
+        u32::try_from(unsafe { variant.Anonymous.UInt64Val }).ok()
+    } else if variant.Type == EvtVarTypeString.0 as u32 {
+        let text = read_string(variant, buf_start, buf_end)?;
+        parse_u32_str(&text)
+    } else {
+        None
+    }
+}
+
+fn read_opt_u64(variant: &EVT_VARIANT, buf_start: usize, buf_end: usize) -> Option<u64> {
+    if variant.Type == EvtVarTypeNull.0 as u32 {
+        None
+    } else if variant.Type == EvtVarTypeByte.0 as u32 {
+        // SAFETY: `Type` was checked to be `EvtVarTypeByte` (non-array).
+        Some(u64::from(unsafe { variant.Anonymous.ByteVal }))
+    } else if variant.Type == EvtVarTypeUInt16.0 as u32 {
+        // SAFETY: `Type` was checked to be `EvtVarTypeUInt16` (non-array).
+        Some(u64::from(unsafe { variant.Anonymous.UInt16Val }))
+    } else if variant.Type == EvtVarTypeUInt32.0 as u32 || variant.Type == EvtVarTypeHexInt32.0 as u32 {
+        // SAFETY: `Type` was checked to be `EvtVarTypeUInt32` or `EvtVarTypeHexInt32` (non-array).
+        Some(u64::from(unsafe { variant.Anonymous.UInt32Val }))
+    } else if variant.Type == EvtVarTypeUInt64.0 as u32 || variant.Type == EvtVarTypeHexInt64.0 as u32 {
+        // SAFETY: `Type` was checked to be `EvtVarTypeUInt64` or `EvtVarTypeHexInt64` (non-array).
+        Some(unsafe { variant.Anonymous.UInt64Val })
+    } else if variant.Type == EvtVarTypeInt32.0 as u32 {
+        // SAFETY: `Type` was checked to be `EvtVarTypeInt32` (non-array).
+        u64::try_from(unsafe { variant.Anonymous.Int32Val }).ok()
+    } else if variant.Type == EvtVarTypeInt64.0 as u32 {
+        // SAFETY: `Type` was checked to be `EvtVarTypeInt64` (non-array).
+        u64::try_from(unsafe { variant.Anonymous.Int64Val }).ok()
+    } else if variant.Type == EvtVarTypeString.0 as u32 {
+        let text = read_string(variant, buf_start, buf_end)?;
+        parse_u64_str(&text)
+    } else {
+        None
+    }
+}
+
+fn parse_u32_str(raw: &str) -> Option<u32> {
+    let raw = raw.trim();
+    if let Some(hex) = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
+        u32::from_str_radix(hex, 16).ok()
+    } else {
+        raw.parse().ok()
+    }
+}
+
+fn parse_u64_str(raw: &str) -> Option<u64> {
+    let raw = raw.trim();
+    if let Some(hex) = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
+        u64::from_str_radix(hex, 16).ok()
+    } else {
+        raw.parse().ok()
+    }
+}
+
+fn read_opt_sid(variant: &EVT_VARIANT, buf_start: usize, buf_end: usize) -> Option<String> {
+    if variant.Type != EvtVarTypeSid.0 as u32 {
+        return None;
+    }
+    // SAFETY: `Type` was checked to be `EvtVarTypeSid` (non-array).
+    let sid = unsafe { variant.Anonymous.SidVal };
+    if sid.0.is_null() {
+        return None;
+    }
+    let addr = sid.0 as usize;
+    // A SID header is at least 8 bytes and lies inside the render buffer.
+    if addr < buf_start || addr.checked_add(8).is_none_or(|end| end > buf_end) {
+        return None;
+    }
+    // SAFETY: `sid` was written by Windows inside `[buf_start, buf_end)` for this event.
+    unsafe { account::identifier(sid) }.ok()
+}
+
+fn read_opt_guid(variant: &EVT_VARIANT, buf_start: usize, buf_end: usize) -> Option<u128> {
+    if variant.Type != EvtVarTypeGuid.0 as u32 {
+        return None;
+    }
+    // SAFETY: `Type` was checked to be `EvtVarTypeGuid` (non-array).
+    let ptr = unsafe { variant.Anonymous.GuidVal };
+    if ptr.is_null() {
+        return None;
+    }
+    let addr = ptr as usize;
+    if addr < buf_start || addr.checked_add(size_of::<GUID>()).is_none_or(|end| end > buf_end) {
+        return None;
+    }
+    // SAFETY: `ptr` is non-null and points to `size_of::<GUID>()` bytes inside `[buf_start, buf_end)`.
+    let guid = unsafe { ptr.read_unaligned() };
+    Some(
+        (u128::from(guid.data1) << 96)
+            | (u128::from(guid.data2) << 80)
+            | (u128::from(guid.data3) << 64)
+            | u128::from(u64::from_be_bytes(guid.data4)),
+    )
 }
 
 fn read_string(variant: &EVT_VARIANT, buf_start: usize, buf_end: usize) -> Option<String> {
@@ -703,9 +1012,10 @@ mod tests {
         assert!(info.is_on);
         assert!(matches!(info.events, Loadable::Ready(count) if count > 0));
 
-        let mut channel = Channel::open("System", LogKind::Admin).unwrap();
+        let mut channel = Channel::open("System", LogKind::Admin, false).unwrap();
         let block = channel.next(10).unwrap();
         assert!(!block.lines.is_empty());
+        assert!(block.lines.iter().all(|line| line.more.is_none()));
         assert!(block.lines.is_sorted_by_key(|line| std::cmp::Reverse(line.number)));
 
         let numbers: Vec<u64> = block.lines.iter().take(3).map(|line| line.number).collect();

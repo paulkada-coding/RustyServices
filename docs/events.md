@@ -212,6 +212,10 @@ the 582 compared; for the other 18 Windows has none either. `Security` is denied
 The whole events compared in the same way (`rsvc-probe --logs events <log>`), the newest 300 of the same five logs: 21,470 fields, none different. They are the names
 of level, task, code and keywords, user, computer, processes, version, activity, date, and the number of values and of bytes. Reading one, with its sentence and XML, takes 1-2 ms.
 
+Every column of the same five logs (`rsvc-probe --logs columns <log>`), 2026-12-27: 158,733 values of 9,023 events, none different. Reading them with every column takes 0.5 to
+0.9 s for 26,371 events, against 0.6 s with the usual ones, and ordering them in groups 35 ms. The names of task, operational code and keywords depend on the number and version of
+the event too, not only on its source: the same code can have a name in one event and none in another.
+
 What a normal user, without administrator rights, can do according to the permissions of each log and to the reads done:
 
 | Log | On | Read | Write |
@@ -251,6 +255,8 @@ service or a task stays only there. The details keep what they have, plus "Show 
 | Subscriptions | What is collected from other PCs, with the state of each | To change them |
 
 - **The list of events** has the columns of Windows, to choose, order and group. Under it, the chosen event: the sentence, every field, the values by name, the XML.
+- **Columns, order, groups.** The columns beyond the usual ones are read only if one is shown, or orders or groups the list. While the log is being read the lines stay in their
+  order of arrival, and are ordered at the end, or when the user pauses. The columns chosen are [remembered](decisions.md), the order and the groups are not.
 - **Filter**: time, level, source, number (also ranges and exclusions), task, keywords, user, computer; or the question written by hand, as XML. It can be saved as a view.
 - **Find** looks for a text in the sentences too. It takes long on a large log, so it shows how far it is and can be stopped.
 - New events do not move the list under the pointer: a line says how many there are, and shows them when pressed, as Windows does.

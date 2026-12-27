@@ -1,6 +1,8 @@
 //! Every word of the Event logs tab, and the rules that turn the state of a log into what the user reads.
 
 use rsvc_core::{
+    event_view::{EventColumn, EventSort},
+    log_event::{FIELD_ID, FIELD_LEVEL, FIELD_LOG, FIELD_RECORD_NUMBER, FIELD_SOURCE, FIELD_TIME},
     logs::{EventLine, LogInfo, LogName, Sentence},
     model::Loadable,
     source::{Problem, SourceError},
@@ -12,11 +14,22 @@ pub const TAB: &str = "Event logs";
 pub const LOGS_TREE: &str = "Event logs";
 pub const EVENTS_TABLE: &str = "Events";
 
-pub const COLUMN_LEVEL: &str = "Level";
-pub const COLUMN_TIME: &str = "Date and time";
-pub const COLUMN_SOURCE: &str = "Source";
-pub const COLUMN_ID: &str = "Event ID";
-pub const COLUMN_SENTENCE: &str = "Sentence";
+pub const COLUMNS: &str = "Columns";
+pub const RESTORE_DEFAULTS: &str = "Restore defaults";
+pub const SORT_BY: &str = "Sort by";
+pub const NEWEST_FIRST: &str = "Newest first";
+pub const ASCENDING: &str = "Ascending";
+pub const DESCENDING: &str = "Descending";
+pub const GROUP_BY: &str = "Group by";
+pub const GROUP_NONE: &str = "None";
+pub const EXPAND: &str = "Expand";
+pub const COLLAPSE: &str = "Collapse";
+pub const EXPAND_ALL: &str = "Expand all";
+pub const COLLAPSE_ALL: &str = "Collapse all";
+pub const PAUSE: &str = "Pause";
+pub const RESUME: &str = "Resume";
+pub const PAUSED: &str = "Paused";
+pub const READING_PAUSED: &str = "Reading paused.";
 
 pub const FIND_LOG: &str = "Find a log…";
 pub const ANALYTIC_AND_DEBUG: &str = "Analytic and debug logs";
@@ -73,6 +86,7 @@ pub const COPY_READING: &str = "Reading the events to copy…";
 pub enum EmptyState {
     NoLog,
     Reading,
+    Paused,
     EmptyOn,
     EmptyOff,
     /// It has events, but none could be read.
@@ -86,6 +100,7 @@ impl EmptyState {
         match self {
             Self::NoLog => NO_LOG_CHOSEN,
             Self::Reading => READING,
+            Self::Paused => READING_PAUSED,
             Self::EmptyOn => EMPTY_ON,
             Self::EmptyOff => EMPTY_OFF,
             Self::AllUnreadable => ALL_UNREADABLE,
@@ -100,6 +115,7 @@ impl EmptyState {
 pub struct Banners {
     pub off_with_events: Option<String>,
     pub failed_halfway: Option<String>,
+    pub reading_to_order: Option<String>,
     pub limit_reached: Option<String>,
     pub unreadable: Option<String>,
 }
@@ -115,6 +131,7 @@ pub fn empty_state(
     }
     match reading {
         Reading::Going => EmptyState::Reading,
+        Reading::UserPaused => EmptyState::Paused,
         Reading::Paused | Reading::Ended => {
             if unreadable_count > 0 {
                 EmptyState::AllUnreadable
@@ -130,21 +147,30 @@ pub fn empty_state(
 }
 
 pub fn banners(
-    has_lines: bool,
     read: usize,
+    total: Option<u64>,
     reading: &Reading,
     is_on: Option<bool>,
     is_direct: bool,
+    needs_whole_log: bool,
     unreadable_count: usize,
 ) -> Banners {
+    let has_lines = read > 0;
     let off_with_events = (has_lines && is_on == Some(false)).then(|| OFF_WITH_EVENTS.into());
     let failed_halfway = match reading {
         Reading::Failed(error) if has_lines => Some(self::failed_halfway(&error.clone().into())),
         _ => None,
     };
-    let limit_reached = matches!(reading, Reading::Paused).then(|| self::limit_reached(read, is_direct));
+    let reading_to_order =
+        (needs_whole_log && *reading == Reading::Going).then(|| self::reading_to_order(read, total));
+    let limit_reached = match reading {
+        Reading::Paused if needs_whole_log => Some(ordered_among(read, total, is_direct)),
+        Reading::Paused => Some(self::limit_reached(read, is_direct)),
+        Reading::UserPaused if has_lines && needs_whole_log => Some(ordered_among(read, total, is_direct)),
+        _ => None,
+    };
     let unreadable = (unreadable_count > 0).then(|| self::unreadable(unreadable_count));
-    Banners { off_with_events, failed_halfway, limit_reached, unreadable }
+    Banners { off_with_events, failed_halfway, reading_to_order, limit_reached, unreadable }
 }
 
 /// Formats an integer with comma separators: `100,000`.
@@ -194,6 +220,50 @@ pub fn limit_reached(read: usize, is_direct: bool) -> String {
     } else {
         format!("Read the most recent {count} events.")
     }
+}
+
+pub fn reading_to_order(read: usize, total: Option<u64>) -> String {
+    match total {
+        Some(total) if total > 0 && total >= read as u64 => {
+            format!("Reading the whole log to order it: {} of {} events.", number(read as u64), number(total),)
+        }
+        _ if read > 0 => format!("Reading the whole log to order it: {} events.", number(read as u64)),
+        _ => "Reading the whole log to order it…".into(),
+    }
+}
+
+pub fn ordered_among(read: usize, total: Option<u64>, is_direct: bool) -> String {
+    let side = if is_direct { "oldest" } else { "newest" };
+    match total {
+        Some(total) if total > read as u64 => {
+            format!("Ordered among the {side} {} of {} events.", number(read as u64), number(total))
+        }
+        _ => format!("Ordered among the {side} {} events.", number(read as u64)),
+    }
+}
+
+pub fn sort_by_button(sort: Option<EventSort>) -> String {
+    match sort {
+        None => SORT_BY.into(),
+        Some(sort) => {
+            let way = if sort.descending { DESCENDING } else { ASCENDING };
+            format!("{SORT_BY}: {}, {}", sort.column.label(), way.to_lowercase())
+        }
+    }
+}
+
+pub fn group_by_button(column: Option<EventColumn>) -> String {
+    match column {
+        None => GROUP_BY.into(),
+        Some(col) => format!("{GROUP_BY}: {}", col.label()),
+    }
+}
+
+/// Screen reader label for a group heading row: "Error, 12 events, open".
+pub fn group_heading_a11y(label: &str, count: u32, open: bool) -> String {
+    let events = if count == 1 { "1 event".into() } else { format!("{} events", number(u64::from(count))) };
+    let state = if open { "open" } else { "closed" };
+    format!("{label}, {events}, {state}")
 }
 
 pub fn unreadable(count: usize) -> String {
@@ -301,15 +371,15 @@ pub fn tree_leaf_a11y(label: &str, info: Option<&Loadable<LogInfo>>) -> String {
 pub fn line_fields(line: &EventLine, log: Option<&LogName>) -> Vec<(&'static str, String)> {
     let mut fields = Vec::with_capacity(6);
     if let Some(log) = log {
-        fields.push(("Log", log.0.to_string()));
+        fields.push((FIELD_LOG, log.0.to_string()));
     }
     if !line.source.is_empty() {
-        fields.push(("Source", line.source.to_string()));
+        fields.push((FIELD_SOURCE, line.source.to_string()));
     }
-    fields.push(("Event ID", line.id.to_string()));
-    fields.push(("Level", line.level.label().into_owned()));
-    fields.push(("Date and time", event_time(line)));
-    fields.push(("Record number", line.number.to_string()));
+    fields.push((FIELD_ID, line.id.to_string()));
+    fields.push((FIELD_LEVEL, line.level.label().into_owned()));
+    fields.push((FIELD_TIME, event_time(line)));
+    fields.push((FIELD_RECORD_NUMBER, line.number.to_string()));
     fields
 }
 
@@ -333,6 +403,7 @@ mod tests {
             level: Level::Information,
             source: "Test".into(),
             id: 1,
+            more: None,
         };
         assert_eq!(event_time(&line), "2026-12-26 12:38:28");
     }
@@ -343,6 +414,7 @@ mod tests {
         let states = [
             empty_state(false, &Reading::Ended, None, 0),
             empty_state(true, &Reading::Going, Some(true), 0),
+            empty_state(true, &Reading::UserPaused, Some(true), 0),
             empty_state(true, &Reading::Ended, Some(true), 0),
             empty_state(true, &Reading::Ended, Some(false), 0),
             empty_state(true, &Reading::Ended, Some(true), 3),
@@ -357,20 +429,32 @@ mod tests {
                 }
             }
         }
-        assert_eq!(states[5].message(), ACCESS_DENIED);
-        assert!(states[6].message().contains("RPC unavailable. (error 1722)"));
+        assert_eq!(states[6].message(), ACCESS_DENIED);
+        assert!(states[7].message().contains("RPC unavailable. (error 1722)"));
 
-        let b = banners(true, 100_000, &Reading::Paused, Some(false), false, 3);
+        let b = banners(100_000, None, &Reading::Paused, Some(false), false, false, 3);
         assert_eq!(b.off_with_events.as_deref(), Some(OFF_WITH_EVENTS));
         assert_eq!(b.limit_reached.as_deref(), Some("Read the most recent 100,000 events."));
         assert_eq!(b.unreadable.as_deref(), Some("3 events could not be read and were left out."));
         assert_eq!(b.failed_halfway, None);
 
-        let direct = banners(true, 100_000, &Reading::Paused, Some(true), true, 1);
+        let direct = banners(100_000, None, &Reading::Paused, Some(true), true, false, 1);
         assert_eq!(direct.limit_reached.as_deref(), Some("Read the oldest 100,000 events."));
         assert_eq!(direct.unreadable.as_deref(), Some("1 event could not be read and was left out."));
 
-        let half = banners(true, 200, &Reading::Failed(error), Some(true), false, 0);
+        let ordering = banners(24_000, Some(98_000), &Reading::Going, Some(true), false, true, 0);
+        assert_eq!(
+            ordering.reading_to_order.as_deref(),
+            Some("Reading the whole log to order it: 24,000 of 98,000 events.")
+        );
+
+        let partial = banners(100_000, Some(230_000), &Reading::Paused, Some(true), false, true, 0);
+        assert_eq!(
+            partial.limit_reached.as_deref(),
+            Some("Ordered among the newest 100,000 of 230,000 events.")
+        );
+
+        let half = banners(200, None, &Reading::Failed(error), Some(true), false, false, 0);
         assert!(half.failed_halfway.unwrap().contains("RPC unavailable. (error 1722)"));
     }
 

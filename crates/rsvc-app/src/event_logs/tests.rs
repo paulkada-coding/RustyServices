@@ -5,12 +5,16 @@ use crate::{
     link::Link,
     window::{self, MainWindow},
 };
-use gpui_kit::component::{WindowExt as _, table::TableDelegate as _};
+use gpui_kit::component::{
+    WindowExt as _,
+    table::{ColumnSort, TableDelegate as _},
+};
 use gpui_kit::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, base::Root, px};
 use rsvc_core::{
     demo::Demo,
+    event_view::{self, ColumnSpec, EventColumn, EventSort},
     log_event::{EventRead, EventTime, EventValue, Field, FullEvent},
-    logs::{EventLine, Level, LogInfo, LogKind, LogName, Sentence},
+    logs::{EventLine, Level, LogInfo, LogKind, LogName, MoreFields, Sentence},
     model::Loadable,
     source::{Problem, SourceError},
     time::LocalTime,
@@ -20,7 +24,7 @@ use rsvc_platform::{browser::Page, replacement::Replacement};
 use std::{
     cell::RefCell,
     rc::Rc,
-    sync::{Arc, mpsc},
+    sync::{Arc, Mutex, mpsc},
     time::Duration,
 };
 
@@ -31,9 +35,17 @@ struct Test {
     log_requests: Rc<RefCell<Vec<LogRequest>>>,
     engine_requests: Rc<RefCell<Vec<Request>>>,
     opened_pages: mpsc::Receiver<Page>,
+    saved_columns: Arc<Mutex<Vec<String>>>,
 }
 
 fn open(cx: &mut TestAppContext) -> (Test, &mut VisualTestContext) {
+    open_with_columns(None, cx)
+}
+
+fn open_with_columns(
+    initial_columns: Option<String>,
+    cx: &mut TestAppContext,
+) -> (Test, &mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         window::bind_keys(cx);
@@ -57,12 +69,20 @@ fn open(cx: &mut TestAppContext) -> (Test, &mut VisualTestContext) {
         let _ = page_tx.send(page);
         Ok(())
     });
+    let saved_columns = Arc::new(Mutex::new(Vec::new()));
+    let save_columns = {
+        let saved = saved_columns.clone();
+        Arc::new(move |text: String| saved.lock().unwrap().push(text))
+    };
+    let load_columns = Arc::new(move || initial_columns.clone());
     let link = Link {
         snapshots,
         send,
         log_updates,
         send_log,
         open_page,
+        load_columns,
+        save_columns,
         can_change: true,
         replace: Arc::new(|_| Ok(Replacement::Off)),
     };
@@ -76,10 +96,11 @@ fn open(cx: &mut TestAppContext) -> (Test, &mut VisualTestContext) {
     let logs = window.read_with(cx, |view, _| view.event_logs().clone());
     logs.update(cx, |logs, cx| {
         logs.set_event_delay(Duration::ZERO);
+        logs.set_save_delay(Duration::ZERO);
         logs.table_state().update(cx, |table, _| table.delegate_mut().set_sentence_delay(Duration::ZERO));
     });
     draw(cx);
-    (Test { window, logs, updates, log_requests, engine_requests, opened_pages }, cx)
+    (Test { window, logs, updates, log_requests, engine_requests, opened_pages, saved_columns }, cx)
 }
 
 fn draw(cx: &mut VisualTestContext) {
@@ -100,6 +121,7 @@ fn event_line(number: u64) -> EventLine {
         level: Level::Error,
         source: "Service Control Manager".into(),
         id: 7034,
+        more: None,
     }
 }
 
@@ -136,6 +158,7 @@ fn full_event(number: u64) -> FullEvent {
         processor_time: Field::Absent,
         activity_id: Field::Absent,
         related_activity_id: Field::Absent,
+        event_source_name: Field::Absent,
         version: Field::Value(0),
         qualifiers: Field::Absent,
         sentence: Sentence::Text(format!("Event {number} stopped unexpectedly.").into()),
@@ -288,7 +311,7 @@ fn shows_names_before_infos_and_choosing_a_log_asks_for_it(cx: &mut TestAppConte
     let opened = test.opened_id(cx);
     assert!(matches!(
         test.log_requests.borrow().last(),
-        Some(LogRequest::Open { opened: id, log, kind: LogKind::Operational })
+        Some(LogRequest::Open { opened: id, log, kind: LogKind::Operational, more: false })
             if *id == opened && &*log.0 == "System"
     ));
     assert_eq!(test.empty_state(cx), words::EmptyState::Reading);
@@ -844,4 +867,406 @@ fn escape_enlarge_dialog_and_shortcuts_keep_working_after_closing_pane(cx: &mut 
     cx.simulate_keystrokes("ctrl-4");
     draw(cx);
     assert!(test.window.read_with(cx, |view, _| view.logs_shown()), "Ctrl+4 still works");
+}
+
+#[gpui_kit::test]
+fn columns_load_toggle_last_kept_move_restore_and_debounced_save(cx: &mut TestAppContext) {
+    let initial = "source\t220\nid\t95\nunknown\t100\nsource\t300\n";
+    let (test, cx) = open_with_columns(Some(initial.into()), cx);
+    cx.simulate_keystrokes("ctrl-4");
+    draw(cx);
+
+    let cols = |cx: &mut VisualTestContext| -> Vec<ColumnSpec> {
+        test.logs.read_with(cx, |logs, cx| logs.table_state().read(cx).delegate().columns().to_vec())
+    };
+    assert_eq!(
+        cols(cx),
+        [
+            ColumnSpec { column: EventColumn::Source, width: 220. },
+            ColumnSpec { column: EventColumn::Id, width: 95. },
+        ]
+    );
+
+    // Turning off Source leaves Id; turning off the last visible column (Id) is refused.
+    test.logs.update(cx, |logs, cx| logs.toggle_column(EventColumn::Source, cx));
+    draw(cx);
+    assert_eq!(cols(cx).len(), 1);
+    assert_eq!(cols(cx)[0].column, EventColumn::Id);
+    let saves_before = test.saved_columns.lock().unwrap().len();
+    test.logs.update(cx, |logs, cx| logs.toggle_column(EventColumn::Id, cx));
+    draw(cx);
+    assert_eq!(cols(cx).len(), 1, "last visible column cannot be turned off");
+    assert_eq!(test.saved_columns.lock().unwrap().len(), saves_before);
+
+    // Restore defaults brings back the 5 default columns in their order and default widths.
+    test.logs.update(cx, |logs, cx| logs.restore_default_columns(cx));
+    draw(cx);
+    assert_eq!(cols(cx), event_view::default_columns());
+
+    // Moving a column updates the visible order.
+    let table = test.logs.read_with(cx, |logs, _| logs.table_state().clone());
+    table.update_in(cx, |table, window, cx| {
+        assert!(table.delegate().column(0, cx).movable);
+        table.delegate_mut().move_column(0, 2, window, cx);
+    });
+    draw(cx);
+    let order: Vec<EventColumn> = cols(cx).into_iter().map(|spec| spec.column).collect();
+    assert_eq!(
+        order,
+        [EventColumn::Time, EventColumn::Source, EventColumn::Level, EventColumn::Id, EventColumn::Sentence,]
+    );
+
+    // Saving is debounced by ~1 s after the last change.
+    test.logs.update(cx, |logs, _| logs.set_save_delay(Duration::from_secs(1)));
+    let before_debounce = test.saved_columns.lock().unwrap().len();
+    test.logs.update(cx, |logs, cx| logs.toggle_column(EventColumn::Computer, cx));
+    draw(cx);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    draw(cx);
+    test.logs.update(cx, |logs, cx| logs.toggle_column(EventColumn::User, cx));
+    draw(cx);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    draw(cx);
+    assert_eq!(test.saved_columns.lock().unwrap().len(), before_debounce, "still debouncing");
+    cx.executor().advance_clock(Duration::from_millis(600));
+    draw(cx);
+    let saved = test.saved_columns.lock().unwrap();
+    assert_eq!(saved.len(), before_debounce + 1, "saved once after the quiet second");
+    assert!(saved.last().unwrap().contains("computer\t150\n"));
+    assert!(saved.last().unwrap().contains("user\t160\n"));
+}
+
+#[gpui_kit::test]
+fn reopens_only_on_first_extra_column_and_keeps_selection(cx: &mut TestAppContext) {
+    let (test, cx) = open(cx);
+    let first_opened = test.open_system(&[30, 20, 10], cx);
+    assert!(matches!(
+        test.log_requests.borrow().iter().rev().find(|r| matches!(r, LogRequest::Open { .. })),
+        Some(LogRequest::Open { more: false, .. })
+    ));
+
+    // Select event 20 (row 1).
+    test.logs.update(cx, |logs, cx| {
+        logs.table_state().update(cx, |table, cx| table.set_selected_row(1, cx));
+    });
+    draw(cx);
+
+    // Turning on the first extra column reopens the log with `more: true`.
+    test.logs.update(cx, |logs, cx| logs.toggle_column(EventColumn::User, cx));
+    draw(cx);
+    let reopened = test.opened_id(cx);
+    assert!(reopened > first_opened);
+    assert!(matches!(
+        test.log_requests.borrow().iter().rev().find(|r| matches!(r, LogRequest::Open { .. })),
+        Some(LogRequest::Open { opened, more: true, .. }) if *opened == reopened
+    ));
+
+    let mut lines: Vec<EventLine> = [30, 20, 10].into_iter().map(event_line).collect();
+    for line in &mut lines {
+        line.more =
+            Some(Box::new(MoreFields { user: Some(r"NT AUTHORITY\SYSTEM".into()), ..MoreFields::default() }));
+    }
+    test.send(LogUpdate::Lines { opened: reopened, lines, unreadable: 0, state: Reading::Ended }, cx);
+    assert_eq!(test.logs.read_with(cx, |logs, cx| logs.table_state().read(cx).selected_row()), Some(1));
+    assert_eq!(test.cell_label(1, 4, cx), r"NT AUTHORITY\SYSTEM");
+
+    // Turning on a second extra column or turning extra columns off reopens nothing.
+    let opens_before =
+        test.log_requests.borrow().iter().filter(|r| matches!(r, LogRequest::Open { .. })).count();
+    test.logs.update(cx, |logs, cx| logs.toggle_column(EventColumn::Computer, cx));
+    draw(cx);
+    test.logs.update(cx, |logs, cx| logs.toggle_column(EventColumn::User, cx));
+    draw(cx);
+    test.logs.update(cx, |logs, cx| logs.toggle_column(EventColumn::Computer, cx));
+    draw(cx);
+    let opens_after =
+        test.log_requests.borrow().iter().filter(|r| matches!(r, LogRequest::Open { .. })).count();
+    assert_eq!(opens_after, opens_before);
+    assert_eq!(test.opened_id(cx), reopened);
+}
+
+#[gpui_kit::test]
+fn header_click_orders_after_reading_and_discards_stale_results(cx: &mut TestAppContext) {
+    let (test, cx) = open(cx);
+    cx.simulate_keystrokes("ctrl-4");
+    draw(cx);
+    test.send(LogUpdate::Names(Ok(vec![log_name("System")])), cx);
+    test.send(
+        LogUpdate::Infos(vec![(
+            log_name("System"),
+            Ok(LogInfo { kind: LogKind::Admin, is_on: true, events: Loadable::Ready(230_000) }),
+        )]),
+        cx,
+    );
+    test.select_log("System", cx);
+    let opened = test.opened_id(cx);
+
+    let make = |number: u64, id: u32| EventLine { id, ..event_line(number) };
+    test.send(
+        LogUpdate::Lines {
+            opened,
+            lines: vec![make(30, 7034), make(20, 100)],
+            unreadable: 0,
+            state: Reading::Going,
+        },
+        cx,
+    );
+
+    // Clicking Event ID header (column 3): ascending, waits for whole log while reading goes on.
+    click("event-col-3", cx);
+    assert!(cx.debug_bounds("reading-to-order").is_some());
+    let shown_ids = |cx: &mut VisualTestContext| -> Vec<u32> {
+        test.logs.read_with(cx, |logs, cx| {
+            let d = logs.table_state().read(cx).delegate();
+            (0..d.rows_count(cx)).filter_map(|ix| d.event_at(ix).map(|l| l.id)).collect()
+        })
+    };
+    let col_sort = |col_ix: usize, cx: &mut VisualTestContext| -> Option<ColumnSort> {
+        test.logs.read_with(cx, |logs, cx| logs.table_state().read(cx).delegate().column(col_ix, cx).sort)
+    };
+    assert_eq!(col_sort(3, cx), Some(ColumnSort::Ascending));
+    assert_eq!(shown_ids(cx), [7034, 100], "arrival order kept while reading goes on");
+
+    // Reaching the limit applies the order and shows the partial-order banner with Read more.
+    test.send(
+        LogUpdate::Lines { opened, lines: vec![make(10, 500)], unreadable: 0, state: Reading::Paused },
+        cx,
+    );
+    assert!(cx.debug_bounds("reading-to-order").is_none());
+    assert!(cx.debug_bounds("read-more").is_some());
+    assert_eq!(shown_ids(cx), [100, 500, 7034]);
+
+    // Selection follows the event when order reverses.
+    test.logs.update(cx, |logs, cx| {
+        logs.table_state().update(cx, |table, cx| table.set_selected_row(0, cx));
+    });
+    draw(cx);
+    assert_eq!(test.logs.read_with(cx, |logs, _| logs.current_lead().map(|l| l.number)), Some(20));
+
+    // Second click -> descending; event 20 (id 100) moves from row 0 to row 2 and stays selected.
+    click("event-col-3", cx);
+    assert_eq!(col_sort(3, cx), Some(ColumnSort::Descending));
+    assert_eq!(shown_ids(cx), [7034, 500, 100]);
+    assert_eq!(test.logs.read_with(cx, |logs, cx| logs.table_state().read(cx).selected_row()), Some(2));
+
+    // Third click -> back to arrival order ("newest first").
+    click("event-col-3", cx);
+    assert_eq!(col_sort(3, cx), Some(ColumnSort::Default));
+    assert_eq!(shown_ids(cx), [7034, 100, 500]);
+
+    // A stale background ordering result (old generation or old opened id) is thrown away.
+    let current_gen = test.logs.read_with(cx, |logs, _| logs.view_gen());
+    let wrong = event_view::arrange(
+        &[make(30, 7034), make(20, 100), make(10, 500)],
+        Some(EventSort { column: EventColumn::Id, descending: false }),
+        None,
+    );
+    test.logs.update(cx, |logs, cx| {
+        logs.apply_arranged_for_test(opened, current_gen.saturating_sub(1), wrong.clone(), cx);
+        logs.apply_arranged_for_test(opened + 99, current_gen, wrong, cx);
+    });
+    draw(cx);
+    assert_eq!(shown_ids(cx), [7034, 100, 500], "stale ordering results must be ignored");
+
+    // Date descending with no groups needs no whole-log banner while reading.
+    click("event-col-1", cx);
+    click("event-col-1", cx);
+    assert_eq!(col_sort(1, cx), Some(ColumnSort::Descending));
+    test.send(LogUpdate::Lines { opened, lines: Vec::new(), unreadable: 0, state: Reading::Going }, cx);
+    assert!(cx.debug_bounds("reading-to-order").is_none());
+}
+
+#[gpui_kit::test]
+fn groups_headings_keyboard_skip_copy_and_pane_rules(cx: &mut TestAppContext) {
+    let (test, cx) = open(cx);
+    cx.simulate_keystrokes("ctrl-4");
+    draw(cx);
+    test.send(LogUpdate::Names(Ok(vec![log_name("System")])), cx);
+    test.select_log("System", cx);
+    let opened = test.opened_id(cx);
+    let lines = vec![
+        EventLine { level: Level::Error, ..event_line(30) },
+        EventLine { level: Level::Warning, ..event_line(20) },
+        EventLine { level: Level::Error, ..event_line(10) },
+    ];
+    test.send(LogUpdate::Lines { opened, lines, unreadable: 0, state: Reading::Ended }, cx);
+    test.focus_table(cx);
+
+    test.logs.update(cx, |logs, cx| logs.set_group_by(Some(EventColumn::Level), cx));
+    draw(cx);
+
+    // Groups by Level gravity: Error (2) then Warning (1) -> 5 rows total.
+    assert_eq!(test.rows_count(cx), 5);
+    assert_eq!(test.cell_label(0, 0, cx), "Error, 2 events, open");
+    assert_eq!(test.cell_label(3, 0, cx), "Warning, 1 event, open");
+
+    // Clicking a heading does not open the pane and toggles it closed.
+    click("event-row-0", cx);
+    assert!(!test.logs.read_with(cx, |logs, _| logs.pane_open()), "heading must never open the pane");
+    assert_eq!(test.rows_count(cx), 3);
+    assert_eq!(test.cell_label(0, 0, cx), "Error, 2 events, closed");
+
+    // Enter re-opens the heading; Left closes it; Right opens it then steps to its first event.
+    test.focus_table(cx);
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    assert_eq!(test.rows_count(cx), 5);
+    cx.simulate_keystrokes("left");
+    draw(cx);
+    assert_eq!(test.rows_count(cx), 3);
+    cx.simulate_keystrokes("right");
+    draw(cx);
+    assert_eq!(test.rows_count(cx), 5);
+    cx.simulate_keystrokes("right");
+    draw(cx);
+    assert_eq!(test.logs.read_with(cx, |logs, _| logs.current_lead().map(|l| l.number)), Some(30));
+    assert!(test.logs.read_with(cx, |logs, _| logs.pane_open()));
+
+    // Previous and Next skip over headings.
+    test.logs.update(cx, |logs, cx| {
+        logs.table_state().update(cx, |table, cx| table.set_selected_row(2, cx));
+    });
+    draw(cx);
+    assert_eq!(test.logs.read_with(cx, |logs, _| logs.current_lead().map(|l| l.number)), Some(10));
+    cx.simulate_keystrokes("alt-down");
+    draw(cx);
+    assert_eq!(test.logs.read_with(cx, |logs, _| logs.current_lead().map(|l| l.number)), Some(20));
+    cx.simulate_keystrokes("alt-up");
+    draw(cx);
+    assert_eq!(test.logs.read_with(cx, |logs, _| logs.current_lead().map(|l| l.number)), Some(10));
+
+    // Collapsing the group that holds the lead event leaves the pane open on that event.
+    test.logs.update(cx, |logs, cx| logs.collapse_all_groups(cx));
+    draw(cx);
+    assert_eq!(test.rows_count(cx), 2);
+    assert!(test.logs.read_with(cx, |logs, _| logs.pane_open()));
+    assert_eq!(test.logs.read_with(cx, |logs, _| logs.current_lead().map(|l| l.number)), Some(10));
+
+    // Ctrl+A on only collapsed headings copies nothing and counts 0 chosen events.
+    test.focus_table(cx);
+    let before_copy = test.log_requests.borrow().len();
+    cx.simulate_keystrokes("ctrl-a ctrl-c");
+    draw(cx);
+    assert_eq!(test.logs.read_with(cx, |logs, cx| logs.navigation_state(cx).2), 0);
+    assert!(
+        !test.log_requests.borrow()[before_copy..].iter().any(|r| matches!(r, LogRequest::Copy { .. })),
+        "headings must never be copied"
+    );
+
+    // Expand all, Ctrl+A, Ctrl+C: counts and copies only the 3 events, not the 2 headings.
+    test.logs.update(cx, |logs, cx| logs.expand_all_groups(cx));
+    draw(cx);
+    test.focus_table(cx);
+    cx.simulate_keystrokes("ctrl-a");
+    draw(cx);
+    assert_eq!(test.logs.read_with(cx, |logs, cx| logs.navigation_state(cx).2), 3);
+    cx.simulate_keystrokes("ctrl-c");
+    draw(cx);
+    let copied_numbers = test.log_requests.borrow().iter().rev().find_map(|r| match r {
+        LogRequest::Copy { numbers, .. } => Some(numbers.clone()),
+        _ => None,
+    });
+    assert_eq!(copied_numbers, Some(vec![30, 10, 20]));
+}
+
+#[gpui_kit::test]
+fn pause_and_resume_buttons_status_ordering_and_shortcuts(cx: &mut TestAppContext) {
+    let (test, cx) = open(cx);
+    cx.simulate_keystrokes("ctrl-4");
+    draw(cx);
+    test.send(LogUpdate::Names(Ok(vec![log_name("System")])), cx);
+    test.select_log("System", cx);
+    let opened = test.opened_id(cx);
+
+    let lines = vec![EventLine { id: 7034, ..event_line(30) }, EventLine { id: 100, ..event_line(20) }];
+    test.send(LogUpdate::Lines { opened, lines, unreadable: 0, state: Reading::Going }, cx);
+    click("event-col-3", cx);
+    assert!(cx.debug_bounds("pause-reading").is_some());
+    assert!(cx.debug_bounds("resume-reading").is_none());
+
+    // Pressing Pause sends LogRequest::Pause, applies the pending order, shows Paused in status, and keeps
+    // keyboard shortcuts working.
+    click("pause-reading", cx);
+    assert!(test.log_requests.borrow().contains(&LogRequest::Pause));
+    assert!(cx.debug_bounds("resume-reading").is_some());
+    assert!(cx.debug_bounds("pause-reading").is_none());
+    let status = test.logs.read_with(cx, |logs, cx| logs.status(cx));
+    assert!(status.iter().any(|(text, _)| text == words::PAUSED));
+    let first_id =
+        test.logs.read_with(cx, |logs, cx| logs.table_state().read(cx).delegate().event_at(0).map(|l| l.id));
+    assert_eq!(first_id, Some(100), "order applied immediately on user pause");
+
+    cx.simulate_keystrokes("down");
+    draw(cx);
+    assert_eq!(test.logs.read_with(cx, |logs, cx| logs.table_state().read(cx).selected_row()), Some(0));
+
+    // Pressing Resume sends LogRequest::More and switches back to Pause.
+    click("resume-reading", cx);
+    assert!(test.log_requests.borrow().contains(&LogRequest::More));
+    assert!(cx.debug_bounds("pause-reading").is_some());
+}
+
+#[gpui_kit::test]
+fn sort_menu_choices_and_order_of_a_removed_column(cx: &mut TestAppContext) {
+    let (test, cx) = open(cx);
+    cx.simulate_keystrokes("ctrl-4");
+    draw(cx);
+    test.send(LogUpdate::Names(Ok(vec![log_name("System")])), cx);
+    test.select_log("System", cx);
+    let opened = test.opened_id(cx);
+    let lines = vec![
+        EventLine { id: 500, ..event_line(30) },
+        EventLine { id: 100, ..event_line(20) },
+        EventLine { id: 7034, ..event_line(10) },
+    ];
+    test.send(LogUpdate::Lines { opened, lines, unreadable: 0, state: Reading::Ended }, cx);
+    let ids = |cx: &mut VisualTestContext| -> Vec<u32> {
+        test.logs.read_with(cx, |logs, cx| {
+            let table = logs.table_state().read(cx);
+            let delegate = table.delegate();
+            (0..delegate.row_count()).filter_map(|ix| delegate.event_at(ix).map(|line| line.id)).collect()
+        })
+    };
+    assert!(cx.debug_bounds("event-sort-by").is_some());
+
+    let by_id = EventSort { column: EventColumn::Id, descending: true };
+    test.logs.update(cx, |logs, cx| logs.set_sort(Some(by_id), cx));
+    draw(cx);
+    assert_eq!(ids(cx), [7034, 500, 100]);
+    assert_eq!(words::sort_by_button(Some(by_id)), "Sort by: Event ID, descending");
+
+    // Without its column the order could not be seen: back to the newest first.
+    test.logs.update(cx, |logs, cx| logs.toggle_column(EventColumn::Id, cx));
+    draw(cx);
+    assert_eq!(ids(cx), [500, 100, 7034]);
+}
+
+#[gpui_kit::test]
+fn closed_groups_stay_closed_after_a_refresh(cx: &mut TestAppContext) {
+    let (test, cx) = open(cx);
+    cx.simulate_keystrokes("ctrl-4");
+    draw(cx);
+    test.send(LogUpdate::Names(Ok(vec![log_name("System")])), cx);
+    test.select_log("System", cx);
+    let lines = || {
+        vec![
+            EventLine { level: Level::Error, ..event_line(30) },
+            EventLine { level: Level::Warning, ..event_line(20) },
+        ]
+    };
+    let opened = test.opened_id(cx);
+    test.send(LogUpdate::Lines { opened, lines: lines(), unreadable: 0, state: Reading::Ended }, cx);
+    test.logs.update(cx, |logs, cx| logs.set_group_by(Some(EventColumn::Level), cx));
+    draw(cx);
+    click("event-row-0", cx);
+    assert_eq!(test.rows_count(cx), 3);
+
+    test.focus_table(cx);
+    cx.simulate_keystrokes("f5");
+    draw(cx);
+    let again = test.opened_id(cx);
+    assert_ne!(again, opened);
+    test.send(LogUpdate::Lines { opened: again, lines: lines(), unreadable: 0, state: Reading::Ended }, cx);
+    assert_eq!(test.rows_count(cx), 3);
+    assert_eq!(test.cell_label(0, 0, cx), "Error, 1 event, closed");
 }

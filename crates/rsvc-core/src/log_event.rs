@@ -14,8 +14,101 @@ pub const MAX_VALUE_CHARS: usize = 32_768;
 /// Maximum characters kept for the event XML.
 pub const MAX_XML_CHARS: usize = 512 * 1024;
 
+pub const FIELD_LEVEL: &str = "Level";
+pub const FIELD_KEYWORDS: &str = "Keywords";
+pub const FIELD_TIME: &str = "Date and time";
+pub const FIELD_SOURCE: &str = "Source";
+pub const FIELD_ID: &str = "Event ID";
+pub const FIELD_TASK: &str = "Task category";
+pub const FIELD_USER: &str = "User";
+pub const FIELD_OPCODE: &str = "Operational code";
+pub const FIELD_LOG: &str = "Log";
+pub const FIELD_COMPUTER: &str = "Computer";
+pub const FIELD_PROCESS_ID: &str = "Process ID";
+pub const FIELD_THREAD_ID: &str = "Thread ID";
+pub const FIELD_PROCESSOR_ID: &str = "Processor ID";
+pub const FIELD_SESSION_ID: &str = "Session ID";
+pub const FIELD_KERNEL_TIME: &str = "Kernel time";
+pub const FIELD_USER_TIME: &str = "User time";
+pub const FIELD_PROCESSOR_TIME: &str = "Processor time";
+pub const FIELD_CORRELATION_ID: &str = "Correlation ID";
+pub const FIELD_RELATIVE_CORRELATION_ID: &str = "Relative correlation ID";
+pub const FIELD_EVENT_SOURCE_NAME: &str = "Event source name";
+pub const FIELD_SENTENCE: &str = "Sentence";
+pub const FIELD_RECORD_NUMBER: &str = "Record number";
+pub const FIELD_VERSION: &str = "Version";
+pub const FIELD_QUALIFIERS: &str = "Qualifiers";
+
 const CUT_SUFFIX: &str = "… (cut)";
 const XML_CUT_SUFFIX: &str = "\n… (cut)";
+
+/// Formats a Windows GUID packed in canonical big-endian field order as `{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}`.
+pub fn format_guid(guid: u128) -> String {
+    let d1 = (guid >> 96) as u32;
+    let d2 = (guid >> 80) as u16;
+    let d3 = (guid >> 64) as u16;
+    let d4 = (guid >> 48) as u16;
+    let d5 = (guid as u64) & 0x0000_FFFF_FFFF_FFFF;
+    format!("{{{d1:08x}-{d2:04x}-{d3:04x}-{d4:04x}-{d5:012x}}}")
+}
+
+/// Parses a GUID with or without surrounding braces (`{8-4-4-4-12}`) into the layout used by [`format_guid`].
+pub fn parse_guid(text: &str) -> Option<u128> {
+    let inner = text.trim();
+    let inner = inner.strip_prefix('{').and_then(|s| s.strip_suffix('}')).unwrap_or(inner);
+    let mut parts = inner.split('-');
+    let (p1, p2, p3, p4, p5) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() || (p1.len(), p2.len(), p3.len(), p4.len(), p5.len()) != (8, 4, 4, 4, 12) {
+        return None;
+    }
+    let d1 = u32::from_str_radix(p1, 16).ok()?;
+    let d2 = u16::from_str_radix(p2, 16).ok()?;
+    let d3 = u16::from_str_radix(p3, 16).ok()?;
+    let d4 = u16::from_str_radix(p4, 16).ok()?;
+    let d5 = u64::from_str_radix(p5, 16).ok()?;
+    Some(
+        (u128::from(d1) << 96)
+            | (u128::from(d2) << 80)
+            | (u128::from(d3) << 64)
+            | (u128::from(d4) << 48)
+            | u128::from(d5),
+    )
+}
+
+/// Formats a task category using Windows' formatted name when present, or the non-zero numeric task ID.
+pub fn format_task(name: Option<&str>, raw: Option<u32>) -> Option<String> {
+    if let Some(name) = name
+        && !name.is_empty()
+        && !name.eq_ignore_ascii_case("none")
+    {
+        return Some(name.to_owned());
+    }
+    match raw {
+        None | Some(0) => None,
+        Some(n) => Some(n.to_string()),
+    }
+}
+
+/// Formats an operational code using Windows' formatted name when present, or its numeric code.
+pub fn format_opcode(name: Option<&str>, raw: Option<u32>) -> Option<String> {
+    if let Some(name) = name
+        && !name.is_empty()
+    {
+        return Some(name.to_owned());
+    }
+    raw.map(|n| n.to_string())
+}
+
+/// Formats event keywords as comma-separated names when present, or hexadecimal when non-zero.
+pub fn format_keywords(names: &[String], raw: Option<u64>) -> Option<String> {
+    if !names.is_empty() {
+        return Some(names.join(", "));
+    }
+    match raw {
+        None | Some(0) => None,
+        Some(bits) => Some(format!("0x{bits:X}")),
+    }
+}
 
 /// A field of an event that may be absent or fail to parse.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -95,6 +188,7 @@ pub struct FullEvent {
     pub processor_time: Field<u64>,
     pub activity_id: Field<String>,
     pub related_activity_id: Field<String>,
+    pub event_source_name: Field<String>,
     pub version: Field<u32>,
     pub qualifiers: Field<u32>,
     pub sentence: Sentence,
@@ -120,80 +214,64 @@ impl FullEvent {
 
     /// Task category text: `None` when the event has none (absent, or 0 without a formatted name).
     pub fn task_text(&self) -> Option<String> {
-        if let Some(name) = &self.task_name
-            && !name.is_empty()
-            && !name.eq_ignore_ascii_case("none")
-        {
-            return Some(name.clone());
+        if let Some(text) = format_task(self.task_name.as_deref(), self.task.value().copied()) {
+            return Some(text);
         }
-        match self.task {
-            Field::Absent | Field::Value(0) => None,
-            Field::Value(n) => Some(n.to_string()),
-            Field::Unknown => Some("unknown".into()),
-        }
+        matches!(self.task, Field::Unknown).then(|| "unknown".into())
     }
 
     /// Operational code text: `None` when absent.
     pub fn opcode_text(&self) -> Option<String> {
-        if let Some(name) = &self.opcode_name
-            && !name.is_empty()
-        {
-            return Some(name.clone());
+        if let Some(text) = format_opcode(self.opcode_name.as_deref(), self.opcode.value().copied()) {
+            return Some(text);
         }
-        match self.opcode {
-            Field::Absent => None,
-            Field::Value(n) => Some(n.to_string()),
-            Field::Unknown => Some("unknown".into()),
-        }
+        matches!(self.opcode, Field::Unknown).then(|| "unknown".into())
     }
 
     /// Keywords text: comma-separated names when formatted, otherwise hexadecimal when non-zero.
     pub fn keywords_text(&self) -> Option<String> {
-        if !self.keyword_names.is_empty() {
-            return Some(self.keyword_names.join(", "));
+        if let Some(text) = format_keywords(&self.keyword_names, self.keywords.value().copied()) {
+            return Some(text);
         }
-        match self.keywords {
-            Field::Absent | Field::Value(0) => None,
-            Field::Value(bits) => Some(format!("0x{bits:X}")),
-            Field::Unknown => Some("unknown".into()),
-        }
+        matches!(self.keywords, Field::Unknown).then(|| "unknown".into())
     }
 
     /// Every field for the General tab, in order. Absent fields are left out; unreadable ones are `"unknown"`.
     pub fn fields(&self) -> Vec<(&'static str, String)> {
-        let mut out = Vec::with_capacity(22);
+        let mut out = Vec::with_capacity(23);
         if !self.log.is_empty() {
-            out.push(("Log", self.log.clone()));
+            out.push((FIELD_LOG, self.log.clone()));
         }
         if !self.source.is_empty() {
-            out.push(("Source", self.source.to_string()));
+            out.push((FIELD_SOURCE, self.source.to_string()));
         }
-        out.push(("Event ID", self.id.to_string()));
-        out.push(("Level", self.level_text()));
+        out.push((FIELD_ID, self.id.to_string()));
+        out.push((FIELD_LEVEL, self.level_text()));
         if let Some(task) = self.task_text() {
-            out.push(("Task category", task));
+            out.push((FIELD_TASK, task));
         }
         if let Some(opcode) = self.opcode_text() {
-            out.push(("Operational code", opcode));
+            out.push((FIELD_OPCODE, opcode));
         }
         if let Some(keywords) = self.keywords_text() {
-            out.push(("Keywords", keywords));
+            out.push((FIELD_KEYWORDS, keywords));
         }
-        push_field(&mut out, "User", &self.user, Clone::clone);
-        push_field(&mut out, "Computer", &self.computer, Clone::clone);
-        push_field(&mut out, "Date and time", &self.time, |time| time.format());
-        push_field(&mut out, "Record number", &self.record_number, ToString::to_string);
-        push_field(&mut out, "Process ID", &self.process_id, ToString::to_string);
-        push_field(&mut out, "Thread ID", &self.thread_id, ToString::to_string);
-        push_field(&mut out, "Processor ID", &self.processor_id, ToString::to_string);
-        push_field(&mut out, "Session ID", &self.session_id, ToString::to_string);
-        push_field(&mut out, "Kernel time", &self.kernel_time, ToString::to_string);
-        push_field(&mut out, "User time", &self.user_time, ToString::to_string);
-        push_field(&mut out, "Processor time", &self.processor_time, ToString::to_string);
-        push_field(&mut out, "Activity ID", &self.activity_id, Clone::clone);
-        push_field(&mut out, "Related activity ID", &self.related_activity_id, Clone::clone);
-        push_field(&mut out, "Version", &self.version, ToString::to_string);
-        push_field(&mut out, "Qualifiers", &self.qualifiers, ToString::to_string);
+        push_field(&mut out, FIELD_USER, &self.user, Clone::clone);
+        push_field(&mut out, FIELD_COMPUTER, &self.computer, Clone::clone);
+        push_field(&mut out, FIELD_TIME, &self.time, |time| time.format());
+        push_field(&mut out, FIELD_RECORD_NUMBER, &self.record_number, ToString::to_string);
+        push_field(&mut out, FIELD_PROCESS_ID, &self.process_id, ToString::to_string);
+        push_field(&mut out, FIELD_THREAD_ID, &self.thread_id, ToString::to_string);
+        push_field(&mut out, FIELD_PROCESSOR_ID, &self.processor_id, ToString::to_string);
+        push_field(&mut out, FIELD_SESSION_ID, &self.session_id, ToString::to_string);
+        push_field(&mut out, FIELD_KERNEL_TIME, &self.kernel_time, ToString::to_string);
+        push_field(&mut out, FIELD_USER_TIME, &self.user_time, ToString::to_string);
+        push_field(&mut out, FIELD_PROCESSOR_TIME, &self.processor_time, ToString::to_string);
+        push_field(&mut out, FIELD_CORRELATION_ID, &self.activity_id, Clone::clone);
+        push_field(&mut out, FIELD_RELATIVE_CORRELATION_ID, &self.related_activity_id, Clone::clone);
+        push_field(&mut out, FIELD_EVENT_SOURCE_NAME, &self.event_source_name, Clone::clone);
+        push_field(&mut out, FIELD_VERSION, &self.version, ToString::to_string);
+        push_field(&mut out, FIELD_QUALIFIERS, &self.qualifiers, ToString::to_string);
         out
     }
 
@@ -644,6 +722,7 @@ mod tests {
             processor_time: Field::Value(45),
             activity_id: Field::Value("{11111111-1111-1111-1111-111111111111}".into()),
             related_activity_id: Field::Value("{22222222-2222-2222-2222-222222222222}".into()),
+            event_source_name: Field::Value("Service Control Manager".into()),
             version: Field::Value(1),
             qualifiers: Field::Value(49152),
             sentence: Sentence::Text("Line 1\n\tLine 2".into()),
@@ -683,8 +762,9 @@ mod tests {
                 "Kernel time",
                 "User time",
                 "Processor time",
-                "Activity ID",
-                "Related activity ID",
+                "Correlation ID",
+                "Relative correlation ID",
+                "Event source name",
                 "Version",
                 "Qualifiers",
             ]
@@ -711,6 +791,7 @@ mod tests {
             processor_time: Field::Absent,
             activity_id: Field::Absent,
             related_activity_id: Field::Absent,
+            event_source_name: Field::Absent,
             version: Field::Absent,
             qualifiers: Field::Absent,
             ..event
@@ -840,5 +921,15 @@ mod tests {
   </EventData>
 </Event>";
         assert_eq!(indent_xml(raw), expected);
+    }
+
+    #[test]
+    fn guid_round_trip_and_invalid_rejected() {
+        let text = "{12345678-9abc-def0-1122-334455667788}";
+        let parsed = parse_guid("{12345678-9ABC-DEF0-1122-334455667788}").unwrap();
+        assert_eq!(format_guid(parsed), text);
+        assert_eq!(parse_guid("12345678-9abc-def0-1122-334455667788"), Some(parsed));
+        assert_eq!(parse_guid("{AAA}"), None);
+        assert_eq!(parse_guid("12345678-9abc-def0-1122-33445566778g"), None);
     }
 }

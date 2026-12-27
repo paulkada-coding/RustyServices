@@ -24,6 +24,12 @@ pub type Replace = Arc<dyn Fn(Option<Consoles>) -> Result<Replacement, Problem> 
 /// Opens a fixed Microsoft help address in the user's browser. May wait for the shell, so never call on the UI thread.
 pub type OpenPage = Arc<dyn Fn(Page) -> Result<(), Problem> + Send + Sync>;
 
+/// Loads the saved Event logs columns text, if present and within size limits. Never call on the UI thread.
+pub type LoadColumns = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+
+/// Saves the Event logs columns text; errors are ignored. Never call on the UI thread.
+pub type SaveColumns = Arc<dyn Fn(String) + Send + Sync>;
+
 pub struct Link {
     pub snapshots: Receiver<Snapshot>,
     /// Never waits.
@@ -32,6 +38,8 @@ pub struct Link {
     /// Never waits.
     pub send_log: Rc<dyn Fn(LogRequest)>,
     pub open_page: OpenPage,
+    pub load_columns: LoadColumns,
+    pub save_columns: SaveColumns,
     /// Otherwise the changes can only be previewed.
     pub can_change: bool,
     pub replace: Replace,
@@ -71,12 +79,16 @@ impl Link {
                 let _ = log_sender.try_send(update);
             },
         );
+        let columns_folder = data_folder();
+        let save_folder = columns_folder.clone();
         Self {
             snapshots,
             send: Rc::new(move |request| engine.send(request)),
             log_updates,
             send_log: Rc::new(move |request| logs.send(request)),
             open_page: Arc::new(browser::open),
+            load_columns: Arc::new(move || crate::event_logs::columns::read_file(&columns_folder)),
+            save_columns: Arc::new(move |text| crate::event_logs::columns::write_file(&save_folder, &text)),
             can_change: cfg!(feature = "changes"),
             replace: Arc::new(|wanted| wanted.map_or_else(replacement::read, replacement::ask)),
         }

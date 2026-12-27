@@ -1,7 +1,7 @@
 //! What the tab of the logs costs, for its design in `docs/events.md`: the list of the logs, blocks of events, their sentences, the
 //! memory, the kinds of question. It only reads: no log is written, cleared or turned on.
 //!
-//! With `--logs`. `--logs lines <log>` prints what the tab shows of a log, `--logs events <log>` its newest events whole. `--logs wait` waits for new events; `--logs count` prints instead each log with the number of its events, to be compared with `Get-WinEvent`.
+//! With `--logs`. `--logs lines <log>` prints what the tab shows of a log, `--logs events <log>` its newest events whole, `--logs columns <log>` every column. `--logs wait` waits for new events; `--logs count` prints instead each log with the number of its events, to be compared with `Get-WinEvent`.
 
 use crate::milliseconds;
 use std::{
@@ -628,5 +628,44 @@ pub fn whole_events(name: &str) {
             EventRead::Gone => println!("gone\t{number}"),
             EventRead::Failed(problem) => println!("failed\t{number}\t{problem}"),
         }
+    }
+}
+
+/// The columns of every event of a log, as the tab reads them, and what they cost.
+pub fn columns(name: &str) {
+    use rsvc_core::{
+        event_view::{self, EventColumn, EventSort},
+        logs::{LogKind, LogName, LogSource as _},
+    };
+    let mut logs = rsvc_events::logs::WindowsLogs::default();
+    let log = LogName(name.into());
+    let kind = logs.info(&log).map_or(LogKind::Operational, |info| info.kind);
+    let start = Instant::now();
+    if let Err(error) = logs.open_more(&log, kind, true) {
+        return println!("refused\t{error:?}");
+    }
+    let mut lines = Vec::new();
+    while let Ok(block) = logs.next(2_000) {
+        lines.extend(block.lines);
+        if block.is_end {
+            break;
+        }
+    }
+    let read = milliseconds(start);
+    let start = Instant::now();
+    let sort = EventSort { column: EventColumn::Source, descending: false };
+    let arranged = event_view::arrange(&lines, Some(sort), Some(EventColumn::Task));
+    eprintln!(
+        "{name}: {} events in {read:.0} ms, ordered in {} groups in {:.0} ms",
+        lines.len(),
+        arranged.headings.len(),
+        milliseconds(start)
+    );
+    let columns = EventColumn::ALL.into_iter().filter(|column| column.can_sort());
+    let columns: Vec<EventColumn> = columns.collect();
+    println!("Record\t{}", columns.iter().map(|column| column.key()).collect::<Vec<_>>().join("\t"));
+    for line in &lines {
+        let values: Vec<_> = columns.iter().map(|column| event_view::value(line, *column)).collect();
+        println!("{}\t{}", line.number, values.join("\t"));
     }
 }

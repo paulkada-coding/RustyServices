@@ -4,6 +4,7 @@ pub mod account;
 pub mod change;
 pub mod command;
 pub mod demo;
+pub mod event_view;
 pub mod events;
 pub mod history;
 pub mod log_event;

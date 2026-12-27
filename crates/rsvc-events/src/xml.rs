@@ -117,6 +117,7 @@ pub fn full_event(
         .and_then(|node| node.attribute("Name"))
         .map(|name| clean_inline(name, MAX_VALUE_CHARS))
         .unwrap_or_default();
+    let event_source_name = parse_string_attr(provider, "EventSourceName");
     let log = child(system, "Channel")
         .map(|node| clean_inline(&content(node), MAX_VALUE_CHARS))
         .filter(|name| !name.is_empty())
@@ -149,8 +150,8 @@ pub fn full_event(
     let processor_time = parse_u64_attr(execution, "ProcessorTime");
 
     let correlation = child(system, "Correlation");
-    let activity_id = parse_string_attr(correlation, "ActivityID");
-    let related_activity_id = parse_string_attr(correlation, "RelatedActivityID");
+    let activity_id = parse_guid_attr(correlation, "ActivityID");
+    let related_activity_id = parse_guid_attr(correlation, "RelatedActivityID");
 
     let computer = match child(system, "Computer") {
         None => Field::Absent,
@@ -218,6 +219,7 @@ pub fn full_event(
         processor_time,
         activity_id,
         related_activity_id,
+        event_source_name,
         version,
         qualifiers,
         sentence,
@@ -292,6 +294,15 @@ fn parse_string_attr(node: Option<Node>, attr: &str) -> Field<String> {
             let cleaned = clean_inline(raw, MAX_VALUE_CHARS);
             if cleaned.is_empty() { Field::Absent } else { Field::Value(cleaned) }
         }
+    }
+}
+
+fn parse_guid_attr(node: Option<Node>, attr: &str) -> Field<String> {
+    match parse_string_attr(node, attr) {
+        Field::Value(raw) => Field::Value(
+            rsvc_core::log_event::parse_guid(&raw).map_or(raw, rsvc_core::log_event::format_guid),
+        ),
+        other => other,
     }
 }
 

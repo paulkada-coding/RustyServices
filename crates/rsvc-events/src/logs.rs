@@ -3,19 +3,26 @@
 
 use crate::xml::{self, FormattedNames};
 use rsvc_core::{
-    log_event::{EventRead, MAX_VALUE_CHARS, clean_multiline},
-    logs::{Block, EventLine, Level, LogInfo, LogKind, LogName, LogSource, Sentence, clean_sentence},
+    log_event::{
+        EventRead, MAX_VALUE_CHARS, clean_inline, clean_multiline, format_keywords, format_opcode,
+        format_task,
+    },
+    logs::{
+        Block, EventLine, Level, LogInfo, LogKind, LogName, LogSource, MoreFields, Sentence, clean_sentence,
+    },
     source::{Problem, SourceError},
     time::LocalTime,
 };
 use rsvc_platform::{
     account, clock,
-    event_lines::{self, Channel, RawEventRead, RawSentence},
+    event_lines::{self, Channel, RawEventRead, RawMore, RawSentence},
 };
 use std::{collections::HashMap, sync::Arc};
 
 /// Maximum number of SID-to-account resolutions kept while a log is open.
 const MAX_USERS: usize = 1_000;
+/// Maximum number of repeated extra texts interned while a log is open.
+const MAX_INTERNED: usize = 5_000;
 
 /// The logs of this PC, as the user of this process can read them.
 #[derive(Default)]
@@ -26,6 +33,8 @@ pub struct WindowsLogs {
     sources: HashMap<String, Arc<str>>,
     /// Cached SID -> account name lookups while a log is open.
     users: HashMap<String, Arc<str>>,
+    /// Interned extra column texts (task, opcode, keywords, log, computer, event source name).
+    texts: HashMap<String, Arc<str>>,
     /// Cached UTC-to-local offset in minutes for the last quarter-hour bucket.
     offset_cache: OffsetCache,
 }
@@ -40,15 +49,88 @@ impl WindowsLogs {
         shared
     }
 
-    fn resolve_user(&mut self, sid: &str) -> String {
+    fn intern_text(&mut self, text: String) -> Arc<str> {
+        if let Some(shared) = self.texts.get(&text) {
+            return shared.clone();
+        }
+        let shared: Arc<str> = Arc::from(text.as_str());
+        if self.texts.len() < MAX_INTERNED {
+            self.texts.insert(text, shared.clone());
+        }
+        shared
+    }
+
+    fn resolve_user_arc(&mut self, sid: &str) -> Option<Arc<str>> {
+        let sid = sid.trim();
+        if sid.is_empty() {
+            return None;
+        }
         if let Some(cached) = self.users.get(sid) {
-            return cached.to_string();
+            return (!cached.is_empty()).then(|| cached.clone());
         }
         let resolved = account::account_name(sid);
+        let cleaned = clean_inline(&resolved, MAX_VALUE_CHARS);
+        let shared: Arc<str> = Arc::from(cleaned.as_str());
         if self.users.len() < MAX_USERS {
-            self.users.insert(sid.to_owned(), Arc::from(resolved.as_str()));
+            self.users.insert(sid.to_owned(), shared.clone());
         }
-        resolved
+        (!shared.is_empty()).then_some(shared)
+    }
+
+    fn resolve_user(&mut self, sid: &str) -> String {
+        self.resolve_user_arc(sid).map_or_else(String::new, |s| s.to_string())
+    }
+
+    fn build_more(&mut self, raw: RawMore, keywords_raw: u64) -> Box<MoreFields> {
+        let task_name = raw.task_name.map(|s| clean_inline(&s, MAX_VALUE_CHARS)).filter(|s| !s.is_empty());
+        let opcode_name =
+            raw.opcode_name.map(|s| clean_inline(&s, MAX_VALUE_CHARS)).filter(|s| !s.is_empty());
+        let keyword_names: Vec<String> = raw
+            .keyword_names
+            .into_iter()
+            .map(|s| clean_inline(&s, MAX_VALUE_CHARS))
+            .filter(|s| !s.is_empty())
+            .collect();
+
+        let task = format_task(task_name.as_deref(), raw.task).map(|s| self.intern_text(s));
+        let opcode = format_opcode(opcode_name.as_deref(), raw.opcode).map(|s| self.intern_text(s));
+        let keywords = format_keywords(&keyword_names, Some(keywords_raw)).map(|s| self.intern_text(s));
+        let user = raw.user_sid.as_deref().and_then(|sid| self.resolve_user_arc(sid));
+
+        let channel =
+            raw.channel.map(|s| clean_inline(&s, MAX_VALUE_CHARS)).filter(|s| !s.is_empty()).or_else(|| {
+                self.open_log.as_ref().map(|l| clean_inline(&l.0, MAX_VALUE_CHARS)).filter(|s| !s.is_empty())
+            });
+        let log = channel.map(|s| self.intern_text(s));
+        let computer = raw
+            .computer
+            .map(|s| clean_inline(&s, MAX_VALUE_CHARS))
+            .filter(|s| !s.is_empty())
+            .map(|s| self.intern_text(s));
+        let event_source_name = raw
+            .event_source_name
+            .map(|s| clean_inline(&s, MAX_VALUE_CHARS))
+            .filter(|s| !s.is_empty())
+            .map(|s| self.intern_text(s));
+
+        Box::new(MoreFields {
+            keywords,
+            task,
+            user,
+            opcode,
+            log,
+            computer,
+            process_id: raw.process_id,
+            thread_id: raw.thread_id,
+            processor_id: raw.processor_id,
+            session_id: raw.session_id,
+            kernel_time: raw.kernel_time,
+            user_time: raw.user_time,
+            processor_time: raw.processor_time,
+            correlation_id: raw.activity_id,
+            relative_correlation_id: raw.related_activity_id,
+            event_source_name,
+        })
     }
 }
 
@@ -62,11 +144,16 @@ impl LogSource for WindowsLogs {
     }
 
     fn open(&mut self, log: &LogName, kind: LogKind) -> Result<(), SourceError> {
+        self.open_more(log, kind, false)
+    }
+
+    fn open_more(&mut self, log: &LogName, kind: LogKind, more: bool) -> Result<(), SourceError> {
         self.open_log = None;
         self.channel = None;
         self.sources.clear();
         self.users.clear();
-        self.channel = Some(Channel::open(&log.0, kind)?);
+        self.texts.clear();
+        self.channel = Some(Channel::open(&log.0, kind, more)?);
         self.open_log = Some(log.clone());
         Ok(())
     }
@@ -80,7 +167,8 @@ impl LogSource for WindowsLogs {
                 unreadable += 1;
                 continue;
             };
-            let source = self.intern(item.source);
+            let source = self.intern(clean_inline(&item.source, MAX_VALUE_CHARS));
+            let more = item.more.map(|more| self.build_more(*more, item.keywords));
             lines.push(EventLine {
                 number: item.number,
                 time,
@@ -88,6 +176,7 @@ impl LogSource for WindowsLogs {
                 level: Level::from_raw(item.level, item.keywords),
                 source,
                 id: item.id,
+                more,
             });
         }
         Ok(Block { lines, unreadable, is_end: raw.is_end })
@@ -266,5 +355,45 @@ mod tests {
         let unknown = LogName("rsvc-there-is-no-such-log".into());
         assert!(logs.info(&unknown).is_err());
         assert!(logs.open(&unknown, LogKind::Operational).is_err());
+    }
+
+    #[test]
+    fn system_extra_values_match_full_events() {
+        use rsvc_core::event_view::{self, EventColumn};
+
+        let mut logs = WindowsLogs::default();
+        let system = LogName("System".into());
+        let info = logs.info(&system).unwrap();
+        logs.open_more(&system, info.kind, true).unwrap();
+        let block = logs.next(50).unwrap();
+        assert!(!block.lines.is_empty());
+        assert!(block.lines.iter().all(|line| line.more.is_some()));
+
+        let numbers: Vec<u64> = block.lines.iter().map(|line| line.number).collect();
+        let full = logs.events(&numbers).unwrap();
+        assert_eq!(full.len(), block.lines.len());
+
+        let mut compared = 0usize;
+        for (line, (number, read)) in block.lines.iter().zip(&full) {
+            assert_eq!(*number, line.number);
+            let EventRead::Ready(event) = read else { continue };
+            compared += 1;
+            let fields = event.fields();
+            for col in EventColumn::ALL.into_iter().filter(|c| c.needs_more()) {
+                let from_line = event_view::value(line, col);
+                let from_full = fields
+                    .iter()
+                    .find(|(label, _)| *label == col.label())
+                    .map_or("", |(_, val)| val.as_str());
+                assert_eq!(
+                    from_line.as_ref(),
+                    from_full,
+                    "record {number}, column {:?} ({})",
+                    col,
+                    col.label()
+                );
+            }
+        }
+        assert!(compared > 0, "expected at least one readable System event");
     }
 }

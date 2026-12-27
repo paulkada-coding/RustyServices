@@ -164,6 +164,7 @@ mod tests {
             processor_time: Field::Absent,
             activity_id: Field::Absent,
             related_activity_id: Field::Absent,
+            event_source_name: Field::Absent,
             version: Field::Absent,
             qualifiers: Field::Absent,
             sentence: Sentence::Text(format!("Event {number}.").into()),
