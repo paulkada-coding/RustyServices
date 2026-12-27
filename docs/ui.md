@@ -33,7 +33,7 @@ This is the complete design. The buttons open a preview, but in the normal versi
 - During a search the number of each tab says how many of its entries match. If the open tab has none, the list says how many are in
   another one.
 - **Startup apps** can be turned on and off. The status bar of their tab also says how many scheduled tasks start at sign-in: they are in the
-  other tab, and are not repeated here. "Open Startup apps in Windows Settings" is at the bottom of the details. Their
+  other tab, and are not repeated here. The icon at the end of the toolbar opens Startup apps in Windows Settings. Their
   filters are Automatic (on), Disabled (off) and File missing. [Their design](startup.md#the-tab) says the rest.
 - The filters are icons next to those of the view: one at a time, those of the open tab. Choosing the active one again removes it. The name
   of each and how many entries it has appear under the pointer, and a screen reader says them. With a filter on, the status bar says how many
@@ -47,15 +47,18 @@ This is the complete design. The buttons open a preview, but in the normal versi
 - **The actions of an entry** are icons at the top of the details: start, stop and restart for a service; run, stop,
   enable or disable, delete and edit for a task; turn on or off, and open the folder of the file, for a startup app. Each stays in its place, and is switched off while it is not possible. Then come the start type, with
   its present value, and the properties. The name of each appears under the pointer, and a screen reader says it.
+- **The details are in boxes**, one for each subject, with the name of a thing on the left and its value on the right; a long value goes
+  under its name. At the top are the name, the state as a symbol and a word, the actions and the description.
+  [Recorded by Windows](events.md#what-the-details-say) is after the first box.
 - **Details** list what an entry needs and what needs it, with the state of each, every trigger in words, what a task does, what
   Windows does if a service fails, who made it and the file that says so.
-- **"Recorded by Windows"**, first in the details of services and tasks, says what went wrong, how many times, since when, and why.
+- **"Recorded by Windows"**, after the first box of the details of services and tasks, says what went wrong, how many times, since when, and why.
   "Not known" and "no problem" are two different answers ([all the cases](events.md#what-the-details-say)). "Open Event Viewer" is under it.
 - **Memory and CPU** are those of the process. If it hosts several services the number has a star, and the details name the others.
   CPU is a percentage of the whole PC, like in Task Manager.
 - **Clicking a column** sorts by it; again, reverses the order. Numbers start from the largest.
 - **The Windows tool** of the open tab is opened by the last icon of the toolbar, after "Refresh": Services, Task Scheduler or Startup apps
-  in Settings. The same is written out at the bottom of the details.
+  in Settings.
 - **"Settings"** opens a dialog with one box for each subject, so that later ones have their place. "Windows tools" has the switches "Open in
   place of Windows Services" and "Open in place of Windows Task Scheduler": they show how things are, ask for permission, and when one cannot
   be used it says why under its name. While they are on, `services.msc` opens the app on the services and `taskschd.msc` on the tasks; the

@@ -51,6 +51,14 @@ pub const COLUMN_NEXT_RUN: &str = "Next run";
 pub const COLUMN_WHO: &str = "For";
 pub const COLUMN_MADE_BY: &str = "Made by";
 
+pub const BOX_STATUS: &str = "Status";
+pub const BOX_DEPENDENCIES: &str = "Dependencies";
+pub const BOX_PROGRAM: &str = "Program";
+pub const BOX_SCHEDULE: &str = "Schedule";
+pub const BOX_ACTION: &str = "Action";
+pub const BOX_ABOUT: &str = "About";
+pub const BOX_STARTUP: &str = "Startup";
+pub const BOX_OTHER: &str = "Other";
 pub const FIELD_STARTS: &str = "Starts";
 pub const FIELD_STATE: &str = "Why";
 pub const FIELD_OFF_SINCE: &str = "Off since";
