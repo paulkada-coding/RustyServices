@@ -180,13 +180,30 @@ For the tab, with PowerShell, which adds its own cost:
 | What | Result |
 |---|---|
 | Logs that a normal user can list, and open | 430, all of them: 73 administrative and 357 operational. 129 hold events, 143,486 in all, 175 MB |
-| Logs that Windows refuses even to describe | 50, `Security` among them |
+| Logs whose events Windows refuses | 50, `Security` among them, and 32 analytic or debug ones. Their settings can be read |
 | List of the logs, with their settings | 1.7 s |
 | Sources of events | 1,165, in 10.8 s: to be read only when the filter needs them |
 | Reading 500 events | 6-26 ms |
 | Their sentences | 800-1,100 ms the first time, 400-800 ms the second. 21 of 1,500 have none, because the source is not installed any more |
 | Errors of the last 7 days in all the administrative logs that hold events | 927 in 17 logs, 187 ms |
 | Custom views and subscriptions on this PC | None. The service of the subscriptions is stopped |
+
+The same in Rust (debug build, `rsvc-probe --logs`), 2026-12-26:
+
+| What | Result |
+|---|---|
+| Names of all the logs, 1,197 with the analytic and debug ones | 45 ms |
+| Whether they are on, how many events, how large | 1.4 s |
+| First 50 lines of a log, without sentences | 1-2 ms |
+| Their sentences | 33-350 ms the first time, 12-17 ms once their sources are open |
+| Every line of the largest log (26,336 events, 20 MB) | 0.6 s, less than 3 MB of memory. As XML it would be 2.9 s and 27 MB |
+| One event by its number | 6-30 ms: Windows goes through the log. To a position: 1 ms |
+| Sentences of the last 100 events of every log, 9,741 of 145 sources | 5.1 s. 254 have none; the longest has 28,477 letters |
+| A filter on `System` | 30-140 ms |
+| Conditions in one question | At most 23: with 24 Windows says that it is not valid. More need several `Select` |
+| Said by Windows that there are new events | About 2 s, without asking. The signal has to be on at the start, or it never comes |
+| Number of events, compared with `Get-WinEvent -ListLog` | The same in 355 logs; none different |
+| Analytic and debug logs | Only from the oldest; the other way is "not supported" |
 
 What a normal user, without administrator rights, can do according to the permissions of each log and to the reads done:
 
@@ -240,21 +257,23 @@ a limit that the user can raise.
 
 ## What the Event Viewer does
 
-The complete list, and with it the history of the Task Scheduler. **Everything is offered**. "Part" says [when](#parts). It comes from the documentation and from the use of
-the console: that nothing is missing [has to be checked](#to-be-verified) next to it.
+The complete list, and with it the history of the Task Scheduler. **Everything is offered**. "Part" says [when](#parts). It comes from the documentation, from the use of
+the console and from the texts inside its libraries (`EventViewer.resources.dll` and `MIGUIControls.resources.dll`).
 
 | The Windows tools | Here | Part |
 |---|---|---|
 | **Reading** | | |
 | Why a service or a task failed, by hand among all the events | In its details, grouped by reason and in words. Windows does not have it | 1 (done) |
-| Lists the events of a log, with columns to choose, order and groups | Page "Logs" | 2 |
+| Lists the events of a log, with columns to choose, move and put back, order and groups, all opened or closed at once | Page "Logs" | 2 |
+| Properties of a log: full name, file, size, dates, whether it is on | The same, only to read; changing them is part 4 | 2 |
+| Pause and resume the reading of a long log | Yes | 2 |
 | Shows one event: sentence, fields, values, XML; goes to the previous and the next | Under the list | 2 |
-| Copies an event, as text or as a table | Yes | 2 |
+| Copies one event or several, as text or as a table | Yes | 2 |
 | Filter by every field, or written as XML; find | Yes | 2 |
 | Analytic and debug logs, hidden until asked | Yes. Windows wants them turned off to be read in order: it says so | 2 |
 | Refresh, and "new events available" | Yes | 2 |
 | History of a task, with every step, also of the runs that went well | Page "Views", from the details of the task | 2 |
-| "Event Log Online Help" | Opens the browser of the user, only when pressed, and says what it sends: source, number and version of Windows | 2 |
+| "Event Log Online Help" | Opens the browser of the user, only when pressed, and says what it sends: source, number and version of Windows. The address of Windows only leads to the general support site today, so there is also a search on Microsoft Learn | 2 |
 | Custom views: create, edit, copy, delete, folders, import and export | Yes. The files are those of Windows, in both directions | 3 |
 | "Administrative Events" | "Problems of this PC" | 3 |
 | Summary of the PC, sizes of the logs, places seen last | Page "Summary" | 3 |
@@ -341,7 +360,7 @@ The first table is about the part that is written; the second about the others.
 
 | Threat, in the other parts | Measure |
 |---|---|
-| The sentence of any source is in a library named in the registry | Only administrators can register one. Windows reads the text from it and does not run it ([to be verified](#to-be-verified)). In the tab every source is allowed, as in Windows; in the details still only the two above |
+| The sentence of any source is in a library named in the registry | Only administrators can register one. Windows reads the text from it and does not run it: after 9,741 sentences of 145 sources no library had been loaded as a program. In the tab every source is allowed, as in Windows; in the details still only the two above |
 | A saved log made by others, to deceive or to break who opens it | It is opened by the app, with the rights of the user and never by the helper. The list says that it is a file and from which PC. The same limits for the texts |
 | A program that controls the app clears the logs, or turns them off, to hide what it did | A yes in the window of the helper, always, and a copy where only administrators can write |
 | It asks the helper to read `Security` | Only after the user pressed the button, while the helper is running. What it can see then is in the [risks of the unlock](security.md#unlocked) |
@@ -438,9 +457,8 @@ Learned from them, on Windows Server 2025 and Windows 11 for ARM:
 | Do 129, 322 to 332 and the others of the table of the tasks that the tests do not cause correspond to what Windows really writes? | 1 |
 | Does 7022 hold the name of the service in the binary part? | 1 |
 | Can a normal user really write in the history of the tasks? | 1 |
-| Is there anything in the console, also in its menus and in the right button, that is not in the complete list? | 2 |
+| The texts of the console also name "Delete Selected Events", "Clear Events In This Custom View", "Log Security" and "Add Application View". Are they really in its menus, or left from an old version? To be looked at next to it | 2 |
 | Does Windows read a saved log inside the app or inside its own service? It changes who is at risk from a file made on purpose | 3 |
-| Does asking for a sentence ever run code of the library of the source? | 2 |
 | In which format does the console keep its views, and does it see one added by others? | 3 |
 | Does a smaller size lose events at once, or only when the log is cleared? | 4 |
 | Can the copy be made while clearing an analytic or debug log? | 4 |

@@ -118,6 +118,10 @@ says so.
 | 121 | 2026-12-26 | `Security`, and the other logs that Windows refuses to a normal user, are read after the button "Show with administrator rights" | Confirmed by the user. As for the [firewall](network.md#choices) (137) |
 | 122 | 2026-12-26 | In the tab the events have the sentences of Windows, in the details those of the app | Confirmed by the user. There the user looks for the event as Windows wrote it. It is also what is found online |
 | 123 | 2026-12-26 | M7 is done after the fifth part of M6; subscriptions and other PCs, the last two parts of M6, after M7 | Confirmed by the user. Subscriptions and other PCs are useful to few people and need two virtual machines. Until then M6 is not called finished |
+| 124 | 2026-12-27 | "Event Log Online Help" opens the address that Windows uses, and next to it there is "Search on Microsoft Learn". Both only when pressed, saying first what they send | Confirmed by the user. The address of Windows today only leads to the general support site, but what Windows offers stays |
+| 125 | 2026-12-27 | The lines of a log are read in blocks up to 100,000, without their sentences. Then the app says so and offers to go on. Order, groups and find work on what was read | Confirmed by the user. 26,336 lines take 0.6 s and less than 3 MB: a normal log is read whole, and a huge one does not fill the memory |
+| 126 | 2026-12-27 | The tab has a reader of its own, with its thread and its messages, apart from the snapshots of the services and tasks | A slow log stops nothing else, and thousands of lines are not copied at every refresh of the services |
+| 127 | 2026-12-27 | The second part of M6 also has the properties of a log (read-only), the choice and copy of several events, pause, every column, all groups open or closed, one event in a larger window | Confirmed by the user. They are in the texts of the Event Viewer and were missing from the list |
 
 ## Open questions
 

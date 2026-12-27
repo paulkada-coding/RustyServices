@@ -7,12 +7,13 @@
 //!
 //! With `--entries`, `--plans`, `--processes` or `--origins` it prints instead what the app would show, for `tools/compare.ps1`.
 //! With `--startup` it measures only the programs that start at sign-in, and prints them. With `--events`, what Windows recorded
-//! about each service and task.
+//! about each service and task. With `--logs`, what the tab of the logs costs.
 
 #![allow(unsafe_code)] // it exists to call Windows directly
 
 mod entries;
 mod events;
+mod logs;
 mod origins;
 mod scheduler;
 mod services;
@@ -112,6 +113,14 @@ fn main() -> windows::core::Result<()> {
     }
     if std::env::args().any(|argument| argument == "--events") {
         events::measure();
+        return Ok(());
+    }
+    if arguments.first().is_some_and(|argument| argument == "--logs") {
+        match arguments.get(1).map(String::as_str) {
+            Some("count") => logs::print_counts(),
+            Some("wait") => logs::wait_for_new_ones(),
+            _ => logs::measure(),
+        }
         return Ok(());
     }
     services::measure()?;
