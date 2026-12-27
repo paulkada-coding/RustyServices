@@ -31,6 +31,7 @@ services, here every change shows its effects first and can be undone.
 | [Startup apps](docs/startup.md) | The third tab: what it reads, how it turns the entries on and off, and what is not tested |
 | [Why it failed](docs/events.md) | What Windows recorded about a service or a task: what it reads, what it says, and what is not tested |
 | [Who uses the network](docs/network.md) | Design: the ports, the connections and the firewall, in a tab and in the details of a service |
+| [The registry](docs/registry.md) | Design: what `regedit` does, in a tab, with preview and undo |
 | [Distribution](docs/distribution.md) | Installer and code signing |
 | [Security](docs/security.md) | Elevation, helper process, protected services |
 | [Windows APIs](docs/windows-apis.md) | APIs used, measured costs, known pitfalls |

@@ -118,6 +118,7 @@ says so.
 | 121 | 2026-12-26 | `Security`, and the other logs that Windows refuses to a normal user, are read after the button "Show with administrator rights" | Confirmed by the user. As for the [firewall](network.md#choices) (137) |
 | 122 | 2026-12-26 | In the tab the events have the sentences of Windows, in the details those of the app | Confirmed by the user. There the user looks for the event as Windows wrote it. It is also what is found online |
 | 123 | 2026-12-26 | M7 is done after the fifth part of M6; subscriptions and other PCs, the last two parts of M6, after M7 | Confirmed by the user. Subscriptions and other PCs are useful to few people and need two virtual machines. Until then M6 is not called finished |
+| 180 | 2026-12-27 | The registry editor enters the app, with at least everything that `regedit` does, after M8 and in parts that first only read ([design](registry.md)). It changes 86 for the registry; disks stay out | Asked by the user. What starts by itself, and how, is written there, and `regedit` has neither a preview nor an undo |
 
 ## Open questions
 

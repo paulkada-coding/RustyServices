@@ -62,6 +62,10 @@ the PC as it is now, and executes only if the request is identical. Then it read
 For the same reason some properties of a service cannot be changed from here. A command to run when it fails would be a way to run any
 program with full rights: an existing one can be kept or removed, never written.
 
+**The registry is going to be the exception.** The editor of [M9](registry.md), only designed, is by its nature "write this registry value". Its commands will not
+count on the app at all: a yes in the window of the helper for each change, also when unlocked ([why, and the threats](registry.md#the-helper-and-the-closed-list)).
+Until then what is written above holds without exceptions.
+
 ### Unlocked
 
 "Standard" in the status bar gives the permission once, for all the changes until the user locks or closes the app. The app itself still

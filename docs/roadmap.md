@@ -69,6 +69,7 @@ Windows one offers**, reading included ([decisions](decisions.md) 92 to 95, 117)
 | M6 | Event Viewer, and the history in the Task Scheduler | Every log: turn it on and off, its size, its file and what happens when it is full, save it, clear it; start a task when an event happens; views and subscriptions |
 | M7 | Windows Defender Firewall with Advanced Security, and the ports in Resource Monitor | Turn a rule on and off, create, edit and delete it; turn the firewall on and off for each kind of network |
 | M8 | Device Manager | Turn a device on and off, update its driver, go back to the previous one, uninstall it |
+| M9 | Registry Editor | Create, edit, rename and delete keys and values; import; permissions, owner and auditing; hives |
 
 Before the code, each has a design like that of the [startup apps](startup.md), which starts from the complete list of what the Windows tool can
 do, says what is offered and why the rest is not, and adds its threats to the [security](security.md) rules. As for every change, the tests are in a
@@ -132,6 +133,20 @@ are no longer there.
 **Done when** the list is the same as those of Device Manager and `driverquery` on the test PCs and, in a virtual machine, every change in the
 table and its undo work, also after a restart.
 
+## M9: The registry
+
+What `regedit` does, in a tab, asked by the user on 2026-12-27 ([decision 180](decisions.md)). The [design](registry.md) and the measurements are done; the code is
+not written, and starts when the user agrees with the [choices](registry.md#choices). In seven [parts](registry.md#parts): the first two only read, and may come before M7 and M8.
+
+- Nothing is read before the tab is opened, and the keys inside a key only when it is opened: here there are 400,000, and one has 26,750.
+- A key that Windows refuses is shown as such, never as empty.
+- Each change has a preview and a copy of what was there. A key is not deleted if it cannot be copied, unless the user accepts that there is no undo.
+- Who can write any value with administrator rights controls the PC. So the helper asks for a yes for every change outside the part of the user, also when unlocked.
+
+**Done when** names, kinds and data are the same as those of `regedit`, a file exported by one is read by the other and, in a virtual machine, every change and
+its undo give the same registry as `regedit`, no request is executed without the yes, and each line of the [complete list](registry.md#what-regedit-does) has been
+tried next to it.
+
 ## Later, if useful
 
 More kinds of starts and several actions for a task, comparison between two moments ("what was added since yesterday?"), translations,
@@ -139,5 +154,5 @@ ARM64.
 
 ## Left out
 
-Disks, registry editor, certificates, users and policies: they do not help to understand what starts by itself, what it does or why it failed (the
-rule is among the [decisions](decisions.md)).
+Disks, certificates, users and policies: they do not help to understand what starts by itself, what it does or why it failed (the
+rule is among the [decisions](decisions.md)). The registry editor was here too, until the user asked for it ([M9](#m9-the-registry)).
