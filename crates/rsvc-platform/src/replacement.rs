@@ -267,6 +267,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(on_github), ignore = "it writes in the registry")]
     fn on_and_off_again_leaves_everything_as_before() {
         let scratch = Scratch::new("on-off");
         let key = &scratch.1;
@@ -286,6 +287,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(on_github), ignore = "it writes in the registry")]
     fn a_choice_of_others_is_not_touched() {
         let scratch = Scratch::new("others");
         let key = &scratch.1;
@@ -299,6 +301,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(on_github), ignore = "it writes in the registry")]
     fn a_copy_that_is_not_installed_can_only_replace_less() {
         let scratch = Scratch::new("copy");
         let key = &scratch.1;
@@ -316,6 +319,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(on_github), ignore = "it writes in the registry")]
     fn a_launcher_that_was_moved_can_still_be_turned_off() {
         let scratch = Scratch::new("moved");
         let key = &scratch.1;
