@@ -6,10 +6,12 @@ use rsvc_core::{model::Snapshot, source::Problem};
 use rsvc_engine::{
     Engine, Request, Router, Sources, Timing,
     history::HistoryFile,
+    registry::{Answer as RegistryAnswer, Ask as RegistryAsk, Reader},
     updates::{self, Ask, Rhythm, UpdateSource, Updates},
 };
 use rsvc_platform::{
     helper::Helper,
+    registry::WindowsRegistry,
     replacement::{self, Consoles, Replacement},
     update::{self, WindowsUpdates},
 };
@@ -28,6 +30,9 @@ pub struct Link {
     pub snapshots: Receiver<Snapshot>,
     /// Never waits.
     pub send: Rc<dyn Fn(Request)>,
+    pub registry_answers: Receiver<RegistryAnswer>,
+    /// Never waits.
+    pub ask_registry: Rc<dyn Fn(RegistryAsk)>,
     /// Otherwise the changes can only be previewed.
     pub can_change: bool,
     pub replace: Replace,
@@ -117,9 +122,16 @@ impl Link {
             // It fails only when the window is already closed.
             let _ = sender.try_send(snapshot);
         });
+        let (registry_sender, registry_answers) = async_channel::unbounded();
+        let reader = Reader::start(Box::new(|| Box::new(WindowsRegistry)), move |answer| {
+            // It fails only when the window is already closed.
+            let _ = registry_sender.try_send(answer);
+        });
         Self {
             snapshots,
             send: Rc::new(move |request| engine.send(request)),
+            registry_answers,
+            ask_registry: Rc::new(move |ask| reader.ask(ask)),
             can_change: cfg!(feature = "changes"),
             replace: Arc::new(|wanted| wanted.map_or_else(replacement::read, replacement::ask)),
             updates: update::is_possible().then(UpdateLink::to_windows),

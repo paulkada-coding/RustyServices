@@ -13,7 +13,7 @@ use windows::{
         System::{
             Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
             Environment::GetCommandLineW,
-            SystemInformation::GetSystemDirectoryW,
+            SystemInformation::{GetSystemDirectoryW, GetWindowsDirectoryW},
         },
         UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
     },
@@ -21,6 +21,7 @@ use windows::{
 };
 
 const EVENT_VIEWER: &str = "eventvwr.msc";
+const REGISTRY_EDITOR: &str = "regedit.exe";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Console {
@@ -91,6 +92,12 @@ pub fn open_event_viewer() -> Result<(), Problem> {
     start_mmc(&HSTRING::from(format!("\"{}\"", file.display())))
 }
 
+/// Opens Registry Editor from the Windows folder. As for [`open`], never from the UI thread.
+pub fn open_registry_editor() -> Result<(), Problem> {
+    let file = windows_directory()?.join(REGISTRY_EDITOR);
+    execute(&HSTRING::from(file.as_path()), &HSTRING::new())
+}
+
 /// Opens the page of the startup apps. As for [`open`], never from the UI thread.
 pub fn open_startup_settings() -> Result<(), Problem> {
     execute(&HSTRING::from("ms-settings:startupapps"), &HSTRING::new())
@@ -124,6 +131,16 @@ fn system_directory() -> Result<PathBuf, Problem> {
     }
 }
 
+fn windows_directory() -> Result<PathBuf, Problem> {
+    let mut buffer = [0u16; MAX_PATH as usize];
+    // SAFETY: the buffer is valid, and its length is passed with it.
+    let length = unsafe { GetWindowsDirectoryW(Some(&mut buffer)) } as usize;
+    match buffer.get(..length) {
+        Some(path) if length > 0 => Ok(OsString::from_wide(path).into()),
+        _ => Err(problem(unsafe { GetLastError() }.0)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -134,6 +151,7 @@ mod tests {
         for file in ["mmc.exe", Console::Services.file(), Console::TaskScheduler.file(), EVENT_VIEWER] {
             assert!(system.join(file).is_file(), "{file}");
         }
+        assert!(windows_directory().unwrap().join(REGISTRY_EDITOR).is_file(), "{REGISTRY_EDITOR}");
     }
 
     #[test]

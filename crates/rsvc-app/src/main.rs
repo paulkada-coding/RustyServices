@@ -12,6 +12,7 @@ mod look;
 mod preview;
 mod properties;
 mod records;
+mod registry;
 mod status_bar;
 mod table;
 mod text;
@@ -77,7 +78,7 @@ fn main() {
         };
         gpui_kit::open_window(options, cx, move |window, cx| {
             let view = cx.new(|cx| MainWindow::new(link, window, cx));
-            view.update(cx, |view, cx| view.show_kind(show, cx));
+            view.update(cx, |view, cx| view.show_kind(show, window, cx));
             if let Some(instance) = instance {
                 come_forward_when_asked(instance, view.downgrade(), window, cx);
             }
@@ -124,7 +125,7 @@ fn come_forward_when_asked(instance: Instance, view: WeakEntity<MainWindow>, win
             while let Ok(show) = requests.recv().await {
                 let is_shown = cx.update(|window, cx| {
                     window.activate_window();
-                    view.update(cx, |view, cx| view.show_kind(show, cx)).is_ok()
+                    view.update(cx, |view, cx| view.show_kind(show, window, cx)).is_ok()
                 });
                 if !is_shown.unwrap_or(false) {
                     break;

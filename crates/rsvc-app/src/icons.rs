@@ -22,14 +22,19 @@ icon_assets!(
     [
         Activity,
         AppWindow,
+        ArrowLeft,
+        ArrowRight,
         CalendarClock,
         CircleCheck,
+        Database,
         Hand,
         FileX,
         FolderOpen,
         KeyRound,
+        Link,
         List,
         ListTree,
+        Lock,
         LogIn,
         Monitor,
         Pencil,
@@ -63,14 +68,21 @@ impl AssetSource for Assets {
     }
 }
 
+pub const BACK: IconName = IconName::ArrowLeft;
 pub const COPY: IconName = IconName::Copy;
 pub const DELETE: IconName = IconName::Trash;
 pub const EDIT: IconName = IconName::Pencil;
+pub const FORWARD: IconName = IconName::ArrowRight;
 pub const HISTORY: IconName = IconName::RotateCcwClock;
 pub const FOLDER: IconName = IconName::FolderOpen;
+pub const LINK: IconName = IconName::Link;
+pub const LOCK: IconName = IconName::Lock;
 pub const NEW: IconName = IconName::Plus;
 pub const OPEN_OUTSIDE: IconName = IconName::ExternalLink;
 pub const PROPERTIES: IconName = IconName::SlidersHorizontal;
+pub const REGISTRY: IconName = IconName::Database;
+pub const REGISTRY_KEY: IconName = IconName::Folder;
+pub const REGISTRY_KEY_OPEN: IconName = IconName::FolderOpen;
 
 /// The four squares of Windows 11, crossed out. No collection of icons has it.
 pub fn hide_windows() -> Icon {
@@ -183,7 +195,23 @@ mod tests {
     /// One that is not in the program would leave an empty place, without any error.
     #[test]
     fn every_icon_is_in_the_program() {
-        let mut icons = vec![COPY, DELETE, EDIT, FOLDER, HISTORY, NEW, OPEN_OUTSIDE, PROPERTIES];
+        let mut icons = vec![
+            BACK,
+            COPY,
+            DELETE,
+            EDIT,
+            FOLDER,
+            FORWARD,
+            HISTORY,
+            LINK,
+            LOCK,
+            NEW,
+            OPEN_OUTSIDE,
+            PROPERTIES,
+            REGISTRY,
+            REGISTRY_KEY,
+            REGISTRY_KEY_OPEN,
+        ];
         icons.extend(EntryKind::ALL.map(kind));
         icons.extend(Section::ALL.map(section));
         icons.extend(View::ALL.map(view));
