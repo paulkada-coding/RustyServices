@@ -1,7 +1,7 @@
 # Distribution
 
 **Status:** the installer passes its [test](https://github.com/paulkada-coding/RustyServices/actions/runs/51608269990) on Windows Server 2025 (2026-12-24, 7.6 MB). It has
-not been tried by hand with its pages; silently it installs on Windows 11 too. Nothing is published yet: the first release will be 0.1.0, without a certificate.
+not been tried by hand with its pages; silently it installs on Windows 11 too. The first release is 0.1.1, without a certificate.
 How a version is published, and how the app updates itself, is in [Updates](updates.md).
 
 ## Installer
