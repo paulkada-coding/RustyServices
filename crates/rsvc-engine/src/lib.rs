@@ -14,12 +14,14 @@
 
 mod changes;
 pub mod history;
+pub mod logs;
 mod plan;
 mod records;
 mod router;
 #[cfg(test)]
 mod tests;
 
+pub use logs::{LogReader, LogRequest, LogUpdate, Reading};
 pub use router::Router;
 
 use plan::{

@@ -1,0 +1,482 @@
+//! Logs of Windows, their tree, their events and the trait to read them. No Windows code: everything here is
+//! tested on invented data.
+
+use crate::{
+    events::{MAX_SENTENCE, clean},
+    model::Loadable,
+    source::{Problem, SourceError},
+    text::fold,
+    time::LocalTime,
+};
+use std::{borrow::Cow, cmp::Ordering, collections::HashMap, fmt, sync::Arc};
+
+/// Keyword bits written by Windows on audit events.
+pub const AUDIT_SUCCESS: u64 = 0x0020_0000_0000_0000;
+pub const AUDIT_FAILURE: u64 = 0x0010_0000_0000_0000;
+
+/// The main logs of Windows, shown first and in this order.
+const WINDOWS_LOGS: [&str; 5] = ["Application", "Security", "Setup", "System", "ForwardedEvents"];
+
+pub const WINDOWS_FOLDER: &str = "Windows logs";
+pub const APPS_FOLDER: &str = "Applications and services";
+
+/// The full channel name as Windows knows it, such as `System` or `Microsoft-Windows-TaskScheduler/Operational`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct LogName(pub Arc<str>);
+
+impl fmt::Display for LogName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LogKind {
+    Admin,
+    Operational,
+    Analytic,
+    Debug,
+}
+
+impl LogKind {
+    /// Analytic and debug logs are hidden until asked and can only be read from the oldest event.
+    pub fn is_direct(self) -> bool {
+        matches!(self, Self::Analytic | Self::Debug)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LogInfo {
+    pub kind: LogKind,
+    pub is_on: bool,
+    /// `Denied` where Windows refuses to open the log.
+    pub events: Loadable<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Log {
+    pub name: LogName,
+    pub info: Loadable<LogInfo>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Level {
+    Critical,
+    Error,
+    Warning,
+    Information,
+    Verbose,
+    AuditSuccess,
+    AuditFailure,
+    Other(u8),
+}
+
+impl Level {
+    pub fn from_raw(level: u8, keywords: u64) -> Self {
+        if keywords & AUDIT_FAILURE != 0 {
+            return Self::AuditFailure;
+        }
+        if keywords & AUDIT_SUCCESS != 0 {
+            return Self::AuditSuccess;
+        }
+        match level {
+            1 => Self::Critical,
+            2 => Self::Error,
+            3 => Self::Warning,
+            0 | 4 => Self::Information,
+            5 => Self::Verbose,
+            other => Self::Other(other),
+        }
+    }
+
+    pub fn label(self) -> Cow<'static, str> {
+        match self {
+            Self::Critical => Cow::Borrowed("Critical"),
+            Self::Error => Cow::Borrowed("Error"),
+            Self::Warning => Cow::Borrowed("Warning"),
+            Self::Information => Cow::Borrowed("Information"),
+            Self::Verbose => Cow::Borrowed("Verbose"),
+            Self::AuditSuccess => Cow::Borrowed("Audit success"),
+            Self::AuditFailure => Cow::Borrowed("Audit failure"),
+            Self::Other(n) => Cow::Owned(format!("Level {n}")),
+        }
+    }
+
+    /// Goes next to the label, so that the level never depends on color alone. Avoids characters that Windows
+    /// draws as color emoji.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Self::Critical => "◆",
+            Self::Error => "✕",
+            Self::Warning => "▲",
+            Self::Information => "○",
+            Self::Verbose => "·",
+            Self::AuditSuccess => "✓",
+            Self::AuditFailure => "✕",
+            Self::Other(_) => "?",
+        }
+    }
+}
+
+/// One event in the list, without its sentence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EventLine {
+    pub number: u64,
+    pub time: LocalTime,
+    pub second: u8,
+    pub level: Level,
+    /// Shared across events of the same source.
+    pub source: Arc<str>,
+    pub id: u32,
+}
+
+/// Untrusted text of an event: one line, hidden characters replaced with `?`, at most 1,000 characters then `…`.
+pub fn clean_sentence(text: &str) -> Arc<str> {
+    clean(text, MAX_SENTENCE).into()
+}
+
+/// A folder or a log in the tree of logs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Node {
+    Folder { id: String, label: String, children: Vec<Node> },
+    Leaf { label: String, log: LogName },
+}
+
+/// Organizes logs into "Windows logs" and "Applications and services". No log is ever lost, unless it is an
+/// analytic or debug log and `show_direct` is false.
+pub fn tree(logs: &[Log], show_direct: bool) -> Vec<Node> {
+    let mut windows_buckets: [Vec<Node>; WINDOWS_LOGS.len()] = Default::default();
+    let mut apps = FolderBuilder::default();
+
+    for log in logs {
+        if !show_direct && log.info.ready().is_some_and(|info| info.kind.is_direct()) {
+            continue;
+        }
+        if let Some(ix) = WINDOWS_LOGS.iter().position(|known| log.name.0.eq_ignore_ascii_case(known)) {
+            windows_buckets[ix].push(Node::Leaf { label: log.name.0.to_string(), log: log.name.clone() });
+        } else {
+            let (folders, leaf) = split_path(&log.name.0);
+            apps.insert(&folders, leaf.to_owned(), log.name.clone());
+        }
+    }
+
+    let mut roots = Vec::new();
+    let windows: Vec<Node> = windows_buckets.into_iter().flatten().collect();
+    if !windows.is_empty() {
+        roots.push(Node::Folder {
+            id: WINDOWS_FOLDER.into(),
+            label: WINDOWS_FOLDER.into(),
+            children: windows,
+        });
+    }
+    let app_children = apps.build(APPS_FOLDER);
+    if !app_children.is_empty() {
+        roots.push(Node::Folder {
+            id: APPS_FOLDER.into(),
+            label: APPS_FOLDER.into(),
+            children: app_children,
+        });
+    }
+    roots
+}
+
+fn strip_prefix_ci<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = text.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix).then(|| &text[prefix.len()..])
+}
+
+/// Splits a log name under "Applications and services" into its folder segments and its leaf label.
+fn split_path(name: &str) -> (Vec<&str>, &str) {
+    let mut parts = name.split('/');
+    let first = parts.next().unwrap_or("");
+    let rest: Vec<&str> = parts.collect();
+    if rest.is_empty() {
+        if let Some(leaf) = strip_prefix_ci(first, "Microsoft-Windows-").filter(|s| !s.is_empty()) {
+            return (vec!["Microsoft", "Windows"], leaf);
+        }
+        if let Some(leaf) = strip_prefix_ci(first, "Microsoft-").filter(|s| !s.is_empty()) {
+            return (vec!["Microsoft"], leaf);
+        }
+        return (Vec::new(), name);
+    }
+
+    let mut folders = Vec::new();
+    if let Some(tail) = strip_prefix_ci(first, "Microsoft-Windows-") {
+        folders.push("Microsoft");
+        folders.push("Windows");
+        if !tail.is_empty() {
+            folders.push(tail);
+        }
+    } else if let Some(tail) = strip_prefix_ci(first, "Microsoft-") {
+        folders.push("Microsoft");
+        if !tail.is_empty() {
+            folders.push(tail);
+        }
+    } else if !first.is_empty() {
+        folders.push(first);
+    }
+
+    let (leaf, middle) = rest.split_last().map_or(("", &[][..]), |(last, mid)| (*last, mid));
+    for part in middle {
+        if !part.is_empty() {
+            folders.push(part);
+        }
+    }
+    let label = if leaf.is_empty() { name } else { leaf };
+    (folders, label)
+}
+
+#[derive(Default)]
+struct FolderBuilder {
+    /// Keyed by folded name so sibling folders differing only in case merge into one.
+    folders: HashMap<String, (String, FolderBuilder)>,
+    leaves: Vec<(String, LogName)>,
+}
+
+impl FolderBuilder {
+    fn insert(&mut self, path: &[&str], label: String, log: LogName) {
+        let Some((first, rest)) = path.split_first() else {
+            self.leaves.push((label, log));
+            return;
+        };
+        let key = fold(first);
+        let (_, child) = self.folders.entry(key).or_insert_with(|| ((*first).to_owned(), Self::default()));
+        child.insert(rest, label, log);
+    }
+
+    fn build(mut self, parent_id: &str) -> Vec<Node> {
+        let mut folders: Vec<(String, FolderBuilder)> = self.folders.into_values().collect();
+        folders.sort_by(|(a, _), (b, _)| cmp_ci(a, b));
+        self.leaves.sort_by(|(a_label, a_log), (b_label, b_log)| {
+            cmp_ci(a_label, b_label).then_with(|| a_log.cmp(b_log))
+        });
+
+        let mut nodes = Vec::with_capacity(folders.len() + self.leaves.len());
+        for (label, child) in folders {
+            let id = format!("{parent_id}/{label}");
+            let children = child.build(&id);
+            nodes.push(Node::Folder { id, label, children });
+        }
+        for (label, log) in self.leaves {
+            nodes.push(Node::Leaf { label, log });
+        }
+        nodes
+    }
+}
+
+fn cmp_ci(a: &str, b: &str) -> Ordering {
+    fold(a).cmp(&fold(b)).then_with(|| a.cmp(b))
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Block {
+    pub lines: Vec<EventLine>,
+    pub unreadable: usize,
+    pub is_end: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Sentence {
+    Text(Arc<str>),
+    /// The source has no text for this event (not installed, or missing message).
+    Missing(Problem),
+    /// The event is no longer in the log.
+    Gone,
+}
+
+/// Used by one worker thread of the Event logs tab.
+pub trait LogSource {
+    fn names(&mut self) -> Result<Vec<LogName>, SourceError>;
+    fn info(&mut self, log: &LogName) -> Result<LogInfo, SourceError>;
+    /// Starts from the most recent (from the oldest for analytic and debug logs, which Windows gives only in
+    /// that order).
+    fn open(&mut self, log: &LogName, kind: LogKind) -> Result<(), SourceError>;
+    /// The next lines of the open log. Fewer than `count`: it is the end.
+    fn next(&mut self, count: usize) -> Result<Block, SourceError>;
+    /// In the order asked. Never fails as a whole for one event.
+    fn sentences(&mut self, numbers: &[u64]) -> Result<Vec<(u64, Sentence)>, SourceError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    fn log(name: &str, kind: LogKind) -> Log {
+        Log {
+            name: LogName(name.into()),
+            info: Loadable::Ready(LogInfo { kind, is_on: true, events: Loadable::Ready(1) }),
+        }
+    }
+
+    fn pending(name: &str) -> Log {
+        Log { name: LogName(name.into()), info: Loadable::Pending }
+    }
+
+    fn collect_leaves(nodes: &[Node], out: &mut Vec<LogName>) {
+        for node in nodes {
+            match node {
+                Node::Folder { children, .. } => collect_leaves(children, out),
+                Node::Leaf { log, .. } => out.push(log.clone()),
+            }
+        }
+    }
+
+    fn collect_folder_ids(nodes: &[Node], out: &mut Vec<String>) {
+        for node in nodes {
+            if let Node::Folder { id, children, .. } = node {
+                out.push(id.clone());
+                collect_folder_ids(children, out);
+            }
+        }
+    }
+
+    #[test]
+    fn levels_and_audit_keywords() {
+        let cases = [
+            (1, 0, Level::Critical, "Critical"),
+            (2, 0, Level::Error, "Error"),
+            (3, 0, Level::Warning, "Warning"),
+            (4, 0, Level::Information, "Information"),
+            (0, 0, Level::Information, "Information"),
+            (5, 0, Level::Verbose, "Verbose"),
+            (9, 0, Level::Other(9), "Level 9"),
+            (0, AUDIT_SUCCESS, Level::AuditSuccess, "Audit success"),
+            (4, AUDIT_FAILURE, Level::AuditFailure, "Audit failure"),
+            (0, AUDIT_SUCCESS | AUDIT_FAILURE, Level::AuditFailure, "Audit failure"),
+        ];
+        for (raw, keywords, expected, label) in cases {
+            let level = Level::from_raw(raw, keywords);
+            assert_eq!(level, expected);
+            assert_eq!(level.label(), label);
+            assert!(!level.symbol().is_empty());
+        }
+    }
+
+    #[test]
+    fn clean_sentence_replaces_hidden_and_cuts_long_text() {
+        assert_eq!(&*clean_sentence("  line1\r\nline2\t\u{202E}ok\u{0007}  "), "line1  line2 ?ok?");
+        let long = "a".repeat(1200);
+        let cleaned = clean_sentence(&long);
+        assert_eq!(cleaned.chars().count(), 1001);
+        assert!(cleaned.ends_with('…'));
+    }
+
+    #[test]
+    fn windows_logs_come_first_in_fixed_order() {
+        let logs = [
+            log("System", LogKind::Admin),
+            log("ForwardedEvents", LogKind::Operational),
+            log("Application", LogKind::Admin),
+            log("Setup", LogKind::Operational),
+        ];
+        let roots = tree(&logs, false);
+        let [Node::Folder { id, label, children }] = &roots[..] else { panic!("{roots:?}") };
+        assert_eq!((id.as_str(), label.as_str()), (WINDOWS_FOLDER, WINDOWS_FOLDER));
+        let names: Vec<&str> = children
+            .iter()
+            .map(|node| match node {
+                Node::Leaf { label, .. } => label.as_str(),
+                _ => panic!("expected leaf"),
+            })
+            .collect();
+        assert_eq!(names, ["Application", "Setup", "System", "ForwardedEvents"]);
+    }
+
+    #[test]
+    fn applications_and_services_paths_and_sorting() {
+        let logs = [
+            log("Microsoft-Windows-TaskScheduler/Operational", LogKind::Operational),
+            log("Microsoft-Windows-AppLocker", LogKind::Admin),
+            log("Microsoft-Office/Alerts", LogKind::Operational),
+            log("Zeta/Admin", LogKind::Admin),
+            log("alpha/Admin", LogKind::Admin),
+            log("Windows PowerShell", LogKind::Admin),
+            log("hardwareEvents", LogKind::Admin),
+        ];
+        let roots = tree(&logs, false);
+        let [Node::Folder { label, children, .. }] = &roots[..] else { panic!("{roots:?}") };
+        assert_eq!(label, APPS_FOLDER);
+        // Folders before leaves, ignoring case.
+        let top: Vec<(&str, bool)> = children
+            .iter()
+            .map(|node| match node {
+                Node::Folder { label, .. } => (label.as_str(), true),
+                Node::Leaf { label, .. } => (label.as_str(), false),
+            })
+            .collect();
+        assert_eq!(
+            top,
+            [
+                ("alpha", true),
+                ("Microsoft", true),
+                ("Zeta", true),
+                ("hardwareEvents", false),
+                ("Windows PowerShell", false),
+            ]
+        );
+        let Node::Folder { children: ms, .. } = &children[1] else { panic!() };
+        let ms_names: Vec<&str> = ms
+            .iter()
+            .map(|n| match n {
+                Node::Folder { label, .. } | Node::Leaf { label, .. } => label.as_str(),
+            })
+            .collect();
+        assert_eq!(ms_names, ["Office", "Windows"]);
+        let Node::Folder { children: win, .. } = &ms[1] else { panic!() };
+        assert!(matches!(&win[0], Node::Folder { label, .. } if label == "TaskScheduler"));
+        assert!(matches!(
+            &win[1],
+            Node::Leaf { label, log } if label == "AppLocker" && &*log.0 == "Microsoft-Windows-AppLocker"
+        ));
+    }
+
+    #[test]
+    fn analytic_and_debug_logs_only_when_asked() {
+        let logs = [
+            log("System", LogKind::Admin),
+            log("A/Operational", LogKind::Operational),
+            log("A/Analytic", LogKind::Analytic),
+            log("A/Debug", LogKind::Debug),
+            pending("B/Unknown"),
+        ];
+        let mut hidden = Vec::new();
+        collect_leaves(&tree(&logs, false), &mut hidden);
+        assert_eq!(hidden.len(), 3, "pending is kept, analytic and debug hidden: {hidden:?}");
+        assert!(!hidden.iter().any(|l| &*l.0 == "A/Analytic" || &*l.0 == "A/Debug"));
+
+        let mut shown = Vec::new();
+        collect_leaves(&tree(&logs, true), &mut shown);
+        assert_eq!(shown.len(), 5);
+    }
+
+    #[test]
+    fn odd_names_are_never_lost_and_folder_ids_are_unique() {
+        let odd = [
+            "a/b/c",
+            "Microsoft-Windows-",
+            "Microsoft-Windows-/Operational",
+            "Microsoft-",
+            "/",
+            "//",
+            "x//y",
+            "/leading",
+            "trailing/",
+            "",
+            "a/b",
+            "A/B/d",
+        ];
+        let logs: Vec<Log> = odd.iter().map(|name| log(name, LogKind::Operational)).collect();
+        let roots = tree(&logs, true);
+        let mut leaves = Vec::new();
+        collect_leaves(&roots, &mut leaves);
+        assert_eq!(leaves.len(), odd.len(), "no log may be lost: {leaves:?}");
+        for expected in odd {
+            assert!(leaves.iter().any(|l| &*l.0 == expected), "missing {expected:?}");
+        }
+        let mut ids = Vec::new();
+        collect_folder_ids(&roots, &mut ids);
+        let unique: HashSet<&String> = ids.iter().collect();
+        assert_eq!(ids.len(), unique.len(), "duplicate folder id: {ids:?}");
+    }
+}

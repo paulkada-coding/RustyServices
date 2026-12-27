@@ -60,14 +60,14 @@ pub enum Order {
 /// How many events are taken from Windows at a time.
 const TOGETHER: usize = 64;
 /// A search in a large log answers only when it finds something, or at the end.
-const PATIENCE: u32 = 60_000;
+pub(crate) const PATIENCE: u32 = 60_000;
 /// In UTF-16 units. Windows does not accept larger events, but the text also has names and marks.
-const LONGEST_XML: usize = 512 * 1024;
-const LONGEST_SENTENCE: usize = 32 * 1024;
+pub(crate) const LONGEST_XML: usize = 512 * 1024;
+pub(crate) const LONGEST_SENTENCE: usize = 32 * 1024;
 
 /// An event that is being read.
 pub struct Event {
-    event: Owned<EVT_HANDLE>,
+    pub(crate) event: Owned<EVT_HANDLE>,
 }
 
 /// Whether Windows writes in the log now.
@@ -185,7 +185,7 @@ impl Event {
 }
 
 /// `write` fills the buffer and says how long the text is, with its final zero. If the buffer is too short it is asked again.
-fn text(
+pub(crate) fn text(
     longest: usize,
     mut write: impl FnMut(&mut [u16], &mut u32) -> windows::core::Result<()>,
 ) -> Result<String, SourceError> {

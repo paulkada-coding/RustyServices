@@ -24,12 +24,14 @@ icon_assets!(
         AppWindow,
         CalendarClock,
         CircleCheck,
+        FileText,
         Hand,
         FileX,
         FolderOpen,
         KeyRound,
         List,
         ListTree,
+        Lock,
         LogIn,
         Monitor,
         Pencil,
@@ -66,8 +68,10 @@ impl AssetSource for Assets {
 pub const COPY: IconName = IconName::Copy;
 pub const DELETE: IconName = IconName::Trash;
 pub const EDIT: IconName = IconName::Pencil;
+pub const EVENT_LOGS: IconName = IconName::FileText;
 pub const HISTORY: IconName = IconName::RotateCcwClock;
 pub const FOLDER: IconName = IconName::FolderOpen;
+pub const LOCK: IconName = IconName::Lock;
 pub const NEW: IconName = IconName::Plus;
 pub const OPEN_OUTSIDE: IconName = IconName::ExternalLink;
 pub const PROPERTIES: IconName = IconName::SlidersHorizontal;
@@ -183,7 +187,8 @@ mod tests {
     /// One that is not in the program would leave an empty place, without any error.
     #[test]
     fn every_icon_is_in_the_program() {
-        let mut icons = vec![COPY, DELETE, EDIT, FOLDER, HISTORY, NEW, OPEN_OUTSIDE, PROPERTIES];
+        let mut icons =
+            vec![COPY, DELETE, EDIT, EVENT_LOGS, FOLDER, HISTORY, LOCK, NEW, OPEN_OUTSIDE, PROPERTIES];
         icons.extend(EntryKind::ALL.map(kind));
         icons.extend(Section::ALL.map(section));
         icons.extend(View::ALL.map(view));

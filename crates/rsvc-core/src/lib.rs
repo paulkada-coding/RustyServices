@@ -6,6 +6,7 @@ pub mod command;
 pub mod demo;
 pub mod events;
 pub mod history;
+pub mod logs;
 pub mod model;
 pub mod origin;
 pub mod outline;

@@ -1,7 +1,7 @@
 //! What the tab of the logs costs, for its design in `docs/events.md`: the list of the logs, blocks of events, their sentences, the
 //! memory, the kinds of question. It only reads: no log is written, cleared or turned on.
 //!
-//! With `--logs`. `--logs wait` waits for new events; `--logs count` prints instead each log with the number of its events, to be compared with `Get-WinEvent`.
+//! With `--logs`. `--logs lines <log>` prints what the tab shows of a log. `--logs wait` waits for new events; `--logs count` prints instead each log with the number of its events, to be compared with `Get-WinEvent`.
 
 use crate::milliseconds;
 use std::{
@@ -547,5 +547,52 @@ fn wait_for(log: &str) -> String {
             }
         }
         format!("{log}: ready in {ready:.1} ms, {new} new, the first after {first:.0?} ms")
+    }
+}
+
+/// What the tab shows of a log, to be compared with `Get-WinEvent`: every line, then the sentences of some, as a table.
+pub fn lines(name: &str) {
+    use rsvc_core::logs::{LogKind, LogName, LogSource as _, Sentence};
+    let mut logs = rsvc_events::logs::WindowsLogs::default();
+    let log = LogName(name.into());
+    let kind = logs.info(&log).map_or(LogKind::Operational, |info| info.kind);
+    if let Err(error) = logs.open(&log, kind) {
+        return println!("refused\t{error:?}");
+    }
+    let (mut numbers, mut unreadable) = (Vec::new(), 0);
+    loop {
+        let block = match logs.next(2_000) {
+            Ok(block) => block,
+            Err(error) => return println!("failed\t{error:?}"),
+        };
+        for line in &block.lines {
+            let level = line.level.label();
+            println!(
+                "line\t{}\t{}:{:02}\t{level}\t{}\t{}",
+                line.number, line.time, line.second, line.source, line.id
+            );
+        }
+        numbers.extend(block.lines.iter().map(|line| line.number));
+        unreadable += block.unreadable;
+        if block.is_end {
+            break;
+        }
+    }
+    println!("unreadable\t{unreadable}");
+    // The first ones, some in the middle and the last ones, as when the list is moved.
+    let middle = numbers.len() / 2;
+    let last = numbers.len().saturating_sub(40);
+    for from in [0, middle, last] {
+        let asked = &numbers[from.min(numbers.len())..(from + 40).min(numbers.len())];
+        let start = Instant::now();
+        let found = logs.sentences(asked).unwrap_or_default();
+        eprintln!("{name}: {} sentences from {from} in {:.1} ms", found.len(), milliseconds(start));
+        for (number, sentence) in found {
+            match sentence {
+                Sentence::Text(text) => println!("text\t{number}\t{text}"),
+                Sentence::Missing(problem) => println!("missing\t{number}\t{problem}"),
+                Sentence::Gone => println!("gone\t{number}"),
+            }
+        }
     }
 }

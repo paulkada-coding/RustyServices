@@ -13,7 +13,7 @@ use std::sync::Arc;
 /// Of a value written by who made the event.
 const MAX_VALUE: usize = 300;
 /// Of a sentence of Windows.
-const MAX_SENTENCE: usize = 1000;
+pub(crate) const MAX_SENTENCE: usize = 1000;
 /// Events about the same service this near are the same failure.
 const SAME_FAILURE: i64 = 5;
 /// Seconds between the crash of a program and the end of its service. In every case measured the crash was written first, from 0.1
@@ -593,7 +593,7 @@ fn sentence(event: &Event) -> Arc<str> {
 }
 
 /// In one line, not too long, and with a mark where something could not be seen.
-fn clean(text: &str, longest: usize) -> String {
+pub(crate) fn clean(text: &str, longest: usize) -> String {
     let one_line = |c: char| if matches!(c, '\r' | '\n' | '\t') { ' ' } else { c };
     let visible = |c| if is_hidden(c) { '?' } else { c };
     let mut letters = text.trim().chars().map(one_line).map(visible);

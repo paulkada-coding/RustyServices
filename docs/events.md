@@ -205,6 +205,10 @@ The same in Rust (debug build, `rsvc-probe --logs`), 2026-12-26:
 | Number of events, compared with `Get-WinEvent -ListLog` | The same in 355 logs; none different |
 | Analytic and debug logs | Only from the oldest; the other way is "not supported" |
 
+The lines of the tab compared with `Get-WinEvent` (`rsvc-probe --logs lines <log>`), 2026-12-27: `System` (13,038 events), `Application` (4,682),
+`Setup` (795), Wi-Fi (728) and Store (26,397, 20 MB) have the same number, order, time, level, source and ID in every line, and the same sentence in
+the 582 compared; for the other 18 Windows has none either. `Security` is denied to both. With `System` open the app uses 61 MB.
+
 What a normal user, without administrator rights, can do according to the permissions of each log and to the reads done:
 
 | Log | On | Read | Write |
@@ -457,6 +461,7 @@ Learned from them, on Windows Server 2025 and Windows 11 for ARM:
 | Do 129, 322 to 332 and the others of the table of the tasks that the tests do not cause correspond to what Windows really writes? | 1 |
 | Does 7022 hold the name of the service in the binary part? | 1 |
 | Can a normal user really write in the history of the tasks? | 1 |
+| Events forwarded by another PC may keep the number that they had there: are the numbers in `ForwardedEvents` unique, and does the sentence arrive? This PC has none | 2 |
 | The texts of the console also name "Delete Selected Events", "Clear Events In This Custom View", "Log Security" and "Add Application View". Are they really in its menus, or left from an old version? To be looked at next to it | 2 |
 | Does Windows read a saved log inside the app or inside its own service? It changes who is at risk from a file made on purpose | 3 |
 | In which format does the console keep its views, and does it see one added by others? | 3 |

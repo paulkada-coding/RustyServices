@@ -1,0 +1,574 @@
+//! Reader thread and pure scheduler for the Event logs tab. Apart from `Plan` and `Snapshot` so thousands of
+//! event lines are never copied on service refreshes, and with no timers.
+
+use rsvc_core::{
+    logs::{EventLine, LogInfo, LogKind, LogName, LogSource, Sentence},
+    source::SourceError,
+};
+use std::{
+    collections::VecDeque,
+    sync::mpsc::{Receiver, Sender, channel},
+};
+
+const FIRST_BLOCK: usize = 200;
+const BLOCK: usize = 2_000;
+const LIMIT: usize = 100_000;
+const INFO_GROUP: usize = 50;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LogRequest {
+    List,
+    Open { opened: u64, log: LogName, kind: LogKind },
+    Close,
+    More,
+    Sentences(Vec<u64>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LogUpdate {
+    Names(Result<Vec<LogName>, SourceError>),
+    /// In groups of 50.
+    Infos(Vec<(LogName, Result<LogInfo, SourceError>)>),
+    Lines {
+        opened: u64,
+        lines: Vec<EventLine>,
+        unreadable: usize,
+        state: Reading,
+    },
+    Sentences {
+        opened: u64,
+        sentences: Vec<(u64, Sentence)>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reading {
+    Going,
+    /// The limit was reached; [`LogRequest::More`] reads the next 100,000.
+    Paused,
+    Ended,
+    Failed(SourceError),
+}
+
+enum Message {
+    Request(LogRequest),
+    Stop,
+}
+
+/// Runs the log reader on a thread of its own until dropped.
+pub struct LogReader {
+    messages: Sender<Message>,
+}
+
+impl LogReader {
+    /// `publish` is called from the reader thread and must not block.
+    pub fn start(
+        source: Box<dyn FnOnce() -> Box<dyn LogSource> + Send>,
+        publish: impl FnMut(LogUpdate) + Send + 'static,
+    ) -> Self {
+        let (messages, inbox) = channel();
+        crate::spawn("event-logs", move || run(source, publish, inbox));
+        Self { messages }
+    }
+
+    pub fn send(&self, request: LogRequest) {
+        // It fails only if the reader thread is gone, and then nobody can answer.
+        let _ = self.messages.send(Message::Request(request));
+    }
+}
+
+impl Drop for LogReader {
+    fn drop(&mut self) {
+        let _ = self.messages.send(Message::Stop);
+    }
+}
+
+fn run(
+    source: Box<dyn FnOnce() -> Box<dyn LogSource> + Send>,
+    mut publish: impl FnMut(LogUpdate),
+    inbox: Receiver<Message>,
+) {
+    let mut source = source();
+    let mut schedule = Schedule::default();
+    loop {
+        if !schedule.has_work() {
+            match inbox.recv() {
+                Ok(Message::Request(request)) => schedule.receive(request),
+                Ok(Message::Stop) | Err(_) => return,
+            }
+        }
+        while let Ok(message) = inbox.try_recv() {
+            match message {
+                Message::Request(request) => schedule.receive(request),
+                Message::Stop => return,
+            }
+        }
+        if let Some(update) = schedule.step(&mut *source) {
+            publish(update);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OpenState {
+    Reading,
+    Paused,
+    Done,
+}
+
+struct OpenLog {
+    opened: u64,
+    read: usize,
+    limit: usize,
+    state: OpenState,
+}
+
+/// Pure scheduling of the log reader, without threads.
+struct Schedule {
+    first_block: usize,
+    block: usize,
+    limit_step: usize,
+    info_group: usize,
+    list_wanted: bool,
+    pending_infos: VecDeque<LogName>,
+    pending_open: Option<(u64, LogName, LogKind)>,
+    open: Option<OpenLog>,
+    pending_sentences: Option<Vec<u64>>,
+}
+
+impl Default for Schedule {
+    fn default() -> Self {
+        Self {
+            first_block: FIRST_BLOCK,
+            block: BLOCK,
+            limit_step: LIMIT,
+            info_group: INFO_GROUP,
+            list_wanted: false,
+            pending_infos: VecDeque::new(),
+            pending_open: None,
+            open: None,
+            pending_sentences: None,
+        }
+    }
+}
+
+impl Schedule {
+    fn has_work(&self) -> bool {
+        self.list_wanted
+            || self.pending_open.is_some()
+            || (self.open.is_some() && self.pending_sentences.is_some())
+            || self.open.as_ref().is_some_and(|open| open.state == OpenState::Reading)
+            || !self.pending_infos.is_empty()
+    }
+
+    fn receive(&mut self, request: LogRequest) {
+        match request {
+            LogRequest::List => {
+                self.list_wanted = true;
+                self.pending_infos.clear();
+            }
+            LogRequest::Open { opened, log, kind } => {
+                self.pending_open = Some((opened, log, kind));
+                self.open = None;
+                self.pending_sentences = None;
+            }
+            LogRequest::Close => {
+                self.pending_open = None;
+                self.open = None;
+                self.pending_sentences = None;
+            }
+            LogRequest::More => {
+                if let Some(open) = &mut self.open
+                    && open.state == OpenState::Paused
+                {
+                    open.limit = open.limit.saturating_add(self.limit_step);
+                    open.state = OpenState::Reading;
+                }
+            }
+            LogRequest::Sentences(numbers) => {
+                if self.open.is_none() && self.pending_open.is_none() {
+                    return;
+                }
+                self.pending_sentences = (!numbers.is_empty()).then_some(numbers);
+            }
+        }
+    }
+
+    /// Runs the single highest-priority piece of work: names, open, sentences, next block of lines, infos.
+    fn step(&mut self, source: &mut dyn LogSource) -> Option<LogUpdate> {
+        if self.list_wanted {
+            self.list_wanted = false;
+            let result = source.names();
+            if let Ok(names) = &result {
+                self.pending_infos = names.iter().cloned().collect();
+            }
+            return Some(LogUpdate::Names(result));
+        }
+
+        if let Some((opened, log, kind)) = self.pending_open.take() {
+            return match source.open(&log, kind) {
+                Ok(()) => {
+                    self.open =
+                        Some(OpenLog { opened, read: 0, limit: self.limit_step, state: OpenState::Reading });
+                    None
+                }
+                Err(error) => {
+                    self.open = None;
+                    self.pending_sentences = None;
+                    Some(LogUpdate::Lines {
+                        opened,
+                        lines: Vec::new(),
+                        unreadable: 0,
+                        state: Reading::Failed(error),
+                    })
+                }
+            };
+        }
+
+        if let (Some(open), Some(numbers)) = (self.open.as_ref(), self.pending_sentences.take()) {
+            let opened = open.opened;
+            let sentences = match source.sentences(&numbers) {
+                Ok(sentences) => sentences,
+                Err(error) => {
+                    let problem: rsvc_core::source::Problem = error.into();
+                    numbers.into_iter().map(|n| (n, Sentence::Missing(problem.clone()))).collect()
+                }
+            };
+            return Some(LogUpdate::Sentences { opened, sentences });
+        }
+
+        if let Some(open) = self.open.as_mut().filter(|open| open.state == OpenState::Reading) {
+            let wanted = if open.read == 0 { self.first_block } else { self.block };
+            let remaining = open.limit.saturating_sub(open.read);
+            let count = wanted.min(remaining);
+            if count == 0 {
+                open.state = OpenState::Paused;
+                return Some(LogUpdate::Lines {
+                    opened: open.opened,
+                    lines: Vec::new(),
+                    unreadable: 0,
+                    state: Reading::Paused,
+                });
+            }
+            return match source.next(count) {
+                Ok(block) => {
+                    let taken = block.lines.len() + block.unreadable;
+                    open.read += taken;
+                    let state = if block.is_end || taken < count {
+                        open.state = OpenState::Done;
+                        Reading::Ended
+                    } else if open.read >= open.limit {
+                        open.state = OpenState::Paused;
+                        Reading::Paused
+                    } else {
+                        Reading::Going
+                    };
+                    Some(LogUpdate::Lines {
+                        opened: open.opened,
+                        lines: block.lines,
+                        unreadable: block.unreadable,
+                        state,
+                    })
+                }
+                Err(error) => {
+                    open.state = OpenState::Done;
+                    Some(LogUpdate::Lines {
+                        opened: open.opened,
+                        lines: Vec::new(),
+                        unreadable: 0,
+                        state: Reading::Failed(error),
+                    })
+                }
+            };
+        }
+
+        if !self.pending_infos.is_empty() {
+            let count = self.info_group.min(self.pending_infos.len());
+            let mut group = Vec::with_capacity(count);
+            for _ in 0..count {
+                if let Some(name) = self.pending_infos.pop_front() {
+                    let info = source.info(&name);
+                    group.push((name, info));
+                }
+            }
+            return Some(LogUpdate::Infos(group));
+        }
+
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rsvc_core::{
+        logs::{Block, Level},
+        model::Loadable,
+        source::Problem,
+        time::LocalTime,
+    };
+    use std::sync::{Arc, Mutex};
+
+    struct FakeLogs {
+        names: Vec<LogName>,
+        total_events: usize,
+        cursor: usize,
+        fail_open: Option<SourceError>,
+        fail_next_at: Option<usize>,
+        calls: Vec<String>,
+    }
+
+    impl FakeLogs {
+        fn new(names: &[&str], total_events: usize) -> Self {
+            Self {
+                names: names.iter().map(|n| LogName((*n).into())).collect(),
+                total_events,
+                cursor: 0,
+                fail_open: None,
+                fail_next_at: None,
+                calls: Vec::new(),
+            }
+        }
+    }
+
+    fn line(number: u64) -> EventLine {
+        EventLine {
+            number,
+            time: LocalTime { year: 2026, month: 12, day: 26, hour: 12, minute: 38 },
+            second: 28,
+            level: Level::Information,
+            source: "TestSource".into(),
+            id: 100,
+        }
+    }
+
+    impl LogSource for FakeLogs {
+        fn names(&mut self) -> Result<Vec<LogName>, SourceError> {
+            self.calls.push("names".into());
+            Ok(self.names.clone())
+        }
+
+        fn info(&mut self, log: &LogName) -> Result<LogInfo, SourceError> {
+            self.calls.push(format!("info:{}", log.0));
+            Ok(LogInfo {
+                kind: LogKind::Admin,
+                is_on: true,
+                events: Loadable::Ready(self.total_events as u64),
+            })
+        }
+
+        fn open(&mut self, log: &LogName, _kind: LogKind) -> Result<(), SourceError> {
+            self.calls.push(format!("open:{}", log.0));
+            if let Some(error) = &self.fail_open {
+                return Err(error.clone());
+            }
+            self.cursor = 0;
+            Ok(())
+        }
+
+        fn next(&mut self, count: usize) -> Result<Block, SourceError> {
+            self.calls.push(format!("next:{count}"));
+            if self.fail_next_at.is_some_and(|at| self.cursor >= at) {
+                return Err(SourceError::Failed(Problem { code: 1722, message: "Lost.".into() }));
+            }
+            let remaining = self.total_events.saturating_sub(self.cursor);
+            let take = remaining.min(count);
+            let lines = (0..take).map(|i| line((self.total_events - self.cursor - i) as u64)).collect();
+            self.cursor += take;
+            Ok(Block { lines, unreadable: 0, is_end: self.cursor >= self.total_events })
+        }
+
+        fn sentences(&mut self, numbers: &[u64]) -> Result<Vec<(u64, Sentence)>, SourceError> {
+            self.calls.push(format!("sentences:{numbers:?}"));
+            Ok(numbers.iter().map(|&n| (n, Sentence::Text(format!("Event {n}").into()))).collect())
+        }
+    }
+
+    fn drain(schedule: &mut Schedule, source: &mut FakeLogs) -> Vec<LogUpdate> {
+        let mut updates = Vec::new();
+        while schedule.has_work() {
+            if let Some(update) = schedule.step(source) {
+                updates.push(update);
+            }
+        }
+        updates
+    }
+
+    #[test]
+    fn priority_order_is_names_open_sentences_lines_infos() {
+        let mut source = FakeLogs::new(&["System", "Application"], 500);
+        let mut schedule = Schedule::default();
+        schedule.receive(LogRequest::List);
+        schedule.receive(LogRequest::Open { opened: 1, log: LogName("System".into()), kind: LogKind::Admin });
+        schedule.receive(LogRequest::Sentences(vec![10, 9]));
+        // A newer sentence request replaces the older one.
+        schedule.receive(LogRequest::Sentences(vec![5, 4]));
+
+        let updates = drain(&mut schedule, &mut source);
+        assert_eq!(
+            source.calls,
+            [
+                "names",
+                "open:System",
+                "sentences:[5, 4]",
+                "next:200",
+                "next:2000",
+                "info:System",
+                "info:Application",
+            ]
+        );
+        assert!(matches!(updates[0], LogUpdate::Names(Ok(_))));
+        assert!(matches!(updates[1], LogUpdate::Sentences { opened: 1, .. }));
+        assert!(matches!(updates[2], LogUpdate::Lines { opened: 1, state: Reading::Going, .. }));
+        assert!(matches!(updates[3], LogUpdate::Lines { opened: 1, state: Reading::Ended, .. }));
+        assert!(matches!(&updates[4], LogUpdate::Infos(group) if group.len() == 2));
+    }
+
+    #[test]
+    fn infos_arrive_in_groups_of_50_and_yield_to_open() {
+        let owned: Vec<String> = (0..120).map(|i| format!("Log{i}")).collect();
+        let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
+        let mut source = FakeLogs::new(&refs, 10);
+        let mut schedule = Schedule::default();
+        schedule.receive(LogRequest::List);
+
+        let _ = schedule.step(&mut source); // names
+        let Some(LogUpdate::Infos(first_group)) = schedule.step(&mut source) else { panic!() };
+        assert_eq!(first_group.len(), 50);
+
+        // User opens a log in the middle of loading infos: lines overtake remaining infos.
+        schedule.receive(LogRequest::Open {
+            opened: 2,
+            log: LogName("Log0".into()),
+            kind: LogKind::Operational,
+        });
+        let rest = drain(&mut schedule, &mut source);
+        assert!(matches!(&rest[0], LogUpdate::Lines { opened: 2, state: Reading::Ended, .. }));
+        assert!(matches!(&rest[1], LogUpdate::Infos(g) if g.len() == 50));
+        assert!(matches!(&rest[2], LogUpdate::Infos(g) if g.len() == 20));
+    }
+
+    #[test]
+    fn stops_at_100_000_lines_and_more_reads_100_000_more() {
+        let mut source = FakeLogs::new(&["Big"], 205_000);
+        let mut schedule = Schedule::default();
+        schedule.receive(LogRequest::Open { opened: 1, log: LogName("Big".into()), kind: LogKind::Admin });
+
+        let first = drain(&mut schedule, &mut source);
+        let total: usize = first
+            .iter()
+            .map(|u| match u {
+                LogUpdate::Lines { lines, .. } => lines.len(),
+                _ => 0,
+            })
+            .sum();
+        assert_eq!(total, 100_000);
+        assert!(matches!(first.last(), Some(LogUpdate::Lines { state: Reading::Paused, .. })));
+        // First block is 200, then 2,000, and the final block before 100,000 is 1,800.
+        assert_eq!(source.calls[1], "next:200");
+        assert_eq!(source.calls[2], "next:2000");
+        assert_eq!(source.calls.last().map(String::as_str), Some("next:1800"));
+
+        schedule.receive(LogRequest::More);
+        let second = drain(&mut schedule, &mut source);
+        let more: usize = second
+            .iter()
+            .map(|u| match u {
+                LogUpdate::Lines { lines, .. } => lines.len(),
+                _ => 0,
+            })
+            .sum();
+        assert_eq!(more, 100_000);
+        assert!(matches!(second.last(), Some(LogUpdate::Lines { state: Reading::Paused, .. })));
+
+        schedule.receive(LogRequest::More);
+        let tail = drain(&mut schedule, &mut source);
+        let tail_count: usize = tail
+            .iter()
+            .map(|u| match u {
+                LogUpdate::Lines { lines, .. } => lines.len(),
+                _ => 0,
+            })
+            .sum();
+        assert_eq!(tail_count, 5_000);
+        assert!(matches!(tail.last(), Some(LogUpdate::Lines { state: Reading::Ended, .. })));
+
+        // More after Ended does nothing.
+        schedule.receive(LogRequest::More);
+        assert!(!schedule.has_work());
+    }
+
+    #[test]
+    fn new_open_or_close_abandons_old_reading() {
+        let mut source = FakeLogs::new(&["A", "B"], 10_000);
+        let mut schedule = Schedule::default();
+        schedule.receive(LogRequest::Open { opened: 1, log: LogName("A".into()), kind: LogKind::Admin });
+        assert!(schedule.step(&mut source).is_none()); // open A
+        assert!(matches!(
+            schedule.step(&mut source),
+            Some(LogUpdate::Lines { opened: 1, state: Reading::Going, .. })
+        ));
+
+        // Open B abandons A.
+        schedule.receive(LogRequest::Open { opened: 2, log: LogName("B".into()), kind: LogKind::Admin });
+        assert!(schedule.step(&mut source).is_none()); // open B
+        assert!(matches!(
+            schedule.step(&mut source),
+            Some(LogUpdate::Lines { opened: 2, state: Reading::Going, .. })
+        ));
+
+        // Close stops B immediately.
+        schedule.receive(LogRequest::Close);
+        assert!(!schedule.has_work());
+    }
+
+    #[test]
+    fn open_and_halfway_failures_report_failed_and_stop() {
+        let mut source = FakeLogs::new(&["Secret"], 500);
+        source.fail_open = Some(SourceError::Denied);
+        let mut schedule = Schedule::default();
+        schedule.receive(LogRequest::Open { opened: 3, log: LogName("Secret".into()), kind: LogKind::Admin });
+        let updates = drain(&mut schedule, &mut source);
+        assert_eq!(
+            updates,
+            [LogUpdate::Lines {
+                opened: 3,
+                lines: Vec::new(),
+                unreadable: 0,
+                state: Reading::Failed(SourceError::Denied),
+            }]
+        );
+
+        let mut source = FakeLogs::new(&["Half"], 1000);
+        source.fail_next_at = Some(200);
+        schedule.receive(LogRequest::Open { opened: 4, log: LogName("Half".into()), kind: LogKind::Admin });
+        let updates = drain(&mut schedule, &mut source);
+        assert_eq!(updates.len(), 2);
+        let first_going = matches!(
+            &updates[0],
+            LogUpdate::Lines { opened: 4, lines, state: Reading::Going, .. } if lines.len() == 200
+        );
+        assert!(first_going);
+        assert!(matches!(&updates[1], LogUpdate::Lines { opened: 4, state: Reading::Failed(_), .. }));
+    }
+
+    #[test]
+    fn reader_thread_answers_and_stops_on_drop() {
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let (done_tx, done_rx) = channel();
+        let got_out = got.clone();
+        let reader = LogReader::start(Box::new(|| Box::new(FakeLogs::new(&["System"], 3))), move |update| {
+            let is_infos = matches!(update, LogUpdate::Infos(_));
+            got_out.lock().unwrap().push(update);
+            if is_infos {
+                let _ = done_tx.send(());
+            }
+        });
+        reader.send(LogRequest::List);
+        done_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        drop(reader);
+        let updates = got.lock().unwrap();
+        assert!(matches!(&updates[0], LogUpdate::Names(Ok(names)) if names.len() == 1));
+        assert!(matches!(&updates[1], LogUpdate::Infos(infos) if infos.len() == 1));
+    }
+}

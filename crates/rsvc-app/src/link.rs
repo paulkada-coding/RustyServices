@@ -2,7 +2,9 @@
 
 use async_channel::Receiver;
 use rsvc_core::{model::Snapshot, source::Problem};
-use rsvc_engine::{Engine, Request, Router, Sources, Timing, history::HistoryFile};
+use rsvc_engine::{
+    Engine, LogReader, LogRequest, LogUpdate, Request, Router, Sources, Timing, history::HistoryFile,
+};
 use rsvc_platform::{
     helper::Helper,
     replacement::{self, Consoles, Replacement},
@@ -22,6 +24,9 @@ pub struct Link {
     pub snapshots: Receiver<Snapshot>,
     /// Never waits.
     pub send: Rc<dyn Fn(Request)>,
+    pub log_updates: Receiver<LogUpdate>,
+    /// Never waits.
+    pub send_log: Rc<dyn Fn(LogRequest)>,
     /// Otherwise the changes can only be previewed.
     pub can_change: bool,
     pub replace: Replace,
@@ -54,9 +59,18 @@ impl Link {
             // It fails only when the window is already closed.
             let _ = sender.try_send(snapshot);
         });
+        let (log_sender, log_updates) = async_channel::unbounded();
+        let logs = LogReader::start(
+            Box::new(|| Box::new(rsvc_events::logs::WindowsLogs::default())),
+            move |update| {
+                let _ = log_sender.try_send(update);
+            },
+        );
         Self {
             snapshots,
             send: Rc::new(move |request| engine.send(request)),
+            log_updates,
+            send_log: Rc::new(move |request| logs.send(request)),
             can_change: cfg!(feature = "changes"),
             replace: Arc::new(|wanted| wanted.map_or_else(replacement::read, replacement::ask)),
         }
