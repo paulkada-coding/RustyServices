@@ -125,6 +125,7 @@ says so.
 | 164 | 2026-12-26 | The helper has a second task, installing a signed update, and does only that when it is started for it | Something with administrator rights has to check the file, or another program could change it between the check and the start |
 | 165 | 2026-12-27 | No approval on GitHub at the end of the tests: starting "Release" is the decision to publish | Asked by the user, to make a release simpler. A failed or missing test still stops it, and the key is only for `main` |
 | 166 | 2026-12-27 | The first version published is 0.1.1, not 0.1.0 | Chosen by the user: 0.1.0 was already installed on a PC from a test build, and with the same number it would not update itself |
+| 167 | 2026-12-28 | Before `main` a change has to pass "Real changes" on GitHub and all the tests on Windows 11 in Hyper-V, on another PC of the user; "Installer" too if it touches the installation or the updates (replaces 102). "Release" still does everything on GitHub, on the file that is published. The workflow "Windows 11 in a virtual machine" stays, for when that PC is off | Asked by the user: the same steps and checks take 28 minutes, and Windows is not installed each time |
 
 ## Open questions
 

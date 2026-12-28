@@ -238,4 +238,4 @@ The second builds the project and does the tests on a new copy of that Windows, 
 - When the evaluation version expires, `-Do Remove` and then `-Do Prepare` download a new one.
 
 It does not replace the workflows on GitHub, which start from nothing and whose result is public: "Real changes" also uses Windows Server 2025 and
-Windows 11 for ARM. Both workflows have to pass before `main`.
+Windows 11 for ARM. What has to pass before `main` is in decision 167.
