@@ -929,7 +929,7 @@ impl MainWindow {
         ButtonGroup::new("views").flex_none().outline().children(buttons)
     }
 
-    /// During a search each line says how many entries match, so that nothing is missed in the others.
+    /// The numbers are not drawn: a screen reader says them, during a search those of what matches.
     fn render_tabs(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let list = self.table.read(cx).delegate();
         let counts = if list.query().is_search() { list.counts().found } else { list.counts().all };
@@ -944,7 +944,6 @@ impl MainWindow {
                 },
                 name: text::kind(kind),
                 icon: Icon::new(icons::kind(kind)),
-                count: Some(count),
                 in_words: text::kind_in_words(kind, count),
                 selected: !self.logs_shown && kind == open,
             };
@@ -958,7 +957,6 @@ impl MainWindow {
             id: "tab-event-logs",
             name: event_logs::words::TAB,
             icon: Icon::new(icons::EVENT_LOGS),
-            count: None,
             in_words: event_logs::words::TAB.into(),
             selected: self.logs_shown,
         };
@@ -974,7 +972,6 @@ impl MainWindow {
             id,
             name,
             icon: Icon::new(icon),
-            count: None,
             in_words: in_words.into(),
             selected: false,
         };
@@ -1435,6 +1432,23 @@ mod tests {
     fn draw(cx: &mut VisualTestContext) {
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    #[gpui_kit::test]
+    fn a_list_on_its_way_shows_lines_in_its_place(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        assert!(cx.debug_bounds("loading").is_none());
+
+        test.snapshots.try_send(Snapshot::default()).unwrap();
+        draw(cx);
+        assert!(cx.debug_bounds("loading").is_some());
+
+        // One that failed is not on its way.
+        let mut failed = Snapshot::default();
+        failed.services_progress.problem = Some(rsvc_core::source::SourceError::Denied);
+        test.snapshots.try_send(failed).unwrap();
+        draw(cx);
+        assert!(cx.debug_bounds("loading").is_none());
     }
 
     impl Test {

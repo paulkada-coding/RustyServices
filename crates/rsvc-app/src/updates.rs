@@ -190,6 +190,7 @@ fn open(view: WeakEntity<MainWindow>, window: &mut Window, cx: &mut App) {
         dialog
             .title(title)
             .w(px(460.))
+            .margin_top(look::DIALOG_TOP)
             .bg(cx.theme().popover)
             .overlay_closable(!is_busy)
             .keyboard(!is_busy)

@@ -196,7 +196,7 @@ fn confirm(
     window: &mut Window,
     cx: &mut App,
 ) {
-    window.open_dialog(cx, move |dialog, _, cx| {
+    window.open_dialog(cx, move |dialog, window, cx| {
         let Some(main) = view.upgrade() else { return dialog };
         let main = main.read(cx);
         let chosen = eligible(&main.snapshot, &entries, &change);
@@ -249,9 +249,10 @@ fn confirm(
         dialog
             .title(format!("{label}?"))
             .w(px(500.))
+            .margin_top(look::DIALOG_TOP)
             .bg(cx.theme().popover)
             .on_ok(|_, _, _| false)
-            .child(content)
+            .child(look::dialog_body(content, window))
             .footer(footer)
     });
 }

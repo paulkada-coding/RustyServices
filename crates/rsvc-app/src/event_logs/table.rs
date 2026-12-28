@@ -5,6 +5,7 @@ use crate::event_logs::{
     EventLogs, columns,
     words::{self, EmptyState},
 };
+use crate::look;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, SelectionKey, Sizable as _,
     button::Button,
@@ -614,8 +615,10 @@ impl TableDelegate for EventTable {
         }
         let visible = self.columns.clone();
         let view = self.view.clone();
-        let columns_menu =
-            PopupMenu::build(window, cx, move |sub, _, _| columns::fill_columns_menu(sub, &visible, view));
+        let sort = self.sort;
+        let columns_menu = PopupMenu::build(window, cx, move |sub, window, cx| {
+            columns::fill_columns_menu(sub, &visible, sort, view, window, cx)
+        });
         menu.item(PopupMenuItem::submenu(words::COLUMNS, columns_menu))
     }
 
@@ -690,7 +693,12 @@ impl TableDelegate for EventTable {
             EventColumn::Level => h_flex()
                 .gap_2()
                 .when(indent, |el| el.pl(px(16.)))
-                .child(div().w(px(14.)).text_color(level_color(line.level, cx)).child(line.level.symbol()))
+                .child(
+                    div()
+                        .w(px(14.))
+                        .text_color(level_color(line.level, cx))
+                        .child(look::level_mark(line.level)),
+                )
                 .child(div().truncate().child(SharedString::from(line.level.label().into_owned())))
                 .into_any_element(),
             EventColumn::Sentence => {

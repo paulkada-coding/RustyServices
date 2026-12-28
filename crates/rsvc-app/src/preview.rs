@@ -165,7 +165,7 @@ pub fn open(
     let preview = cx.new(|_| Preview::new(&first, goal));
     let snapshot = Rc::new(snapshot);
     let shown = preview.clone();
-    window.open_dialog(cx, move |dialog, _, cx| {
+    window.open_dialog(cx, move |dialog, window, cx| {
         let preview = shown.read(cx);
         let label = preview.plan.as_ref().map_or(preview.label().into(), Plan::confirm);
         // It closes the dialog, unless there is nothing to confirm.
@@ -210,10 +210,11 @@ pub fn open(
         dialog
             .title(preview.title())
             .w(px(500.))
+            .margin_top(look::DIALOG_TOP)
             .bg(cx.theme().popover)
             // A key pressed by mistake changes nothing: only the button does.
             .on_ok(|_, _, _| false)
-            .child(content(preview, confirm.is_some(), on_also, cx))
+            .child(look::dialog_body(content(preview, confirm.is_some(), on_also, cx), window))
             .footer(footer)
     });
     Some(preview)

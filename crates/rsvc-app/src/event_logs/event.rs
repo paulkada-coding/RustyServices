@@ -179,7 +179,7 @@ fn render_header(data: &ViewData<'_>, view: WeakEntity<EventLogs>, cx: &App) -> 
         .flex_none()
         .gap_1()
         .items_center()
-        .child(div().text_color(table::level_color(line.level, cx)).child(line.level.symbol()))
+        .child(div().text_color(table::level_color(line.level, cx)).child(look::level_mark(line.level)))
         .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(line.level.label().into_owned()));
 
     let chosen_badge = (data.selected_count > 1).then(|| {

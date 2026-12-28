@@ -1229,7 +1229,8 @@ fn sort_menu_choices_and_order_of_a_removed_column(cx: &mut TestAppContext) {
             (0..delegate.row_count()).filter_map(|ix| delegate.event_at(ix).map(|line| line.id)).collect()
         })
     };
-    assert!(cx.debug_bounds("event-sort-by").is_some());
+    assert!(cx.debug_bounds("event-sort-by").is_none(), "it is in the menu of the columns");
+    assert!(cx.debug_bounds("event-columns").is_some());
 
     let by_id = EventSort { column: EventColumn::Id, descending: true };
     test.logs.update(cx, |logs, cx| logs.set_sort(Some(by_id), cx));

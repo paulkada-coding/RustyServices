@@ -8,6 +8,7 @@ use gpui_kit::{
 use rsvc_core::{
     account::AccountKind,
     change::Change,
+    event_filter::FilterLevel,
     model::{RecoveryAction, StartType},
     outline::{Section, View},
     row::EntryKind,
@@ -24,6 +25,12 @@ icon_assets!(
         AppWindow,
         CalendarClock,
         CircleCheck,
+        CircleX,
+        Columns3,
+        Group,
+        MessageSquareText,
+        OctagonAlert,
+        Pause,
         FileText,
         Hand,
         FileX,
@@ -66,7 +73,11 @@ impl AssetSource for Assets {
     }
 }
 
+pub const COLUMNS: IconName = IconName::Columns3;
 pub const COPY: IconName = IconName::Copy;
+pub const GROUP: IconName = IconName::Group;
+pub const PAUSE: IconName = IconName::Pause;
+pub const PLAY: IconName = IconName::Play;
 pub const DELETE: IconName = IconName::Trash;
 pub const EDIT: IconName = IconName::Pencil;
 pub const EVENT_LOGS: IconName = IconName::FileText;
@@ -106,6 +117,16 @@ pub fn view(view: View) -> IconName {
         View::Sections => IconName::Rows3,
         View::List => IconName::List,
         View::Tree => IconName::ListTree,
+    }
+}
+
+pub fn level(level: FilterLevel) -> IconName {
+    match level {
+        FilterLevel::Critical => IconName::OctagonAlert,
+        FilterLevel::Error => IconName::CircleX,
+        FilterLevel::Warning => IconName::TriangleAlert,
+        FilterLevel::Information => IconName::Info,
+        FilterLevel::Verbose => IconName::MessageSquareText,
     }
 }
 
@@ -208,6 +229,8 @@ mod tests {
         icons.extend(Section::ALL.map(section));
         icons.extend(View::ALL.map(view));
         icons.extend(Filter::ALL.map(filter));
+        icons.extend(FilterLevel::ALL.map(level));
+        icons.extend([COLUMNS, GROUP, PAUSE, PLAY]);
         icons.extend(AccountKind::ALL.map(account));
         icons.extend(RunAs::ALL.map(run_as));
         icons.extend([true, false].map(access));

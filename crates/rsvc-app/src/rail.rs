@@ -17,12 +17,11 @@ pub const ICONS_ONLY: Pixels = px(52.);
 /// The height of a line.
 const LINE: Pixels = px(34.);
 
-/// A line of the bar. Without `narrow` it shows its name and, if it has one, its number.
+/// A line of the bar. Without `narrow` it shows its name too.
 pub struct Line {
     pub id: &'static str,
     pub name: &'static str,
     pub icon: Icon,
-    pub count: Option<usize>,
     /// What a screen reader says.
     pub in_words: String,
     pub selected: bool,
@@ -34,16 +33,12 @@ impl Line {
         let color = if self.selected { theme.foreground } else { theme.muted_foreground };
         let id = self.id;
         // Without the name, the hint is the only place where it is written.
-        let hint = narrow.then(|| match self.count {
-            Some(count) => format!("{}, {count}", self.name),
-            None => self.name.to_string(),
-        });
+        let hint = narrow.then_some(self.name);
         let content = h_flex().w_full().gap_2().child(self.icon.small().text_color(color));
         let content = if narrow {
             content.justify_center()
         } else {
-            let count = self.count.map(|count| div().text_xs().text_color(color).child(count.to_string()));
-            content.child(div().flex_1().min_w_0().whitespace_nowrap().child(self.name)).children(count)
+            content.child(div().flex_1().min_w_0().whitespace_nowrap().child(self.name))
         };
         let button = Button::new(id)
             .debug_selector(move || id.into())

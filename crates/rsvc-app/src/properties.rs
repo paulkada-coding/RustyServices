@@ -216,7 +216,7 @@ pub fn open(
         }
     });
     let (shown, preview) = (form.clone(), Rc::new(preview));
-    window.open_dialog(cx, move |dialog, _, cx| {
+    window.open_dialog(cx, move |dialog, window, cx| {
         // It lasts as long as the dialog.
         let _ = &typing;
         let properties = shown.read(cx);
@@ -250,10 +250,14 @@ pub fn open(
                 cx,
             ))
             .w(px(560.))
+            .margin_top(look::DIALOG_TOP)
             .bg(cx.theme().popover)
             .on_ok(|_, _, _| false)
             // The buttons do not move when another page is shown.
-            .child(v_flex().gap_3().text_sm().child(tabs(properties, &shown)).child(page.min_h(px(258.))))
+            .child(look::dialog_body(
+                v_flex().gap_3().text_sm().child(tabs(properties, &shown)).child(page.min_h(px(258.))),
+                window,
+            ))
             .footer(footer)
     });
     form

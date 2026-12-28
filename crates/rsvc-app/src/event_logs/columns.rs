@@ -2,8 +2,8 @@
 //! `%LOCALAPPDATA%\RustyServices`.
 
 use crate::event_logs::{EventLogs, words};
-use gpui_kit::WeakEntity;
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::{Context, WeakEntity, Window};
 use rsvc_core::event_view::{ColumnSpec, EventColumn, EventSort, MAX_COLUMNS_FILE_BYTES};
 use std::{
     fs::{self, File},
@@ -37,7 +37,14 @@ pub fn write_file(folder: &Path, content: &str) {
 
 /// Fills a popup menu with every column (checked if visible; the last visible one disabled) and "Restore
 /// defaults".
-pub fn fill_columns_menu(menu: PopupMenu, visible: &[ColumnSpec], view: WeakEntity<EventLogs>) -> PopupMenu {
+pub fn fill_columns_menu(
+    menu: PopupMenu,
+    visible: &[ColumnSpec],
+    sort: Option<EventSort>,
+    view: WeakEntity<EventLogs>,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
     let mut menu = menu.accessibility_label(words::COLUMNS);
     let only_one = visible.len() <= 1;
     for col in EventColumn::ALL {
@@ -50,9 +57,15 @@ pub fn fill_columns_menu(menu: PopupMenu, visible: &[ColumnSpec], view: WeakEnti
                 },
             ));
     }
-    menu.separator().item(PopupMenuItem::new(words::RESTORE_DEFAULTS).on_click(move |_, _, cx| {
-        view.update(cx, |this, cx| this.restore_default_columns(cx)).ok();
-    }))
+    let restore = view.clone();
+    let shown = visible.to_vec();
+    menu.separator()
+        .item(PopupMenuItem::new(words::RESTORE_DEFAULTS).on_click(move |_, _, cx| {
+            restore.update(cx, |this, cx| this.restore_default_columns(cx)).ok();
+        }))
+        .submenu(words::sort_by_button(sort), window, cx, move |menu, _, _| {
+            fill_sort_menu(menu, sort, &shown, view.clone())
+        })
 }
 
 /// Fills the "Sort by" menu, which does by keyboard what a click on a header does: the visible columns, then the

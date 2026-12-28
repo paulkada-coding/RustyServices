@@ -4,13 +4,18 @@
 //! selection with a small accent bar. Several values come from its `src/look/palette.rs` and `src/look/kit.rs`,
 //! Copyright (c) 2026 denfry, MIT: see `docs/third-party.md`. Here every surface is opaque.
 
+use crate::text;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, Theme, ThemeMode,
     alert::Alert,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
+    h_flex,
+    skeleton::Skeleton,
     theme::{ThemeColor, ThemeToken, ThemeTokens},
+    v_flex,
 };
 use gpui_kit::*;
+use rsvc_core::logs::Level;
 use std::sync::{Arc, LazyLock};
 
 /// The width of the small bar that marks what is selected.
@@ -207,6 +212,53 @@ fn load(mode: ThemeMode, cx: &mut App) {
         (theme.radius, theme.radius_lg) = (px(6.), px(8.));
         theme.shadow = false;
     });
+}
+
+/// The top of a dialog: below the title bar, which stays above it.
+pub const DIALOG_TOP: Pixels = px(46.);
+
+/// The height left to what a dialog holds, between the title bar and the bottom of the window, without its title and buttons.
+pub fn dialog_room(window: &Window) -> Pixels {
+    (window.viewport_size().height - DIALOG_TOP - px(166.)).max(px(120.))
+}
+
+/// What a dialog holds: it scrolls instead of making the dialog leave the window.
+pub fn dialog_body(content: impl IntoElement, window: &Window) -> Stateful<Div> {
+    div().id("dialog-body").w_full().max_h(dialog_room(window)).overflow_y_scroll().child(content)
+}
+
+/// Lines that pulse where the content will be. A screen reader says that it is being read.
+pub fn skeleton(lines: usize) -> Stateful<Div> {
+    // Not all of the same length, as texts are.
+    const WIDTHS: [f32; 5] = [220., 160., 260., 190., 140.];
+    let bar = |width: f32| Skeleton::new().w(px(width)).h(px(12.)).flex_none();
+    let lines = (0..lines).map(|line| {
+        h_flex()
+            .w_full()
+            .h(px(32.))
+            .flex_none()
+            .px_3()
+            .gap_6()
+            .child(bar(WIDTHS[line % WIDTHS.len()]))
+            .child(bar(70.))
+            .child(bar(WIDTHS[(line + 2) % WIDTHS.len()] / 2.))
+    });
+    v_flex()
+        .id("loading")
+        .debug_selector(|| "loading".into())
+        .role(Role::Label)
+        .aria_value(text::READING)
+        .size_full()
+        .overflow_hidden()
+        .children(lines)
+}
+
+/// The sign of the level of an event. Information is an "i" in a circle: the empty circle of the others says little.
+pub fn level_mark(level: Level) -> AnyElement {
+    match level {
+        Level::Information => Icon::new(IconName::Info).xsmall().into_any_element(),
+        _ => level.symbol().into_any_element(),
+    }
 }
 
 /// The logo, as small as a line of text.

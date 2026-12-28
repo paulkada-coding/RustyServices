@@ -5,6 +5,7 @@ use crate::{
     event_logs::words,
     look,
     properties::{Choice, choice_menu, hint},
+    window::panel,
 };
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, WindowExt as _,
@@ -165,6 +166,19 @@ impl Validation {
 }
 
 impl FilterDraft {
+    pub(crate) fn set_level(&mut self, level: FilterLevel, checked: bool) {
+        self.levels.retain(|l| *l != level);
+        if checked {
+            self.levels.push(level);
+            self.levels.sort_by_key(|l| FilterLevel::ALL.iter().position(|x| x == l).unwrap_or(0));
+        }
+    }
+
+    /// The query of these values, `None` if one of them is not valid.
+    pub(crate) fn build(&self, log: &LogName) -> Option<Option<Query>> {
+        self.validate_and_build(log).1
+    }
+
     fn single_source(&self) -> Option<Arc<str>> {
         (self.sources.len() == 1).then(|| Arc::from(self.sources[0].as_str()))
     }
@@ -557,12 +571,9 @@ impl FilterDialog {
         cx.notify();
     }
 
-    pub fn set_level(&mut self, level: FilterLevel, checked: bool, cx: &mut Context<Self>) {
-        self.draft.levels.retain(|l| *l != level);
-        if checked {
-            self.draft.levels.push(level);
-            self.draft.levels.sort_by_key(|l| FilterLevel::ALL.iter().position(|x| x == l).unwrap_or(0));
-        }
+    #[cfg(test)]
+    pub(crate) fn set_level(&mut self, level: FilterLevel, checked: bool, cx: &mut Context<Self>) {
+        self.draft.set_level(level, checked);
         cx.notify();
     }
 
@@ -751,7 +762,7 @@ pub fn open(
 
         let viewport = window.viewport_size();
         let width = px(640.).min((viewport.width - px(48.)).max(px(480.)));
-        let body_h = (viewport.height - px(210.)).clamp(px(240.), px(420.));
+        let body_h = (look::dialog_room(window) - px(50.)).clamp(px(120.), px(520.));
 
         let ok_form = shown.clone();
         let ok_apply = on_apply.clone();
@@ -804,7 +815,7 @@ pub fn open(
         dialog
             .title(title)
             .w(width)
-            .margin_top(px(24.))
+            .margin_top(look::DIALOG_TOP)
             .bg(cx.theme().popover)
             .overlay_closable(false)
             .on_ok(move |_, window, cx| {
@@ -901,7 +912,6 @@ fn render_fields_tab(
         .children(manual_notice)
         .children(render_about_section(state, form, disabled, cx).map(|section| section.flex_none()))
         .child(render_logged_section(state, form, validation, disabled, cx).flex_none())
-        .child(render_level_section(state, form, disabled, cx).flex_none())
         .child(render_sources_section(state, form, validation, disabled, cx).flex_none())
         .child(render_event_ids_section(state, validation, disabled, cx).flex_none())
         .child(render_tasks_section(state, form, disabled, cx).flex_none())
@@ -911,19 +921,10 @@ fn render_fields_tab(
 }
 
 fn section_box(title: &'static str, content: impl IntoElement, cx: &App) -> Div {
-    let theme = cx.theme();
     v_flex()
         .w_full()
-        .p_2p5()
-        .gap_2()
-        .rounded(theme.radius)
-        .bg(theme.table_even)
-        .border_1()
-        .border_color(theme.border)
-        .child(
-            div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(theme.muted_foreground).child(title),
-        )
-        .child(content)
+        .child(look::caption(title, cx).px_0().pt_0())
+        .child(panel::framed(content.into_any_element(), cx))
 }
 
 /// Only for a filter that comes from the details of a service or of a task.
@@ -1052,24 +1053,6 @@ fn render_logged_section(
         v_flex().w_full().gap_1p5().child(h_flex().w_full().child(dropdown)).children(custom).children(err),
         cx,
     )
-}
-
-fn render_level_section(state: &FilterDialog, form: &Entity<FilterDialog>, disabled: bool, cx: &App) -> Div {
-    let boxes = FilterLevel::ALL.into_iter().enumerate().map(|(ix, level)| {
-        let form = form.clone();
-        let checked = state.draft.levels.contains(&level);
-        div().debug_selector(move || format!("filter-level-{ix}")).child(
-            Checkbox::new(("filter-level", ix))
-                .small()
-                .label(level.label())
-                .checked(checked)
-                .disabled(disabled)
-                .on_change(move |checked: &bool, _, cx| {
-                    form.update(cx, |form, cx| form.set_level(level, *checked, cx));
-                }),
-        )
-    });
-    section_box(words::LEVEL, h_flex().w_full().flex_wrap().gap_x_4().gap_y_1p5().children(boxes), cx)
 }
 
 fn render_sources_section(

@@ -20,6 +20,7 @@ pub const LOGS_TREE: &str = "Event logs";
 pub const EVENTS_TABLE: &str = "Events";
 
 pub const COLUMNS: &str = "Columns";
+pub const COLUMNS_HINT: &str = "Columns and order";
 pub const RESTORE_DEFAULTS: &str = "Restore defaults";
 pub const SORT_BY: &str = "Sort by";
 pub const NEWEST_FIRST: &str = "Newest first";
@@ -117,7 +118,6 @@ pub const FROM_TIME_A11Y: &str = "From time";
 pub const TO_DATE_A11Y: &str = "To date";
 pub const TO_TIME_A11Y: &str = "To time";
 
-pub const LEVEL: &str = "Level";
 pub const SOURCES: &str = "Sources";
 pub const FIND_OR_TYPE_SOURCE: &str = "Find or type a source…";
 pub const ADD_SOURCE: &str = "Add";
@@ -372,6 +372,14 @@ pub fn sort_by_button(sort: Option<EventSort>) -> String {
             let way = if sort.descending { DESCENDING } else { ASCENDING };
             format!("{SORT_BY}: {}, {}", sort.column.label(), way.to_lowercase())
         }
+    }
+}
+
+pub fn level_hint(level: &str, by_hand: bool) -> String {
+    if by_hand {
+        format!("{level}: the filter is written as XML")
+    } else {
+        format!("Show only {level} events, with the other levels chosen")
     }
 }
 

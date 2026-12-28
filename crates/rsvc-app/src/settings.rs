@@ -123,7 +123,7 @@ fn section(title: &'static str, lines: Vec<Div>, cx: &App) -> Div {
 }
 
 fn open(view: WeakEntity<MainWindow>, window: &mut Window, cx: &mut App) {
-    window.open_dialog(cx, move |dialog, _, cx| {
+    window.open_dialog(cx, move |dialog, window, cx| {
         let Some(main) = view.upgrade() else { return dialog };
         let main = main.read(cx);
         let content = v_flex()
@@ -135,9 +135,10 @@ fn open(view: WeakEntity<MainWindow>, window: &mut Window, cx: &mut App) {
         dialog
             .title(text::SETTINGS)
             .w(px(520.))
+            .margin_top(look::DIALOG_TOP)
             .bg(cx.theme().popover)
             .on_ok(|_, _, _| false)
-            .child(content)
+            .child(look::dialog_body(content, window))
             .footer(DialogFooter::new().child(close.on_click(|_, window, cx| window.close_dialog(cx))))
     });
 }

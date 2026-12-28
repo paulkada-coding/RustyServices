@@ -6,7 +6,7 @@ use crate::{
     window::panel,
 };
 use gpui_kit::component::{
-    ActiveTheme as _, Sizable as _, WindowExt as _,
+    ActiveTheme as _, WindowExt as _,
     button::Button,
     dialog::DialogFooter,
     label::Label,
@@ -35,7 +35,7 @@ impl EventLogs {
         window.defer(cx, move |window, cx| {
             window.open_dialog(cx, move |dialog, window, cx| {
                 let closed = view.downgrade();
-                let height = (window.viewport_size().height - px(200.)).clamp(px(200.), px(520.));
+                let height = look::dialog_room(window).min(px(520.));
                 let footer = DialogFooter::new().w_full().child(div().flex_1()).child(
                     Button::new("log-properties-close")
                         .debug_selector(|| "log-properties-close".into())
@@ -47,7 +47,7 @@ impl EventLogs {
                 dialog
                     .title(words::PROPERTIES)
                     .w(px(560.))
-                    .margin_top(px(24.))
+                    .margin_top(look::DIALOG_TOP)
                     .bg(cx.theme().popover)
                     .on_close(move |_, window, cx| {
                         closed.update(cx, |this, cx| this.focus(window, cx)).ok();
@@ -86,9 +86,7 @@ impl EventLogs {
             Button::new("log-properties-open")
                 .debug_selector(|| "log-properties-open".into())
                 .outline()
-                .xsmall()
                 .icon(icons::PROPERTIES)
-                .label(words::PROPERTIES)
                 .accessibility_label(words::PROPERTIES)
                 .tooltip(words::PROPERTIES_HINT)
                 .on_click(cx.listener(|this, _, window, cx| this.show_open_log_properties(window, cx))),

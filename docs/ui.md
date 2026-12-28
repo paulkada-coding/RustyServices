@@ -6,9 +6,9 @@
 ┌───────────────────────────────────────────────────────────────────────────────────┐
 │  RustyServices                                                        ─   □   ✕   │
 ├──────────────────┬────────────────────────────────────────────────────────────────┤
-│▍Services     289 │ [ Search ...      ] [▤|☰|⊢] [▶|⚡|⚠|⊘]        [⊞] [↻] [↗]     │
+│▍Services        │ [ Search ...      ] [▤|☰|⊢] [▶|⚡|⚠|⊘]        [⊞] [↻] [↗]     │
 │ Scheduled tasks  ├──────────────────────────────────────────────┬─────────────────┤
-│ Startup apps  19 │ Name              State    Starts     Memory │ Example Updater │
+│ Startup apps     │ Name              State    Starts     Memory │ Example Updater │
 │                  │ ● Example Updater Running  Automatic   48 MB │ Service, running│
 │                  │ ○ Example Sync    Stopped  Manual         —  │ [▷] [□] [↻]     │
 │                  │ ✕ Example Report  Failed   Manual         —  │                 │
@@ -24,14 +24,14 @@
 This is the complete design. The buttons open a preview, but in the normal version nothing can be confirmed until the
 [tests in a virtual machine](vm-tests.md) pass.
 
-- **Each kind of entry has its tab**, a line of the bar on the left, with its icon, name and number. The line of the open tab has a small
+- **Each kind of entry has its tab**, a line of the bar on the left, with its icon and name, without numbers. The line of the open tab has a small
   accent bar. "History" and "Settings" are at the bottom of the bar. In a window narrower than 900 px the bar has only the icons, 52 px
-  instead of 192, and the names appear under the pointer. A screen reader always says them, as tabs. Services have the columns Memory and CPU, tasks have Last run and Next run, startup apps have For
+  instead of 192, and the names appear under the pointer. A screen reader always says them, as tabs, with the number of their entries. Services have the columns Memory and CPU, tasks have Last run and Next run, startup apps have For
   (you or everyone) and Made by. Each tab keeps its own selection, order and width of the columns until the app closes; search, filter and
   view are the same for all.
-- "[Event logs](events.md)" is a line of the bar too, without a number. It takes the whole room next to the bar, without the search and the filters of the lists.
-- During a search the number of each tab says how many of its entries match. If the open tab has none, the list says how many are in
-  another one.
+- "[Event logs](events.md)" is a line of the bar too, without a number. It takes the whole room next to the bar, without the search and the filters of the lists. Its own bar looks like the toolbar: the five levels, filter, find, columns, group, properties, and at the end pause, refresh and the Event Viewer. More than one level can be chosen; none means all. They are part of the filter of the log.
+- During a search, if the open tab has no match, the list says how many are in another one. A screen reader also says, for each tab, how
+  many match.
 - **Startup apps** can be turned on and off. The status bar of their tab also says how many scheduled tasks start at sign-in: they are in the
   other tab, and are not repeated here. The icon at the end of the toolbar opens Startup apps in Windows Settings. Their
   filters are Automatic (on), Disabled (off) and File missing. [Their design](startup.md#the-tab) says the rest.
@@ -139,6 +139,8 @@ In all of them:
   and for one that now belongs in another section or under another service. One exception: just after the start, when the app has
   learned which entries are part of Windows, it puts them in their sections at once.
 - **Selection follows the entry**, not its position.
+- **The window opens at once.** While the names of a list, the list of the logs or the events of a log are on their way, pulsing lines
+  take their place, and a screen reader says "Reading…". A list that failed does not pulse: it says why.
 - **Loading** values show a faint placeholder. `—` means "does not apply"; "Access denied" is written out.
 - **State is never shown by color alone**: there is always a symbol and a word.
 - **Search** matches every word typed, in any order, ignoring case and accents. It covers the name, display
@@ -262,6 +264,7 @@ from the preview.
 - **Normal text has a contrast of at least 4.5:1** on every surface, in both themes. A test checks it.
 - **The title bar is drawn by the app**, in one surface with the toolbar. It stays above the dialogs, so the window can be moved and
   closed while one is open.
+- **Dialogs** open below the title bar, and what does not fit in the window scrolls inside them.
 - In a preview the warnings are the most evident thing. The confirm button has the accent as border and tint, but is not filled: easy
   to find, without inviting to press it. The same style says that "Hide Windows" is on.
 - One scale for all the parts: text of 14 px, 12 px for captions and status bar, 16 px for titles; corners of 6 px, 8 px for dialogs.

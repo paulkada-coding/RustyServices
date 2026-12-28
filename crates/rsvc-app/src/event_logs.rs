@@ -31,8 +31,9 @@ use async_channel::Receiver;
 use copy::{CopyFormat, CopyState, StartCopy};
 use event::{EventTab, XmlLines};
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, SelectionChange, Sizable as _, WindowExt as _,
-    button::Button,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, SelectionChange, Sizable as _,
+    WindowExt as _,
+    button::{Button, ButtonGroup},
     checkbox::Checkbox,
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -45,7 +46,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use rsvc_core::{
-    event_filter::{Query, SourceDetails},
+    event_filter::{FilterLevel, Query, SourceDetails},
     event_find::Way,
     event_view::{self, Arranged, EventColumn, EventSort},
     log_event::EventRead,
@@ -500,11 +501,11 @@ impl EventLogs {
                     .unwrap_or_default();
                 let viewport = window.viewport_size();
                 let width = (viewport.width - px(48.)).max(px(640.));
-                let height = (viewport.height - px(140.)).max(px(320.));
+                let height = (look::dialog_room(window) + px(30.)).max(px(200.));
                 dialog
                     .title(title)
                     .w(width)
-                    .margin_top(px(24.))
+                    .margin_top(look::DIALOG_TOP)
                     .bg(cx.theme().popover)
                     .on_ok(|_, _, _| false)
                     .on_close(move |_, window, cx| {
@@ -1549,7 +1550,7 @@ impl EventLogs {
                 Some(look::notice("list-error", words::list_failed(problem), true, cx).into_any_element())
             }
             None if has_tree_rows => None,
-            None if self.listing => Some(words::READING_LOGS.into_any_element()),
+            None if self.listing => Some(look::skeleton(16).into_any_element()),
             None if !query.trim().is_empty() => Some(words::NO_MATCHING_LOGS.into_any_element()),
             None => None,
         };
@@ -1573,9 +1574,8 @@ impl EventLogs {
             .border_r_1()
             .border_color(theme.sidebar_border)
             .child(
-                div().p_2().border_b_1().border_color(theme.sidebar_border).child(
+                div().px_2().py_3().border_b_1().border_color(theme.sidebar_border).child(
                     Input::new(&self.filter)
-                        .small()
                         .aria_label(words::FIND_LOG)
                         .cleanable(true)
                         .prefix(Icon::new(IconName::Search).small().text_color(muted)),
@@ -1610,61 +1610,75 @@ impl EventLogs {
             )
     }
 
+    /// As the filters of the lists: one icon for each level, more than one at a time.
+    fn render_levels(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let log = self.open_log.as_ref()?;
+        let draft = self.filters.get(log).map(|filter| &filter.draft);
+        // A query written by hand cannot be changed from here.
+        let by_hand = draft.is_some_and(|draft| draft.manual_xml);
+        let chosen = draft.map(|draft| draft.levels.clone()).unwrap_or_default();
+        let buttons: Vec<_> = FilterLevel::ALL
+            .into_iter()
+            .enumerate()
+            .map(|(ix, level)| {
+                let selected = chosen.contains(&level);
+                let icon = Icon::new(icons::level(level));
+                let name = level.label();
+                Button::new(("event-level", ix))
+                    .debug_selector(move || format!("event-level-{ix}"))
+                    .icon(if selected { icon.text_color(cx.theme().primary) } else { icon })
+                    .accessibility_label(name)
+                    .selected(selected)
+                    .toggled(selected)
+                    .disabled(by_hand)
+                    .tooltip(words::level_hint(name, by_hand))
+                    .on_click(cx.listener(move |this, _, window, cx| this.toggle_level(level, window, cx)))
+            })
+            .collect();
+        Some(ButtonGroup::new("event-levels").flex_none().outline().children(buttons))
+    }
+
     fn render_list_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
         let view = cx.weak_entity();
         let visible = self.table.read(cx).delegate().columns().to_vec();
-        let visible_for_sort = visible.clone();
         let has_groups = !self.table.read(cx).delegate().headings().is_empty();
         let group_by = self.group_by;
         let group_label = words::group_by_button(group_by);
+        let sort = self.sort;
 
         let columns_button = {
             let view = view.clone();
             Button::new("event-columns")
                 .debug_selector(|| "event-columns".into())
                 .outline()
-                .xsmall()
-                .label(words::COLUMNS)
+                .icon(Icon::new(icons::COLUMNS))
                 .accessibility_label(words::COLUMNS)
-                .dropdown_caret(true)
-                .dropdown_menu(move |menu, _, _| columns::fill_columns_menu(menu, &visible, view.clone()))
+                .tooltip(words::COLUMNS_HINT)
+                .dropdown_menu(move |menu, window, cx| {
+                    columns::fill_columns_menu(menu, &visible, sort, view.clone(), window, cx)
+                })
         };
 
-        let sort = self.sort;
-        let sort_button = {
-            let view = view.clone();
-            let visible = visible_for_sort;
-            let label = words::sort_by_button(sort);
-            Button::new("event-sort-by")
-                .debug_selector(|| "event-sort-by".into())
-                .outline()
-                .xsmall()
-                .label(label.clone())
-                .accessibility_label(label)
-                .dropdown_caret(true)
-                .dropdown_menu(move |menu, _, _| columns::fill_sort_menu(menu, sort, &visible, view.clone()))
-        };
-
+        // The name of the column is written out only while there are groups.
         let group_button = Button::new("event-group-by")
             .debug_selector(|| "event-group-by".into())
             .outline()
-            .xsmall()
-            .label(group_label.clone())
-            .accessibility_label(group_label)
-            .dropdown_caret(true)
+            .icon(Icon::new(icons::GROUP))
+            .when(group_by.is_some(), |button| button.label(group_label.clone()))
+            .accessibility_label(group_label.clone())
+            .tooltip(group_label)
             .dropdown_menu(move |menu, _, _| {
                 columns::fill_group_menu(menu, group_by, has_groups, view.clone())
             });
 
+        let filtered = self.is_filtered();
         let filter_button = self.open_log.as_ref().map(|_| {
             Button::new("event-filter")
                 .debug_selector(|| "event-filter".into())
-                .outline()
-                .xsmall()
                 .icon(icons::FILTER)
-                .label(words::FILTER)
+                .map(|button| if filtered { look::evident(button, cx) } else { button.outline() })
                 .accessibility_label(words::FILTER)
+                .tooltip(words::FILTER)
                 .on_click(cx.listener(|this, _, window, cx| this.open_filter_dialog(window, cx)))
         });
 
@@ -1672,9 +1686,7 @@ impl EventLogs {
             Button::new("event-find")
                 .debug_selector(|| "event-find".into())
                 .outline()
-                .xsmall()
                 .icon(IconName::Search)
-                .label(words::FIND)
                 .accessibility_label(words::FIND)
                 .tooltip(words::FIND_HINT)
                 .on_click(cx.listener(|this, _, window, cx| this.open_find(window, cx)))
@@ -1685,42 +1697,60 @@ impl EventLogs {
                 Button::new("pause-reading")
                     .debug_selector(|| "pause-reading".into())
                     .outline()
-                    .xsmall()
-                    .label(words::PAUSE)
+                    .icon(Icon::new(icons::PAUSE))
                     .accessibility_label(words::PAUSE)
+                    .tooltip(words::PAUSE)
                     .on_click(cx.listener(|this, _, window, cx| this.pause(window, cx))),
             ),
             Reading::UserPaused => Some(
                 Button::new("resume-reading")
                     .debug_selector(|| "resume-reading".into())
                     .outline()
-                    .xsmall()
-                    .label(words::RESUME)
+                    .icon(Icon::new(icons::PLAY))
                     .accessibility_label(words::RESUME)
+                    .tooltip(words::RESUME)
                     .on_click(cx.listener(|this, _, window, cx| this.resume(window, cx))),
             ),
             _ => None,
         });
 
+        // The same surface and height as the toolbar of the lists.
         h_flex()
             .w_full()
             .flex_none()
             .px_3()
-            .py_1p5()
+            .py_3()
             .flex_wrap()
             .gap_2()
             .items_center()
+            .bg(cx.theme().title_bar)
             .border_b_1()
-            .border_color(theme.border)
-            .child(columns_button)
-            .child(sort_button)
-            .child(group_button)
+            .border_color(cx.theme().title_bar_border)
+            .children(self.render_levels(cx))
             .children(filter_button)
             .children(find_button)
+            .child(columns_button)
+            .child(group_button)
             .children(self.render_properties_button(cx))
             .child(div().flex_1())
             .children(pause_resume)
             .children(self.render_refresh(cx))
+    }
+
+    /// Changes the levels of the filter of the open log, keeping the rest of it.
+    pub(crate) fn toggle_level(&mut self, level: FilterLevel, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(log) = self.open_log.clone() else {
+            return;
+        };
+        let mut draft = self.filters.get(&log).map(|filter| filter.draft.clone()).unwrap_or_default();
+        if draft.manual_xml {
+            return;
+        }
+        let checked = !draft.levels.contains(&level);
+        draft.set_level(level, checked);
+        if let Some(query) = draft.build(&log) {
+            self.apply_filter(log, draft, query, window, cx);
+        }
     }
 
     fn render_filter_strip(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -1828,10 +1858,13 @@ impl Render for EventLogs {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.weak_entity();
         let visible = self.table.read(cx).delegate().columns().to_vec();
+        let sort = self.sort;
         let table = div()
             .id("event-table-wrap")
             .size_full()
-            .context_menu(move |menu, _, _| columns::fill_columns_menu(menu, &visible, view.clone()))
+            .context_menu(move |menu, window, cx| {
+                columns::fill_columns_menu(menu, &visible, sort, view.clone(), window, cx)
+            })
             .child(
                 DataTable::new(&self.table)
                     .bordered(false)

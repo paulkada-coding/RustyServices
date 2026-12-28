@@ -245,6 +245,29 @@ fn apply_clear_edit_again_and_wrong_number_disables_apply(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn the_levels_above_the_list_change_the_filter_of_the_log(cx: &mut TestAppContext) {
+    let (h, cx) = setup(cx);
+    h.open_logs(&["System"], cx);
+    assert!(cx.debug_bounds("event-level-0").is_none(), "no levels before a log is open");
+    h.select_log("System", cx);
+
+    click("event-level-1", cx);
+    click("event-level-0", cx);
+    let query = h.last_open_query().expect("filter query sent");
+    assert!(matches!(
+        query.as_ref(),
+        Query::Fields(f) if f.levels == [FilterLevel::Critical, FilterLevel::Error]
+    ));
+    assert!(cx.debug_bounds("filter-strip").is_some());
+
+    // The last one taken off leaves the log whole.
+    click("event-level-0", cx);
+    click("event-level-1", cx);
+    assert!(h.last_open_query().is_none());
+    assert!(cx.debug_bounds("filter-strip").is_none());
+}
+
+#[gpui_kit::test]
 fn one_filter_per_log_and_f5_and_extra_column_keep_it(cx: &mut TestAppContext) {
     let (h, cx) = setup(cx);
     h.open_logs(&["System", "Application"], cx);

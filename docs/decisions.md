@@ -148,6 +148,13 @@ says so.
 | 203 | 2026-12-27 | The details of an entry are in boxes, one for each subject. The button for the Windows tool is no longer in them | Asked by the user: they looked like lines of text. The icon of the toolbar already opens the tool (202) |
 | 204 | 2026-12-27 | The icon of "Hide Windows" is three squares and a cross in place of the fourth, instead of the logo crossed out of 100 | Chosen by the user |
 | 205 | 2026-12-27 | Several tasks can be selected and run, stopped, enabled, disabled or deleted together, with one confirmation that lists them all. It is a queue of ordinary changes, which stops at the first that does not go through | Asked by the user, deletion included. Nothing below the window changes: each task keeps the same checks, line in the history and undo. Whoever says no to Windows is not asked again for each of the others |
+| 206 | 2026-12-28 | The bar on the left has no numbers. A screen reader still says them. It replaces that part of 45 and 200 | Asked by the user |
+| 207 | 2026-12-28 | Lists, list of logs and events that are on their way show pulsing lines instead of "Reading…" | Asked by the user: the window is there at once and shows where the content will be |
+| 208 | 2026-12-28 | The bar above the events has the surface, size and icon buttons of the toolbar of the lists. Its layout does not change | Asked by the user: the tab looked like another app |
+| 209 | 2026-12-28 | The levels are five icons in that bar, and no longer a box of the filter dialog. They change the same filter. With a query written as XML they are off | Asked by the user: it is the choice made most often |
+| 210 | 2026-12-28 | No "Sort by" button: a click on a header sorts, and the menu "Sort by" is inside that of the columns. It replaces the place of the menu in 129 | Asked by the user. The keyboard still needs a way |
+| 211 | 2026-12-28 | Dialogs open below the title bar and scroll inside | Their top was hidden by the title bar, which stays above them |
+| 212 | 2026-12-28 | The level Information of an event is an "i" in a circle | Asked by the user: an empty circle said nothing |
 
 ## Open questions
 

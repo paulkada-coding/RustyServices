@@ -105,9 +105,15 @@ pub fn render_last(changes: &Changes, closed: Option<u64>, cx: &mut Context<Main
 }
 
 pub fn open(view: WeakEntity<MainWindow>, window: &mut Window, cx: &mut App) {
-    window.open_dialog(cx, move |dialog, _, cx| {
+    window.open_dialog(cx, move |dialog, window, cx| {
         let changes = view.upgrade().map(|view| view.read(cx).changes().clone()).unwrap_or_default();
-        dialog.title(text::HISTORY).w(px(640.)).bg(cx.theme().popover).child(content(&changes, &view, cx))
+        let shown = look::dialog_body(content(&changes, &view, cx), window);
+        dialog
+            .title(text::HISTORY)
+            .w(px(640.))
+            .margin_top(look::DIALOG_TOP)
+            .bg(cx.theme().popover)
+            .child(shown)
     });
 }
 
