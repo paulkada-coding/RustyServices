@@ -133,7 +133,8 @@ fn open(view: WeakEntity<MainWindow>, window: &mut Window, cx: &mut App) {
             .child(section(text::UPDATES, main.update_rows(&view, cx), cx));
         let close = Button::new("close-settings").outline().label(text::CLOSE);
         dialog
-            .title(text::SETTINGS)
+            .title(look::dialog_title(text::SETTINGS, cx))
+            .close_button(false)
             .w(px(520.))
             .margin_top(look::DIALOG_TOP)
             .bg(cx.theme().popover)

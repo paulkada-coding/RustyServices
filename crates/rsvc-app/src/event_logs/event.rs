@@ -293,17 +293,45 @@ fn render_header(data: &ViewData<'_>, view: WeakEntity<EventLogs>, cx: &App) -> 
     });
 
     let close = (!data.in_dialog).then(|| {
-        Button::new("pane-close-event")
+        look::close_button("pane-close-event", cx)
             .debug_selector(|| "pane-close-event".into())
-            .ghost()
-            .xsmall()
-            .icon(IconName::Close)
             .accessibility_label(words::CLOSE)
             .tooltip(words::CLOSE_HINT)
             .on_click(move |_, window, cx| {
                 view.update(cx, |this, cx| this.close_pane(window, cx)).ok();
             })
     });
+
+    // The buttons come first: they do not move when the next event has a longer name.
+    let actions = h_flex()
+        .w_full()
+        .gap_0p5()
+        .items_center()
+        .child(div().ml(px(-8.)).child(prev))
+        .child(next)
+        .child(copy)
+        .child(help)
+        .children(enlarge)
+        .child(div().flex_1())
+        .children(close);
+    let name = h_flex().w_full().gap_2().items_center().child(level_badge).child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_sm()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(SharedString::from(line.source.clone())),
+    );
+    let when = h_flex()
+        .w_full()
+        .gap_2()
+        .items_center()
+        .text_xs()
+        .text_color(muted)
+        .child(words::event_id_badge(line.id))
+        .child(words::event_time(line))
+        .children(chosen_badge);
 
     v_flex()
         .w_full()
@@ -313,52 +341,9 @@ fn render_header(data: &ViewData<'_>, view: WeakEntity<EventLogs>, cx: &App) -> 
         .gap_2()
         .border_b_1()
         .border_color(theme.border)
-        .child(
-            h_flex()
-                .w_full()
-                .gap_2()
-                .items_start()
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .flex_wrap()
-                        .gap_2()
-                        .items_center()
-                        .child(level_badge)
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(SharedString::from(line.source.clone())),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(words::event_id_badge(line.id)),
-                        )
-                        .child(div().flex_none().text_xs().text_color(muted).child(words::event_time(line)))
-                        .children(chosen_badge),
-                )
-                .children(close),
-        )
-        .child(
-            h_flex()
-                .w_full()
-                .flex_wrap()
-                .ml(px(-8.))
-                .gap_0p5()
-                .items_center()
-                .child(prev)
-                .child(next)
-                .child(copy)
-                .child(help)
-                .children(enlarge),
-        )
+        .child(actions)
+        .child(name)
+        .child(when)
 }
 
 fn render_tabs(data: &ViewData<'_>, view: WeakEntity<EventLogs>, cx: &App) -> Div {

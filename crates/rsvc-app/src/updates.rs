@@ -188,13 +188,13 @@ fn open(view: WeakEntity<MainWindow>, window: &mut Window, cx: &mut App) {
             DialogFooter::new().child(button.on_click(|_, window, cx| window.close_dialog(cx)))
         };
         dialog
-            .title(title)
+            .title(if is_busy { div().child(title) } else { look::dialog_title(title, cx) })
             .w(px(460.))
             .margin_top(look::DIALOG_TOP)
             .bg(cx.theme().popover)
             .overlay_closable(!is_busy)
             .keyboard(!is_busy)
-            .close_button(!is_busy)
+            .close_button(false)
             .on_ok(|_, _, _| false)
             .child(v_flex().text_sm().child(content))
             .when(!is_busy, |dialog| dialog.footer(close()))

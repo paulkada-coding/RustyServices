@@ -695,7 +695,8 @@ pub fn open(
         let path = choices.path.as_ref().map(ToString::to_string);
         let body = v_flex().gap_3().text_sm().child(tabs(editor, &shown));
         dialog
-            .title(heading(EntryKind::Task, title, path, cx))
+            .title(look::dialog_title(heading(EntryKind::Task, title, path, cx), cx))
+            .close_button(false)
             .w(px(620.))
             .margin_top(look::DIALOG_TOP)
             .bg(cx.theme().popover)

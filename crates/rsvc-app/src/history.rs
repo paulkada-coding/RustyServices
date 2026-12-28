@@ -2,8 +2,8 @@
 
 use crate::{look, text, window::MainWindow};
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, WindowExt as _,
+    button::{Button, ButtonGroup},
     h_flex,
     label::Label,
     v_flex,
@@ -13,6 +13,8 @@ use rsvc_core::{
     change::{Command, is_undoable},
     history::{History, Outcome, Record},
     model::Changes,
+    row::EntryKind,
+    time::LocalTime,
 };
 
 /// Older changes stay in the file.
@@ -94,22 +96,98 @@ pub fn render_last(changes: &Changes, closed: Option<u64>, cx: &mut Context<Main
             )
             .children(undo)
             .child(
-                Button::new("close-last")
-                    .ghost()
-                    .small()
-                    .icon(IconName::Close)
+                look::close_button("close-last", cx)
                     .tooltip(text::CLOSE)
                     .on_click(cx.listener(move |this, _, _, cx| this.close_last(id, cx))),
             ),
     )
 }
 
+/// Which changes the dialog shows. Kept while the app is open.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct Filter {
+    kind: Option<EntryKind>,
+    /// How many days back, today included.
+    days: Option<i64>,
+}
+
+const KINDS: [(&str, Option<EntryKind>); 4] = [
+    ("All", None),
+    ("Services", Some(EntryKind::Service)),
+    ("Tasks", Some(EntryKind::Task)),
+    ("Startup apps", Some(EntryKind::Startup)),
+];
+const DAYS: [(&str, Option<i64>); 4] =
+    [("Any time", None), ("Today", Some(1)), ("7 days", Some(7)), ("30 days", Some(30))];
+
+fn kind_of(command: &Command) -> EntryKind {
+    match command {
+        Command::StartService { .. }
+        | Command::StopService { .. }
+        | Command::RestartService { .. }
+        | Command::SetStartType { .. }
+        | Command::SetOnFailure { .. }
+        | Command::SetAccount { .. } => EntryKind::Service,
+        Command::SetTaskEnabled { .. }
+        | Command::RunTask { .. }
+        | Command::StopTask { .. }
+        | Command::CreateTask { .. }
+        | Command::EditTask { .. }
+        | Command::DeleteTask { .. }
+        | Command::RestoreTask { .. } => EntryKind::Task,
+        Command::SetStartup { .. } => EntryKind::Startup,
+    }
+}
+
+/// A number that grows by one each day.
+fn day_number(time: LocalTime) -> i64 {
+    let month = i64::from(time.month);
+    let year = i64::from(time.year) - i64::from(month <= 2);
+    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + i64::from(time.day) - 1;
+    year * 365 + year.div_euclid(4) - year.div_euclid(100) + year.div_euclid(400) + of_year
+}
+
+impl Filter {
+    fn keeps(self, record: &Record, today: LocalTime) -> bool {
+        self.kind.is_none_or(|kind| record.commands.iter().any(|command| kind_of(command) == kind))
+            && self.days.is_none_or(|days| day_number(today) - day_number(record.time) < days)
+    }
+}
+
+fn choices<T: Copy + PartialEq + 'static>(
+    id: &'static str,
+    all: [(&'static str, T); 4],
+    chosen: T,
+    view: &WeakEntity<MainWindow>,
+    set: fn(&mut Filter, T),
+) -> ButtonGroup {
+    let buttons = all.into_iter().enumerate().map(|(ix, (label, value))| {
+        let view = view.clone();
+        Button::new((id, ix))
+            .debug_selector(move || format!("{id}-{ix}"))
+            .label(label)
+            .selected(value == chosen)
+            .toggled(value == chosen)
+            .on_click(move |_, window, cx| {
+                view.update(cx, |this, cx| {
+                    set(&mut this.history_filter, value);
+                    cx.notify();
+                })
+                .ok();
+                window.refresh();
+            })
+    });
+    ButtonGroup::new(id).outline().small().children(buttons.collect::<Vec<_>>())
+}
+
 pub fn open(view: WeakEntity<MainWindow>, window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, move |dialog, window, cx| {
         let changes = view.upgrade().map(|view| view.read(cx).changes().clone()).unwrap_or_default();
-        let shown = look::dialog_body(content(&changes, &view, cx), window);
+        let filter = view.upgrade().map(|view| view.read(cx).history_filter).unwrap_or_default();
+        let shown = look::dialog_body(content(&changes, filter, &view, cx), window);
         dialog
-            .title(text::HISTORY)
+            .title(look::dialog_title(text::HISTORY, cx))
+            .close_button(false)
             .w(px(640.))
             .margin_top(look::DIALOG_TOP)
             .bg(cx.theme().popover)
@@ -117,7 +195,7 @@ pub fn open(view: WeakEntity<MainWindow>, window: &mut Window, cx: &mut App) {
     });
 }
 
-fn content(changes: &Changes, view: &WeakEntity<MainWindow>, cx: &App) -> Div {
+fn content(changes: &Changes, filter: Filter, view: &WeakEntity<MainWindow>, cx: &App) -> Div {
     let muted = cx.theme().muted_foreground;
     let history = &changes.history;
     let problem = changes.problem.as_ref().map(text::history_problem);
@@ -126,8 +204,14 @@ fn content(changes: &Changes, view: &WeakEntity<MainWindow>, cx: &App) -> Div {
     if history.records.is_empty() && problem.is_none() {
         notes.push(text::NO_CHANGES.into());
     }
-    if history.records.len() > SHOWN {
-        notes.push(text::older_changes(history.records.len() - SHOWN));
+    let today = rsvc_platform::clock::now();
+    let kept: Vec<&Record> =
+        history.records.iter().rev().filter(|record| filter.keeps(record, today)).collect();
+    if kept.is_empty() && !history.records.is_empty() {
+        notes.push("No change matches these filters.".into());
+    }
+    if kept.len() > SHOWN {
+        notes.push(text::older_changes(kept.len() - SHOWN));
     }
     if history.unreadable > 0 {
         notes.push(text::unreadable_changes(history.unreadable));
@@ -135,7 +219,7 @@ fn content(changes: &Changes, view: &WeakEntity<MainWindow>, cx: &App) -> Div {
     // The newest first, under the day of each.
     let mut day = None;
     let mut records = Vec::new();
-    for record in history.records.iter().rev().take(SHOWN) {
+    for record in kept.into_iter().take(SHOWN) {
         let time = record.time;
         let date = (time.year, time.month, time.day);
         if day.replace(date) != Some(date) {
@@ -151,6 +235,14 @@ fn content(changes: &Changes, view: &WeakEntity<MainWindow>, cx: &App) -> Div {
         .gap_2()
         .text_sm()
         .children(problem.map(|problem| look::notice("problem", problem, true, cx)))
+        .child(
+            h_flex()
+                .flex_wrap()
+                .gap_2()
+                .justify_between()
+                .child(choices("history-kind", KINDS, filter.kind, view, |filter, kind| filter.kind = kind))
+                .child(choices("history-days", DAYS, filter.days, view, |filter, days| filter.days = days)),
+        )
         .child(v_flex().id("changes").gap_2().max_h(px(460.)).overflow_y_scroll().children(records))
         .children(notes)
 }
@@ -215,11 +307,8 @@ fn entry(history: &History, record: &Record, view: &WeakEntity<MainWindow>, cx: 
 #[cfg(test)]
 mod tests {
     // Not `super::*`: it would bring in GPUI's own `test`, which then expands into itself without end.
-    use super::{Command, History, Outcome, Record, last_undoable};
-    use rsvc_core::{
-        model::{ServiceName, StartType, TaskPath},
-        time::LocalTime,
-    };
+    use super::{Command, History, LocalTime, Outcome, Record, last_undoable};
+    use rsvc_core::model::{ServiceName, StartType, TaskPath};
 
     #[test]
     fn what_ctrl_z_undoes() {
@@ -243,5 +332,31 @@ mod tests {
         assert_eq!(add(5, &set, Outcome::NotDone, Some(4)), Some(4), "the undo was not made");
         assert_eq!(add(6, &set, Outcome::Done, Some(4)), Some(1));
         assert_eq!(add(7, &set, Outcome::Done, Some(1)), None);
+    }
+}
+
+#[cfg(test)]
+mod filter_tests {
+    use super::{Command, EntryKind, Filter, LocalTime, Outcome, Record, day_number};
+    use rsvc_core::model::TaskPath;
+
+    #[::core::prelude::v1::test]
+    fn by_kind_and_by_day() {
+        let at = |year, month, day| LocalTime { year, month, day, hour: 9, minute: 0 };
+        assert_eq!(day_number(at(2027, 1, 1)) - day_number(at(2026, 12, 31)), 1);
+        assert_eq!(day_number(at(2028, 3, 1)) - day_number(at(2028, 2, 28)), 2);
+        let commands = vec![Command::RunTask { path: TaskPath(r"\T".into()) }];
+        let record = Record {
+            id: 1,
+            time: at(2026, 12, 22),
+            name: "T".into(),
+            commands,
+            outcome: Outcome::Done,
+            undoes: None,
+        };
+        let today = at(2026, 12, 28);
+        let keeps = |kind, days| Filter { kind, days }.keeps(&record, today);
+        assert!(keeps(None, None) && keeps(Some(EntryKind::Task), Some(7)));
+        assert!(!keeps(Some(EntryKind::Service), None) && !keeps(None, Some(6)));
     }
 }

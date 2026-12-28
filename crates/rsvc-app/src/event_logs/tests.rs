@@ -1256,7 +1256,7 @@ fn the_list_of_the_logs_can_be_closed(cx: &mut TestAppContext) {
     click("toggle-tree", cx);
     assert!(cx.debug_bounds("log-tree-0").is_none());
     assert!(cx.debug_bounds("toggle-tree").is_some(), "to open it again");
-    click("toggle-tree", cx);
+    click("column-apps", cx);
     assert!(cx.debug_bounds("log-tree-0").is_some());
 }
 

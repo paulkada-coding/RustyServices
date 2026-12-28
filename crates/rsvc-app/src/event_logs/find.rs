@@ -4,7 +4,7 @@
 use crate::event_logs::{EventLogs, table, words};
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    button::Button,
     h_flex,
     input::{Input, InputEvent, InputState},
     live_region::LiveRegion,
@@ -65,7 +65,6 @@ impl FindState {
 
 pub(super) struct FindBar {
     input: Entity<InputState>,
-    is_open: bool,
     /// Which search it is: the answers to the ones before are dropped.
     run: u64,
     state: FindState,
@@ -87,7 +86,6 @@ impl FindBar {
         });
         Self {
             input,
-            is_open: false,
             run: 0,
             state: FindState::Idle,
             way: Way::Next,
@@ -104,13 +102,12 @@ impl EventLogs {
         &self.find.state
     }
 
-    /// The bar, with what is written in it chosen, or the search of a log if none is open.
+    /// The keyboard to the box, with what is written in it chosen, or to that of the logs if none is open.
     pub(crate) fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.open_log.is_none() {
             self.filter.update(cx, |filter, cx| filter.focus(window, cx));
             return;
         }
-        self.find.is_open = true;
         self.find.input.update(cx, |input, cx| {
             input.focus(window, cx);
             input.select_all(window, cx);
@@ -120,24 +117,22 @@ impl EventLogs {
 
     /// F3 and Shift+F3 also when the keyboard is elsewhere.
     pub(crate) fn find_or_open(&mut self, way: Way, window: &mut Window, cx: &mut Context<Self>) {
-        if self.find.is_open && Wanted::new(&self.find.input.read(cx).value()).is_some() {
+        if Wanted::new(&self.find.input.read(cx).value()).is_some() {
             self.find(way, cx);
         } else {
             self.open_find(window, cx);
         }
     }
 
-    /// Esc: first it stops, then it closes. False: there was nothing to stop or close.
+    /// Esc: first it stops, then it leaves the box. False: there was nothing to stop or leave.
     pub(super) fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.find.is_open {
-            return false;
-        }
         if self.find.state.is_running() {
             self.stop_find(FindState::Stopped);
-        } else {
-            self.find.is_open = false;
+        } else if self.is_typing_to_find(window, cx) {
             self.find.state = FindState::Idle;
             self.focus_table(window, cx);
+        } else {
+            return false;
         }
         cx.notify();
         true
@@ -153,7 +148,7 @@ impl EventLogs {
     }
 
     pub(super) fn is_typing_to_find(&self, window: &Window, cx: &App) -> bool {
-        self.find.is_open && self.find.input.focus_handle(cx).contains_focused(window, cx)
+        self.open_log.is_some() && self.find.input.focus_handle(cx).contains_focused(window, cx)
     }
 
     /// Whatever is being looked for is abandoned.
@@ -278,9 +273,7 @@ impl EventLogs {
     }
 
     pub(super) fn render_find(&self, cx: &mut Context<Self>) -> Option<Div> {
-        if !self.find.is_open || self.open_log.is_none() {
-            return None;
-        }
+        self.open_log.as_ref()?;
         let theme = cx.theme();
         let is_running = self.find.state.is_running();
         let (message, is_problem) = self.find.state.message().unwrap_or_default();
@@ -288,7 +281,6 @@ impl EventLogs {
             Button::new(id)
                 .debug_selector(move || id.into())
                 .outline()
-                .xsmall()
                 .icon(icon)
                 .accessibility_label(hint)
                 .tooltip(hint)
@@ -299,7 +291,6 @@ impl EventLogs {
         let stop = Button::new("find-stop")
             .debug_selector(|| "find-stop".into())
             .outline()
-            .xsmall()
             .label(words::STOP)
             .accessibility_label(words::STOP_FINDING)
             .tooltip(words::STOP_FINDING)
@@ -308,17 +299,6 @@ impl EventLogs {
                 // This button goes away: the keyboard needs another place.
                 this.find.input.update(cx, |input, cx| input.focus(window, cx));
                 cx.notify();
-            }));
-        let close = Button::new("find-close")
-            .debug_selector(|| "find-close".into())
-            .ghost()
-            .xsmall()
-            .icon(IconName::Close)
-            .accessibility_label(words::CLOSE_FIND)
-            .tooltip(words::CLOSE_FIND)
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.stop_find(FindState::Idle);
-                this.close_find(window, cx);
             }));
         Some(
             h_flex()
@@ -330,7 +310,6 @@ impl EventLogs {
                 .child(
                     div().flex_1().min_w(px(90.)).max_w(px(260.)).child(
                         Input::new(&self.find.input)
-                            .small()
                             .aria_label(words::FIND_TEXT)
                             .cleanable(true)
                             .prefix(Icon::new(IconName::Search).small().text_color(theme.muted_foreground)),
@@ -346,8 +325,7 @@ impl EventLogs {
                     } else {
                         theme.muted_foreground
                     }),
-                ))
-                .child(close),
+                )),
         )
     }
 }

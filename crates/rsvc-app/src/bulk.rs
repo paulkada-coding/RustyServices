@@ -6,12 +6,8 @@
 use super::MainWindow;
 use crate::{icons, look, text};
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariants as _},
-    dialog::DialogFooter,
-    h_flex,
-    label::Label,
-    v_flex,
+    ActiveTheme as _, Disableable as _, Icon, Sizable as _, WindowExt as _, button::Button,
+    dialog::DialogFooter, h_flex, label::Label, v_flex,
 };
 use gpui_kit::*;
 use rsvc_core::{
@@ -154,16 +150,13 @@ impl MainWindow {
             // Labels made in a loop need an id each, or a screen reader finds only the first one.
             Label::new(name(entry)).id(("selected", ix)).text_sm()
         });
-        let close = Button::new("close-bulk")
-            .ghost()
-            .small()
-            .icon(IconName::Close)
-            .tooltip(text::CLEAR_SELECTION)
-            .on_click(cx.listener(|this, _, _, cx| {
+        let close = look::close_button("close-bulk", cx).tooltip(text::CLEAR_SELECTION).on_click(
+            cx.listener(|this, _, _, cx| {
                 this.table.update(cx, |table, cx| table.clear_selection(cx));
                 this.selected = None;
                 this.details_changed(cx);
-            }));
+            }),
+        );
         let title = Label::new(text::bulk_selected(entries.len())).id("bulk-title");
         v_flex()
             .size_full()
@@ -245,7 +238,8 @@ fn confirm(
                 ),
             );
         dialog
-            .title(format!("{label}?"))
+            .title(look::dialog_title(format!("{label}?"), cx))
+            .close_button(false)
             .w(px(500.))
             .margin_top(look::DIALOG_TOP)
             .bg(cx.theme().popover)

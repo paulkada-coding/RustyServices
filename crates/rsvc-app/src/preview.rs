@@ -208,7 +208,8 @@ pub fn open(
                 ),
             );
         dialog
-            .title(preview.title())
+            .title(look::dialog_title(preview.title(), cx))
+            .close_button(false)
             .w(px(500.))
             .margin_top(look::DIALOG_TOP)
             .bg(cx.theme().popover)

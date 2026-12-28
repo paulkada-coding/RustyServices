@@ -1,11 +1,11 @@
 //! "Filter <Log>" dialog: Filter tab (Logged, Level, Sources, Event IDs, Task categories, Keywords, User,
 //! Computers) and XML tab (live read-only preview, "Edit by hand" and "Back to the fields").
 
+use crate::icons;
 use crate::{
     event_logs::words,
     look,
     properties::{Choice, choice_menu, hint},
-    window::panel,
 };
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, WindowExt as _,
@@ -813,7 +813,8 @@ pub fn open(
         };
 
         dialog
-            .title(title)
+            .title(look::dialog_title(title, cx))
+            .close_button(false)
             .w(width)
             .margin_top(look::DIALOG_TOP)
             .bg(cx.theme().popover)
@@ -921,10 +922,34 @@ fn render_fields_tab(
 }
 
 fn section_box(title: &'static str, content: impl IntoElement, cx: &App) -> Div {
+    let theme = cx.theme();
+    let icon = match title {
+        words::LOGGED => icons::LOGGED,
+        words::SOURCES => icons::SOURCES,
+        words::TASK_CATEGORIES => icons::CATEGORIES,
+        words::KEYWORDS => icons::KEYWORDS,
+        words::USER => icons::USER,
+        words::COMPUTERS => icons::COMPUTER,
+        _ => icons::FILTER,
+    };
     v_flex()
         .w_full()
-        .child(look::caption(title, cx).px_0().pt_0())
-        .child(panel::framed(content.into_any_element(), cx))
+        .border_1()
+        .border_color(theme.border)
+        .rounded(theme.radius)
+        .child(
+            h_flex()
+                .px_3()
+                .py_1p5()
+                .gap_2()
+                .items_center()
+                .bg(theme.muted)
+                .border_b_1()
+                .border_color(theme.border)
+                .child(Icon::new(icon).small().text_color(theme.primary))
+                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title)),
+        )
+        .child(div().p_3().child(content))
 }
 
 /// Only for a filter that comes from the details of a service or of a task.
@@ -1172,9 +1197,12 @@ fn render_sources_section(
                     .track_scroll(&scroll);
 
                 div()
+                    .id("filter-sources-box")
+                    // The wheel over the list moves the list, not the dialog under it.
+                    .on_scroll(|_, _, cx| cx.stop_propagation())
                     .relative()
                     .w_full()
-                    .h(px(120.))
+                    .h(px(156.))
                     .rounded(theme.radius)
                     .bg(theme.background)
                     .border_1()
@@ -1274,6 +1302,7 @@ fn render_tasks_section(state: &FilterDialog, form: &Entity<FilterDialog>, disab
                 });
                 v_flex()
                     .id("filter-tasks-scroll")
+                    .on_scroll(|_, _, cx| cx.stop_propagation())
                     .w_full()
                     .max_h(px(110.))
                     .overflow_y_scroll()
@@ -1326,6 +1355,7 @@ fn render_keywords_section(
             .child(
                 div()
                     .id("filter-keywords-scroll")
+                    .on_scroll(|_, _, cx| cx.stop_propagation())
                     .w_full()
                     .max_h(px(120.))
                     .overflow_y_scroll()

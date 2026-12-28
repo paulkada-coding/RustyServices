@@ -288,6 +288,38 @@ pub fn caption(text: &'static str, cx: &App) -> Div {
     div().px_2().pt_2().pb_1().text_xs().text_color(cx.theme().muted_foreground).child(text)
 }
 
+/// The button that closes a dialog or a side panel: as large as the others, and red.
+pub fn close_button(id: impl Into<ElementId>, cx: &App) -> Button {
+    let theme = cx.theme();
+    let (red, text) = (theme.danger, theme.foreground);
+    let style = ButtonCustomVariant::new(cx).color(red.opacity(0.5)).foreground(text);
+    Button::new(id)
+        .outline()
+        .custom(style.hover(red.opacity(0.25)).active(red.opacity(0.4)))
+        .icon(Icon::new(IconName::Close).text_color(red))
+}
+
+/// The title of a dialog, with the button that closes it at its right, as `close_button`.
+pub fn dialog_title(title: impl IntoElement, cx: &App) -> Div {
+    let theme = cx.theme();
+    let (red, radius) = (theme.danger, theme.radius);
+    let icon = Icon::new(IconName::Close).text_color(red);
+    let close = gpui_kit::base::DialogClose::new().trigger(move |button| {
+        button
+            .size_8()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .rounded(radius)
+            .border_1()
+            .border_color(red.opacity(0.5))
+            .hover(move |style| style.bg(red.opacity(0.25)))
+            .child(icon)
+    });
+    h_flex().w_full().gap_3().items_start().child(div().flex_1().min_w_0().child(title)).child(close)
+}
+
 /// Makes a button evident without filling it with colour: what it does is important, not urged.
 pub fn evident(button: Button, cx: &App) -> Button {
     let (accent, text) = (cx.theme().primary, cx.theme().foreground);

@@ -45,7 +45,8 @@ impl EventLogs {
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 );
                 dialog
-                    .title(words::PROPERTIES)
+                    .title(look::dialog_title(words::PROPERTIES, cx))
+                    .close_button(false)
                     .w(px(560.))
                     .margin_top(look::DIALOG_TOP)
                     .bg(cx.theme().popover)

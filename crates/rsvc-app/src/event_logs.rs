@@ -37,7 +37,7 @@ use gpui_kit::component::{
     h_flex,
     input::{Input, InputEvent, InputState},
     label::Label,
-    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem},
+    menu::{ContextMenuExt as _, DropdownMenu as _},
     resizable::{ResizableState, h_resizable, resizable_panel},
     table::{DataTable, TableEvent, TableState},
     tree::{TreeEvent, TreeState, tree as tree_view},
@@ -516,7 +516,8 @@ impl EventLogs {
                 let width = (viewport.width - px(48.)).max(px(640.));
                 let height = (look::dialog_room(window) + px(30.)).max(px(200.));
                 dialog
-                    .title(title)
+                    .title(look::dialog_title(title, cx))
+                    .close_button(false)
                     .w(width)
                     .margin_top(look::DIALOG_TOP)
                     .bg(cx.theme().popover)
@@ -1549,7 +1550,7 @@ impl EventLogs {
     }
 
     fn render_tree_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let options = self.render_log_options(cx);
+        let options = self.render_direct_toggle(cx);
         let toggle = self.render_tree_toggle(cx);
         let theme = cx.theme();
         let muted = theme.muted_foreground;
@@ -1622,25 +1623,23 @@ impl EventLogs {
             })
     }
 
-    fn render_log_options(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (view, shown) = (cx.weak_entity(), self.show_direct);
-        Button::new("log-options")
-            .debug_selector(|| "log-options".into())
-            .ghost()
-            .icon(Icon::new(icons::LOG_OPTIONS))
-            .accessibility_label(words::LOG_OPTIONS)
-            .tooltip(words::LOG_OPTIONS)
-            .dropdown_menu(move |menu, _, _| {
-                let view = view.clone();
-                let item = PopupMenuItem::new(words::ANALYTIC_AND_DEBUG).checked(shown);
-                menu.item(item.on_click(move |_, _, cx| {
-                    view.update(cx, |this, cx| {
-                        this.show_direct = !shown;
-                        this.rebuild_tree(cx);
-                    })
-                    .ok();
-                }))
-            })
+    /// As the button that hides the services of Windows: pressed while the others are in the list too.
+    fn render_direct_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let shown = self.show_direct;
+        let name = if shown { words::HIDE_DIRECT } else { words::SHOW_DIRECT };
+        let icon = Icon::new(icons::DIRECT_LOGS);
+        Button::new("show-direct-logs")
+            .debug_selector(|| "show-direct-logs".into())
+            .outline()
+            .icon(if shown { icon.text_color(cx.theme().primary) } else { icon })
+            .accessibility_label(words::ANALYTIC_AND_DEBUG)
+            .tooltip(name)
+            .selected(shown)
+            .toggled(shown)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.show_direct = !shown;
+                this.rebuild_tree(cx);
+            }))
     }
 
     fn render_tree_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1678,6 +1677,18 @@ impl EventLogs {
                 }))
         });
         let logs: Vec<_> = logs.collect();
+        // The others are too many for a column: their button brings the list back, with them open.
+        let others = Button::new("column-apps")
+            .debug_selector(|| "column-apps".into())
+            .ghost()
+            .icon(Icon::new(icons::APP_LOGS))
+            .accessibility_label(words::APP_LOGS)
+            .tooltip(words::APP_LOGS)
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.expanded.insert(rsvc_core::logs::APPS_FOLDER.to_owned());
+                this.rebuild_tree(cx);
+                this.toggle_tree(window, cx);
+            }));
         let theme = cx.theme();
         v_flex()
             .h_full()
@@ -1692,6 +1703,7 @@ impl EventLogs {
             .child(self.render_tree_toggle(cx))
             .child(div().w_6().h(px(1.)).my_1().bg(cx.theme().sidebar_border))
             .children(logs)
+            .child(others)
     }
 
     /// As the filters of the lists: one icon for each level, more than one at a time.
@@ -1775,16 +1787,6 @@ impl EventLogs {
                 .on_click(cx.listener(|this, _, window, cx| this.open_filter_dialog(window, cx)))
         });
 
-        let find_button = self.open_log.as_ref().map(|_| {
-            Button::new("event-find")
-                .debug_selector(|| "event-find".into())
-                .outline()
-                .icon(IconName::Search)
-                .accessibility_label(words::FIND)
-                .tooltip(words::FIND_HINT)
-                .on_click(cx.listener(|this, _, window, cx| this.open_find(window, cx)))
-        });
-
         let pause_resume = self.open_log.as_ref().and_then(|_| match self.reading {
             Reading::Going => Some(
                 Button::new("pause-reading")
@@ -1821,7 +1823,6 @@ impl EventLogs {
             .border_color(cx.theme().title_bar_border)
             .children(self.render_levels(cx))
             .children(filter_button)
-            .children(find_button)
             .child(columns_button)
             .child(group_button)
             .children(self.render_properties_button(cx))

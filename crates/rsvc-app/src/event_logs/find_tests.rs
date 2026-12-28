@@ -53,7 +53,7 @@ impl Test {
 fn finds_in_the_sentences_and_goes_on_from_there(cx: &mut TestAppContext) {
     let (test, cx) = open(cx);
     test.open_system(&[50, 40, 30, 20], cx);
-    assert!(cx.debug_bounds("find-bar").is_none());
+    assert!(cx.debug_bounds("find-bar").is_some(), "always there while a log is open");
     test.type_to_find("disk", cx);
     assert!(cx.debug_bounds("find-bar").is_some());
     assert_eq!(test.asked(), None, "nothing is read while typing");
@@ -155,7 +155,6 @@ fn escape_stops_then_closes_and_typing_abandons(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("escape");
     draw(cx);
-    assert!(cx.debug_bounds("find-bar").is_none());
     // The keyboard is back in the list.
     cx.simulate_keystrokes("down");
     draw(cx);
@@ -165,11 +164,7 @@ fn escape_stops_then_closes_and_typing_abandons(cx: &mut TestAppContext) {
     test.focus_table(cx);
     cx.simulate_keystrokes("escape");
     draw(cx);
-    assert!(cx.debug_bounds("find-bar").is_some());
     assert!(!test.logs.read_with(cx, |logs, _| logs.pane_open()));
-    cx.simulate_keystrokes("escape");
-    draw(cx);
-    assert!(cx.debug_bounds("find-bar").is_none());
 }
 
 #[gpui_kit::test]

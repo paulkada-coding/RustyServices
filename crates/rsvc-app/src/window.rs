@@ -124,6 +124,7 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 pub struct MainWindow {
+    pub(crate) history_filter: history::Filter,
     /// The width of the details, as the user left it.
     details_width: Entity<ResizableState>,
     table: Entity<TableState<EntryList>>,
@@ -240,6 +241,7 @@ impl MainWindow {
         });
         let mut this = Self {
             details_width: cx.new(|_| ResizableState::default()),
+            history_filter: history::Filter::default(),
             table,
             search,
             event_logs,
@@ -1037,17 +1039,12 @@ impl MainWindow {
                             .child(Label::new(details.title).text_base().font_weight(FontWeight::SEMIBOLD))
                             .child(panel::badge(details.summary, cx)),
                     )
-                    .child(
-                        Button::new("close-details")
-                            .ghost()
-                            .small()
-                            .icon(IconName::Close)
-                            .tooltip(text::CLOSE_DETAILS)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.details_open = false;
-                                this.details_changed(cx);
-                            })),
-                    ),
+                    .child(look::close_button("close-details", cx).tooltip(text::CLOSE_DETAILS).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.details_open = false;
+                            this.details_changed(cx);
+                        }),
+                    )),
             )
             .children(offers)
             .child(
@@ -1449,6 +1446,12 @@ mod tests {
         test.snapshots.try_send(Snapshot::default()).unwrap();
         draw(cx);
         assert!(cx.debug_bounds("loading").is_some());
+        // The other lists too, and back to the services.
+        for keys in ["ctrl-2", "ctrl-3", "ctrl-1"] {
+            cx.simulate_keystrokes(keys);
+            draw(cx);
+            assert!(cx.debug_bounds("loading").is_some(), "{keys}");
+        }
 
         // One that failed is not on its way.
         let mut failed = Snapshot::default();

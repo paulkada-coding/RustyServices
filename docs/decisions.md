@@ -165,6 +165,12 @@ says so.
 | 220 | 2026-12-28 | Analytic and debug logs are in a menu next to the search of a log, no longer a box under the list | Asked by the user |
 | 221 | 2026-12-28 | The search in the events is in the bar, at the right of the buttons. The actions of an event are icons | Asked by the user: as the other bars |
 | 222 | 2026-12-28 | The history of changes is grouped by day, each change in its box with a sign of how it went | Asked by the user |
+| 223 | 2026-12-28 | The narrow column of the logs has an icon for those of applications and services, which brings the list back. The analytic and debug logs are a pressed or released button (changes 220) | Asked by the user |
+| 224 | 2026-12-28 | The search in the events is always shown, as large as the buttons, without a button to open or close it (changes 221) | Asked by the user |
+| 225 | 2026-12-28 | Previous and Next are first in the details of an event, above the name; the name and the event ID are always on two lines | Asked by the user: the buttons moved from under the pointer |
+| 226 | 2026-12-28 | One button closes every dialog and side panel: as large as the others, with a red icon and edge | Asked by the user |
+| 227 | 2026-12-28 | The history of changes is filtered by kind and by days; the choice is kept while the app is open | Asked by the user |
+| 228 | 2026-12-28 | Each part of the filter of events is a card with a name and an icon; the wheel over a list in it moves only the list | Asked by the user |
 
 ## Open questions
 

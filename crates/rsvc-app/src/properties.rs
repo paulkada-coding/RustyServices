@@ -243,12 +243,16 @@ pub fn open(
             Page::Failure => failure(properties, &shown, cx),
         };
         dialog
-            .title(heading(
-                EntryKind::Service,
-                text::properties_of(&properties.name),
-                Some(properties.service.to_string()),
+            .title(look::dialog_title(
+                heading(
+                    EntryKind::Service,
+                    text::properties_of(&properties.name),
+                    Some(properties.service.to_string()),
+                    cx,
+                ),
                 cx,
             ))
+            .close_button(false)
             .w(px(560.))
             .margin_top(look::DIALOG_TOP)
             .bg(cx.theme().popover)

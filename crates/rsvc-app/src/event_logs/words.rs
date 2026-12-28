@@ -81,7 +81,9 @@ pub const ENLARGE: &str = "Enlarge";
 pub const CLOSE: &str = "Close";
 pub const CLOSE_HINT: &str = "Close (Esc)";
 
-pub const LOG_OPTIONS: &str = "Which logs are shown";
+pub const SHOW_DIRECT: &str = "Show the analytic and debug logs";
+pub const HIDE_DIRECT: &str = "Hide the analytic and debug logs";
+pub const APP_LOGS: &str = "Applications and services";
 pub const HIDE_TREE: &str = "Hide the list of the logs";
 pub const SHOW_TREE: &str = "Show the list of the logs";
 pub const BOX_EVENT: &str = "Event";
@@ -164,14 +166,11 @@ pub const FILTERED_XML: &str = "Filtered by a query in XML";
 pub const NO_EVENT_MATCHES: &str = "No event matches the filter.";
 pub const FILTERED_A11Y: &str = "filtered";
 
-pub const FIND: &str = "Find";
-pub const FIND_HINT: &str = "Find a text in the events, also in their sentences (Ctrl+F)";
 pub const FIND_TEXT: &str = "Find in the events…";
 pub const FIND_NEXT: &str = "Find next (F3)";
 pub const FIND_PREVIOUS: &str = "Find previous (Shift+F3)";
 pub const STOP: &str = "Stop";
 pub const STOP_FINDING: &str = "Stop looking (Esc)";
-pub const CLOSE_FIND: &str = "Close the search (Esc)";
 pub const FIND_WAITS: &str = "It starts when the log has been read…";
 pub const FINDING: &str = "Looking…";
 pub const FIND_STOPPED: &str = "Stopped.";
