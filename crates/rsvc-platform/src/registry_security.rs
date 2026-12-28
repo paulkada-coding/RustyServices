@@ -1,5 +1,8 @@
-//! Read-only registry key security descriptors and effective access via `RegGetKeySecurity` and
+//! Read-only registry key security descriptors and effective access via `GetSecurityInfo` and
 //! `GetEffectiveRightsFromAclW`.
+//!
+//! `GetSecurityInfo` computes inheritance from ancestor keys even when a volatile hive (such as
+//! `HKLM\HARDWARE`) does not store `INHERITED_ACE` flags on its DACL, matching Windows' permissions dialog.
 
 use crate::{
     account::{self, account_name, find_sid, identifier},
@@ -16,43 +19,67 @@ use rsvc_core::{
 use std::{collections::HashMap, mem::offset_of, ptr};
 use windows::{
     Win32::{
-        Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, HLOCAL, LocalFree},
+        Foundation::{ERROR_SUCCESS, HANDLE, HLOCAL, LocalFree},
         Security::{
             ACCESS_ALLOWED_ACE, ACCESS_DENIED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
             Authorization::{
-                BuildTrusteeWithSidW, ConvertStringSidToSidW, GetEffectiveRightsFromAclW, TRUSTEE_W,
+                BuildTrusteeWithSidW, ConvertStringSidToSidW, GetEffectiveRightsFromAclW, GetSecurityInfo,
+                SE_REGISTRY_KEY, TRUSTEE_W,
             },
             CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, GROUP_SECURITY_INFORMATION, GetAce,
-            GetAclInformation, GetLengthSid, GetSecurityDescriptorControl, GetSecurityDescriptorDacl,
-            GetSecurityDescriptorGroup, GetSecurityDescriptorOwner, INHERIT_ONLY_ACE, INHERITED_ACE,
-            IsValidSid, OBJECT_INHERIT_ACE, OBJECT_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
-            PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED,
+            GetAclInformation, GetLengthSid, GetSecurityDescriptorControl, GetSecurityDescriptorLength,
+            INHERIT_ONLY_ACE, INHERITED_ACE, IsValidSid, OBJECT_INHERIT_ACE, OBJECT_SECURITY_INFORMATION,
+            OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED,
         },
         Storage::FileSystem::READ_CONTROL,
-        System::Registry::{KEY_WOW64_64KEY, REG_SAM_FLAGS, RegGetKeySecurity},
+        System::Registry::{KEY_WOW64_64KEY, REG_SAM_FLAGS},
     },
-    core::{BOOL, HSTRING},
+    core::HSTRING,
 };
 
-const RETRY_ATTEMPTS: usize = 4;
 const ACE_ALLOWED: u8 = 0;
 const ACE_DENIED: u8 = 1;
 const ACE_ALLOWED_CALLBACK: u8 = 9;
 const ACE_DENIED_CALLBACK: u8 = 10;
 
-/// Reads owner, group, and DACL of `key` using `READ_CONTROL`.
+/// Owns a security descriptor allocated by `GetSecurityInfo` and frees it once with `LocalFree`.
+struct OwnedDescriptor(PSECURITY_DESCRIPTOR);
+
+impl Drop for OwnedDescriptor {
+    fn drop(&mut self) {
+        if !self.0.0.is_null() {
+            // SAFETY: `self.0` was allocated by `GetSecurityInfo` and is freed once here.
+            unsafe {
+                let _ = LocalFree(Some(HLOCAL(self.0.0)));
+            }
+        }
+    }
+}
+
+struct RawSecurity {
+    sd: OwnedDescriptor,
+    owner: PSID,
+    group: PSID,
+    dacl: *mut ACL,
+}
+
+/// Reads owner, group, and DACL of `key` using `READ_CONTROL` and `GetSecurityInfo`.
 pub fn read(key: &KeyPath) -> Result<Descriptor, SourceError> {
     let handle = open_for_security(key)?;
     let info = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
-    let buf = query_security_bytes(&handle, info)?;
-    let sd = PSECURITY_DESCRIPTOR(buf.as_ptr().cast_mut().cast());
+    let raw = query_security(&handle, info)?;
     let mut names = HashMap::new();
 
-    let owner = read_sid(sd, true, &mut names)?;
-    let group = read_sid(sd, false, &mut names)?;
-    let protected = is_dacl_protected(sd)?;
+    // SAFETY: `raw.owner` and `raw.group` point inside `raw.sd`, which lives until the end of this function.
+    let owner = unsafe { read_sid(raw.owner, &mut names) }?;
+    // SAFETY: same as above.
+    let group = unsafe { read_sid(raw.group, &mut names) }?;
+    let protected = is_dacl_protected(raw.sd.0)?;
+    // SAFETY: `raw.sd.0` is a valid security descriptor allocated by `GetSecurityInfo`.
+    let sd_len = unsafe { GetSecurityDescriptorLength(raw.sd.0) } as usize;
     let (no_list, entries, unknown_entries) =
-        read_dacl(sd, buf.as_ptr().cast(), buf.len() * size_of::<u64>(), &mut names)?;
+        // SAFETY: `raw.dacl` (when non-null) points inside `[raw.sd.0, raw.sd.0 + sd_len)`.
+        unsafe { read_dacl(raw.dacl, raw.sd.0.0.cast(), sd_len, &mut names) }?;
 
     Ok(Descriptor { owner, group, entries, unknown_entries, protected, no_list })
 }
@@ -67,20 +94,12 @@ pub fn effective(key: &KeyPath, account: &str) -> Result<u32, SourceError> {
         }));
     }
     let handle = open_for_security(key)?;
-    let buf = query_security_bytes(&handle, DACL_SECURITY_INFORMATION)?;
-    let sd = PSECURITY_DESCRIPTOR(buf.as_ptr().cast_mut().cast());
-
-    let mut present = BOOL::default();
-    let mut defaulted = BOOL::default();
-    let mut dacl: *mut ACL = ptr::null_mut();
-    // SAFETY: `sd` points to the aligned self-relative security descriptor returned by `RegGetKeySecurity`.
-    unsafe { GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted) }
-        .map_err(source_error)?;
+    let raw = query_security(&handle, DACL_SECURITY_INFORMATION)?;
 
     // Resolve the account before checking for an absent DACL so an invented name never gets Full Control.
     let target = resolve_target_sid(trimmed)?;
-    let dacl = (present.as_bool() && !dacl.is_null()).then_some(dacl as *const ACL);
-    // SAFETY: `dacl` (if `Some`) stays valid while `buf` is alive.
+    let dacl = (!raw.dacl.is_null()).then_some(raw.dacl as *const ACL);
+    // SAFETY: `dacl` (if `Some`) stays valid while `raw.sd` is alive.
     unsafe { effective_for_dacl(&target, dacl) }
 }
 
@@ -108,65 +127,51 @@ fn open_for_security(key: &KeyPath) -> Result<OwnedKey, SourceError> {
     open_raw(key.root, &wide, 0, REG_SAM_FLAGS(READ_CONTROL.0) | KEY_WOW64_64KEY).map_err(reg_error)
 }
 
-/// Queries `RegGetKeySecurity` into an 8-byte-aligned buffer.
-fn query_security_bytes(
-    handle: &OwnedKey,
-    info: OBJECT_SECURITY_INFORMATION,
-) -> Result<Vec<u64>, SourceError> {
-    let mut needed = 0u32;
-    // SAFETY: querying the required buffer size with `None`.
-    let status = unsafe { RegGetKeySecurity(handle.0, info, None, &mut needed) };
-    if status != ERROR_INSUFFICIENT_BUFFER && status != ERROR_SUCCESS {
+fn query_security(handle: &OwnedKey, info: OBJECT_SECURITY_INFORMATION) -> Result<RawSecurity, SourceError> {
+    let want_owner = (info.0 & OWNER_SECURITY_INFORMATION.0) != 0;
+    let want_group = (info.0 & GROUP_SECURITY_INFORMATION.0) != 0;
+    let want_dacl = (info.0 & DACL_SECURITY_INFORMATION.0) != 0;
+    let mut owner = PSID::default();
+    let mut group = PSID::default();
+    let mut dacl: *mut ACL = ptr::null_mut();
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+
+    // SAFETY: `handle.0` is an open registry key handle with `READ_CONTROL`; `sd` is wrapped in
+    // `OwnedDescriptor` immediately after checking success so it is always freed with `LocalFree`.
+    let status = unsafe {
+        GetSecurityInfo(
+            HANDLE(handle.0.0),
+            SE_REGISTRY_KEY,
+            info,
+            want_owner.then_some(&mut owner),
+            want_group.then_some(&mut group),
+            want_dacl.then_some(&mut dacl),
+            None,
+            Some(&mut sd),
+        )
+    };
+    if status != ERROR_SUCCESS {
         return Err(reg_error(status));
     }
-    if needed == 0 {
+    if sd.0.is_null() {
         return Err(SourceError::Failed(Problem {
             code: 0,
             message: "Windows returned an empty security descriptor.".into(),
         }));
     }
-
-    let mut buf = vec![0u64; (needed as usize).div_ceil(size_of::<u64>())];
-    for _ in 0..RETRY_ATTEMPTS {
-        let mut size = (buf.len() * size_of::<u64>()) as u32;
-        let sd = PSECURITY_DESCRIPTOR(buf.as_mut_ptr().cast());
-        // SAFETY: `buf` has `size` writable bytes with 8-byte alignment.
-        let status = unsafe { RegGetKeySecurity(handle.0, info, Some(sd), &mut size) };
-        match status {
-            ERROR_SUCCESS => {
-                buf.truncate((size as usize).div_ceil(size_of::<u64>()));
-                return Ok(buf);
-            }
-            ERROR_INSUFFICIENT_BUFFER => {
-                let words = (size as usize).div_ceil(size_of::<u64>()).max(buf.len() * 2);
-                buf.resize(words, 0);
-            }
-            other => return Err(reg_error(other)),
-        }
-    }
-    Err(reg_error(ERROR_INSUFFICIENT_BUFFER))
+    Ok(RawSecurity { sd: OwnedDescriptor(sd), owner, group, dacl })
 }
 
-fn read_sid(
-    sd: PSECURITY_DESCRIPTOR,
-    owner: bool,
+/// # Safety
+/// If non-null, `psid` must point inside a live security descriptor.
+unsafe fn read_sid(
+    psid: PSID,
     cache: &mut HashMap<String, Option<String>>,
 ) -> Result<Option<Account>, SourceError> {
-    let mut psid = PSID::default();
-    let mut defaulted = BOOL::default();
-    // SAFETY: `sd` is valid for the duration of this call.
-    let res = unsafe {
-        if owner {
-            GetSecurityDescriptorOwner(sd, &mut psid, &mut defaulted)
-        } else {
-            GetSecurityDescriptorGroup(sd, &mut psid, &mut defaulted)
-        }
-    };
-    res.map_err(source_error)?;
     if psid.0.is_null() {
         return Ok(None);
     }
-    // SAFETY: `psid` was returned by `GetSecurityDescriptorOwner/Group` inside `sd`.
+    // SAFETY: caller guarantees `psid` points inside a live security descriptor.
     if !unsafe { IsValidSid(psid) }.as_bool() {
         return Err(invalid_sid());
     }
@@ -182,19 +187,15 @@ fn is_dacl_protected(sd: PSECURITY_DESCRIPTOR) -> Result<bool, SourceError> {
     Ok((control & SE_DACL_PROTECTED.0) != 0)
 }
 
-fn read_dacl(
-    sd: PSECURITY_DESCRIPTOR,
+/// # Safety
+/// `buf_start` must point to a valid buffer of `buf_len` bytes owning `dacl` (when non-null).
+unsafe fn read_dacl(
+    dacl: *mut ACL,
     buf_start: *const u8,
     buf_len: usize,
     cache: &mut HashMap<String, Option<String>>,
 ) -> Result<(bool, Vec<Entry>, u32), SourceError> {
-    let mut present = BOOL::default();
-    let mut defaulted = BOOL::default();
-    let mut dacl: *mut ACL = ptr::null_mut();
-    // SAFETY: `sd` is valid and lives inside `[buf_start, buf_start + buf_len)`.
-    unsafe { GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted) }
-        .map_err(source_error)?;
-    if !present.as_bool() || dacl.is_null() {
+    if dacl.is_null() {
         return Ok((true, Vec::new(), 0));
     }
 
@@ -386,6 +387,18 @@ mod tests {
 
         let missing = effective(&key, "rsvc-no-such-account-12345");
         assert!(missing.is_err());
+    }
+
+    #[test]
+    fn hklm_hardware_entries_are_reported_as_inherited() {
+        let key = KeyPath::parse(r"HKEY_LOCAL_MACHINE\HARDWARE").unwrap();
+        let desc = read(&key).unwrap();
+        assert!(!desc.no_list && !desc.entries.is_empty());
+        assert!(
+            desc.entries.iter().any(|entry| entry.inherited),
+            "GetSecurityInfo must detect inherited entries on HKLM\\HARDWARE: {:?}",
+            desc.entries
+        );
     }
 
     #[test]

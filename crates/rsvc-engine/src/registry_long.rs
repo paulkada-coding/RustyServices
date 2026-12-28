@@ -3,11 +3,15 @@
 //! Separate from [`crate::registry::Reader`] so a slow walk never delays interactive tree clicks. The
 //! worker thread is created lazily on the first job and exits as soon as no jobs remain active.
 
-use rsvc_core::registry::{
-    RegistrySource,
-    export::{Exported, Exporter, Format},
-    find::{Found, Query, Search},
-    path::KeyPath,
+use rsvc_core::{
+    registry::{
+        RegistrySource,
+        export::{Exported, Exporter, Format},
+        find::{Found, Query, Search},
+        path::KeyPath,
+        print::{Pages, Printed},
+    },
+    source::SourceError,
 };
 use std::{
     fs::{self, File, OpenOptions},
@@ -33,12 +37,24 @@ pub enum ExportFormat {
     Text,
 }
 
+/// Minimal printer interface implemented by `rsvc_platform::print::Printer` and by test doubles.
+pub trait PrintTarget: Send {
+    fn size(&self) -> (usize, usize);
+    fn start(&mut self, title: &str) -> Result<(), SourceError>;
+    fn page(&mut self, lines: &[String]) -> Result<(), SourceError>;
+    fn end(&mut self) -> Result<(), SourceError>;
+    fn abort(&mut self);
+}
+
 /// Factory creating a fresh [`RegistrySource`] on the worker thread.
 pub type SourceFactory = Arc<dyn Fn() -> Box<dyn RegistrySource> + Send + Sync>;
 /// Converts raw UTF-16 units to the PC's ANSI code page for `REGEDIT4`.
 pub type CodePageEncoder = Arc<dyn Fn(&[u16]) -> Vec<u8> + Send + Sync>;
 /// Formats a UTC Windows file time as local text for text export.
 pub type TimeFormatter = Arc<dyn Fn(u64) -> String + Send + Sync>;
+/// Chooses a printer on a dedicated thread (`Ok(None)` when the user cancels).
+pub type PrinterChooser =
+    Arc<dyn Fn(Option<isize>) -> Result<Option<Box<dyn PrintTarget>>, SourceError> + Send + Sync>;
 type AnswerCallback = Box<dyn FnMut(LongAnswer) + Send>;
 
 /// Factories and formatters used on the long-running registry worker thread.
@@ -46,6 +62,7 @@ pub struct LongSource {
     pub source: SourceFactory,
     pub to_code_page: CodePageEncoder,
     pub format_time: TimeFormatter,
+    pub choose_printer: PrinterChooser,
 }
 
 /// Request sent to [`Long::ask`].
@@ -55,7 +72,9 @@ pub enum Job {
     Find { id: u64, from: KeyPath, query: Query },
     /// Exports one or more branches to `file` via a sibling `.part` file, running concurrently with any search.
     Export { id: u64, from: Vec<KeyPath>, format: ExportFormat, file: PathBuf },
-    /// Cancels the active find or export with this `id`.
+    /// Prints one or more branches after choosing a printer on a background thread.
+    Print { id: u64, from: Vec<KeyPath>, owner: Option<isize> },
+    /// Cancels the active find, export, or print with this `id`.
     Stop(u64),
 }
 
@@ -79,10 +98,22 @@ pub enum LongAnswer {
     Exporting { id: u64, keys: usize },
     /// Export completed, was stopped, or failed.
     ExportDone { id: u64, result: Result<Exported, String> },
+    /// Print progress tick.
+    Printing { id: u64, keys: usize, pages: usize },
+    /// Print completed (`Ok(Some(_))`), cancelled in the printer dialog (`Ok(None)`), stopped, or failed.
+    PrintDone { id: u64, result: Result<Option<Printed>, String> },
+}
+
+type ChoiceResult = Result<Option<Box<dyn PrintTarget>>, SourceError>;
+
+enum Msg {
+    Job(Job),
+    PrinterChosen { id: u64, result: ChoiceResult },
+    Shutdown,
 }
 
 struct WorkerSlot {
-    tx: Option<Sender<Job>>,
+    tx: Option<Sender<Msg>>,
     dropped: bool,
 }
 
@@ -138,10 +169,13 @@ impl Long {
             return;
         }
         if let Some(tx) = &slot.tx {
-            match tx.send(job) {
+            match tx.send(Msg::Job(job)) {
                 Ok(()) => return,
                 Err(err) => {
-                    job = err.0;
+                    let Msg::Job(returned) = err.0 else {
+                        return;
+                    };
+                    job = returned;
                     slot.tx = None;
                 }
             }
@@ -150,10 +184,11 @@ impl Long {
             return;
         }
         let (tx, rx) = channel();
-        let _ = tx.send(job);
+        let _ = tx.send(Msg::Job(job));
+        let worker_tx = tx.clone();
         slot.tx = Some(tx);
         let shared = Arc::clone(&self.shared);
-        crate::spawn("registry-long", move || run(shared, rx));
+        crate::spawn("registry-long", move || run(shared, worker_tx, rx));
     }
 }
 
@@ -161,8 +196,10 @@ impl Drop for Long {
     fn drop(&mut self) {
         if let Ok(mut slot) = self.shared.worker.lock() {
             slot.dropped = true;
-            // Dropping the sender wakes the worker to stop and clean up any `.part` files.
-            slot.tx = None;
+            if let Some(tx) = slot.tx.take() {
+                // Wake the worker immediately even if a printer-dialog thread still holds a sender clone.
+                let _ = tx.send(Msg::Shutdown);
+            }
         }
     }
 }
@@ -268,20 +305,44 @@ struct ActiveExport<'a> {
     last_sent: Instant,
 }
 
+struct ChoosingPrinter {
+    id: u64,
+    from: Vec<KeyPath>,
+}
+
+struct ActivePrint<'a> {
+    id: u64,
+    exporter: Exporter<'a>,
+    pages: Pages,
+    printer: Box<dyn PrintTarget>,
+    buf: Vec<u8>,
+    last_sent: Instant,
+}
+
 struct WorkerState<'a> {
     shared: &'a Shared,
+    tx: Sender<Msg>,
     encode: &'a dyn Fn(&[u16]) -> Vec<u8>,
     format_time: &'a dyn Fn(u64) -> String,
     source: Box<dyn RegistrySource>,
     forbidden: Option<bool>,
     find: Option<ActiveFind>,
     exports: Vec<ActiveExport<'a>>,
+    choosing_printer: Option<ChoosingPrinter>,
+    print: Option<ActivePrint<'a>>,
     next_export: usize,
 }
 
 impl<'a> WorkerState<'a> {
     fn is_idle(&self) -> bool {
-        self.find.is_none() && self.exports.is_empty()
+        self.find.is_none()
+            && self.exports.is_empty()
+            && self.choosing_printer.is_none()
+            && self.print.is_none()
+    }
+
+    fn has_active_output(&self) -> bool {
+        !self.exports.is_empty() || self.choosing_printer.is_some() || self.print.is_some()
     }
 
     fn is_forbidden(&mut self) -> bool {
@@ -303,6 +364,16 @@ impl<'a> WorkerState<'a> {
                     drop(removed);
                     self.shared.emit(LongAnswer::ExportDone { id, result: Err("Export stopped.".into()) });
                 }
+                if self.choosing_printer.as_ref().is_some_and(|choose| choose.id == id) {
+                    self.choosing_printer = None;
+                    self.shared.emit(LongAnswer::PrintDone { id, result: Err("Print stopped.".into()) });
+                }
+                if self.print.as_ref().is_some_and(|print| print.id == id)
+                    && let Some(mut print) = self.print.take()
+                {
+                    print.printer.abort();
+                    self.shared.emit(LongAnswer::PrintDone { id, result: Err("Print stopped.".into()) });
+                }
             }
             Job::Find { id, from, query } => {
                 if self.is_forbidden() {
@@ -318,6 +389,13 @@ impl<'a> WorkerState<'a> {
             Job::Export { id, from, format, file } => {
                 if self.is_forbidden() {
                     self.shared.emit(LongAnswer::Forbidden);
+                    return;
+                }
+                if self.has_active_output() {
+                    self.shared.emit(LongAnswer::ExportDone {
+                        id,
+                        result: Err("Another export or print is already running.".into()),
+                    });
                     return;
                 }
                 let part = match PartFile::create(&file) {
@@ -340,18 +418,67 @@ impl<'a> WorkerState<'a> {
                     last_sent: Instant::now(),
                 });
             }
+            Job::Print { id, from, owner } => {
+                if self.is_forbidden() {
+                    self.shared.emit(LongAnswer::Forbidden);
+                    return;
+                }
+                if self.has_active_output() {
+                    self.shared.emit(LongAnswer::PrintDone {
+                        id,
+                        result: Err("Another export or print is already running.".into()),
+                    });
+                    return;
+                }
+                let chooser = Arc::clone(&self.shared.source.choose_printer);
+                let reply_tx = self.tx.clone();
+                // Show the Windows printer dialog on its own thread and wake our inbox when it finishes.
+                crate::spawn("registry-print-dialog", move || {
+                    let _ = reply_tx.send(Msg::PrinterChosen { id, result: chooser(owner) });
+                });
+                self.choosing_printer = Some(ChoosingPrinter { id, from });
+            }
         }
     }
 
-    fn drain(&mut self, inbox: &Receiver<Job>) -> bool {
+    fn handle_msg(&mut self, msg: Msg) -> bool {
+        match msg {
+            Msg::Job(job) => {
+                self.handle(job);
+                true
+            }
+            Msg::PrinterChosen { id, result } => {
+                self.on_printer_chosen(id, result);
+                true
+            }
+            Msg::Shutdown => {
+                self.shutdown();
+                false
+            }
+        }
+    }
+
+    fn shutdown(&mut self) {
+        // Drop active exports and abort any print cleanly.
+        self.find = None;
+        self.exports.clear();
+        self.choosing_printer = None;
+        if let Some(mut print) = self.print.take() {
+            print.printer.abort();
+        }
+    }
+
+    fn drain(&mut self, inbox: &Receiver<Msg>) -> bool {
         loop {
             match inbox.try_recv() {
-                Ok(job) => self.handle(job),
+                Ok(msg) => {
+                    if !self.handle_msg(msg) {
+                        return false;
+                    }
+                }
                 Err(TryRecvError::Empty) => return true,
                 Err(TryRecvError::Disconnected) => {
-                    // Long was dropped: drop active exports so their `.part` files are cleaned up.
-                    self.find = None;
-                    self.exports.clear();
+                    self.shutdown();
                     return false;
                 }
             }
@@ -418,21 +545,132 @@ impl<'a> WorkerState<'a> {
             }
         }
     }
+
+    fn on_printer_chosen(&mut self, id: u64, result: ChoiceResult) {
+        if self.choosing_printer.as_ref().is_none_or(|choosing| choosing.id != id) {
+            // Stopped or superseded while the dialog was open: drop any returned printer without printing.
+            drop(result);
+            return;
+        }
+        let Some(choosing) = self.choosing_printer.take() else {
+            return;
+        };
+        match result {
+            Ok(None) => {
+                self.shared.emit(LongAnswer::PrintDone { id: choosing.id, result: Ok(None) });
+            }
+            Err(err) => {
+                self.shared
+                    .emit(LongAnswer::PrintDone { id: choosing.id, result: Err(source_error_text(&err)) });
+            }
+            Ok(Some(mut printer)) => {
+                let title = match choosing.from.as_slice() {
+                    [single] => single.text(),
+                    _ => "Registry".to_owned(),
+                };
+                let footer = match choosing.from.as_slice() {
+                    [single] => single.text(),
+                    many => many.iter().map(KeyPath::text).collect::<Vec<_>>().join(", "),
+                };
+                if let Err(err) = printer.start(&title) {
+                    self.shared.emit(LongAnswer::PrintDone {
+                        id: choosing.id,
+                        result: Err(source_error_text(&err)),
+                    });
+                    return;
+                }
+                let (columns, lines) = printer.size();
+                self.print = Some(ActivePrint {
+                    id: choosing.id,
+                    exporter: Exporter::new(&choosing.from, Format::Text { format_time: self.format_time }),
+                    pages: Pages::new(footer, columns, lines),
+                    printer,
+                    buf: Vec::new(),
+                    last_sent: Instant::now(),
+                });
+            }
+        }
+    }
+
+    fn step_print(&mut self) {
+        let Some(mut active) = self.print.take() else {
+            return;
+        };
+        active.buf.clear();
+        let step_result = active.exporter.step(&mut *self.source, &mut active.buf);
+        match step_result {
+            Ok(more) => {
+                let page_res = active.pages.push_bytes(&active.buf, |lines| active.printer.page(lines));
+                if let Err(err) = page_res {
+                    active.printer.abort();
+                    self.shared
+                        .emit(LongAnswer::PrintDone { id: active.id, result: Err(source_error_text(&err)) });
+                    return;
+                }
+                if more {
+                    if active.last_sent.elapsed() >= self.shared.interval {
+                        self.shared.emit(LongAnswer::Printing {
+                            id: active.id,
+                            keys: active.exporter.report().keys,
+                            pages: active.pages.pages_emitted(),
+                        });
+                        active.last_sent = Instant::now();
+                    }
+                    self.print = Some(active);
+                } else {
+                    if let Err(err) = active.pages.finish(|lines| active.printer.page(lines)) {
+                        active.printer.abort();
+                        self.shared.emit(LongAnswer::PrintDone {
+                            id: active.id,
+                            result: Err(source_error_text(&err)),
+                        });
+                        return;
+                    }
+                    if let Err(err) = active.printer.end() {
+                        active.printer.abort();
+                        self.shared.emit(LongAnswer::PrintDone {
+                            id: active.id,
+                            result: Err(source_error_text(&err)),
+                        });
+                        return;
+                    }
+                    let pages = active.pages.pages_emitted();
+                    let report = Printed::from_exported(active.exporter.into_report(), pages);
+                    self.shared.emit(LongAnswer::PrintDone { id: active.id, result: Ok(Some(report)) });
+                }
+            }
+            Err(err) => {
+                active.printer.abort();
+                self.shared.emit(LongAnswer::PrintDone { id: active.id, result: Err(err.to_string()) });
+            }
+        }
+    }
 }
 
-fn run(shared: Arc<Shared>, inbox: Receiver<Job>) {
+fn source_error_text(error: &SourceError) -> String {
+    match error {
+        SourceError::Denied => "Access denied".to_owned(),
+        SourceError::NotFound => "Not found".to_owned(),
+        SourceError::Failed(problem) => problem.to_string(),
+    }
+}
+
+fn run(shared: Arc<Shared>, tx: Sender<Msg>, inbox: Receiver<Msg>) {
     let encode: &dyn Fn(&[u16]) -> Vec<u8> = &*shared.source.to_code_page;
     let format_time: &dyn Fn(u64) -> String = &*shared.source.format_time;
     let source = (shared.source.source)();
 
     let mut state = WorkerState {
         shared: &shared,
+        tx,
         encode,
         format_time,
         source,
         forbidden: None,
         find: None,
         exports: Vec::new(),
+        choosing_printer: None,
+        print: None,
         next_export: 0,
     };
 
@@ -447,9 +685,11 @@ fn run(shared: Arc<Shared>, inbox: Receiver<Job>) {
                 return;
             };
             match inbox.try_recv() {
-                Ok(job) => {
+                Ok(msg) => {
                     drop(slot);
-                    state.handle(job);
+                    if !state.handle_msg(msg) {
+                        return;
+                    }
                     continue;
                 }
                 Err(TryRecvError::Empty | TryRecvError::Disconnected) => {
@@ -459,12 +699,36 @@ fn run(shared: Arc<Shared>, inbox: Receiver<Job>) {
             }
         }
 
-        // Check for Stop/new jobs between every two keys of Find and Export.
+        // If only waiting on the printer dialog thread, block with `recv()` until it or a job wakes us.
+        if state.find.is_none()
+            && state.exports.is_empty()
+            && state.print.is_none()
+            && state.choosing_printer.is_some()
+        {
+            match inbox.recv() {
+                Ok(msg) => {
+                    if !state.handle_msg(msg) {
+                        return;
+                    }
+                }
+                Err(_) => {
+                    state.shutdown();
+                    return;
+                }
+            }
+            continue;
+        }
+
+        // Check for Stop/new jobs between every two keys of Find, Export, and Print.
         state.step_find();
         if !state.drain(&inbox) {
             return;
         }
         state.step_export();
+        if !state.drain(&inbox) {
+            return;
+        }
+        state.step_print();
     }
 }
 

@@ -16,6 +16,7 @@
 //! - `--registry-find <key> <text> [keys|names|data|all] [whole]`  searches a branch
 //! - `--registry-resources <key>`                         decodes hardware resource values (kinds 8, 9, 10)
 //! - `--registry-security <key>`                          prints owner and DACL entries of a key
+//! - `--registry-print <key|all> <file.pdf>`              prints to "Microsoft Print to PDF" (refuses existing files)
 
 #![allow(unsafe_code)] // it exists to call Windows directly
 
@@ -141,6 +142,10 @@ fn main() -> windows::core::Result<()> {
             registry::security(key);
             return Ok(());
         }
+        ["--registry-print", key, file] => {
+            registry::print_pdf(key, file);
+            return Ok(());
+        }
         _ => {}
     }
     if std::env::args().any(|argument| argument == "--entries") {
@@ -188,6 +193,7 @@ rsvc-probe [switch]
   --registry-find <key> <text> [keys|names|data|all] [whole]
                                                            search a registry branch
   --registry-resources <key>                               decode hardware resource values (8, 9, 10)
-  --registry-security <key>                                print owner and DACL entries of a key"
+  --registry-security <key>                                print owner and DACL entries of a key
+  --registry-print <key|all> <file.pdf>                    print via Microsoft Print to PDF (refuses existing)"
     );
 }

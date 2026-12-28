@@ -2,16 +2,20 @@
 
 use async_channel::Receiver;
 use rsvc_core::update::{Package, Reply, Seal};
-use rsvc_core::{model::Snapshot, source::Problem};
+use rsvc_core::{
+    model::Snapshot,
+    source::{Problem, SourceError},
+};
 use rsvc_engine::{
     Engine, Request, Router, Sources, Timing,
     history::HistoryFile,
     registry::{Answer as RegistryAnswer, Ask as RegistryAsk, Reader},
-    registry_long::{Job as RegistryJob, Long, LongAnswer, LongSource},
+    registry_long::{Job as RegistryJob, Long, LongAnswer, LongSource, PrintTarget},
     updates::{self, Ask, Rhythm, UpdateSource, Updates},
 };
 use rsvc_platform::{
     helper::Helper,
+    print::{self as platform_print, Printer},
     registry::{WindowsRegistry, local_file_time, to_code_page},
     replacement::{self, Consoles, Replacement},
     update::{self, WindowsUpdates},
@@ -99,6 +103,31 @@ impl UpdateSource for Source {
     }
 }
 
+/// Adapts `rsvc_platform::print::Printer` to `rsvc_engine`'s `PrintTarget` trait.
+struct WindowsPrinter(Printer);
+
+impl PrintTarget for WindowsPrinter {
+    fn size(&self) -> (usize, usize) {
+        self.0.size()
+    }
+
+    fn start(&mut self, title: &str) -> Result<(), SourceError> {
+        self.0.start(title)
+    }
+
+    fn page(&mut self, lines: &[String]) -> Result<(), SourceError> {
+        self.0.page(lines)
+    }
+
+    fn end(&mut self) -> Result<(), SourceError> {
+        self.0.end()
+    }
+
+    fn abort(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// `%LOCALAPPDATA%\RustyServices`. Without that variable the path is not valid, and the history says so.
 fn data_folder() -> PathBuf {
     PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("RustyServices")
@@ -136,6 +165,10 @@ impl Link {
             source: Arc::new(|| Box::new(WindowsRegistry)),
             to_code_page: Arc::new(to_code_page),
             format_time: Arc::new(local_file_time),
+            choose_printer: Arc::new(|owner| {
+                platform_print::choose(owner)
+                    .map(|opt| opt.map(|p| Box::new(WindowsPrinter(p)) as Box<dyn PrintTarget>))
+            }),
         };
         let long = Long::start(long_source, move |answer| {
             // It fails only when the window is already closed.

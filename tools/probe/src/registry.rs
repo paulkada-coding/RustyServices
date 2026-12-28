@@ -8,6 +8,7 @@ use rsvc_core::{
         export::{Exporter, Format},
         find::{Query, Search, What},
         path::{KeyPath, Name, Root, cmp_names},
+        print::{Pages, Printed},
         resources::{decode_full_descriptor, decode_requirements_list, decode_resource_list},
         security::Account,
         shown::visible,
@@ -17,10 +18,14 @@ use rsvc_core::{
     },
     source::SourceError,
 };
-use rsvc_platform::registry::{WindowsRegistry, local_file_time, to_code_page};
+use rsvc_platform::{
+    print as platform_print,
+    registry::{WindowsRegistry, local_file_time, to_code_page},
+};
 use std::{
     fs::OpenOptions,
     io::{self, BufWriter, Write},
+    path::Path,
     time::Instant,
 };
 
@@ -221,6 +226,81 @@ pub fn resources(key: &str) {
         eprintln!("Failed to write output: {error}");
         std::process::exit(1);
     }
+}
+
+/// Prints `key` (or `"all"`) to a new PDF `file` using `"Microsoft Print to PDF"`.
+pub fn print_pdf(key: &str, file: &str) {
+    let dest = Path::new(file);
+    if dest.exists() {
+        eprintln!("Refusing to overwrite existing file: {file}");
+        std::process::exit(1);
+    }
+    let roots = parse_export_roots(key);
+    let mut printer = match platform_print::to_file("Microsoft Print to PDF", dest) {
+        Ok(printer) => printer,
+        Err(err) => {
+            eprintln!("Print failed: {err:?}");
+            std::process::exit(1);
+        }
+    };
+    let title = match roots.as_slice() {
+        [single] => single.text(),
+        _ => "Registry".to_owned(),
+    };
+    if let Err(err) = printer.start(&title) {
+        eprintln!("Could not start print job: {err:?}");
+        std::process::exit(1);
+    }
+    let (columns, lines) = printer.size();
+    let mut reg = WindowsRegistry;
+    let start = Instant::now();
+    let result = print_roots(&mut reg, &roots, &local_file_time, columns, lines, |page| printer.page(page));
+    match result {
+        Ok(report) => {
+            if let Err(err) = printer.end() {
+                eprintln!("Could not finish print job: {err:?}");
+                std::process::exit(1);
+            }
+            let elapsed = milliseconds(start);
+            println!(
+                "Printed {} keys, {} pages, {} closed, {} links, {} too big in {elapsed:.1} ms",
+                report.keys, report.pages, report.closed_count, report.links_count, report.too_big
+            );
+        }
+        Err(err) => {
+            printer.abort();
+            eprintln!("Print failed: {err}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn print_roots(
+    source: &mut impl RegistrySource,
+    roots: &[KeyPath],
+    format_time: &dyn Fn(u64) -> String,
+    columns: usize,
+    lines: usize,
+    mut emit_page: impl FnMut(&[String]) -> Result<(), SourceError>,
+) -> Result<Printed, String> {
+    let footer = match roots {
+        [single] => single.text(),
+        many => many.iter().map(KeyPath::text).collect::<Vec<_>>().join(", "),
+    };
+    let mut exporter = Exporter::new(roots, Format::Text { format_time });
+    let mut pages = Pages::new(footer, columns, lines);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        let more = exporter.step(source, &mut buf).map_err(|err| err.to_string())?;
+        pages.push_bytes(&buf, &mut emit_page).map_err(|err| format!("{err:?}"))?;
+        if !more {
+            break;
+        }
+    }
+    pages.finish(&mut emit_page).map_err(|err| format!("{err:?}"))?;
+    let total_pages = pages.pages_emitted();
+    Ok(Printed::from_exported(exporter.into_report(), total_pages))
 }
 
 /// Prints the security descriptor of `key`: owner first, then one line per ACE
@@ -680,5 +760,15 @@ mod tests {
         security_to(&mut reg, &extra, &mut out2).unwrap();
         let text2 = String::from_utf8(out2).unwrap();
         assert_eq!(text2, "owner\t-\nunknown\t3\n");
+
+        let mut printed_pages = Vec::new();
+        let report = print_roots(&mut reg, &[sync], &|ft| format!("FT:{ft}"), 70, 20, |page| {
+            printed_pages.push(page.to_vec());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(report.keys, 1);
+        assert_eq!(report.pages, printed_pages.len());
+        assert!(report.pages >= 1);
     }
 }

@@ -6,6 +6,7 @@ mod details;
 mod export;
 mod find;
 mod permissions;
+mod print;
 mod resources;
 mod tree;
 mod values;
@@ -18,6 +19,8 @@ mod find_tests;
 #[cfg(test)]
 mod permissions_tests;
 #[cfg(test)]
+mod print_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod view_tests;
@@ -29,6 +32,7 @@ use crate::{
         export::{ExportOutcome, ExportState},
         find::{FIND_CONTEXT, FindBarAction, FindState, IN_FIND_INPUT, IN_FIND_RESULTS},
         permissions::PermissionsDialog,
+        print::PrintState,
         tree::{KeyAction, KeyHandler},
         values::{ValueRow, ValueTable},
     },
@@ -110,6 +114,7 @@ actions!(
         FindResultsUp,
         FindResultsDown,
         FindResultsOpen,
+        PrintSelected,
     ]
 );
 
@@ -149,6 +154,13 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-f", OpenFind, Some(FIND_CONTEXT)),
         KeyBinding::new("ctrl-f", OpenFind, Some(IN_FIND_INPUT)),
         KeyBinding::new("ctrl-f", OpenFind, Some(IN_FIND_RESULTS)),
+        KeyBinding::new("ctrl-p", PrintSelected, Some(CONTEXT)),
+        KeyBinding::new("ctrl-p", PrintSelected, Some(IN_TREE)),
+        KeyBinding::new("ctrl-p", PrintSelected, Some(IN_VALUES)),
+        KeyBinding::new("ctrl-p", PrintSelected, Some(IN_ADDRESS)),
+        KeyBinding::new("ctrl-p", PrintSelected, Some(FIND_CONTEXT)),
+        KeyBinding::new("ctrl-p", PrintSelected, Some(IN_FIND_INPUT)),
+        KeyBinding::new("ctrl-p", PrintSelected, Some(IN_FIND_RESULTS)),
         KeyBinding::new("f3", FindNext, Some(CONTEXT)),
         KeyBinding::new("f3", FindNext, Some(IN_TREE)),
         KeyBinding::new("f3", FindNext, Some(IN_VALUES)),
@@ -319,6 +331,7 @@ pub struct Registry {
     show_as_bytes: bool,
     find: FindState,
     export: ExportState,
+    print: PrintState,
     favorites: FavoritesState,
     favorites_menu: Option<WeakEntity<PopupMenu>>,
     permissions: Option<WeakEntity<PermissionsDialog>>,
@@ -398,6 +411,7 @@ impl Registry {
             show_as_bytes: false,
             find,
             export: ExportState::default(),
+            print: PrintState::default(),
             favorites: FavoritesState::NotAsked,
             favorites_menu: None,
             permissions: None,
@@ -569,6 +583,7 @@ impl Registry {
                     (self.ask_long)(job);
                 }
                 self.export.running = None;
+                self.print.running = None;
                 if self.shown {
                     self.forbidden = true;
                 }
@@ -601,6 +616,16 @@ impl Registry {
             }
             LongAnswer::ExportDone { id, result } => {
                 if self.export.on_done(id, result) {
+                    cx.notify();
+                }
+            }
+            LongAnswer::Printing { id, keys, pages } => {
+                if self.print.on_progress(id, keys, pages) {
+                    cx.notify();
+                }
+            }
+            LongAnswer::PrintDone { id, result } => {
+                if self.print.on_done(id, result) {
                     cx.notify();
                 }
             }
@@ -823,6 +848,9 @@ impl Registry {
         if let Some(export_status) = self.export.status() {
             parts.push(export_status);
         }
+        if let Some(print_status) = self.print.status() {
+            parts.push(print_status);
+        }
         if let Some((message, is_trouble)) = &self.notice {
             parts.push((message.clone(), *is_trouble));
         }
@@ -858,6 +886,21 @@ impl Registry {
                     .into_any_element(),
             );
         }
+        if self.print.running.is_some() {
+            let reg = entity.downgrade();
+            return Some(
+                Button::new("reg-print-stop")
+                    .debug_selector(|| "reg-print-stop".into())
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Square)
+                    .label(words::PRINT_STOP)
+                    .on_click(move |_, _, cx| {
+                        reg.update(cx, |this, cx| this.stop_print(cx)).ok();
+                    })
+                    .into_any_element(),
+            );
+        }
         if self.export.report().is_some() {
             let reg = entity.downgrade();
             return Some(
@@ -868,6 +911,20 @@ impl Registry {
                     .label(words::EXPORT_SHOW_REPORT)
                     .on_click(move |_, window, cx| {
                         reg.update(cx, |this, cx| this.open_export_report(window, cx)).ok();
+                    })
+                    .into_any_element(),
+            );
+        }
+        if self.print.report().is_some() {
+            let reg = entity.downgrade();
+            return Some(
+                Button::new("reg-print-report")
+                    .debug_selector(|| "reg-print-report".into())
+                    .ghost()
+                    .xsmall()
+                    .label(words::EXPORT_SHOW_REPORT)
+                    .on_click(move |_, window, cx| {
+                        reg.update(cx, |this, cx| this.open_print_report(window, cx)).ok();
                     })
                     .into_any_element(),
             );
@@ -1116,6 +1173,9 @@ impl Registry {
             }
             KeyAction::Export(path, format) => {
                 self.begin_export(vec![path], format, window, cx);
+            }
+            KeyAction::Print(path) => {
+                self.begin_print(vec![path], window, cx);
             }
             KeyAction::Permissions(path) => {
                 self.open_permissions(path, window, cx);
@@ -1767,6 +1827,12 @@ impl Registry {
             cx.notify();
             return;
         }
+        if self.print.running.is_some() {
+            self.notice = Some((words::PRINT_ALREADY_RUNNING.to_owned(), true));
+            cx.notify();
+            return;
+        }
+        self.print.outcome = None;
         let job = self.export.start(keys, format, file, &mut self.next_job_id);
         (self.ask_long)(job);
         cx.notify();
@@ -1782,6 +1848,51 @@ impl Registry {
     fn open_export_report(&self, window: &mut Window, cx: &mut App) {
         if let Some(exported) = self.export.report() {
             export::open_report(exported.clone(), window, cx);
+        }
+    }
+
+    /// Opens the print preview dialog for one or more starting keys.
+    pub fn begin_print(&mut self, keys: Vec<KeyPath>, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.weak_entity();
+        let on_confirm = Rc::new(move |keys: Vec<KeyPath>, _window: &mut Window, cx: &mut App| {
+            view.update(cx, |this, cx| this.start_print(keys, cx)).ok();
+        });
+        print::open_preview(keys, on_confirm, window, cx);
+    }
+
+    /// Opens the print preview dialog for printing everything (`HKEY_LOCAL_MACHINE` and `HKEY_USERS`).
+    pub fn begin_print_everything(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_print(export::everything_roots(), window, cx);
+    }
+
+    fn start_print(&mut self, keys: Vec<KeyPath>, cx: &mut Context<Self>) {
+        if self.export.running.is_some() {
+            self.notice = Some((words::EXPORT_ALREADY_RUNNING.to_owned(), true));
+            cx.notify();
+            return;
+        }
+        if self.print.running.is_some() {
+            self.notice = Some((words::PRINT_ALREADY_RUNNING.to_owned(), true));
+            cx.notify();
+            return;
+        }
+        self.export.outcome = None;
+        let owner = rsvc_platform::print::active_window();
+        let job = self.print.start(keys, owner, &mut self.next_job_id);
+        (self.ask_long)(job);
+        cx.notify();
+    }
+
+    fn stop_print(&mut self, cx: &mut Context<Self>) {
+        if let Some(job) = self.print.stop() {
+            (self.ask_long)(job);
+            cx.notify();
+        }
+    }
+
+    fn open_print_report(&self, window: &mut Window, cx: &mut App) {
+        if let Some(printed) = self.print.report() {
+            print::open_report(printed.clone(), window, cx);
         }
     }
 
@@ -2046,6 +2157,31 @@ impl Registry {
                                     ))
                                 })
                             })
+                        });
+
+                        let print_key = selected.clone();
+                        let print_view = view.clone();
+                        let menu = menu.submenu(words::PRINT, window, cx, move |sub, _, _| {
+                            let branch_key = print_key.clone();
+                            let branch_view = print_view.clone();
+                            let all_view = print_view.clone();
+                            sub.item(PopupMenuItem::new(words::PRINT_THIS_BRANCH).on_click(
+                                move |_, window, cx| {
+                                    branch_view
+                                        .update(cx, |this, cx| {
+                                            this.begin_print(vec![branch_key.clone()], window, cx);
+                                        })
+                                        .ok();
+                                },
+                            ))
+                            .separator()
+                            .item(
+                                PopupMenuItem::new(words::PRINT_EVERYTHING).on_click(move |_, window, cx| {
+                                    all_view
+                                        .update(cx, |this, cx| this.begin_print_everything(window, cx))
+                                        .ok();
+                                }),
+                            )
                         });
 
                         let perm_key = selected.clone();
@@ -2391,6 +2527,10 @@ impl Render for Registry {
             .on_action(cx.listener(|this, _: &FocusNext, window, cx| this.cycle_focus(true, window, cx)))
             .on_action(cx.listener(|this, _: &FocusPrev, window, cx| this.cycle_focus(false, window, cx)))
             .on_action(cx.listener(|this, _: &CopySelected, window, cx| this.copy_selected(window, cx)))
+            .on_action(cx.listener(|this, _: &PrintSelected, window, cx| {
+                let key = this.selected.clone();
+                this.begin_print(vec![key], window, cx);
+            }))
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
                 cx.listener(|this, _, window, cx| this.go_back(window, cx)),

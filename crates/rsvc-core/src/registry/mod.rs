@@ -5,6 +5,7 @@ pub mod demo;
 pub mod export;
 pub mod find;
 pub mod path;
+pub mod print;
 pub mod resources;
 pub mod security;
 pub mod shown;

@@ -113,12 +113,13 @@ fn test_time(ft: u64) -> String {
     format!("FT:{ft}")
 }
 
-fn make_long(
+fn make_long_with_printer(
     reg: Invented,
     gate: Arc<Gate>,
     starts: Arc<AtomicUsize>,
     exits_tx: Sender<Receiver<()>>,
     interval: Duration,
+    choose_printer: PrinterChooser,
 ) -> (Long, Receiver<LongAnswer>) {
     let (ans_tx, ans_rx) = channel();
     let source = LongSource {
@@ -130,11 +131,22 @@ fn make_long(
         }),
         to_code_page: Arc::new(latin1),
         format_time: Arc::new(test_time),
+        choose_printer,
     };
     let long = Long::start_with_interval(source, interval, move |ans| {
         let _ = ans_tx.send(ans);
     });
     (long, ans_rx)
+}
+
+fn make_long(
+    reg: Invented,
+    gate: Arc<Gate>,
+    starts: Arc<AtomicUsize>,
+    exits_tx: Sender<Receiver<()>>,
+    interval: Duration,
+) -> (Long, Receiver<LongAnswer>) {
+    make_long_with_printer(reg, gate, starts, exits_tx, interval, Arc::new(|_| Ok(None)))
 }
 
 #[test]
@@ -462,4 +474,283 @@ fn export_multiple_roots_writes_one_file_with_one_header() {
     assert_eq!(text.matches("Windows Registry Editor Version 5.00").count(), 1);
     assert!(text.contains("[HKEY_LOCAL_MACHINE\\One]"));
     assert!(text.contains("[HKEY_USERS\\Two]"));
+}
+
+#[derive(Default)]
+struct FakePrinterLog {
+    title: Option<String>,
+    pages: Vec<Vec<String>>,
+    ended: bool,
+    aborted: bool,
+}
+
+struct FakePrinter {
+    log: Arc<Mutex<FakePrinterLog>>,
+}
+
+impl PrintTarget for FakePrinter {
+    fn size(&self) -> (usize, usize) {
+        (60, 12)
+    }
+
+    fn start(&mut self, title: &str) -> Result<(), SourceError> {
+        self.log.lock().unwrap().title = Some(title.to_owned());
+        Ok(())
+    }
+
+    fn page(&mut self, lines: &[String]) -> Result<(), SourceError> {
+        self.log.lock().unwrap().pages.push(lines.to_vec());
+        Ok(())
+    }
+
+    fn end(&mut self) -> Result<(), SourceError> {
+        self.log.lock().unwrap().ended = true;
+        Ok(())
+    }
+
+    fn abort(&mut self) {
+        self.log.lock().unwrap().aborted = true;
+    }
+}
+
+#[test]
+fn print_streams_pages_aborts_on_stop_blocks_concurrent_export_and_keeps_search_running() {
+    let mut reg = Invented::new();
+    let base = path(r"HKLM\Print");
+    reg.set_value(&base, "A", Kind::SZ, utf16z("hello"))
+        .set_value(&path(r"HKLM\Print\Sub"), "B", Kind::DWORD, 7u32.to_le_bytes())
+        .deny(&path(r"HKLM\Print\Locked"));
+
+    // 1. Complete print with fake printer + verify report.
+    let log = Arc::new(Mutex::new(FakePrinterLog::default()));
+    let log_for_chooser = Arc::clone(&log);
+    let gate = Arc::new(Gate::default());
+    let starts = Arc::new(AtomicUsize::new(0));
+    let (exits_tx, _exits_rx) = channel();
+    let (long, answers) = make_long_with_printer(
+        reg.clone(),
+        Arc::clone(&gate),
+        starts,
+        exits_tx,
+        PROGRESS_INTERVAL,
+        Arc::new(move |_| Ok(Some(Box::new(FakePrinter { log: Arc::clone(&log_for_chooser) })))),
+    );
+    long.ask(Job::Print { id: 1, from: vec![base.clone()], owner: None });
+    let done = answers.recv_timeout(PATIENCE).unwrap();
+    match done {
+        LongAnswer::PrintDone { id: 1, result: Ok(Some(report)) } => {
+            assert_eq!(report.keys, 2);
+            assert_eq!(report.closed_count, 1);
+            assert!(report.pages >= 1);
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+    let guard = log.lock().unwrap();
+    assert!(guard.ended && !guard.aborted);
+    assert_eq!(guard.title.as_deref(), Some(r"HKEY_LOCAL_MACHINE\Print"));
+    assert!(!guard.pages.is_empty());
+    drop(guard);
+
+    // 2. While the printer dialog is open, a search still finishes AND an export is rejected.
+    let (dialog_entered_tx, dialog_entered_rx) = channel();
+    let (dialog_release_tx, dialog_release_rx) = channel();
+    let dialog_release = Arc::new(Mutex::new(Some(dialog_release_rx)));
+    let dialog_entered = Arc::new(Mutex::new(Some(dialog_entered_tx)));
+    let log2 = Arc::new(Mutex::new(FakePrinterLog::default()));
+    let log2_clone = Arc::clone(&log2);
+    let gate2 = Arc::new(Gate::default());
+    let starts2 = Arc::new(AtomicUsize::new(0));
+    let (exits_tx2, _exits_rx2) = channel();
+    let (long2, answers2) = make_long_with_printer(
+        reg,
+        Arc::clone(&gate2),
+        starts2,
+        exits_tx2,
+        PROGRESS_INTERVAL,
+        Arc::new(move |_| {
+            if let Some(tx) = dialog_entered.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            if let Some(rx) = dialog_release.lock().unwrap().take() {
+                let _ = rx.recv();
+            }
+            Ok(Some(Box::new(FakePrinter { log: Arc::clone(&log2_clone) })))
+        }),
+    );
+
+    long2.ask(Job::Print { id: 2, from: vec![base.clone()], owner: None });
+    dialog_entered_rx.recv_timeout(PATIENCE).unwrap();
+
+    // Start a search while the print dialog is still open: search must finish without waiting!
+    long2.ask(Job::Find {
+        id: 3,
+        from: base.clone(),
+        query: Query { text: "hello".into(), keys: true, values: true, data: true, whole: false },
+    });
+    let dir = TempDir::new("busy-print");
+    long2.ask(Job::Export {
+        id: 4,
+        from: vec![base.clone()],
+        format: ExportFormat::Reg5,
+        file: dir.path("blocked.reg"),
+    });
+
+    let mut search_done = false;
+    let mut export_rejected = false;
+    while !(search_done && export_rejected) {
+        match answers2.recv_timeout(PATIENCE).unwrap() {
+            LongAnswer::FindDone { id: 3, stopped: false, .. } => search_done = true,
+            LongAnswer::ExportDone { id: 4, result: Err(_) } => export_rejected = true,
+            _ => {}
+        }
+    }
+
+    // Now let the printer dialog finish, pause on the first key, and send Stop -> must call abort().
+    let (entered, release) = gate2.pause_next();
+    dialog_release_tx.send(()).unwrap();
+    assert_eq!(entered.recv_timeout(PATIENCE).unwrap(), base);
+    long2.ask(Job::Stop(2));
+    release.send(()).unwrap();
+    assert!(matches!(
+        answers2.recv_timeout(PATIENCE).unwrap(),
+        LongAnswer::PrintDone { id: 2, result: Err(_) }
+    ));
+    assert!(log2.lock().unwrap().aborted, "Stop during print must call abort()");
+}
+
+#[test]
+fn printer_chosen_after_stop_is_discarded_and_drop_exits_while_dialog_open() {
+    let mut reg = Invented::new();
+    let base = path(r"HKLM\LatePrint");
+    reg.set_value(&base, "A", Kind::SZ, utf16z("hello"));
+
+    // 1. Stop while the dialog is open; when the dialog later returns a printer, nothing is printed.
+    let (entered_tx, entered_rx) = channel();
+    let (release_tx, release_rx) = channel();
+    let entered = Arc::new(Mutex::new(Some(entered_tx)));
+    let release = Arc::new(Mutex::new(Some(release_rx)));
+    let log = Arc::new(Mutex::new(FakePrinterLog::default()));
+    let log_for_chooser = Arc::clone(&log);
+    let gate = Arc::new(Gate::default());
+    let starts = Arc::new(AtomicUsize::new(0));
+    let (exits_tx, exits_rx) = channel();
+    let (long, answers) = make_long_with_printer(
+        reg.clone(),
+        gate,
+        starts,
+        exits_tx,
+        PROGRESS_INTERVAL,
+        Arc::new(move |_| {
+            if let Some(tx) = entered.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            if let Some(rx) = release.lock().unwrap().take() {
+                let _ = rx.recv();
+            }
+            Ok(Some(Box::new(FakePrinter { log: Arc::clone(&log_for_chooser) })))
+        }),
+    );
+
+    long.ask(Job::Print { id: 20, from: vec![base.clone()], owner: None });
+    let alive = exits_rx.recv_timeout(PATIENCE).unwrap();
+    entered_rx.recv_timeout(PATIENCE).unwrap();
+    // Stop wakes `inbox.recv()` immediately even while the dialog thread is still open.
+    long.ask(Job::Stop(20));
+    assert_eq!(
+        answers.recv_timeout(PATIENCE).unwrap(),
+        LongAnswer::PrintDone { id: 20, result: Err("Print stopped.".into()) }
+    );
+    assert_eq!(alive.recv_timeout(PATIENCE), Err(RecvTimeoutError::Disconnected));
+    release_tx.send(()).unwrap();
+    let guard = log.lock().unwrap();
+    assert!(guard.title.is_none() && guard.pages.is_empty() && !guard.ended);
+    drop(guard);
+
+    // 2. While another job keeps the worker alive, a late `PrinterChosen` after Stop is discarded.
+    let (entered3_tx, entered3_rx) = channel();
+    let (release3_tx, release3_rx) = channel();
+    let entered3 = Arc::new(Mutex::new(Some(entered3_tx)));
+    let release3 = Arc::new(Mutex::new(Some(release3_rx)));
+    let log3 = Arc::new(Mutex::new(FakePrinterLog::default()));
+    let log3_for_chooser = Arc::clone(&log3);
+    let gate3 = Arc::new(Gate::default());
+    let starts3 = Arc::new(AtomicUsize::new(0));
+    let (exits3_tx, exits3_rx) = channel();
+    let (long3, answers3) = make_long_with_printer(
+        reg.clone(),
+        Arc::clone(&gate3),
+        starts3,
+        exits3_tx,
+        PROGRESS_INTERVAL,
+        Arc::new(move |_| {
+            if let Some(tx) = entered3.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            if let Some(rx) = release3.lock().unwrap().take() {
+                let _ = rx.recv();
+            }
+            Ok(Some(Box::new(FakePrinter { log: Arc::clone(&log3_for_chooser) })))
+        }),
+    );
+
+    long3.ask(Job::Print { id: 22, from: vec![base.clone()], owner: None });
+    let alive3 = exits3_rx.recv_timeout(PATIENCE).unwrap();
+    entered3_rx.recv_timeout(PATIENCE).unwrap();
+    let (find_entered, find_release) = gate3.pause_next();
+    long3.ask(Job::Find {
+        id: 23,
+        from: base.clone(),
+        query: Query { text: "hello".into(), keys: true, values: true, data: true, whole: false },
+    });
+    assert_eq!(find_entered.recv_timeout(PATIENCE).unwrap(), base);
+    long3.ask(Job::Stop(22));
+    release3_tx.send(()).unwrap();
+    find_release.send(()).unwrap();
+    let mut print_stopped = false;
+    let mut find_done = false;
+    while !(print_stopped && find_done) {
+        match answers3.recv_timeout(PATIENCE).unwrap() {
+            LongAnswer::PrintDone { id: 22, result: Err(msg) } if msg == "Print stopped." => {
+                print_stopped = true;
+            }
+            LongAnswer::FindDone { id: 23, stopped: false, .. } => find_done = true,
+            _ => {}
+        }
+    }
+    assert_eq!(alive3.recv_timeout(PATIENCE), Err(RecvTimeoutError::Disconnected));
+    let guard3 = log3.lock().unwrap();
+    assert!(guard3.title.is_none() && guard3.pages.is_empty() && !guard3.ended);
+    drop(guard3);
+
+    // 3. Dropping `Long` while the dialog is still open wakes `recv()` and ends the worker immediately.
+    let (entered2_tx, entered2_rx) = channel();
+    let (release2_tx, release2_rx) = channel();
+    let entered2 = Arc::new(Mutex::new(Some(entered2_tx)));
+    let release2 = Arc::new(Mutex::new(Some(release2_rx)));
+    let gate2 = Arc::new(Gate::default());
+    let starts2 = Arc::new(AtomicUsize::new(0));
+    let (exits2_tx, exits2_rx) = channel();
+    let (long2, _answers2) = make_long_with_printer(
+        reg,
+        gate2,
+        starts2,
+        exits2_tx,
+        PROGRESS_INTERVAL,
+        Arc::new(move |_| {
+            if let Some(tx) = entered2.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            if let Some(rx) = release2.lock().unwrap().take() {
+                let _ = rx.recv();
+            }
+            Ok(None)
+        }),
+    );
+
+    long2.ask(Job::Print { id: 21, from: vec![base], owner: None });
+    let alive2 = exits2_rx.recv_timeout(PATIENCE).unwrap();
+    entered2_rx.recv_timeout(PATIENCE).unwrap();
+    drop(long2);
+    assert_eq!(alive2.recv_timeout(PATIENCE), Err(RecvTimeoutError::Disconnected));
+    let _ = release2_tx.send(());
 }

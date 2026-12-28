@@ -14,6 +14,7 @@ pub mod instance;
 pub mod origin;
 pub mod package;
 pub mod pipe;
+pub mod print;
 pub mod privilege;
 pub mod process;
 pub mod registry;

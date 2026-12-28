@@ -4,6 +4,7 @@ use rsvc_core::{
     registry::{
         export::Exported,
         path::{KeyPath, Name, Root},
+        print::Printed,
         shown::visible,
         tree::{Inside, Line, LineState},
         value::{Kind, thousands},
@@ -122,6 +123,22 @@ pub const EXPORT_TOO_BIG_HEADING: &str = "Values too large to export";
 pub const EXPORT_LINKS_HEADING: &str = "Symbolic links not followed";
 pub const EXPORT_STOPPED: &str = "Export stopped.";
 pub const EXPORT_ALREADY_RUNNING: &str = "An export is already running.";
+
+pub const PRINT: &str = "Print…";
+pub const PRINT_THIS_BRANCH: &str = "This branch";
+pub const PRINT_EVERYTHING: &str = "Everything…";
+pub const PRINT_PREVIEW_TITLE: &str = "Print registry key";
+pub const PRINT_EVERYTHING_TITLE: &str = "Print everything";
+pub const PRINT_CHOOSE_PRINTER: &str = "Choose printer…";
+pub const PRINT_CLOSED_NOTICE: &str = "Closed keys are left out and counted.";
+pub const PRINT_EVERYTHING_WARNING: &str = concat!(
+    "Prints HKEY_LOCAL_MACHINE and HKEY_USERS, as Registry Editor does. ",
+    "This can be tens of thousands of pages."
+);
+pub const PRINT_STOP: &str = "Stop";
+pub const PRINT_REPORT_TITLE: &str = "Print details";
+pub const PRINT_STOPPED: &str = "Print stopped.";
+pub const PRINT_ALREADY_RUNNING: &str = "A print job is already running.";
 
 pub const VIEW_AS_TEXT: &str = "As text";
 pub const VIEW_AS_TABLE: &str = "As table";
@@ -406,4 +423,42 @@ pub fn perm_unknown_entries(count: u32) -> String {
     } else {
         format!("{} entries of a kind this app does not know are not shown.", thousands(count as usize))
     }
+}
+
+/// Status bar text while a print job is running.
+pub fn print_running(keys: usize, pages: usize) -> String {
+    if keys == 0 && pages == 0 {
+        return "Printing…".to_owned();
+    }
+    let key_word = if keys == 1 { "key" } else { "keys" };
+    let page_word = if pages == 1 { "page" } else { "pages" };
+    format!("Printing… {} {key_word}, {} {page_word}", thousands(keys), thousands(pages))
+}
+
+/// Status bar text after a print job completes.
+pub fn print_done(printed: &Printed) -> String {
+    let key_word = if printed.keys == 1 { "key" } else { "keys" };
+    let page_word = if printed.pages == 1 { "page" } else { "pages" };
+    let mut parts = vec![format!(
+        "Printed {} {key_word} ({} {page_word}).",
+        thousands(printed.keys),
+        thousands(printed.pages)
+    )];
+    if printed.closed_count > 0 {
+        parts.push(format!("{} could not be read.", thousands(printed.closed_count)));
+    }
+    if printed.too_big > 0 {
+        let word = if printed.too_big == 1 { "value was" } else { "values were" };
+        parts.push(format!("{} {word} too large.", thousands(printed.too_big)));
+    }
+    if printed.links_count > 0 {
+        let word = if printed.links_count == 1 { "link was" } else { "links were" };
+        parts.push(format!("{} {word} not followed.", thousands(printed.links_count)));
+    }
+    parts.join(" ")
+}
+
+/// Status bar text when a print job fails.
+pub fn print_failed(message: &str) -> String {
+    format!("Print failed: {message}")
 }

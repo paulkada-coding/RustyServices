@@ -30,6 +30,7 @@ pub enum KeyAction {
     CopyPath(KeyPath),
     GoTo(KeyPath),
     Export(KeyPath, ExportFormat),
+    Print(KeyPath),
     Permissions(KeyPath),
     Refresh,
 }
@@ -95,6 +96,8 @@ pub fn key_menu(
 
     let export_path = path.clone();
     let export_handle = handle.clone();
+    let print_path = path.clone();
+    let print_handle = handle.clone();
     let perm_path = path.clone();
     let perm_handle = handle.clone();
     let menu = menu
@@ -108,6 +111,9 @@ pub fn key_menu(
                 }))
             })
         })
+        .item(PopupMenuItem::new(words::PRINT).on_click(move |_, window, cx| {
+            print_handle(KeyAction::Print(print_path.clone()), window, cx);
+        }))
         .item(PopupMenuItem::new(words::PERMISSIONS).on_click(move |_, window, cx| {
             perm_handle(KeyAction::Permissions(perm_path.clone()), window, cx);
         }));
