@@ -4,7 +4,7 @@
 //! selection with a small accent bar. Several values come from its `src/look/palette.rs` and `src/look/kit.rs`,
 //! Copyright (c) 2026 denfry, MIT: see `docs/third-party.md`. Here every surface is opaque.
 
-use crate::text;
+use crate::{icons, text};
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, Theme, ThemeMode,
     alert::Alert,
@@ -15,7 +15,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::*;
-use rsvc_core::logs::Level;
+use rsvc_core::{event_filter::FilterLevel, logs::Level};
 use std::sync::{Arc, LazyLock};
 
 /// The width of the small bar that marks what is selected.
@@ -120,6 +120,8 @@ impl Palette {
         colors.foreground = self.text;
         colors.muted = self.hover;
         colors.muted_foreground = self.secondary_text;
+        // The lines that pulse while something is read.
+        colors.skeleton = self.pressed;
         colors.border = self.line;
         colors.input = self.edge;
         colors.ring = self.accent;
@@ -253,12 +255,18 @@ pub fn skeleton(lines: usize) -> Stateful<Div> {
         .children(lines)
 }
 
-/// The sign of the level of an event. Information is an "i" in a circle: the empty circle of the others says little.
-pub fn level_mark(level: Level) -> AnyElement {
-    match level {
-        Level::Information => Icon::new(IconName::Info).xsmall().into_any_element(),
-        _ => level.symbol().into_any_element(),
-    }
+/// The sign of the level of an event: the same icon as the button that filters by it.
+pub fn level_mark(level: Level) -> Icon {
+    let icon = match level {
+        Level::Critical => icons::level(FilterLevel::Critical),
+        Level::Error => icons::level(FilterLevel::Error),
+        Level::Warning => icons::level(FilterLevel::Warning),
+        Level::Information | Level::Other(_) => icons::level(FilterLevel::Information),
+        Level::Verbose => icons::level(FilterLevel::Verbose),
+        Level::AuditSuccess => icons::AUDIT_SUCCESS,
+        Level::AuditFailure => icons::AUDIT_FAILURE,
+    };
+    Icon::new(icon).xsmall()
 }
 
 /// The logo, as small as a line of text.

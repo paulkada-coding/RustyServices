@@ -376,6 +376,20 @@ fn render_body(data: &ViewData<'_>, cx: &App) -> AnyElement {
     }
 }
 
+/// Names and values in a box with its title, as in the details of a service or of a task.
+fn boxed(title: &'static str, rows: impl Iterator<Item = Div>, cx: &App) -> Div {
+    let border = cx.theme().border;
+    let rows = rows.enumerate().map(|(ix, row)| {
+        let row = row.px_2().py_1p5();
+        if ix == 0 { row } else { row.border_t_1().border_color(border) }
+    });
+    v_flex()
+        .w_full()
+        .flex_none()
+        .child(look::caption(title, cx).px_0().pt_0())
+        .child(v_flex().w_full().border_1().border_color(border).rounded(cx.theme().radius).children(rows))
+}
+
 fn render_general(data: &ViewData<'_>, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     let muted = theme.muted_foreground;
@@ -452,7 +466,6 @@ fn render_general(data: &ViewData<'_>, cx: &App) -> Stateful<Div> {
             .w_full()
             .items_start()
             .gap_3()
-            .py_0p5()
             .child(
                 Label::new(name)
                     .id(SharedString::from(format!("{prefix}-field-name-{ix}")))
@@ -480,8 +493,14 @@ fn render_general(data: &ViewData<'_>, cx: &App) -> Stateful<Div> {
         .py_2()
         .gap_2()
         .overflow_y_scroll()
-        .child(top)
-        .child(v_flex().w_full().flex_none().gap_0p5().children(rows))
+        .child(
+            v_flex()
+                .w_full()
+                .flex_none()
+                .child(look::caption(words::BOX_MESSAGE, cx).px_0().pt_0())
+                .child(top),
+        )
+        .child(boxed(words::BOX_EVENT, rows, cx))
 }
 
 fn render_values(data: &ViewData<'_>, cx: &App) -> Stateful<Div> {
@@ -523,7 +542,6 @@ fn render_values(data: &ViewData<'_>, cx: &App) -> Stateful<Div> {
             .w_full()
             .items_start()
             .gap_3()
-            .py_0p5()
             .child(
                 Label::new(name)
                     .id(SharedString::from(format!("{prefix}-val-name-{ix}")))
@@ -573,9 +591,11 @@ fn render_values(data: &ViewData<'_>, cx: &App) -> Stateful<Div> {
             )
     });
 
-    body.child(
-        v_flex().debug_selector(move || format!("{prefix}-values")).w_full().flex_none().children(rows),
-    )
+    body.child(div().debug_selector(move || format!("{prefix}-values")).w_full().flex_none().child(boxed(
+        words::BOX_VALUES,
+        rows,
+        cx,
+    )))
     .children(binary)
 }
 

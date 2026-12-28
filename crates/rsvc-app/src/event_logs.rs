@@ -39,7 +39,7 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState},
     label::Label,
     menu::{ContextMenuExt as _, DropdownMenu as _},
-    resizable::{resizable_panel, v_resizable},
+    resizable::{ResizableState, h_resizable, resizable_panel, v_resizable},
     table::{DataTable, TableEvent, TableState},
     tree::{TreeEvent, TreeState, tree as tree_view},
     v_flex,
@@ -73,6 +73,8 @@ struct LogFilter {
 }
 
 const TREE_WIDTH: Pixels = px(260.);
+/// Between what the list of the logs can be made: the events keep most of the narrowest window.
+const TREE_WIDTHS: std::ops::Range<Pixels> = px(200.)..px(420.);
 /// Wait after selection stops moving before asking Windows for the full event.
 const EVENT_DELAY: Duration = Duration::from_millis(80);
 /// Wait after the last column change before saving the columns file.
@@ -129,6 +131,8 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 pub struct EventLogs {
+    /// The width of the list of the logs, as the user left it.
+    tree_width: Entity<ResizableState>,
     tree: Entity<TreeState>,
     filter: Entity<InputState>,
     table: Entity<TableState<EventTable>>,
@@ -297,6 +301,7 @@ impl EventLogs {
         expanded.insert(WINDOWS_FOLDER.into());
 
         Self {
+            tree_width: cx.new(|_| ResizableState::default()),
             tree,
             filter,
             table,
@@ -1567,9 +1572,7 @@ impl EventLogs {
         );
 
         v_flex()
-            .w(TREE_WIDTH)
-            .h_full()
-            .flex_none()
+            .size_full()
             .bg(theme.sidebar)
             .border_r_1()
             .border_color(theme.sidebar_border)
@@ -1905,18 +1908,29 @@ impl Render for EventLogs {
             .on_action(cx.listener(|this, _: &ToggleGroup, _, cx| this.on_toggle_group(cx)))
             .on_action(cx.listener(|this, _: &ExpandGroup, _, cx| this.on_expand_group(cx)))
             .on_action(cx.listener(|this, _: &CollapseGroup, _, cx| this.on_collapse_group(cx)))
-            .child(self.render_tree_pane(cx))
             .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .child(self.render_list_bar(cx))
-                    .children(self.render_find(cx))
-                    .children(self.render_filter_strip(cx))
-                    .children(self.render_news(cx))
-                    .child(self.render_banners(cx))
-                    .child(div().flex_1().min_h_0().w_full().child(main)),
+                h_resizable("event-logs-columns")
+                    // Kept here, so that the width stays while another tab is shown.
+                    .with_state(&self.tree_width)
+                    .child(
+                        resizable_panel()
+                            .size(TREE_WIDTH)
+                            .size_range(TREE_WIDTHS)
+                            .child(self.render_tree_pane(cx)),
+                    )
+                    .child(
+                        resizable_panel().child(
+                            v_flex()
+                                .size_full()
+                                .min_w_0()
+                                .child(self.render_list_bar(cx))
+                                .children(self.render_find(cx))
+                                .children(self.render_filter_strip(cx))
+                                .children(self.render_news(cx))
+                                .child(self.render_banners(cx))
+                                .child(div().flex_1().min_h_0().w_full().child(main)),
+                        ),
+                    ),
             )
     }
 }

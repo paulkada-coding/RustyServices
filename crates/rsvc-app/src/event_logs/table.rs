@@ -11,6 +11,7 @@ use gpui_kit::component::{
     button::Button,
     h_flex,
     menu::{PopupMenu, PopupMenuItem},
+    skeleton::Skeleton,
     table::{Column, ColumnSort, TableDelegate, TableState},
     v_flex,
 };
@@ -703,6 +704,14 @@ impl TableDelegate for EventTable {
                 .into_any_element(),
             EventColumn::Sentence => {
                 let sentence = self.sentence_of(line.number);
+                if sentence.is_none() {
+                    // Not all of the same length, as sentences are.
+                    let width = px([260., 190., 320.][row_ix % 3]);
+                    return div()
+                        .when(indent, |el| el.pl(px(16.)))
+                        .child(Skeleton::new().w(width).h(px(10.)))
+                        .into_any_element();
+                }
                 let is_muted = !matches!(sentence, Some(Sentence::Text(_)));
                 let text = words::sentence(sentence).to_owned();
                 div()

@@ -73,6 +73,8 @@ impl AssetSource for Assets {
     }
 }
 
+pub const AUDIT_FAILURE: IconName = IconName::Lock;
+pub const AUDIT_SUCCESS: IconName = IconName::KeyRound;
 pub const COLUMNS: IconName = IconName::Columns3;
 pub const COPY: IconName = IconName::Copy;
 pub const GROUP: IconName = IconName::Group;
@@ -230,7 +232,7 @@ mod tests {
         icons.extend(View::ALL.map(view));
         icons.extend(Filter::ALL.map(filter));
         icons.extend(FilterLevel::ALL.map(level));
-        icons.extend([COLUMNS, GROUP, PAUSE, PLAY]);
+        icons.extend([AUDIT_FAILURE, AUDIT_SUCCESS, COLUMNS, GROUP, PAUSE, PLAY]);
         icons.extend(AccountKind::ALL.map(account));
         icons.extend(RunAs::ALL.map(run_as));
         icons.extend([true, false].map(access));

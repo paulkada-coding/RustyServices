@@ -81,6 +81,9 @@ pub const ENLARGE: &str = "Enlarge";
 pub const CLOSE: &str = "Close";
 pub const CLOSE_HINT: &str = "Close (Esc)";
 
+pub const BOX_EVENT: &str = "Event";
+pub const BOX_MESSAGE: &str = "Message";
+pub const BOX_VALUES: &str = "Values";
 pub const TAB_GENERAL: &str = "General";
 pub const TAB_VALUES: &str = "Values";
 pub const TAB_XML: &str = "XML";

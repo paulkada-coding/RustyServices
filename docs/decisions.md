@@ -155,6 +155,9 @@ says so.
 | 210 | 2026-12-28 | No "Sort by" button: a click on a header sorts, and the menu "Sort by" is inside that of the columns. It replaces the place of the menu in 129 | Asked by the user. The keyboard still needs a way |
 | 211 | 2026-12-28 | Dialogs open below the title bar and scroll inside | Their top was hidden by the title bar, which stays above them |
 | 212 | 2026-12-28 | The level Information of an event is an "i" in a circle | Asked by the user: an empty circle said nothing |
+| 213 | 2026-12-28 | Every level of an event has in the list the icon of its button. It replaces 212 | Asked by the user |
+| 214 | 2026-12-28 | The details of an event are in boxes, and a sentence on its way is a pulsing line | Asked by the user, as in the rest of the app |
+| 215 | 2026-12-28 | The list of the logs can be made from 200 to 420 wide. The width is not kept when the app closes | Asked by the user: the names of the logs are long |
 
 ## Open questions
 
