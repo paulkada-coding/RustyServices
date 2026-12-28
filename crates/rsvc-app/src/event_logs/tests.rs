@@ -1245,6 +1245,22 @@ fn sort_menu_choices_and_order_of_a_removed_column(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_list_of_the_logs_can_be_closed(cx: &mut TestAppContext) {
+    let (test, cx) = open(cx);
+    cx.simulate_keystrokes("ctrl-4");
+    draw(cx);
+    test.send(LogUpdate::Names(Ok(vec![log_name("System")])), cx);
+    test.select_log("System", cx);
+    assert!(cx.debug_bounds("log-tree-0").is_some());
+
+    click("toggle-tree", cx);
+    assert!(cx.debug_bounds("log-tree-0").is_none());
+    assert!(cx.debug_bounds("toggle-tree").is_some(), "to open it again");
+    click("toggle-tree", cx);
+    assert!(cx.debug_bounds("log-tree-0").is_some());
+}
+
+#[gpui_kit::test]
 fn closed_groups_stay_closed_after_a_refresh(cx: &mut TestAppContext) {
     let (test, cx) = open(cx);
     cx.simulate_keystrokes("ctrl-4");

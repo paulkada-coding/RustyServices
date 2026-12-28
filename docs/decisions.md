@@ -158,6 +158,9 @@ says so.
 | 213 | 2026-12-28 | Every level of an event has in the list the icon of its button. It replaces 212 | Asked by the user |
 | 214 | 2026-12-28 | The details of an event are in boxes, and a sentence on its way is a pulsing line | Asked by the user, as in the rest of the app |
 | 215 | 2026-12-28 | The list of the logs can be made from 200 to 420 wide. The width is not kept when the app closes | Asked by the user: the names of the logs are long |
+| 216 | 2026-12-28 | The details of an event are on the right of the list, no longer under it | Chosen by the user: as in the other tabs |
+| 217 | 2026-12-28 | The details of every tab can be made wider, and the list of the logs can be closed. Neither is kept when the app closes | Asked by the user |
+| 218 | 2026-12-28 | The lines of the list of the logs are 32 high, as those of the other lists | Asked by the user: they looked crowded |
 
 ## Open questions
 

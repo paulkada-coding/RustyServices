@@ -148,7 +148,7 @@ pub fn render_item(
 
     ListItem::new(ix)
         .when_some(leaf_a11y, |item, label| item.aria_label(label))
-        .h(px(26.))
+        .h(px(32.))
         .child(div().w_full().pl(indent).pr_2().debug_selector(move || format!("log-tree-{ix}")).child(row))
 }
 

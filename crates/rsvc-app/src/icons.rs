@@ -30,6 +30,8 @@ icon_assets!(
         Group,
         MessageSquareText,
         OctagonAlert,
+        PanelLeftClose,
+        PanelLeftOpen,
         Pause,
         FileText,
         Hand,
@@ -78,6 +80,8 @@ pub const AUDIT_SUCCESS: IconName = IconName::KeyRound;
 pub const COLUMNS: IconName = IconName::Columns3;
 pub const COPY: IconName = IconName::Copy;
 pub const GROUP: IconName = IconName::Group;
+pub const HIDE_TREE: IconName = IconName::PanelLeftClose;
+pub const SHOW_TREE: IconName = IconName::PanelLeftOpen;
 pub const PAUSE: IconName = IconName::Pause;
 pub const PLAY: IconName = IconName::Play;
 pub const DELETE: IconName = IconName::Trash;
@@ -232,6 +236,7 @@ mod tests {
         icons.extend(View::ALL.map(view));
         icons.extend(Filter::ALL.map(filter));
         icons.extend(FilterLevel::ALL.map(level));
+        icons.extend([HIDE_TREE, SHOW_TREE]);
         icons.extend([AUDIT_FAILURE, AUDIT_SUCCESS, COLUMNS, GROUP, PAUSE, PLAY]);
         icons.extend(AccountKind::ALL.map(account));
         icons.extend(RunAs::ALL.map(run_as));

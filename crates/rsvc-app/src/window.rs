@@ -36,6 +36,7 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState},
     label::Label,
     menu::{DropdownMenu as _, PopupMenuItem},
+    resizable::{ResizableState, h_resizable, resizable_panel},
     table::{DataTable, TableEvent, TableState},
     v_flex,
 };
@@ -123,6 +124,8 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 pub struct MainWindow {
+    /// The width of the details, as the user left it.
+    details_width: Entity<ResizableState>,
     table: Entity<TableState<EntryList>>,
     search: Entity<InputState>,
     event_logs: Entity<EventLogs>,
@@ -236,6 +239,7 @@ impl MainWindow {
             }
         });
         let mut this = Self {
+            details_width: cx.new(|_| ResizableState::default()),
             table,
             search,
             event_logs,
@@ -1015,9 +1019,7 @@ impl MainWindow {
         let mut boxes = above.into_iter().chain(boxes);
         let records = records.map(|records| panel::framed(records, cx));
         v_flex()
-            .w(px(300.))
-            .h_full()
-            .flex_none()
+            .size_full()
             .bg(cx.theme().background)
             .border_l_1()
             .border_color(cx.theme().border)
@@ -1204,25 +1206,30 @@ impl Render for MainWindow {
         let page = if self.logs_shown {
             div().flex_1().min_w_0().h_full().child(self.event_logs.clone())
         } else {
-            v_flex().flex_1().min_w_0().h_full().child(self.render_toolbar(cx)).child(
-                h_flex()
-                    .w_full()
-                    .flex_1()
-                    .min_h_0()
-                    .items_stretch()
-                    .child(
-                        div()
-                            .id("list")
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .on_hover(cx.listener(|this, hovered, _, cx| {
-                                this.change_list(cx, |list, _| list.set_pointed(*hovered));
-                            }))
-                            .child(list),
-                    )
-                    .children(details),
-            )
+            let list = div()
+                .id("list")
+                .size_full()
+                .on_hover(cx.listener(|this, hovered, _, cx| {
+                    this.change_list(cx, |list, _| list.set_pointed(*hovered));
+                }))
+                .child(list);
+            let split = h_resizable("list-split")
+                .with_state(&self.details_width)
+                .child(resizable_panel().child(list))
+                .child(
+                    resizable_panel()
+                        .size(px(300.))
+                        .size_range(px(260.)..px(520.))
+                        .fixed()
+                        .visible(details.is_some())
+                        .children(details),
+                );
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(self.render_toolbar(cx))
+                .child(div().w_full().flex_1().min_h_0().child(split))
         };
         v_flex()
             .size_full()

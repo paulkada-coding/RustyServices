@@ -29,7 +29,7 @@ This is the complete design. The buttons open a preview, but in the normal versi
   instead of 192, and the names appear under the pointer. A screen reader always says them, as tabs, with the number of their entries. Services have the columns Memory and CPU, tasks have Last run and Next run, startup apps have For
   (you or everyone) and Made by. Each tab keeps its own selection, order and width of the columns until the app closes; search, filter and
   view are the same for all.
-- "[Event logs](events.md)" is a line of the bar too, without a number. It takes the whole room next to the bar, without the search and the filters of the lists. Its own bar looks like the toolbar: the five levels, filter, find, columns, group, properties, and at the end pause, refresh and the Event Viewer. More than one level can be chosen; none means all. They are part of the filter of the log. Each level has the same icon on its button and in the list. The list of the logs can be made wider or narrower, until the app closes. The details of an event are in boxes, as those of a service; a sentence that is on its way is a pulsing line.
+- "[Event logs](events.md)" is a line of the bar too, without a number. It takes the whole room next to the bar, without the search and the filters of the lists. Its own bar looks like the toolbar: the five levels, filter, find, columns, group, properties, and at the end pause, refresh and the Event Viewer. More than one level can be chosen; none means all. They are part of the filter of the log. Each level has the same icon on its button and in the list. The list of the logs can be closed with the first button of the bar, and made wider or narrower, until the app closes. The details of an event are on the right, as those of the other tabs. The details of an event are in boxes, as those of a service; a sentence that is on its way is a pulsing line.
 - During a search, if the open tab has no match, the list says how many are in another one. A screen reader also says, for each tab, how
   many match.
 - **Startup apps** can be turned on and off. The status bar of their tab also says how many scheduled tasks start at sign-in: they are in the
@@ -42,7 +42,7 @@ This is the complete design. The buttons open a preview, but in the normal versi
   with an enabled trigger or run during maintenance.
 - **Failed** is a stopped service that ended with an error, or a task whose last run did. The filter also finds those that are
   running again or disabled.
-- The details panel can be closed; the list then takes its space. Its texts can be selected and copied.
+- The details panel can be closed; the list then takes its space. Dragging its left edge makes it wider or narrower, until the app closes. Its texts can be selected and copied.
 - **"New task…"** is in the toolbar of the tasks. For a service there is nothing like it.
 - **The actions of an entry** are icons at the top of the details: start, stop and restart for a service; run, stop,
   enable or disable, delete and edit for a task; turn on or off, and open the folder of the file, for a startup app. Each stays in its place, and is switched off while it is not possible. Then come the start type, with

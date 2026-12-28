@@ -166,9 +166,7 @@ impl MainWindow {
             }));
         let title = Label::new(text::bulk_selected(entries.len())).id("bulk-title");
         v_flex()
-            .w(px(300.))
-            .h_full()
-            .flex_none()
+            .size_full()
             .bg(cx.theme().background)
             .border_l_1()
             .border_color(cx.theme().border)

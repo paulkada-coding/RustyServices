@@ -114,7 +114,7 @@ pub fn render_pane(logs: &EventLogs, line: &EventLine, cx: &Context<EventLogs>) 
         .debug_selector(|| "event-detail-pane".into())
         .size_full()
         .bg(theme.background)
-        .border_t_1()
+        .border_l_1()
         .border_color(theme.border)
         .child(render_header(&data, view.clone(), cx))
         .child(render_tabs(&data, view, cx))
@@ -306,22 +306,21 @@ fn render_header(data: &ViewData<'_>, view: WeakEntity<EventLogs>, cx: &App) -> 
             })
     });
 
-    h_flex()
+    v_flex()
         .w_full()
         .flex_none()
         .px_3()
         .py_2()
         .gap_2()
-        .items_center()
         .border_b_1()
         .border_color(theme.border)
         .child(
             h_flex()
-                .flex_1()
+                .w_full()
                 .min_w_0()
+                .flex_wrap()
                 .gap_2()
                 .items_center()
-                .overflow_hidden()
                 .child(level_badge)
                 .child(
                     div()
@@ -337,7 +336,8 @@ fn render_header(data: &ViewData<'_>, view: WeakEntity<EventLogs>, cx: &App) -> 
         )
         .child(
             h_flex()
-                .flex_none()
+                .w_full()
+                .flex_wrap()
                 .gap_1()
                 .items_center()
                 .child(prev)
@@ -394,7 +394,7 @@ fn render_general(data: &ViewData<'_>, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     let muted = theme.muted_foreground;
     let prefix = data.prefix;
-    let sentence_max_h = if data.in_dialog { px(260.) } else { px(140.) };
+    let sentence_max_h = if data.in_dialog { px(260.) } else { px(320.) };
 
     let top = match data.read {
         None => div()
@@ -469,7 +469,7 @@ fn render_general(data: &ViewData<'_>, cx: &App) -> Stateful<Div> {
             .child(
                 Label::new(name)
                     .id(SharedString::from(format!("{prefix}-field-name-{ix}")))
-                    .w(px(140.))
+                    .w(px(110.))
                     .flex_none()
                     .text_xs()
                     .text_color(muted),
@@ -545,7 +545,7 @@ fn render_values(data: &ViewData<'_>, cx: &App) -> Stateful<Div> {
             .child(
                 Label::new(name)
                     .id(SharedString::from(format!("{prefix}-val-name-{ix}")))
-                    .w(px(180.))
+                    .w(px(130.))
                     .flex_none()
                     .text_xs()
                     .text_color(muted),

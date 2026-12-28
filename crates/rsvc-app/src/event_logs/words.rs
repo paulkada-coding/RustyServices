@@ -81,6 +81,8 @@ pub const ENLARGE: &str = "Enlarge";
 pub const CLOSE: &str = "Close";
 pub const CLOSE_HINT: &str = "Close (Esc)";
 
+pub const HIDE_TREE: &str = "Hide the list of the logs";
+pub const SHOW_TREE: &str = "Show the list of the logs";
 pub const BOX_EVENT: &str = "Event";
 pub const BOX_MESSAGE: &str = "Message";
 pub const BOX_VALUES: &str = "Values";

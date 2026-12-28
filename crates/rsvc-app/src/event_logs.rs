@@ -33,13 +33,13 @@ use event::{EventTab, XmlLines};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, SelectionChange, Sizable as _,
     WindowExt as _,
-    button::{Button, ButtonGroup},
+    button::{Button, ButtonGroup, ButtonVariants as _},
     checkbox::Checkbox,
     h_flex,
     input::{Input, InputEvent, InputState},
     label::Label,
     menu::{ContextMenuExt as _, DropdownMenu as _},
-    resizable::{ResizableState, h_resizable, resizable_panel, v_resizable},
+    resizable::{ResizableState, h_resizable, resizable_panel},
     table::{DataTable, TableEvent, TableState},
     tree::{TreeEvent, TreeState, tree as tree_view},
     v_flex,
@@ -73,6 +73,8 @@ struct LogFilter {
 }
 
 const TREE_WIDTH: Pixels = px(260.);
+const PANE_WIDTH: Pixels = px(380.);
+const PANE_WIDTHS: std::ops::Range<Pixels> = px(300.)..px(640.);
 /// Between what the list of the logs can be made: the events keep most of the narrowest window.
 const TREE_WIDTHS: std::ops::Range<Pixels> = px(200.)..px(420.);
 /// Wait after selection stops moving before asking Windows for the full event.
@@ -131,6 +133,9 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 pub struct EventLogs {
+    tree_hidden: bool,
+    /// The width of the details of an event, as the user left it.
+    pane_width: Entity<ResizableState>,
     /// The width of the list of the logs, as the user left it.
     tree_width: Entity<ResizableState>,
     tree: Entity<TreeState>,
@@ -301,6 +306,8 @@ impl EventLogs {
         expanded.insert(WINDOWS_FOLDER.into());
 
         Self {
+            tree_hidden: false,
+            pane_width: cx.new(|_| ResizableState::default()),
             tree_width: cx.new(|_| ResizableState::default()),
             tree,
             filter,
@@ -395,6 +402,8 @@ impl EventLogs {
 
     /// Ctrl+F.
     pub fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // With a log open the keys find in the events; without one, in the logs, which have to be seen.
+        self.tree_hidden &= self.open_log.is_some();
         self.open_find(window, cx);
     }
 
@@ -1641,6 +1650,15 @@ impl EventLogs {
         Some(ButtonGroup::new("event-levels").flex_none().outline().children(buttons))
     }
 
+    fn toggle_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tree_hidden = !self.tree_hidden;
+        // The keyboard must not stay on what is no longer there.
+        if self.tree_hidden {
+            self.focus_table(window, cx);
+        }
+        cx.notify();
+    }
+
     fn render_list_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.weak_entity();
         let visible = self.table.read(cx).delegate().columns().to_vec();
@@ -1729,6 +1747,20 @@ impl EventLogs {
             .bg(cx.theme().title_bar)
             .border_b_1()
             .border_color(cx.theme().title_bar_border)
+            .child({
+                let (icon, name) = if self.tree_hidden {
+                    (icons::SHOW_TREE, words::SHOW_TREE)
+                } else {
+                    (icons::HIDE_TREE, words::HIDE_TREE)
+                };
+                Button::new("toggle-tree")
+                    .debug_selector(|| "toggle-tree".into())
+                    .ghost()
+                    .icon(Icon::new(icon))
+                    .accessibility_label(name)
+                    .tooltip(name)
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_tree(window, cx)))
+            })
             .children(self.render_levels(cx))
             .children(filter_button)
             .children(find_button)
@@ -1874,17 +1906,19 @@ impl Render for EventLogs {
                     .stripe(true)
                     .accessibility_label(words::EVENTS_TABLE),
             );
-        let main = if self.pane_open
-            && let Some(line) = self.lead.as_ref()
-        {
-            let pane = event::render_pane(self, line, cx);
-            v_resizable("event-logs-split")
-                .child(resizable_panel().child(table))
-                .child(resizable_panel().size(px(280.)).size_range(px(140.)..px(600.)).child(pane))
-                .into_any_element()
-        } else {
-            table.into_any_element()
-        };
+        let pane = self.lead.as_ref().filter(|_| self.pane_open);
+        let pane = pane.map(|line| event::render_pane(self, line, cx));
+        let main = h_resizable("event-logs-split")
+            .with_state(&self.pane_width)
+            .child(resizable_panel().child(table))
+            .child(
+                resizable_panel()
+                    .size(PANE_WIDTH)
+                    .size_range(PANE_WIDTHS)
+                    .fixed()
+                    .visible(pane.is_some())
+                    .children(pane),
+            );
         h_flex()
             .size_full()
             .items_stretch()
@@ -1916,6 +1950,8 @@ impl Render for EventLogs {
                         resizable_panel()
                             .size(TREE_WIDTH)
                             .size_range(TREE_WIDTHS)
+                            .fixed()
+                            .visible(!self.tree_hidden)
                             .child(self.render_tree_pane(cx)),
                     )
                     .child(
