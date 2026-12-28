@@ -3,14 +3,14 @@ it asks. Usage: hand.py <folder of start.sh> <pictures> [parts]
 
 The parts, separated by commas, are for doing them on more machines at the same time, or for trying what has just been changed:
 services, unlocking, consoles, tasks, restart (the tasks that run by themselves, also with the PC turned off), startup (the startup
-apps, also after the PC was turned off), commands (the automatic tests), standard (a user without administrator rights)."""
+apps, also after the PC was turned off), reading (the tabs that only read), commands (the automatic tests), standard (a user without administrator rights)."""
 
 import sys
 import time
 
 from remote import Machine
 
-PARTS = "services", "unlocking", "consoles", "tasks", "restart", "startup", "commands", "standard"
+PARTS = "services", "unlocking", "consoles", "tasks", "restart", "startup", "reading", "commands", "standard"
 only = [part for part in (sys.argv[3] if len(sys.argv) > 3 else "").split(",") if part]
 if unknown := set(only) - set(PARTS):
     sys.exit(f"Unknown parts: {', '.join(sorted(unknown))}. They are: {', '.join(PARTS)}")

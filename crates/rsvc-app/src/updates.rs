@@ -188,7 +188,11 @@ fn open(view: WeakEntity<MainWindow>, window: &mut Window, cx: &mut App) {
             DialogFooter::new().child(button.on_click(|_, window, cx| window.close_dialog(cx)))
         };
         dialog
-            .title(if is_busy { div().child(title) } else { look::dialog_title(title, cx) })
+            .title(if is_busy {
+                div().child(Label::new(title).id("dialog-title-text"))
+            } else {
+                look::dialog_title(title, cx)
+            })
             .w(px(460.))
             .margin_top(look::DIALOG_TOP)
             .bg(cx.theme().popover)

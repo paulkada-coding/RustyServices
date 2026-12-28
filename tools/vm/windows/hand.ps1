@@ -331,6 +331,7 @@ try {
         return
     }
 
+    if (Test-Part 'reading') { . "$PSScriptRoot\hand-reading.ps1" }
     Step '1 start two services and accept the prompt' {
         Select-Entry 'rsvc' $user
         Push-Button '^Start$'

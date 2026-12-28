@@ -10,6 +10,7 @@ use gpui_kit::component::{
     alert::Alert,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
     h_flex,
+    label::Label,
     skeleton::Skeleton,
     theme::{ThemeColor, ThemeToken, ThemeTokens},
     v_flex,
@@ -299,8 +300,14 @@ pub fn close_button(id: impl Into<ElementId>, cx: &App) -> Button {
         .icon(Icon::new(IconName::Close).text_color(red))
 }
 
-/// The title of a dialog, with the button that closes it at its right, as `close_button`.
-pub fn dialog_title(title: impl IntoElement, cx: &App) -> Div {
+/// The title of a dialog, with the button that closes it at its right. It is a label because the library names a dialog only after a
+/// title that is just text: without either, a screen reader would not say what is being confirmed.
+pub fn dialog_title(title: impl Into<SharedString>, cx: &App) -> Div {
+    dialog_heading(Label::new(title).id("dialog-title-text"), cx)
+}
+
+/// As `dialog_title`, for a title with more than a text. Its texts must be labels.
+pub fn dialog_heading(heading: impl IntoElement, cx: &App) -> Div {
     let theme = cx.theme();
     let (red, radius) = (theme.danger, theme.radius);
     let icon = Icon::new(IconName::Close).text_color(red);
@@ -317,7 +324,7 @@ pub fn dialog_title(title: impl IntoElement, cx: &App) -> Div {
             .hover(move |style| style.bg(red.opacity(0.25)))
             .child(icon)
     });
-    h_flex().w_full().gap_3().items_start().child(div().flex_1().min_w_0().child(title)).child(close)
+    h_flex().w_full().gap_3().items_start().child(div().flex_1().min_w_0().child(heading)).child(close)
 }
 
 /// Makes a button evident without filling it with colour: what it does is important, not urged.

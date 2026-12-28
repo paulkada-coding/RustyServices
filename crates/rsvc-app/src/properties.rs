@@ -243,7 +243,7 @@ pub fn open(
             Page::Failure => failure(properties, &shown, cx),
         };
         dialog
-            .title(look::dialog_title(
+            .title(look::dialog_heading(
                 heading(
                     EntryKind::Service,
                     text::properties_of(&properties.name),

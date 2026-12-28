@@ -28,7 +28,7 @@ import time
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 FOLDER = r"C:\rsvc-vm"
-GROUPS = "services,unlocking,consoles", "tasks,restart,startup", "commands,standard"
+GROUPS = "reading,services,unlocking,consoles", "tasks,restart,startup", "commands,standard"
 
 
 def remote_command(script: str) -> list[str]:

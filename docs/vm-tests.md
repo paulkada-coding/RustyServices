@@ -145,6 +145,9 @@ services, tasks and startup apps with `run.ps1 -Prepare`; at the end remove them
 | 39 | From a standard account, turn off an entry of its own and one of everyone, and undo | A prompt, with the password of the administrator, only for the second |
 | 40 | As 33 for "rsvc-test-package-goes", then as 37 | It does not start, and "rsvc-test-package-stays" does |
 | 41 | "Open the folder of the file" for "rsvc-test-pcrun-stays" | The folder opens with the file selected |
+| 42 | In "Event logs" choose "System", then an event | The logs, the events and the details are read |
+| 43 | In "Registry" write the address of `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion` | Its values are listed, with "CurrentVersion" |
+| 44 | Open every other tab and the settings, and go back to "Services" | Each has its content, and the app did not close on the way |
 
 ### Without hands
 
@@ -152,7 +155,7 @@ Actions > Windows 11 in a virtual machine > Run workflow does them, and also: op
 consoles from `Win+R` and from the Start menu, and the automatic tests of the commands. The scripts are in `tools/vm/windows`.
 
 They are divided in parts: `services`, `unlocking`, `consoles`, `tasks`, `restart` (the tasks that run by themselves, also with the PC turned
-off), `startup` (the startup apps, also after the PC was turned off), `commands` (the automatic tests) and `standard` (a user without administrator rights). The workflow does them on three machines at the same
+off), `startup` (the startup apps, also after the PC was turned off), `reading` (42 to 44), `commands` (the automatic tests) and `standard` (a user without administrator rights). The workflow does them on three machines at the same
 time, each with its Windows. While writing, the box "only" takes the names of the parts to be tried, separated by commas: it is not enough for `main`.
 
 
@@ -168,6 +171,8 @@ Unlocking (24 to 32) is in `hand-unlock.ps1`. It does not repeat the wait of mor
 tests do, nor the task of 31, which is the same as 14. The end of the 5 minutes (27) is checked together with 7.
 
 An update from one version to the next is in `hand-update.ps1`, at the end of `standard` ([updates](updates.md#tests)).
+
+The tabs that only read (42 to 44) are in `hand-reading.ps1`. Whether they look right is for a person, in the pictures.
 
 The startup apps (33 to 41) are in `hand-startup.ps1`: what is changed before the PC is turned off is looked at after the next sign-in. For 36 it
 only takes two pictures, `startup-in-task-manager` and `startup-in-settings`, that a person has to compare. The entries are made by

@@ -22,7 +22,7 @@ REQUIRED = {
     r"windows / windows \(.+\)": 3,
 }
 # The parts of the tests on Windows 11: see tools/vm/windows/hand.py.
-PARTS = "services", "unlocking", "consoles", "tasks", "restart", "startup", "commands", "standard"
+PARTS = "services", "unlocking", "consoles", "tasks", "restart", "startup", "reading", "commands", "standard"
 
 
 def numbers(version: str) -> tuple[int, ...]:

@@ -1,0 +1,30 @@
+# Used by hand.ps1: the tabs that only read, and what else has only to be looked at. The pictures are for a person: here it is checked that
+# there is something in them, that nothing says it failed, and that the app is still the same one at the end.
+function Find-Kind([string]$Kind, [string]$Pattern = '.') { Find-All $Pattern | Where-Object { $_.Current.ControlType.ProgrammaticName -match $Kind } }
+$first = $script:app.Id
+
+Step '42 the event logs are listed, and those of System are read' {
+    Open-Tab 'Event logs'
+    Push-Mouse (Wait-For 'the log System is listed' { Find-Kind 'TreeItem|ListItem|Button' '^System\b' | Select-Object -First 1 } 60)
+    $event = Wait-For 'its events are listed' { Find-Kind 'DataItem' '^(Critical|Error|Warning|Information|Verbose)\b.*,' | Select-Object -First 1 } 60
+    Push-Mouse $event
+    [void](Wait-Element '^Previous$' 20)
+    Start-Sleep 2
+} 'reading'
+Step '43 the registry is listed, and a key is read' {
+    Open-Tab 'Registry'
+    [void](Wait-For 'the parts of the registry are listed' { Find-Kind 'TreeItem' 'HKEY_LOCAL_MACHINE' } 60)
+    Write-In 'Address' 'HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+    Send-Key 0x0D
+    [void](Wait-Element '^CurrentVersion, Text' 30)
+    Start-Sleep 2
+} 'reading'
+Step '44 the startup apps' { Open-Tab 'Startup apps'; Start-Sleep 2 } 'reading'
+Step '44 the scheduled tasks' { Open-Tab 'Scheduled tasks'; Start-Sleep 2 } 'reading'
+Step '44 the settings' { Push-Button '^Settings$'; [void](Wait-Element '^Check for updates now$'); Start-Sleep 1 } 'reading'
+Step '44 back to the services, and it is still the same app' {
+    Send-Key 0x1B; Start-Sleep 1
+    Open-Tab 'Services'
+    [void](Wait-For 'the services are listed' { Find-Kind 'DataItem' | Select-Object -First 1 } 20)
+    Assert 'the app' @(Get-Process 'rsvc-app')[0].Id $first
+} 'reading'

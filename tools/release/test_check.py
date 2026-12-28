@@ -15,7 +15,7 @@ NAMES = [
     "installer / update",
     "changes / changes (windows-latest)",
     "changes / changes (windows-11-arm)",
-    "windows / windows (services,unlocking,consoles)",
+    "windows / windows (reading,services,unlocking,consoles)",
     "windows / windows (tasks,restart,startup)",
     "windows / windows (commands,standard)",
 ]
