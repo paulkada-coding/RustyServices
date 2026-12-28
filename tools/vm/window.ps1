@@ -379,8 +379,9 @@ try {
             Start-Sleep 5
             Open-Tab 'Scheduled tasks'
             Select-Entry 'rsvc' 'rsvc-test-code'
+            # In the first box, above what was recorded: with the history off it is all that is known.
             $first = Get-FirstWhy
-            if ($first -ne $(if ($isOn) { 'Recorded by Windows' } else { 'Last result' })) { throw "first there is '$first'" }
+            if ($first -ne 'Last result') { throw "first there is '$first'" }
             if ($isOn) { [void](Wait-Element '^Ended with an error') }
         }
     }
