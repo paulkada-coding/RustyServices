@@ -276,6 +276,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(on_github), ignore = "it writes in the registry")]
     fn every_key_is_a_place() {
         let scratch = Scratch::new("places");
         assert_eq!(scratch.read(), StartupList::default());
@@ -295,6 +296,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(on_github), ignore = "it writes in the registry")]
     fn an_entry_that_is_off_says_since_when() {
         let scratch = Scratch::new("off");
         add(&scratch.user, CURRENT_VERSION, "Run", "Example");
@@ -306,6 +308,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(on_github), ignore = "it writes in the registry")]
     fn the_programs_of_32_bits_have_a_list_of_their_own() {
         let scratch = Scratch::new("32");
         add(&scratch.pc, CURRENT_VERSION, "Run", "Example");
@@ -316,6 +319,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(on_github), ignore = "it writes in the registry")]
     fn what_is_turned_off_is_read_back() {
         let scratch = Scratch::new("set");
         let registry = scratch.registry();
@@ -340,6 +344,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(on_github), ignore = "it writes in the registry")]
     fn with_administrator_rights_the_user_is_nobody() {
         let scratch = Scratch::new("pc");
         add(&scratch.user, CURRENT_VERSION, "Run", "Mine");
@@ -355,6 +360,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(on_github), ignore = "it writes in the registry")]
     fn two_answers_are_no_answer() {
         let scratch = Scratch::new("two");
         add(&scratch.pc, CURRENT_VERSION, "Run", "Example");
@@ -370,6 +376,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(on_github), ignore = "it writes in the registry")]
     fn a_policy_turns_a_key_off() {
         let scratch = Scratch::new("policy");
         add(&scratch.user, CURRENT_VERSION, "Run", "Example");
@@ -386,6 +393,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(on_github), ignore = "it writes in the registry")]
     fn values_that_start_nothing() {
         let scratch = Scratch::new("values");
         let key = scratch.user.create(format!(r"{CURRENT_VERSION}\Run")).unwrap();

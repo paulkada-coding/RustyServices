@@ -40,6 +40,8 @@ fn open(is_new: bool, cx: &mut TestAppContext) -> (Test, &mut VisualTestContext)
     let (snapshots, receiver) = async_channel::unbounded();
     snapshots.try_send(snapshot.clone()).unwrap();
     let (states, updates) = async_channel::unbounded();
+    let (_, registry_answers) = async_channel::unbounded();
+    let (_, registry_long_answers) = async_channel::unbounded();
     let requests = Rc::new(RefCell::new(Vec::new()));
     let asked = Rc::new(RefCell::new(Vec::new()));
     let opened = Arc::new(AtomicUsize::new(0));
@@ -49,6 +51,17 @@ fn open(is_new: bool, cx: &mut TestAppContext) -> (Test, &mut VisualTestContext)
             let requests = requests.clone();
             Rc::new(move |request| requests.borrow_mut().push(request))
         },
+        registry_answers,
+        ask_registry: Rc::new(|_| {}),
+        registry_long_answers,
+        ask_registry_long: Rc::new(|_| {}),
+        registry_remembered: None,
+        new_registry: None,
+        log_updates: async_channel::unbounded().1,
+        send_log: Rc::new(|_| {}),
+        open_page: Arc::new(|_| Ok(())),
+        load_columns: Arc::new(|| None),
+        save_columns: Arc::new(|_| {}),
         can_change: true,
         replace: Arc::new(|_| Ok(Replacement::Off)),
         updates: Some(UpdateLink {
@@ -206,4 +219,21 @@ fn who_asks_gets_an_answer(cx: &mut TestAppContext) {
     test.tell(Stage::Checking, None, cx);
     assert_eq!(test.status(cx), None, "this time nobody asked");
     assert_eq!(test.asked(), [Ask::Check]);
+}
+
+#[gpui_kit::test]
+fn the_settings_ask_about_the_updates(cx: &mut TestAppContext) {
+    let (test, cx) = open(false, cx);
+    test.tell(Stage::Idle, None, cx);
+    let click = |selector: &'static str, cx: &mut VisualTestContext| {
+        let at = cx.debug_bounds(selector).expect("it is on the screen").center();
+        cx.simulate_click(at, Modifiers::none());
+        draw(cx);
+    };
+    click("settings", cx);
+    draw(cx);
+    assert!(has_dialog(cx));
+    click("check-now", cx);
+    click("check-always", cx);
+    assert_eq!(test.asked(), [Ask::Check, Ask::Automatic(false)]);
 }

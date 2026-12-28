@@ -1,7 +1,7 @@
 //! What Windows recorded about the selected entry, in its details. The words are here and not in `text.rs`, because no other
 //! part of the window uses them.
 
-use crate::text;
+use crate::{icons, text};
 use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -10,12 +10,14 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 use rsvc_core::{
+    event_about::About,
     events::{Group, LogState, Records, What},
-    model::{LastResult, Loadable, Snapshot},
+    model::{LastResult, Loadable, Service, Snapshot},
     row::EntryId,
     source::Problem,
     time::LocalTime,
 };
+use std::sync::Arc;
 
 const TITLE: &str = "Recorded by Windows";
 const TURNED_OFF: &str = "Not known: Windows is not keeping the history of the tasks. It can be turned on in Windows Task Scheduler, with “Enable All Tasks History”.";
@@ -28,6 +30,9 @@ const OTHER_COPIES: &str =
 const SHOW_TIMES: &str = "Show when";
 const HIDE_TIMES: &str = "Hide when";
 const OPEN_VIEWER: &str = "Open Event Viewer";
+const SHOW_LOGS: &str = "Show in Event logs";
+const SHOW_SERVICE_HINT: &str = "Every event of the service manager about this service";
+const SHOW_TASK_HINT: &str = "The history of this task: every step of every run";
 
 /// The others are only counted.
 const MOST_GROUPS: usize = 5;
@@ -46,6 +51,24 @@ impl Open {
     fn new(entry: &EntryId, group: &Group) -> Self {
         let Group { what, why, crash, .. } = group.clone();
         Self { entry: entry.clone(), what, why, crash }
+    }
+}
+
+/// The events that "Show in Event logs" shows. `None`: Windows records nothing about such an entry.
+pub fn about(snapshot: &Snapshot, entry: &EntryId) -> Option<About> {
+    match entry {
+        EntryId::Service(name) => {
+            let folded = |service: &Service| service.status.display_name.to_lowercase();
+            let service = snapshot.services.iter().find(|service| service.status.name == *name);
+            // With the name of another service there would be its events too.
+            let is_only = |service: &&Arc<Service>| {
+                snapshot.services.iter().filter(|other| folded(other) == folded(service)).count() == 1
+            };
+            let display_name = service.filter(is_only).map(|service| service.status.display_name.clone());
+            Some(About::Service { name: name.0.clone(), display_name })
+        }
+        EntryId::Task(path) => Some(About::Task(path.0.clone())),
+        EntryId::Startup(_) => None,
     }
 }
 
@@ -201,11 +224,13 @@ pub fn around(fields: Fields, snapshot: &Snapshot, entry: &EntryId) -> (Fields, 
     fields.into_iter().partition(|(name, _)| is_above(name))
 }
 
-/// `toggle` shows or hides the times of a kind of problem; `open_viewer` opens the Windows tool.
+/// `toggle` shows or hides the times of a kind of problem; `show_logs` opens the tab with these events, `open_viewer` opens the Windows tool.
 pub fn render(
     section: Section,
     open: Option<&Open>,
     toggle: impl Fn(Open, &mut Window, &mut App) + Clone + 'static,
+    show_logs: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    is_task: bool,
     open_viewer: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> AnyElement {
@@ -252,6 +277,16 @@ pub fn render(
         )))
         .children(problems)
         .children(notes)
+        .child(
+            Button::new("show-in-event-logs")
+                .debug_selector(|| "show-in-event-logs".into())
+                .ghost()
+                .xsmall()
+                .icon(icons::EVENT_LOGS)
+                .label(SHOW_LOGS)
+                .tooltip(if is_task { SHOW_TASK_HINT } else { SHOW_SERVICE_HINT })
+                .on_click(show_logs),
+        )
         .child(
             Button::new("open-event-viewer")
                 .ghost()

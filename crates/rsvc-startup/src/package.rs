@@ -196,6 +196,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(on_github), ignore = "it writes in the registry")]
     fn what_is_turned_off_is_read_back() {
         let path = format!(r"Software\rsvc-test-package-{}", std::process::id());
         let user = windows_registry::CURRENT_USER.create(&path).unwrap();

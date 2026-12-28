@@ -4,18 +4,24 @@
 
 pub mod account;
 pub mod approval;
+pub mod browser;
 pub mod clock;
 pub mod console;
 pub mod download;
 pub mod error;
+pub mod event_lines;
 pub mod event_log;
+pub mod event_watch;
 pub mod helper;
 pub mod instance;
 pub mod origin;
 pub mod package;
 pub mod pipe;
+pub mod print;
 pub mod privilege;
 pub mod process;
+pub mod registry;
+pub mod registry_security;
 pub mod replacement;
 pub mod safety;
 pub mod seal;

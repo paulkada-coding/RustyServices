@@ -1,7 +1,7 @@
 # Why it failed
 
 Design of milestone [M6](roadmap.md#m6-why-it-failed). The first part, read-only, is done and passes its [tests in a virtual
-machine](#tests); all the rest is only designed. When a part is done, what it says moves to the document it belongs to, and
+machine](#tests). The second, the [tab](#the-tab), is written and was compared with Windows on one PC: its tests in a virtual machine are still to be done. All the rest is only designed. When a part is done, what it says moves to the document it belongs to, and
 here only a link remains.
 
 ## Why
@@ -180,13 +180,64 @@ For the tab, with PowerShell, which adds its own cost:
 | What | Result |
 |---|---|
 | Logs that a normal user can list, and open | 430, all of them: 73 administrative and 357 operational. 129 hold events, 143,486 in all, 175 MB |
-| Logs that Windows refuses even to describe | 50, `Security` among them |
+| Logs whose events Windows refuses | 50, `Security` among them, and 32 analytic or debug ones. Their settings can be read |
 | List of the logs, with their settings | 1.7 s |
 | Sources of events | 1,165, in 10.8 s: to be read only when the filter needs them |
 | Reading 500 events | 6-26 ms |
 | Their sentences | 800-1,100 ms the first time, 400-800 ms the second. 21 of 1,500 have none, because the source is not installed any more |
 | Errors of the last 7 days in all the administrative logs that hold events | 927 in 17 logs, 187 ms |
 | Custom views and subscriptions on this PC | None. The service of the subscriptions is stopped |
+
+The same in Rust (debug build, `rsvc-probe --logs`), 2026-12-26:
+
+| What | Result |
+|---|---|
+| Names of all the logs, 1,197 with the analytic and debug ones | 45 ms |
+| Whether they are on, how many events, how large | 1.4 s |
+| First 50 lines of a log, without sentences | 1-2 ms |
+| Their sentences | 33-350 ms the first time, 12-17 ms once their sources are open |
+| Every line of the largest log (26,336 events, 20 MB) | 0.6 s, less than 3 MB of memory. As XML it would be 2.9 s and 27 MB |
+| One event by its number | 6-30 ms: Windows goes through the log. To a position: 1 ms |
+| Sentences of the last 100 events of every log, 9,741 of 145 sources | 5.1 s. 254 have none; the longest has 28,477 letters |
+| A filter on `System` | 30-140 ms |
+| Conditions in one question | At most 23: with 24 Windows says that it is not valid. More need several `Select` |
+| Said by Windows that there are new events | About 2 s, without asking. The signal has to be on at the start, or it never comes |
+| Number of events, compared with `Get-WinEvent -ListLog` | The same in 355 logs; none different |
+| Analytic and debug logs | Only from the oldest; the other way is "not supported", and so is going to one event. Their events are asked again by number |
+
+The lines of the tab compared with `Get-WinEvent` (`rsvc-probe --logs lines <log>`), 2026-12-27: `System` (13,038 events), `Application` (4,682),
+`Setup` (795), Wi-Fi (728) and Store (26,397, 20 MB) have the same number, order, time, level, source and ID in every line, and the same sentence in
+the 582 compared; for the other 18 Windows has none either. `Security` is denied to both. With `System` open the app uses 61 MB.
+
+The whole events compared in the same way (`rsvc-probe --logs events <log>`), the newest 300 of the same five logs: 21,470 fields, none different. They are the names
+of level, task, code and keywords, user, computer, processes, version, activity, date, and the number of values and of bytes. Reading one, with its sentence and XML, takes 1-2 ms.
+
+Every column of the same five logs (`rsvc-probe --logs columns <log>`), 2026-12-27: 158,733 values of 9,023 events, none different. Reading them with every column takes 0.5 to
+0.9 s for 26,371 events, against 0.6 s with the usual ones, and ordering them in groups 35 ms. The names of task, operational code and keywords depend on the number and version of
+the event too, not only on its source: the same code can have a name in one event and none in another.
+
+Sixteen filters on the same five logs (`rsvc-probe --logs filters <log>`), 2026-12-27, against the same choice made on every event of `Get-WinEvent`: the same events in all the 80
+comparisons. They are levels, ID with ranges and exclusions, one source and more, task, keywords, user by name and by SID, computer, last day, a range of dates, and many together. In
+50 of them events were found, also with a minute of last May, in summer time; in the other 30 neither finds any. A question written as XML was tried by hand, on one log. The slowest filter takes 0.5 s, on 26,378 events. The names of the 1,178 sources take 16 ms, and the tasks and keywords of
+one at most 0.1 s: the 10.8 s above were for all of them, which the filter never needs.
+
+"Find" on the same five logs (`rsvc-probe --logs find <log> <text>`), 2026-12-28, against the lines and messages of `Get-WinEvent`: the same events in all the 8 searches, 6 of which
+found something, up to 1,588 events. Looking in every event of a log takes 0.2 to 0.3 s for the small ones, about 2 s for `Application` (4,780), 5 to 7 s for `System` (13,460) and 8 s for Store (26,402).
+
+New events (`rsvc-probe --logs watch`), the same day: Windows accepts to say them for all the 355 logs that are on and can be read, except one that is of the analytic kind. Starting and
+stopping takes at most 4 ms. In 20 s four events arrived, in three logs. In the window, two events of `System` were announced, and both were really there.
+
+Properties (`rsvc-probe --logs properties`), the same day, against `EventLogConfiguration` and `GetLogInformation` of .NET: 1,197 logs, 1,115 of them with the data of their file, none
+different. All of them take 2.4 s, the slowest 20 ms. Windows also gives an "oldest record number", which was 1 for `System` when its first event had the number 1,616: the app does not show it.
+
+The events about one service (`rsvc-probe --logs about service <name>`), the same day: the same as `Get-WinEvent` for three services, with 190, 49 and 18 events. For a task Windows
+accepts the question, but here the history is off and empty: with real runs it is still to be tried in the virtual machine.
+
+One analytic log was on and could be read, with 1,077 events: 119 sentences compared, none different.
+
+Every log with the same comparisons, 2026-12-28: 253 logs, 130 of them with events, 152,349 lines and 11,093 sentences, none different in number, order or content, symbols included. One log
+that is full lost its oldest events during the reading, and was the same when read again. Of the newest events of the 130 logs, 25,166 whole ones and 361,810 fields: two are different, both in an event without
+source, where Windows writes "none" and the app nothing, and the level is in English. The columns, the 80 filters and "Find" on the five logs above: still the same.
 
 What a normal user, without administrator rights, can do according to the permissions of each log and to the reads done:
 
@@ -221,18 +272,42 @@ service or a task stays only there. The details keep what they have, plus "Show 
 | Page | What it lists | Needs the permission |
 |---|---|---|
 | Summary | Critical events, errors, warnings and failed audits of the last hour, day and week, by source and number; the logs with their size | Only for `Security` |
-| Views | "Problems of this PC", ready made: critical, error and warning of every administrative log. Those made by the user, in folders. "History" of a task, with every step of every run | No |
+| Views | "Problems of this PC", ready made: critical, error and warning of every administrative log. Those made by the user, in folders | No |
 | Logs | Every log, as a tree: the logs of Windows, those of applications and services, and, if asked, the analytic and debug ones | `Security`, and the others that Windows refuses |
 | Saved logs | The files opened by the user | No |
 | Subscriptions | What is collected from other PCs, with the state of each | To change them |
 
 - **The list of events** has the columns of Windows, to choose, order and group. Under it, the chosen event: the sentence, every field, the values by name, the XML.
+- **Columns, order, groups.** The columns beyond the usual ones are read only if one is shown, or orders or groups the list. While the log is being read the lines stay in their
+  order of arrival, and are ordered at the end, or when the user pauses. The columns chosen are [remembered](decisions.md), the order and the groups are not.
 - **Filter**: time, level, source, number (also ranges and exclusions), task, keywords, user, computer; or the question written by hand, as XML. It can be saved as a view.
-- **Find** looks for a text in the sentences too. It takes long on a large log, so it shows how far it is and can be stopped.
-- New events do not move the list under the pointer: a line says how many there are, and shows them when pressed, as Windows does.
+  - The numbers are written as in Windows: `1, 3, 5-99, -76`. A mistake is told next to its field, and "Apply" stays off.
+  - The tasks, and the keywords beyond the usual ones, belong to a source: they are offered when only one is chosen.
+  - The XML tab shows the question made from the fields, with the times already in UTC. "Edit by hand" takes it from there, and the fields are no longer used.
+  - A user written by name becomes a SID before Windows gets the question. In the XML only the SID works, and the app says so.
+  - Each log keeps its filter until the app closes. It is always written above the list, and marked in the tree. If it cannot be used the whole log is shown, with the reason.
+  - In the XML only the open log can be named, until there are the views.
+- **Find** looks for a text in the columns that are shown and in the whole sentences; in the values, for the events without a sentence. `Ctrl+F` opens it, `Enter` or `F3` goes
+  to the next, with `Shift` to the previous. Case, accents and spaces do not matter.
+  - It starts from the chosen event, follows the order of the list, also in the closed groups, and goes on from the other end, saying so.
+  - On a large log it takes seconds: it shows how far it is, and `Esc` or "Stop" stops it. While the log is being read it waits for the end.
+  - "Not found" says how many events were read, if they are not all, and how many could not be read.
+- **New events** do not move the list under the pointer: a line says how many there are, and shows them when pressed, as Windows does. With a filter only those that match count.
+  - It is Windows that says it: the app never asks at intervals. It can be a few seconds late. If Windows does not do it for a log, the status bar says so, and there is `F5`.
+  - Analytic and debug logs cannot be followed in this way: Windows does not allow it.
+- **Show in Event logs**, in the details of a service or a task, opens the log with a filter "About" that only comes from there; in the window of the filter it can be taken off, or put
+  together with other fields. It takes the place of the filter that the log had.
+  - For a service: `System`, what the Service Control Manager wrote with its name or its display name. For the copy of a service made for each user, only this copy; the details also
+    count the copies of before. The crashes written in `Application` are only in the details.
+  - For a task: its history, every step of every run. As in Windows, the few events that do not have the name of the task are missing. When the history is off and has nothing, the
+    tab says that nothing is known, not that there are no events.
+- **Properties** of a log, only to read: button above the list, `Alt+Enter`, or the menu of the right button in the tree. A file that Windows denies is shown as denied, with the
+  settings that can be read.
+- **Analytic and debug logs** are shown when asked, from the oldest event. With one that is on, a line says that its latest events may be missing until it is turned off.
+- **Refresh** (`F5`) reads again the list of the logs and the open one. The chosen event, the filter and the closed groups stay.
 - A log that needs the permission has the button "Show with administrator rights". The app never asks by itself.
 - "Hide Windows" does not act here: almost everything is of Windows.
-- "Open Event Viewer" goes in the `⋯` menu too, as for the other tools.
+- "Open Event Viewer" goes among the buttons above the events too, as the tool of Windows does in the other tabs.
 
 **Cost.** Reading an event takes much less than 0.1 ms, its sentence 1-2 ms ([measurements](#measurements)). So the list is read in blocks, and the
 sentences are asked only for the lines on the screen. Ordering or grouping by anything but the time needs the whole log: the app says so and counts, up to
@@ -240,21 +315,23 @@ a limit that the user can raise.
 
 ## What the Event Viewer does
 
-The complete list, and with it the history of the Task Scheduler. **Everything is offered**. "Part" says [when](#parts). It comes from the documentation and from the use of
-the console: that nothing is missing [has to be checked](#to-be-verified) next to it.
+The complete list, and with it the history of the Task Scheduler. **Everything is offered**. "Part" says [when](#parts). It comes from the documentation, from the use of
+the console and from the texts inside its libraries (`EventViewer.resources.dll` and `MIGUIControls.resources.dll`).
 
 | The Windows tools | Here | Part |
 |---|---|---|
 | **Reading** | | |
 | Why a service or a task failed, by hand among all the events | In its details, grouped by reason and in words. Windows does not have it | 1 (done) |
-| Lists the events of a log, with columns to choose, order and groups | Page "Logs" | 2 |
+| Lists the events of a log, with columns to choose, move and put back, order and groups, all opened or closed at once | Page "Logs" | 2 |
+| Properties of a log: full name, file, size, dates, whether it is on | The same, only to read; changing them is part 4 | 2 |
+| Pause and resume the reading of a long log | Yes | 2 |
 | Shows one event: sentence, fields, values, XML; goes to the previous and the next | Under the list | 2 |
-| Copies an event, as text or as a table | Yes | 2 |
+| Copies one event or several, as text or as a table | Yes | 2 |
 | Filter by every field, or written as XML; find | Yes | 2 |
-| Analytic and debug logs, hidden until asked | Yes. Windows wants them turned off to be read in order: it says so | 2 |
+| Analytic and debug logs, hidden until asked | Yes, from the oldest event. For one that is on, it says that the latest events may be missing | 2 |
 | Refresh, and "new events available" | Yes | 2 |
-| History of a task, with every step, also of the runs that went well | Page "Views", from the details of the task | 2 |
-| "Event Log Online Help" | Opens the browser of the user, only when pressed, and says what it sends: source, number and version of Windows | 2 |
+| History of a task, with every step, also of the runs that went well | Page "Logs", from the details of the task | 2 |
+| "Event Log Online Help" | Opens the browser of the user, only when pressed, and says what it sends: source, number and version of Windows. The address of Windows only leads to the general support site today, so there is also a search on Microsoft Learn | 2 |
 | Custom views: create, edit, copy, delete, folders, import and export | Yes. The files are those of Windows, in both directions | 3 |
 | "Administrative Events" | "Problems of this PC" | 3 |
 | Summary of the PC, sizes of the logs, places seen last | Page "Summary" | 3 |
@@ -268,6 +345,9 @@ the console: that nothing is missing [has to be checked](#to-be-verified) next t
 | Starts a task when an event of a log, or like this one, happens | Yes, in the form of the tasks | 5 |
 | Subscriptions: create, edit, delete, turn on and off, try again, state of each PC, events and delay | Yes | 6 |
 | Connects to another PC, also as another user | Yes | 7 |
+
+The texts of the console also name "Delete Selected Events", "Clear Events In This Custom View", "Log Security" and "Add Application View". They are left from an old version: its code, read on
+2026-12-28, never puts the first and the last in a menu, hides the second outside the logs, and the button of the third is always invisible. So nothing is missing here.
 
 Only two things are different: a copy is made before clearing even if the user does not ask for it, and the changes to a log written by a policy of a company are only shown,
 because Windows would put them back.
@@ -341,7 +421,7 @@ The first table is about the part that is written; the second about the others.
 
 | Threat, in the other parts | Measure |
 |---|---|
-| The sentence of any source is in a library named in the registry | Only administrators can register one. Windows reads the text from it and does not run it ([to be verified](#to-be-verified)). In the tab every source is allowed, as in Windows; in the details still only the two above |
+| The sentence of any source is in a library named in the registry | Only administrators can register one. Windows reads the text from it and does not run it: after 9,741 sentences of 145 sources no library had been loaded as a program. In the tab every source is allowed, as in Windows; in the details still only the two above |
 | A saved log made by others, to deceive or to break who opens it | It is opened by the app, with the rights of the user and never by the helper. The list says that it is a file and from which PC. The same limits for the texts |
 | A program that controls the app clears the logs, or turns them off, to hide what it did | A yes in the window of the helper, always, and a copy where only administrators can write |
 | It asks the helper to read `Security` | Only after the user pressed the button, while the helper is running. What it can see then is in the [risks of the unlock](security.md#unlocked) |
@@ -364,6 +444,17 @@ what the log says.
 | `rsvc-app` | `records.rs`: the words and the drawing |
 | `tools/probe` | `events.rs`, for `--events` |
 
+The tab "Event logs":
+
+| Crate | What |
+|---|---|
+| `rsvc-core` | `logs.rs`: the trait `LogSource`, the tree, a line. `log_event.rs`: a whole event, and its copy. `event_view.rs`: columns, order, groups. `event_filter.rs`, `event_find.rs`, `event_about.rs`, `log_properties.rs`: what their names say |
+| `rsvc-events` | `logs.rs`: `WindowsLogs`, the source that reads this PC |
+| `rsvc-platform` | `event_lines.rs`: the calls to `wevtapi.dll` for blocks of lines, sentences, whole events, names and properties. `event_watch.rs`: the signal of Windows for the new ones |
+| `rsvc-engine` | `logs.rs`: a thread of its own, which reads one block at a time and first does what the user is looking at |
+| `rsvc-app` | `event_logs.rs` and the files in `event_logs/`: the words and the drawing |
+| `tools/probe` | `logs.rs`, for `--logs`: the measurements, and the lists to compare with `Get-WinEvent` |
+
 - **No new rule on `unsafe`, and no new library**: `windows` only needs one more part of it (`Win32_System_EventLog`), and the XML is read by `roxmltree`, used already
   for the tasks.
 - The messages between app and helper do not change in the first three parts, except for reading and saving what only administrators can read.
@@ -384,7 +475,7 @@ pub trait EventSource {
 |---|---|---|
 | 0 (done) | Measurements, this design | The user agreed with the [choices](#choices) |
 | 1 (done) | What went wrong, in the details | On invented data every rule of this page has a test; in the virtual machine the app shows the same problems as the Event Viewer |
-| 2 | The tab: every log, one event with everything, filter, find, copy, full history of a task | The same events, in number and content, as `Get-WinEvent`, for every log of the test PCs |
+| 2 (written) | The tab: every log, one event with everything, filter, find, copy, full history of a task | The same events, in number and content, as `Get-WinEvent`, for every log of the test PCs |
 | 3 | Views, summary, saved logs, saving in the four formats | A view and a log saved here open in the Event Viewer, and the other way round |
 | 4 | Turn on and off, size, when it is full, file, clear; reading `Security` | The [tests](#tests) of the changes pass |
 | 5 | Start a task when an event happens | The same |
@@ -438,9 +529,8 @@ Learned from them, on Windows Server 2025 and Windows 11 for ARM:
 | Do 129, 322 to 332 and the others of the table of the tasks that the tests do not cause correspond to what Windows really writes? | 1 |
 | Does 7022 hold the name of the service in the binary part? | 1 |
 | Can a normal user really write in the history of the tasks? | 1 |
-| Is there anything in the console, also in its menus and in the right button, that is not in the complete list? | 2 |
+| Events forwarded by another PC may keep the number that they had there: are the numbers in `ForwardedEvents` unique, and does the sentence arrive? This PC has none | 2 |
 | Does Windows read a saved log inside the app or inside its own service? It changes who is at risk from a file made on purpose | 3 |
-| Does asking for a sentence ever run code of the library of the source? | 2 |
 | In which format does the console keep its views, and does it see one added by others? | 3 |
 | Does a smaller size lose events at once, or only when the log is cleared? | 4 |
 | Can the copy be made while clearing an analytic or debug log? | 4 |

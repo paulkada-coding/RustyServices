@@ -7,13 +7,24 @@
 //!
 //! With `--entries`, `--plans`, `--processes` or `--origins` it prints instead what the app would show, for `tools/compare.ps1`.
 //! With `--startup` it measures only the programs that start at sign-in, and prints them. With `--events`, what Windows recorded
-//! about each service and task.
+//! about each service and task. With `--logs`, what the tab of the logs costs.
+//!
+//! Registry switches (all read-only):
+//! - `--registry`                                         measures key and value reads
+//! - `--registry <key>`                                   lossless dump of a branch
+//! - `--registry-export <key|all> <file> [4|text]`        exports a branch or HKLM+HKU (refuses existing files)
+//! - `--registry-find <key> <text> [keys|names|data|all] [whole]`  searches a branch
+//! - `--registry-resources <key>`                         decodes hardware resource values (kinds 8, 9, 10)
+//! - `--registry-security <key>`                          prints owner and DACL entries of a key
+//! - `--registry-print <key|all> <file.pdf>`              prints to "Microsoft Print to PDF" (refuses existing files)
 
 #![allow(unsafe_code)] // it exists to call Windows directly
 
 mod entries;
 mod events;
+mod logs;
 mod origins;
+mod registry;
 mod scheduler;
 mod services;
 mod startup;
@@ -88,6 +99,54 @@ fn main() -> windows::core::Result<()> {
             println!("{}", vm::is_virtual_machine());
             return Ok(());
         }
+        ["--help"] | ["-h"] => {
+            print_help();
+            return Ok(());
+        }
+        ["--registry"] => {
+            registry::measure();
+            return Ok(());
+        }
+        ["--registry", key] => {
+            registry::dump(key);
+            return Ok(());
+        }
+        ["--registry-export", key, file] => {
+            registry::export(key, file, None);
+            return Ok(());
+        }
+        ["--registry-export", key, file, format] => {
+            registry::export(key, file, Some(format));
+            return Ok(());
+        }
+        ["--registry-find", key, text] => {
+            registry::find(key, text, &[]);
+            return Ok(());
+        }
+        ["--registry-find", key, text, opt1] => {
+            registry::find(key, text, &[opt1]);
+            return Ok(());
+        }
+        ["--registry-find", key, text, opt1, opt2] => {
+            registry::find(key, text, &[opt1, opt2]);
+            return Ok(());
+        }
+        ["--registry-find", ..] => {
+            eprintln!("Usage: --registry-find <key> <text> [keys|names|data|all] [whole]");
+            std::process::exit(1);
+        }
+        ["--registry-resources", key] => {
+            registry::resources(key);
+            return Ok(());
+        }
+        ["--registry-security", key] => {
+            registry::security(key);
+            return Ok(());
+        }
+        ["--registry-print", key, file] => {
+            registry::print_pdf(key, file);
+            return Ok(());
+        }
         _ => {}
     }
     if std::env::args().any(|argument| argument == "--entries") {
@@ -114,9 +173,47 @@ fn main() -> windows::core::Result<()> {
         events::measure();
         return Ok(());
     }
+    if arguments.first().is_some_and(|argument| argument == "--logs") {
+        match arguments.get(1).map(String::as_str) {
+            Some("count") => logs::print_counts(),
+            Some("wait") => logs::wait_for_new_ones(),
+            Some("watch") => logs::watch_every_log(),
+            Some("find") => logs::find(
+                arguments.get(2).map_or("System", String::as_str),
+                arguments.get(3).map_or("service", String::as_str),
+            ),
+            Some("filters") => logs::filters(arguments.get(2).map_or("System", String::as_str)),
+            Some("properties") => logs::properties(),
+            Some("about") => logs::about(&arguments[2..]),
+            Some("columns") => logs::columns(arguments.get(2).map_or("System", String::as_str)),
+            Some("events") => logs::whole_events(arguments.get(2).map_or("System", String::as_str)),
+            Some("lines") => logs::lines(arguments.get(2).map_or("System", String::as_str)),
+            _ => logs::measure(),
+        }
+        return Ok(());
+    }
     services::measure()?;
     tasks::measure()?;
     origins::measure(false);
     startup::measure(false);
     Ok(())
+}
+
+fn print_help() {
+    println!(
+        "\
+rsvc-probe [switch]
+
+  (none)                                                   measure services, tasks, origins, startup
+  --entries | --plans | --processes | --origins            print app views for tools/compare.ps1
+  --startup | --events                                     measure startup apps or event logs
+  --registry                                               measure registry reads
+  --registry <key>                                         lossless dump of a registry branch
+  --registry-export <key|all> <file> [4|text]              export a branch or HKLM+HKU (refuses existing files)
+  --registry-find <key> <text> [keys|names|data|all] [whole]
+                                                           search a registry branch
+  --registry-resources <key>                               decode hardware resource values (8, 9, 10)
+  --registry-security <key>                                print owner and DACL entries of a key
+  --registry-print <key|all> <file.pdf>                    print via Microsoft Print to PDF (refuses existing)"
+    );
 }

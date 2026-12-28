@@ -15,8 +15,8 @@ Made with [Inno Setup](https://jrsoftware.org/isinfo.php): `tools/installer`.
 - The programs hold the C library they need (`.cargo/config.toml`), so a new Windows needs nothing else.
 - A new version installs over the old one, closing the app if it is open. The app can also [do it by itself](updates.md).
 - Uninstalling first gives the [consoles](security.md#replacing-the-windows-consoles) back to Windows, if the app was in their place.
-- Uninstalling removes everything except the history of the changes (`%LOCALAPPDATA%\RustyServices`), which belongs to each user and is
-  needed to know what was changed.
+- Uninstalling removes everything except what belongs to each user in `%LOCALAPPDATA%\RustyServices`: the history of the changes, needed to know what was changed, and
+  the columns chosen for the events.
 
 To build it, on a PC with Inno Setup 6:
 

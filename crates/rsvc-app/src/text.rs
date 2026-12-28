@@ -25,13 +25,20 @@ pub const REFRESH: &str = "Refresh everything (F5)";
 pub const HIDE_WINDOWS: &str = "Hide Windows";
 pub const HIDE_WINDOWS_HINT: &str =
     "Hide Windows: leaves out what is certainly part of it, according to the signature of its files (Ctrl+H)";
-pub const MORE: &str = "More";
 pub const CLOSE_DETAILS: &str = "Close the details (Esc)";
 pub const OPEN_SERVICES: &str = "Open Windows Services";
 pub const OPEN_TASKS: &str = "Open Windows Task Scheduler";
 pub const OPEN_STARTUP: &str = "Open Startup apps in Windows Settings";
 pub const REPLACE_SERVICES: &str = "Open in place of Windows Services";
 pub const REPLACE_TASKS: &str = "Open in place of Windows Task Scheduler";
+pub const SERVICES_OPENS: &str = "services.msc opens this app";
+pub const TASKS_OPENS: &str = "taskschd.msc opens this app";
+pub const SETTINGS: &str = "Settings";
+pub const WINDOWS_TOOLS: &str = "Windows tools";
+pub const UPDATES: &str = "Updates";
+pub const ONLY_INSTALLED: &str = "Only if installed";
+/// In the bar on the left; `HISTORY` says what it is the history of.
+pub const HISTORY_SHORT: &str = "History";
 
 pub const COLUMN_NAME: &str = "Name";
 pub const COLUMN_STATE: &str = "State";
@@ -44,6 +51,14 @@ pub const COLUMN_NEXT_RUN: &str = "Next run";
 pub const COLUMN_WHO: &str = "For";
 pub const COLUMN_MADE_BY: &str = "Made by";
 
+pub const BOX_STATUS: &str = "Status";
+pub const BOX_DEPENDENCIES: &str = "Dependencies";
+pub const BOX_PROGRAM: &str = "Program";
+pub const BOX_SCHEDULE: &str = "Schedule";
+pub const BOX_ACTION: &str = "Action";
+pub const BOX_ABOUT: &str = "About";
+pub const BOX_STARTUP: &str = "Startup";
+pub const BOX_OTHER: &str = "Other";
 pub const FIELD_STARTS: &str = "Starts";
 pub const FIELD_STATE: &str = "Why";
 pub const FIELD_OFF_SINCE: &str = "Off since";
@@ -643,6 +658,7 @@ pub fn trouble(kind: EntryKind, progress: &Progress) -> Option<String> {
         let reason = match error {
             SourceError::Denied => DENIED.into(),
             SourceError::NotFound => "not found".into(),
+            SourceError::InvalidQuery(reason) => reason.to_string(),
             SourceError::Failed(problem) => problem.to_string(),
         };
         return Some(format!("{what} cannot be read: {reason}"));
@@ -725,6 +741,48 @@ pub fn replace_console(console: Console, state: Option<Replacement>, can_change:
         Some(Replacement::Off | Replacement::On(_)) => return name.into(),
     };
     format!("{name} ({reason})")
+}
+
+// Several tasks at once.
+pub const CLEAR_SELECTION: &str = "Clear the selection (Esc)";
+pub const BULK_ONE_BY_ONE: &str = "They are changed one after the other, and each can be undone from History if it can \
+                                   be undone at all. It stops at the first that does not go through.";
+
+pub fn bulk_verb(change: &Change) -> &'static str {
+    match change {
+        Change::RunTask => "Run",
+        Change::StopTask => "Stop",
+        Change::EnableTask => "Enable",
+        Change::DisableTask => "Disable",
+        Change::DeleteTask => "Delete",
+        _ => change.label(),
+    }
+}
+
+pub fn bulk_button(change: &Change, count: usize) -> String {
+    format!("{} {count}", bulk_verb(change))
+}
+
+pub fn bulk_confirm(change: &Change, count: usize) -> String {
+    let tasks = if count == 1 { "task" } else { "tasks" };
+    format!("{} {count} {tasks}", bulk_verb(change))
+}
+
+pub fn bulk_selected(count: usize) -> String {
+    format!("{count} tasks selected")
+}
+
+pub fn bulk_skipped(count: usize) -> String {
+    let tasks = if count == 1 { "task is" } else { "tasks are" };
+    format!("{count} selected {tasks} left as they are: it is not possible for them now.")
+}
+
+pub fn bulk_progress(number: usize, total: usize) -> String {
+    format!("Changing {number} of {total}…")
+}
+
+pub fn bulk_stopped(done: usize, total: usize) -> String {
+    format!("Stopped after {done} of {total} changes: see History. The others were not made.")
 }
 
 #[cfg(test)]

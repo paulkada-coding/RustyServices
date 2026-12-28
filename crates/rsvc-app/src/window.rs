@@ -1,5 +1,15 @@
 //! The main window: a tab for each kind of entry, search and filters, the list, the details and a status bar.
 
+#[path = "bulk.rs"]
+mod bulk;
+#[path = "filters.rs"]
+mod filters;
+#[path = "panel.rs"]
+pub mod panel;
+#[path = "rail.rs"]
+mod rail;
+#[path = "settings.rs"]
+mod settings;
 #[path = "task_editor.rs"]
 mod task_editor;
 #[path = "updates.rs"]
@@ -8,23 +18,27 @@ mod updates;
 use crate::{
     actions::{self, Action, Actions, Actor},
     details::Details,
+    event_logs::{self, EventLogs},
     history, icons,
     link::{Link, Replace},
     look,
     preview::{self, Goal, Preview},
     properties::{self, Properties},
-    records, status_bar,
+    records,
+    registry::{self, Registry},
+    status_bar,
     table::{self, EntryList},
     text,
 };
+use gpui_kit::base::SelectionChange;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _, TitleBar,
     button::{Button, ButtonGroup, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
     label::Label,
-    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
-    tab::{Tab, TabBar},
+    menu::{DropdownMenu as _, PopupMenuItem},
+    resizable::{ResizableState, h_resizable, resizable_panel},
     table::{DataTable, TableEvent, TableState},
     v_flex,
 };
@@ -68,6 +82,8 @@ actions!(
         ShowServices,
         ShowTasks,
         ShowStartup,
+        ShowEventLogs,
+        ShowRegistry,
         SwitchKind,
         ToggleHideWindows,
         ToggleDetails,
@@ -87,6 +103,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-1", ShowServices, Some(CONTEXT)),
         KeyBinding::new("ctrl-2", ShowTasks, Some(CONTEXT)),
         KeyBinding::new("ctrl-3", ShowStartup, Some(CONTEXT)),
+        KeyBinding::new("ctrl-4", ShowEventLogs, Some(CONTEXT)),
+        KeyBinding::new("ctrl-5", ShowRegistry, Some(CONTEXT)),
         KeyBinding::new("ctrl-tab", SwitchKind, Some(CONTEXT)),
         KeyBinding::new("ctrl-h", ToggleHideWindows, Some(CONTEXT)),
         KeyBinding::new("ctrl-h", ToggleHideWindows, Some(IN_SEARCH)),
@@ -106,11 +124,22 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", FocusList, Some(IN_SEARCH)),
         KeyBinding::new("down", FocusList, Some(IN_SEARCH)),
     ]);
+    event_logs::bind_keys(cx);
+    registry::bind_keys(cx);
 }
 
 pub struct MainWindow {
+    pub(crate) history_filter: history::Filter,
+    /// The width of the details, as the user left it.
+    details_width: Entity<ResizableState>,
     table: Entity<TableState<EntryList>>,
     search: Entity<InputState>,
+    event_logs: Entity<EventLogs>,
+    logs_shown: bool,
+    registry: Entity<Registry>,
+    registry_shown: bool,
+    /// Deferred focus to the table when `set_kind` left the registry tab without a window handle.
+    focus_table_next: bool,
     snapshot: Snapshot,
     /// When the last read of everything ended.
     read_at: Option<LocalTime>,
@@ -138,16 +167,100 @@ pub struct MainWindow {
     updates: Updater,
     /// The last change whose result the user has closed.
     closed_change: Option<u64>,
+    /// The changes for several tasks, still to make.
+    bulk: bulk::Queue,
     _receiver: Task<()>,
-    _subscriptions: [Subscription; 5],
+    _registry_receiver: Task<()>,
+    _registry_long_receiver: Task<()>,
+    _registry_remembered_receiver: Option<Task<()>>,
+    _subscriptions: [Subscription; 6],
 }
 
 impl MainWindow {
     pub fn new(link: Link, window: &mut Window, cx: &mut Context<Self>) -> Self {
         look::apply(window, cx);
-        let Link { snapshots, send, can_change, replace, updates, is_new } = link;
+        let Link {
+            snapshots,
+            send,
+            log_updates,
+            send_log,
+            open_page,
+            load_columns,
+            save_columns,
+            registry_answers,
+            ask_registry,
+            registry_long_answers,
+            ask_registry_long,
+            registry_remembered,
+            new_registry,
+            can_change,
+            replace,
+            updates,
+            is_new,
+        } = link;
+        let event_logs = cx.new(|cx| {
+            EventLogs::new(log_updates, send_log, open_page, load_columns, save_columns, window, cx)
+        });
         let mut list = EntryList::new(send.clone());
         let view = cx.weak_entity();
+        let open_regedit: registry::OpenEditor = {
+            let view = view.clone();
+            Rc::new(move |_, cx| {
+                view.update(cx, |this, cx| this.open_outside(console::open_registry_editor, cx)).ok();
+            })
+        };
+        let (remembered_send, remembered_flush, remembered_events) = match registry_remembered {
+            Some(rem) => (Some(rem.send), Some(rem.flush), Some(rem.events)),
+            None => (None, None, None),
+        };
+        let new_window_cb =
+            new_registry.map(|make_link| registry::window::opener(make_link, open_regedit.clone()));
+        let registry = cx.new(|cx| {
+            let mut reg =
+                Registry::new(ask_registry, ask_registry_long, window, cx).on_open_editor(open_regedit);
+            if let (Some(send), Some(flush)) = (remembered_send, remembered_flush) {
+                reg = reg.on_remembered(send, flush, cx);
+            }
+            if let Some(open) = new_window_cb {
+                reg = reg.on_new_window(open);
+            }
+            reg
+        });
+        let registry_remembered_receiver = remembered_events.map(|events| {
+            let rem_entity = registry.downgrade();
+            window.spawn(cx, async move |cx| {
+                while let Ok(event) = events.recv().await {
+                    let ok = cx.update(|window, cx| {
+                        rem_entity.update(cx, |reg, cx| reg.receive_remembered(event, window, cx)).is_ok()
+                    });
+                    if !ok.unwrap_or(false) {
+                        break;
+                    }
+                }
+            })
+        });
+        let registry_entity = registry.downgrade();
+        let registry_receiver = window.spawn(cx, async move |cx| {
+            while let Ok(answer) = registry_answers.recv().await {
+                let ok = cx.update(|window, cx| {
+                    registry_entity.update(cx, |reg, cx| reg.receive(answer, window, cx)).is_ok()
+                });
+                if !ok.unwrap_or(false) {
+                    break;
+                }
+            }
+        });
+        let long_entity = registry.downgrade();
+        let registry_long_receiver = window.spawn(cx, async move |cx| {
+            while let Ok(answer) = registry_long_answers.recv().await {
+                let ok = cx.update(|window, cx| {
+                    long_entity.update(cx, |reg, cx| reg.receive_long(answer, window, cx)).is_ok()
+                });
+                if !ok.unwrap_or(false) {
+                    break;
+                }
+            }
+        });
         list.menu = Some(Rc::new(move |entry, menu, cx| match view.upgrade() {
             Some(this) => {
                 let act = Self::actor(view.clone(), entry.clone());
@@ -155,14 +268,19 @@ impl MainWindow {
             }
             None => menu,
         }));
-        let table =
-            cx.new(|cx| TableState::new(list, window, cx).col_selectable(false).loop_selection(false));
+        let table = cx.new(|cx| {
+            TableState::new(list, window, cx).col_selectable(false).loop_selection(false).multiple(true)
+        });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(text::SEARCH));
         // From the start the arrows move in the list, and typing searches.
         table.focus_handle(cx).focus(window, cx);
 
         let subscriptions = [
             cx.subscribe(&table, Self::on_table_event),
+            // A row added to the selection or taken from it.
+            cx.subscribe(&table.read(cx).selection_events().clone(), |this, _, _: &SelectionChange, cx| {
+                this.on_selection_change(cx)
+            }),
             cx.subscribe(&search, |this, search, event, cx| {
                 if matches!(event, InputEvent::Change) {
                     let value = search.read(cx).value();
@@ -198,8 +316,15 @@ impl MainWindow {
             }
         });
         let mut this = Self {
+            details_width: cx.new(|_| ResizableState::default()),
+            history_filter: history::Filter::default(),
             table,
             search,
+            event_logs,
+            logs_shown: false,
+            registry,
+            registry_shown: false,
+            focus_table_next: false,
             snapshot: Snapshot::default(),
             read_at: None,
             selected: None,
@@ -217,7 +342,11 @@ impl MainWindow {
             replacement: None,
             updates,
             closed_change: None,
+            bulk: Default::default(),
             _receiver: receiver,
+            _registry_receiver: registry_receiver,
+            _registry_long_receiver: registry_long_receiver,
+            _registry_remembered_receiver: registry_remembered_receiver,
             _subscriptions: subscriptions,
         };
         // The engine started before the window, so the first frame already has something to show.
@@ -231,6 +360,26 @@ impl MainWindow {
     #[cfg(any(test, feature = "bench"))]
     pub fn table(&self) -> &Entity<TableState<EntryList>> {
         &self.table
+    }
+
+    #[cfg(test)]
+    pub fn registry(&self) -> &Entity<Registry> {
+        &self.registry
+    }
+
+    #[cfg(test)]
+    pub fn registry_shown(&self) -> bool {
+        self.registry_shown
+    }
+
+    #[cfg(test)]
+    pub fn event_logs(&self) -> &Entity<EventLogs> {
+        &self.event_logs
+    }
+
+    #[cfg(test)]
+    pub fn logs_shown(&self) -> bool {
+        self.logs_shown
     }
 
     #[cfg(feature = "bench")]
@@ -253,6 +402,7 @@ impl MainWindow {
         self.change_list(cx, |list, snapshot| list.update(snapshot));
         self.select_created(cx);
         self.continue_update(cx);
+        self.continue_bulk(cx);
         if let Some(preview) = self.preview.as_ref().and_then(WeakEntity::upgrade) {
             preview.update(cx, |preview, cx| {
                 preview.update(&self.snapshot);
@@ -294,6 +444,20 @@ impl MainWindow {
         self.details_changed(cx);
     }
 
+    /// With Ctrl a line can be taken away, and the table still calls it the current one.
+    fn on_selection_change(&mut self, cx: &mut Context<Self>) {
+        let table = self.table.read(cx);
+        let lines = table.selected_rows(cx);
+        if lines.len() < 2 {
+            let selected = lines.first().and_then(|&line| Some(table.delegate().row(line)?.id.clone()));
+            if self.selected != selected {
+                self.selected = selected;
+                self.details_changed(cx);
+            }
+        }
+        cx.notify();
+    }
+
     /// The selected entry is read often only while its details can be seen.
     fn details_changed(&mut self, cx: &mut Context<Self>) {
         (self.send)(Request::Select(self.selected.clone().filter(|_| self.details_open)));
@@ -310,18 +474,26 @@ impl MainWindow {
     }
 
     /// The tab that was asked for by who opened the app.
-    pub fn show_kind(&mut self, show: Show, cx: &mut Context<Self>) {
+    pub fn show_kind(&mut self, show: Show, window: &mut Window, cx: &mut Context<Self>) {
         match show {
             Show::Window => {}
-            Show::Services => self.set_kind(EntryKind::Service, cx),
-            Show::Tasks => self.set_kind(EntryKind::Task, cx),
+            Show::Services => self.open_kind(EntryKind::Service, window, cx),
+            Show::Tasks => self.open_kind(EntryKind::Task, window, cx),
         }
     }
 
     /// Each tab finds again the entry that was selected there.
     fn set_kind(&mut self, kind: EntryKind, cx: &mut Context<Self>) {
+        let was_elsewhere = !self.list_shown();
+        if was_elsewhere {
+            self.leave_page(cx);
+            self.focus_table_next = true;
+        }
         let before = self.kind(cx);
         if before == kind {
+            if was_elsewhere {
+                self.details_changed(cx);
+            }
             return;
         }
         self.change_query(cx, |query| query.set_kind(kind));
@@ -350,7 +522,99 @@ impl MainWindow {
         self.change_query(cx, |query| query.hide_windows = !query.hide_windows);
     }
 
+    /// Whether one of the lists is open, and not the logs or the registry.
+    fn list_shown(&self) -> bool {
+        !self.logs_shown && !self.registry_shown
+    }
+
+    /// Closes the logs or the registry, if one of them is open.
+    fn leave_page(&mut self, cx: &mut Context<Self>) {
+        self.logs_shown = false;
+        if std::mem::take(&mut self.registry_shown) {
+            self.registry.update(cx, |reg, cx| reg.leave(cx));
+        }
+    }
+
+    /// As [`Self::set_kind`]; the keyboard comes back from the logs or the registry, which are no longer drawn.
+    fn open_kind(&mut self, kind: EntryKind, window: &mut Window, cx: &mut Context<Self>) {
+        let was_elsewhere = !self.list_shown();
+        self.set_kind(kind, cx);
+        if was_elsewhere {
+            self.focus_table_next = false;
+            self.table.update(cx, |table, cx| table.focus_handle(cx).focus(window, cx));
+        }
+    }
+
+    fn show_event_logs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.logs_shown {
+            return;
+        }
+        self.leave_page(cx);
+        self.logs_shown = true;
+        self.focus_table_next = false;
+        (self.send)(Request::Select(None));
+        self.event_logs.update(cx, |logs, cx| {
+            logs.on_show(cx);
+            logs.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn show_events_of_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let entry = self.selected.as_ref();
+        if let Some(about) = entry.and_then(|entry| records::about(&self.snapshot, entry)) {
+            self.show_event_logs(window, cx);
+            self.event_logs.update(cx, |logs, cx| logs.show_about(about, window, cx));
+        }
+    }
+
+    fn show_registry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.registry_shown {
+            return;
+        }
+        self.leave_page(cx);
+        self.registry_shown = true;
+        self.focus_table_next = false;
+        (self.send)(Request::Select(None));
+        self.registry.update(cx, |reg, cx| reg.show(window, cx));
+        cx.notify();
+    }
+
+    fn show_in_registry(
+        &mut self,
+        target: rsvc_core::registry::target::RegistryTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.logs_shown = false;
+        self.registry_shown = true;
+        self.focus_table_next = false;
+        (self.send)(Request::Select(None));
+        self.registry.update(cx, |reg, cx| reg.show_target(target, window, cx));
+        cx.notify();
+    }
+
+    fn switch_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.registry_shown {
+            self.open_kind(EntryKind::Service, window, cx);
+        } else if self.logs_shown {
+            self.show_registry(window, cx);
+        } else if self.kind(cx) == EntryKind::Startup {
+            self.show_event_logs(window, cx);
+        } else {
+            self.open_kind(self.kind(cx).following(), window, cx);
+        }
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.registry_shown {
+            self.registry.update(cx, |reg, cx| reg.refresh(cx));
+            return;
+        }
+        if self.logs_shown {
+            self.event_logs.update(cx, |logs, cx| logs.refresh(cx));
+            return;
+        }
         self.notice = None;
         (self.send)(Request::Refresh);
         cx.notify();
@@ -417,6 +681,9 @@ impl MainWindow {
 
     /// Typing anywhere goes to the search.
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.list_shown() {
+            return;
+        }
         let keystroke = &event.keystroke;
         // AltGr, needed for some characters, arrives as Ctrl and Alt together.
         let is_shortcut =
@@ -745,19 +1012,7 @@ impl MainWindow {
         (is_on || self.can_change).then(|| now.with(console, !is_on))
     }
 
-    fn replace_item(&self, console: Console, view: WeakEntity<Self>) -> PopupMenuItem {
-        let wanted = self.can_replace(console);
-        let is_on = matches!(self.replacement, Some(Replacement::On(now)) if now.has(console));
-        PopupMenuItem::new(text::replace_console(console, self.replacement, self.can_change))
-            .checked(is_on)
-            .disabled(wanted.is_none())
-            .on_click(move |_, _, cx| {
-                view.update(cx, |this, cx| this.replace_consoles(wanted, cx)).ok();
-            })
-    }
-
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let view = cx.weak_entity();
         let hide_windows = self.table.read(cx).delegate().query().hide_windows;
         let new_task = (self.kind(cx) == EntryKind::Task).then(|| {
             Button::new("new-task")
@@ -773,7 +1028,7 @@ impl MainWindow {
             .px_3()
             .py_3()
             .gap_2()
-            // One surface with the title bar and the tabs.
+            // One surface with the title bar and the bar on the left.
             .bg(cx.theme().title_bar)
             .border_b_1()
             .border_color(cx.theme().title_bar_border)
@@ -786,6 +1041,7 @@ impl MainWindow {
                 ),
             )
             .child(self.render_views(cx))
+            .child(self.render_filters(cx))
             .child(div().flex_1())
             .children(new_task)
             .child(
@@ -805,34 +1061,7 @@ impl MainWindow {
                     .tooltip(text::REFRESH)
                     .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
             )
-            .child(
-                Button::new("more")
-                    .debug_selector(|| "more".into())
-                    .ghost()
-                    .icon(IconName::Ellipsis)
-                    .tooltip(text::MORE)
-                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
-                        let replace = view.upgrade().map(|this| {
-                            [Console::Services, Console::TaskScheduler]
-                                .map(|console| this.read(cx).replace_item(console, view.clone()))
-                        });
-                        let menu = EntryKind::ALL.into_iter().fold(menu, |menu, kind| {
-                            let view = view.clone();
-                            let item = PopupMenuItem::new(text::open_windows(kind));
-                            menu.item(item.icon(IconName::ExternalLink).on_click(move |_, _, cx| {
-                                view.update(cx, |this, cx| this.open_windows(kind, cx)).ok();
-                            }))
-                        });
-                        let menu = match replace {
-                            Some(items) => items.into_iter().fold(menu.separator(), PopupMenu::item),
-                            None => menu,
-                        };
-                        match view.upgrade() {
-                            Some(this) => this.read(cx).update_items(&view, menu),
-                            None => menu,
-                        }
-                    }),
-            )
+            .child(self.render_open_windows(cx))
     }
 
     /// One choice among three, not three actions.
@@ -850,45 +1079,71 @@ impl MainWindow {
         ButtonGroup::new("views").flex_none().outline().children(buttons)
     }
 
-    /// During a search each tab says how many entries match, so that nothing is missed in the others.
-    fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The numbers are not drawn: a screen reader says them, during a search those of what matches.
+    fn render_tabs(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let list = self.table.read(cx).delegate();
         let counts = if list.query().is_search() { list.counts().found } else { list.counts().all };
-        let muted = cx.theme().muted_foreground;
-        let tabs = EntryKind::ALL.map(|kind| {
+        let open = list.query().kind;
+        let lines = EntryKind::ALL.map(|kind| {
             let count = counts[kind as usize];
-            Tab::new()
-                .label(text::kind(kind))
-                .prefix(Icon::new(icons::kind(kind)).small())
-                .aria_label(text::kind_in_words(kind, count))
-                .suffix(div().text_xs().text_color(muted).child(count.to_string()))
+            let line = rail::Line {
+                id: match kind {
+                    EntryKind::Service => "tab-services",
+                    EntryKind::Task => "tab-tasks",
+                    EntryKind::Startup => "tab-startup",
+                },
+                name: text::kind(kind),
+                icon: Icon::new(icons::kind(kind)),
+                in_words: text::kind_in_words(kind, count),
+                selected: self.list_shown() && kind == open,
+            };
+            let selected = line.selected;
+            let button = line.button(narrow, cx).role(Role::Tab).aria_selected(selected);
+            let button =
+                button.on_click(cx.listener(move |this, _, window, cx| this.open_kind(kind, window, cx)));
+            div().relative().child(button).children(selected.then(|| look::mark(cx)))
         });
-        TabBar::new("kinds")
-            .underline()
-            .px_3()
-            .selected_index(list.query().kind as usize)
-            .children(tabs)
-            .on_click(cx.listener(|this, ix: &usize, _, cx| this.set_kind(EntryKind::ALL[*ix], cx)))
+        let other = |line: rail::Line, cx: &App| {
+            let selected = line.selected;
+            let button = line.button(narrow, cx).role(Role::Tab).aria_selected(selected);
+            (button, selected.then(|| look::mark(cx)))
+        };
+        let logs = rail::Line {
+            id: "tab-event-logs",
+            name: event_logs::words::TAB,
+            icon: Icon::new(icons::EVENT_LOGS),
+            in_words: event_logs::words::TAB.into(),
+            selected: self.logs_shown,
+        };
+        let (logs, mark) = other(logs, cx);
+        let logs = logs.on_click(cx.listener(|this, _, window, cx| this.show_event_logs(window, cx)));
+        let logs = div().relative().child(logs).children(mark);
+        let registry = rail::Line {
+            id: "tab-registry",
+            name: registry::words::TAB,
+            icon: Icon::new(icons::REGISTRY),
+            in_words: registry::words::TAB.into(),
+            selected: self.registry_shown,
+        };
+        let (registry, mark) = other(registry, cx);
+        let registry = registry.on_click(cx.listener(|this, _, window, cx| this.show_registry(window, cx)));
+        let registry = div().relative().child(registry).children(mark);
+        v_flex().id("kinds").role(Role::TabList).gap(px(2.)).children(lines).child(logs).child(registry)
     }
 
-    fn render_side(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let list = self.table.read(cx).delegate();
-        let (counts, query) = (*list.counts(), list.query().clone());
-        let marked = |button: Button, selected: bool, cx: &App| {
-            div().relative().child(button).children(selected.then(|| look::mark(cx)))
+    /// The bar on the left.
+    fn render_side(&self, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let line = |id, name, in_words: &str, icon| rail::Line {
+            id,
+            name,
+            icon: Icon::new(icon),
+            in_words: in_words.into(),
+            selected: false,
         };
-        let offered = Filter::ALL.into_iter().zip(counts.filters);
-        let offered = offered.filter(|(filter, _)| Filter::of(query.kind).contains(filter));
-        let filters = offered.map(|(filter, count)| {
-            let selected = query.filter == Some(filter);
-            let button = choice(text::filter(filter), icons::filter(filter), count, selected, cx)
-                .tooltip(text::filter_hint(filter))
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle_filter(filter, cx)));
-            marked(button, selected, cx)
-        });
-        let filters: Vec<_> = filters.collect();
+        let history = line("history", text::HISTORY_SHORT, text::HISTORY, icons::HISTORY).button(narrow, cx);
+        let settings = line("settings", text::SETTINGS, text::SETTINGS, icons::SETTINGS).button(narrow, cx);
         v_flex()
-            .w(px(176.))
+            .w(if narrow { rail::ICONS_ONLY } else { rail::WIDE })
             .h_full()
             .flex_none()
             .p_2()
@@ -896,26 +1151,10 @@ impl MainWindow {
             .bg(cx.theme().sidebar)
             .border_r_1()
             .border_color(cx.theme().sidebar_border)
-            .child(look::caption("ONLY", cx).pt_1())
-            .children(filters)
+            .child(self.render_tabs(narrow, cx))
             .child(div().flex_1())
-            .child(
-                Button::new("history")
-                    .ghost()
-                    .small()
-                    .w_full()
-                    .h(SIDE_LINE)
-                    .tooltip(text::HISTORY)
-                    .accessibility_label(text::HISTORY)
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .gap_2()
-                            .child(Icon::new(icons::HISTORY).small().text_color(cx.theme().muted_foreground))
-                            .child("History"),
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| this.open_history(window, cx))),
-            )
+            .child(history.on_click(cx.listener(|this, _, window, cx| this.open_history(window, cx))))
+            .child(settings.on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))))
     }
 
     fn render_details(&self, details: Details, cx: &mut Context<Self>) -> impl IntoElement {
@@ -924,25 +1163,36 @@ impl MainWindow {
         let offers = self.selected.clone().map(|entry| self.render_offers(&entry, &details.offers, cx));
         let records = self.selected.as_ref().and_then(|entry| records::Section::new(&self.snapshot, entry));
         let records = records.map(|section| self.render_records(section, cx));
-        let field = |(name, value): (&'static str, String)| {
-            v_flex()
-                // Labels made in a loop need an id each, or a screen reader finds only the first one.
-                .child(
-                    Label::new(name)
-                        .id(SharedString::from(format!("{name} (name)")))
-                        .text_xs()
-                        .text_color(muted),
-                )
-                .child(Label::new(value).id(name).selectable(true).text_sm())
-        };
         let (above, below) = match &self.selected {
             Some(entry) => records::around(details.fields, &self.snapshot, entry),
             None => (Vec::new(), details.fields),
         };
+        let show_in_reg =
+            self.selected.as_ref().and_then(rsvc_core::registry::target::of_entry).map(|target| {
+                Button::new("show-in-registry")
+                    .debug_selector(|| "show-in-registry".into())
+                    .ghost()
+                    .small()
+                    .icon(Icon::new(icons::REGISTRY))
+                    .label(registry::words::SHOW_IN_REGISTRY)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.show_in_registry(target.clone(), window, cx);
+                    }))
+            });
+        // The description says what it is: before everything else, without a box.
+        let (description, below): (Vec<_>, Vec<_>) =
+            below.into_iter().partition(|(name, _)| *name == text::FIELD_DESCRIPTION);
+        let description = description
+            .into_iter()
+            .map(|(name, value)| Label::new(value).id(name).selectable(true).text_sm().text_color(muted));
+        // What goes above what Windows recorded has to stay there.
+        let above = (!above.is_empty()).then(|| panel::titled(text::BOX_SCHEDULE, above, cx));
+        let boxes =
+            panel::boxes(kind, below).into_iter().map(|(title, fields)| panel::titled(title, fields, cx));
+        let mut boxes = above.into_iter().chain(boxes);
+        let records = records.map(|records| panel::framed(records, cx));
         v_flex()
-            .w(px(300.))
-            .h_full()
-            .flex_none()
+            .size_full()
             .bg(cx.theme().background)
             .border_l_1()
             .border_color(cx.theme().border)
@@ -956,21 +1206,16 @@ impl MainWindow {
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .gap_0p5()
+                            .gap_2()
                             .child(Label::new(details.title).text_base().font_weight(FontWeight::SEMIBOLD))
-                            .child(Label::new(details.summary).text_sm().text_color(muted)),
+                            .child(panel::badge(details.summary, cx)),
                     )
-                    .child(
-                        Button::new("close-details")
-                            .ghost()
-                            .small()
-                            .icon(IconName::Close)
-                            .tooltip(text::CLOSE_DETAILS)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.details_open = false;
-                                this.details_changed(cx);
-                            })),
-                    ),
+                    .child(look::close_button("close-details", cx).tooltip(text::CLOSE_DETAILS).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.details_open = false;
+                            this.details_changed(cx);
+                        }),
+                    )),
             )
             .children(offers)
             .child(
@@ -984,19 +1229,14 @@ impl MainWindow {
                     .border_t_1()
                     .border_color(cx.theme().border)
                     .overflow_y_scroll()
-                    .children(above.into_iter().map(field))
+                    .children(description)
+                    .children(boxes.next())
                     .children(records)
-                    .children(below.into_iter().map(field)),
+                    .children(boxes),
             )
-            .child(
-                h_flex().p_2().border_t_1().border_color(cx.theme().border).child(
-                    Button::new("open-console")
-                        .ghost()
-                        .small()
-                        .icon(IconName::ExternalLink)
-                        .label(text::open_windows(kind))
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_windows(kind, cx))),
-                ),
+            .children(
+                show_in_reg
+                    .map(|button| h_flex().p_2().border_t_1().border_color(cx.theme().border).child(button)),
             )
     }
 
@@ -1012,7 +1252,10 @@ impl MainWindow {
         let open_viewer = cx.listener(|this, _: &ClickEvent, _, cx| {
             this.open_outside(console::open_event_viewer, cx);
         });
-        records::render(section, self.open_record.as_ref(), toggle, open_viewer, cx)
+        let show_logs =
+            cx.listener(|this, _: &ClickEvent, window, cx| this.show_events_of_selected(window, cx));
+        let is_task = matches!(self.selected, Some(EntryId::Task(_)));
+        records::render(section, self.open_record.as_ref(), toggle, show_logs, is_task, open_viewer, cx)
     }
 
     /// What the status bar says, and whether it is about something that went wrong.
@@ -1062,6 +1305,7 @@ impl MainWindow {
         parts.extend(self.snapshot.own.problem.as_ref().map(|problem| (text::switch_problem(problem), true)));
         parts.extend(self.notice.clone().map(|notice| (notice, true)));
         parts.extend(self.updates.status());
+        parts.extend(self.bulk.status().map(|status| (status, false)));
         let origins = &self.snapshot.origins_progress;
         if origins.stalled {
             parts.push((text::CHECKING_SLOW.into(), true));
@@ -1077,42 +1321,33 @@ impl MainWindow {
     }
 }
 
-/// The height of a line of the left column.
-const SIDE_LINE: Pixels = px(28.);
-
-/// One line of the left column: a name and how many entries it has.
-fn choice(name: &'static str, icon: assets::IconName, count: usize, selected: bool, cx: &App) -> Button {
-    let theme = cx.theme();
-    let color = if selected { theme.foreground } else { theme.muted_foreground };
-    Button::new(name)
-        .ghost()
-        .small()
-        .w_full()
-        .h(SIDE_LINE)
-        .selected(selected)
-        .toggled(selected)
-        .accessibility_label(format!("{name}, {count}"))
-        .child(
-            h_flex()
-                .w_full()
-                .gap_2()
-                .child(Icon::new(icon).small().text_color(color))
-                .child(div().flex_1().child(name))
-                .child(div().text_xs().text_color(color).child(count.to_string())),
-        )
-}
-
 impl Render for MainWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.focus_table_next) && self.list_shown() {
+            self.table.focus_handle(cx).focus(window, cx);
+        }
+        let narrow = window.viewport_size().width < rail::NARROW_BELOW;
         let list = DataTable::new(&self.table)
             .bordered(false)
             .stripe(true)
             .accessibility_label(text::kind(self.kind(cx)));
-        let details = self.details(cx).map(|details| self.render_details(details, cx).into_any_element());
+        let several = self.selected_tasks(cx);
+        let details = if several.is_empty() {
+            self.details(cx).map(|details| self.render_details(details, cx).into_any_element())
+        } else {
+            Some(self.render_bulk(several, cx).into_any_element())
+        };
         let last_change = history::render_last(&self.snapshot.changes, self.closed_change, cx);
         let update = self.render_update(cx);
         let theme = cx.theme();
-        let status = self.status(cx).into_iter().enumerate().map(|(ix, (part, is_trouble))| {
+        let status_parts = if self.logs_shown {
+            self.event_logs.read(cx).status(cx)
+        } else if self.registry_shown {
+            self.registry.read(cx).status(cx)
+        } else {
+            self.status(cx)
+        };
+        let status = status_parts.into_iter().enumerate().map(|(ix, (part, is_trouble))| {
             let color = if is_trouble { theme.danger } else { theme.muted_foreground };
             h_flex()
                 .flex_none()
@@ -1121,6 +1356,10 @@ impl Render for MainWindow {
                 .children(is_trouble.then(|| Icon::new(IconName::TriangleAlert).xsmall()))
                 .child(Label::new(part).id(("status", ix)).text_color(color))
         });
+        let registry_action = self
+            .registry_shown
+            .then(|| self.registry.read(cx).render_status_action(&self.registry, cx))
+            .flatten();
         let status = h_flex()
             .w_full()
             .px_3()
@@ -1133,6 +1372,7 @@ impl Render for MainWindow {
             .text_xs()
             // A long message does not push away what is on the right.
             .child(h_flex().flex_1().min_w_0().gap_4().overflow_hidden().children(status))
+            .children(registry_action)
             .children(update)
             .child(status_bar::render(
                 &self.snapshot.own,
@@ -1147,57 +1387,121 @@ impl Render for MainWindow {
                 .child(look::logo())
                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(text::APP_NAME)),
         );
+        // The events have the whole room next to the bar: the tools of the lists are of no use there.
+        let page = if self.logs_shown {
+            div().flex_1().min_w_0().h_full().child(self.event_logs.clone())
+        } else if self.registry_shown {
+            div().flex_1().min_w_0().h_full().child(self.registry.clone())
+        } else {
+            let list = div()
+                .id("list")
+                .size_full()
+                .on_hover(cx.listener(|this, hovered, _, cx| {
+                    this.change_list(cx, |list, _| list.set_pointed(*hovered));
+                }))
+                .child(list);
+            let split = h_resizable("list-split")
+                .with_state(&self.details_width)
+                .child(resizable_panel().child(list))
+                .child(
+                    resizable_panel()
+                        .size(px(300.))
+                        .size_range(px(260.)..px(520.))
+                        .fixed()
+                        .visible(details.is_some())
+                        .children(details),
+                );
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .child(self.render_toolbar(cx))
+                .child(div().w_full().flex_1().min_h_0().child(split))
+        };
         v_flex()
             .size_full()
             .bg(cx.theme().background)
             .key_context(CONTEXT)
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
-                this.search.update(cx, |search, cx| search.focus(window, cx));
+                if this.registry_shown {
+                    this.registry.update(cx, |reg, cx| reg.open_find(window, cx));
+                } else if this.logs_shown {
+                    this.event_logs.update(cx, |logs, cx| logs.focus_filter(window, cx));
+                } else {
+                    this.search.update(cx, |search, cx| search.focus(window, cx));
+                }
             }))
-            .on_action(cx.listener(|this, _: &FocusList, window, cx| this.focus_list(window, cx)))
-            .on_action(cx.listener(|this, _: &Back, window, cx| this.go_back(window, cx)))
-            .on_action(cx.listener(|this, _: &ShowServices, _, cx| this.set_kind(EntryKind::Service, cx)))
-            .on_action(cx.listener(|this, _: &ShowTasks, _, cx| this.set_kind(EntryKind::Task, cx)))
-            .on_action(cx.listener(|this, _: &ShowStartup, _, cx| this.set_kind(EntryKind::Startup, cx)))
-            .on_action(cx.listener(|this, _: &SwitchKind, _, cx| {
-                this.set_kind(this.kind(cx).following(), cx);
+            .on_action(cx.listener(|this, _: &FocusList, window, cx| {
+                if this.list_shown() {
+                    this.focus_list(window, cx);
+                }
             }))
-            .on_action(cx.listener(|this, _: &ToggleHideWindows, _, cx| this.toggle_hide_windows(cx)))
-            .on_action(cx.listener(|this, _: &UndoLast, window, cx| this.undo_last(window, cx)))
+            .on_action(cx.listener(|this, _: &Back, window, cx| {
+                if this.list_shown() {
+                    this.go_back(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ShowServices, window, cx| {
+                this.open_kind(EntryKind::Service, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowTasks, window, cx| {
+                this.open_kind(EntryKind::Task, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowStartup, window, cx| {
+                this.open_kind(EntryKind::Startup, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowEventLogs, window, cx| this.show_event_logs(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowRegistry, window, cx| this.show_registry(window, cx)))
+            .on_action(cx.listener(|this, _: &SwitchKind, window, cx| this.switch_tab(window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleHideWindows, _, cx| {
+                if this.list_shown() {
+                    this.toggle_hide_windows(cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &UndoLast, window, cx| {
+                if this.list_shown() {
+                    this.undo_last(window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &RefreshAll, _, cx| this.refresh(cx)))
-            .on_action(cx.listener(|this, _: &ToggleDetails, _, cx| this.toggle_details(cx)))
+            .on_action(cx.listener(|this, _: &ToggleDetails, _, cx| {
+                if this.list_shown() {
+                    this.toggle_details(cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &ShowProperties, window, cx| {
-                if let Some(entry) = this.selected.clone() {
+                if this.list_shown()
+                    && let Some(entry) = this.selected.clone()
+                {
                     this.open_properties(&entry, window, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &NewTask, window, cx| this.new_task(window, cx)))
-            .on_action(cx.listener(|this, _: &GoIn, _, cx| this.go(cx, EntryList::go_in)))
-            .on_action(cx.listener(|this, _: &GoOut, _, cx| this.go(cx, EntryList::go_out)))
+            .on_action(cx.listener(|this, _: &NewTask, window, cx| {
+                if this.list_shown() {
+                    this.new_task(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &GoIn, _, cx| {
+                if this.list_shown() {
+                    this.go(cx, EntryList::go_in);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &GoOut, _, cx| {
+                if this.list_shown() {
+                    this.go(cx, EntryList::go_out);
+                }
+            }))
             .on_key_down(cx.listener(Self::on_key_down))
             // Without `occlude` Windows would find the dialog under the buttons.
             .child(deferred(div().occlude().child(title_bar)).with_priority(TITLE_BAR_PRIORITY))
-            .child(self.render_tabs(cx))
-            .child(self.render_toolbar(cx))
             .child(
                 h_flex()
                     .w_full()
                     .flex_1()
                     .min_h_0()
                     .items_stretch()
-                    .child(self.render_side(cx))
-                    .child(
-                        div()
-                            .id("list")
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .on_hover(cx.listener(|this, hovered, _, cx| {
-                                this.change_list(cx, |list, _| list.set_pointed(*hovered));
-                            }))
-                            .child(list),
-                    )
-                    .children(details),
+                    .child(self.render_side(narrow, cx))
+                    .child(page),
             )
             .children(last_change)
             .child(status)
@@ -1258,6 +1562,7 @@ mod tests {
         table: Entity<TableState<EntryList>>,
         snapshots: async_channel::Sender<Snapshot>,
         requests: Rc<RefCell<Vec<Request>>>,
+        registry_asks: Rc<RefCell<Vec<rsvc_engine::registry::Ask>>>,
         demo: Demo,
         /// What was asked about the consoles, and what is answered.
         replace: Arc<Mutex<Replaced>>,
@@ -1293,8 +1598,33 @@ mod tests {
                 }
             })
         };
-        let link =
-            Link { snapshots: receiver, send, can_change, replace: answer, updates: None, is_new: false };
+        let (_, log_updates) = async_channel::unbounded();
+        let (_, registry_answers) = async_channel::unbounded();
+        let (_, registry_long_answers) = async_channel::unbounded();
+        let registry_asks = Rc::new(RefCell::new(Vec::new()));
+        let ask_registry = {
+            let registry_asks = registry_asks.clone();
+            Rc::new(move |ask| registry_asks.borrow_mut().push(ask))
+        };
+        let link = Link {
+            snapshots: receiver,
+            send,
+            registry_answers,
+            ask_registry,
+            registry_long_answers,
+            ask_registry_long: Rc::new(|_| {}),
+            registry_remembered: None,
+            new_registry: None,
+            log_updates,
+            send_log: Rc::new(|_| {}),
+            open_page: Arc::new(|_| Ok(())),
+            load_columns: Arc::new(|| None),
+            save_columns: Arc::new(|_| {}),
+            can_change,
+            replace: answer,
+            updates: None,
+            is_new: false,
+        };
         // As in the real app: the dialogs live in the root of the window.
         let mut view = None;
         let (_, cx) = cx.add_window_view(|window, cx| {
@@ -1305,12 +1635,35 @@ mod tests {
         let view = view.unwrap();
         let table = view.read_with(cx, |view, _| view.table().clone());
         draw(cx);
-        (Test { view, table, snapshots, requests, demo, replace }, cx)
+        (Test { view, table, snapshots, requests, registry_asks, demo, replace }, cx)
     }
 
     fn draw(cx: &mut VisualTestContext) {
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    #[gpui_kit::test]
+    fn a_list_on_its_way_shows_lines_in_its_place(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        assert!(cx.debug_bounds("loading").is_none());
+
+        test.snapshots.try_send(Snapshot::default()).unwrap();
+        draw(cx);
+        assert!(cx.debug_bounds("loading").is_some());
+        // The other lists too, and back to the services.
+        for keys in ["ctrl-2", "ctrl-3", "ctrl-1"] {
+            cx.simulate_keystrokes(keys);
+            draw(cx);
+            assert!(cx.debug_bounds("loading").is_some(), "{keys}");
+        }
+
+        // One that failed is not on its way.
+        let mut failed = Snapshot::default();
+        failed.services_progress.problem = Some(rsvc_core::source::SourceError::Denied);
+        test.snapshots.try_send(failed).unwrap();
+        draw(cx);
+        assert!(cx.debug_bounds("loading").is_none());
     }
 
     impl Test {
@@ -1523,7 +1876,22 @@ mod tests {
         assert_eq!(test.ids(cx).len(), STARTUP);
         cx.simulate_keystrokes("ctrl-tab");
         draw(cx);
+        assert!(test.view.read_with(cx, |view, _| view.logs_shown()));
+        cx.simulate_keystrokes("ctrl-tab");
+        draw(cx);
+        assert!(test.view.read_with(cx, |view, _| view.registry_shown()));
+        cx.simulate_keystrokes("ctrl-tab");
+        draw(cx);
         assert_eq!(test.ids(cx), ids);
+    }
+
+    #[gpui_kit::test]
+    fn nothing_is_asked_of_the_registry_before_its_tab_opens(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        cx.simulate_keystrokes("ctrl-2 ctrl-3 ctrl-1 f5");
+        draw(cx);
+        assert!(test.registry_asks.borrow().is_empty());
+        assert!(test.view.read_with(cx, |view, cx| view.registry().read(cx).status(cx).is_empty()));
     }
 
     #[gpui_kit::test]
@@ -1554,8 +1922,8 @@ mod tests {
     fn who_opens_the_app_again_chooses_the_tab(cx: &mut TestAppContext) {
         let (test, cx) = open(cx);
         let mut kind_after = |show| {
-            test.view.update(cx, |view, cx| {
-                view.show_kind(show, cx);
+            test.view.update_in(cx, |view, window, cx| {
+                view.show_kind(show, window, cx);
                 view.kind(cx)
             })
         };
@@ -1903,21 +2271,26 @@ mod tests {
         test.replace.lock().unwrap().0.clone()
     }
 
-    /// Only while both lines at the end of the menu can be chosen: those before open a real console.
+    /// Only while both switches can be used, and with the settings open.
     fn choose_replace(test: &Test, console: Console, cx: &mut VisualTestContext) {
         let is_possible = |console| test.view.read_with(cx, |view, _| view.can_replace(console).is_some());
         assert!(is_possible(Console::Services) && is_possible(Console::TaskScheduler));
-        click("more".into(), cx);
-        cx.simulate_keystrokes(if console == Console::Services { "up up enter" } else { "up enter" });
-        draw(cx);
+        let selector = match console {
+            Console::Services => "replace-services",
+            Console::TaskScheduler => "replace-tasks",
+        };
+        click(selector.into(), cx);
     }
 
     #[gpui_kit::test]
-    fn each_console_is_replaced_and_restored_from_the_menu(cx: &mut TestAppContext) {
+    fn each_console_is_replaced_and_restored_from_the_settings(cx: &mut TestAppContext) {
         let (test, cx) = open(cx);
         let state = |cx: &mut VisualTestContext| test.view.read_with(cx, |view, _| view.replacement);
         assert_eq!(state(cx), Some(Replacement::Off));
         assert!(asked_to_replace(&test).is_empty(), "opening the app only reads");
+        click("settings".into(), cx);
+        draw(cx);
+        assert!(asked_to_replace(&test).is_empty(), "opening the settings too");
 
         let steps = [
             (Console::Services, SERVICES_ONLY),
@@ -1957,6 +2330,32 @@ mod tests {
         }
         let restored = [Some(Consoles::NONE), None];
         assert_eq!(can_replace(false, Some(Replacement::On(SERVICES_ONLY))), restored, "always possible");
+    }
+
+    #[gpui_kit::test]
+    fn the_bar_on_the_left_and_the_icons_of_the_filters(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        click("tab-tasks".into(), cx);
+        assert_eq!(test.view.read_with(cx, |view, cx| view.kind(cx)), EntryKind::Task);
+        assert!(cx.debug_bounds("filter-Running").is_some());
+        click("tab-startup".into(), cx);
+        assert!(cx.debug_bounds("filter-Running").is_none(), "they are those of the tab");
+        click("filter-Missing".into(), cx);
+        let filter = |cx: &mut VisualTestContext| {
+            test.view.read_with(cx, |view, cx| view.table.read(cx).delegate().query().filter)
+        };
+        assert_eq!(filter(cx), Some(Filter::Missing));
+        click("filter-Missing".into(), cx);
+        assert_eq!(filter(cx), None);
+        assert!(cx.debug_bounds("open-windows").is_some(), "not pressed: it would open the real one");
+
+        // In a narrow window the bar has only the icons, and is still used.
+        let wide = cx.debug_bounds("tab-services").unwrap().size.width;
+        cx.simulate_resize(gpui_kit::size(px(800.), px(600.)));
+        draw(cx);
+        assert!(cx.debug_bounds("tab-services").unwrap().size.width < wide / 2.);
+        click("tab-services".into(), cx);
+        assert_eq!(test.view.read_with(cx, |view, cx| view.kind(cx)), EntryKind::Service);
     }
 
     #[gpui_kit::test]
@@ -2662,5 +3061,51 @@ mod tests {
         let other = EntryId::Service(test.demo.snapshot().services[1].status.name.clone());
         test.select(&other, cx);
         assert!(cx.debug_bounds("record-times-0").is_none());
+    }
+
+    #[gpui_kit::test]
+    fn several_tasks_are_changed_one_at_a_time(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        cx.simulate_keystrokes("ctrl-2");
+        draw(cx);
+        let line = test.table.read_with(cx, |table, _| table.delegate().first_entry()).unwrap();
+        test.table.update(cx, |table, cx| {
+            let lines =
+                (line..table.delegate().rows_count(cx)).filter(|&line| table.delegate().row(line).is_some());
+            let lines: Vec<_> = lines.take(6).collect();
+            table.set_selected_rows(lines, cx);
+        });
+        draw(cx);
+        assert_eq!(test.view.read_with(cx, |view, cx| view.selected_tasks(cx).len()), 6);
+
+        // Some of the six can be disabled: the dialog asks once, for all of them.
+        click("bulk-Disable".into(), cx);
+        assert!(asked(&test).is_empty());
+        cx.simulate_keystrokes("enter");
+        assert!(asked(&test).is_empty(), "only the button confirms");
+        click("bulk-confirm".into(), cx);
+        assert_eq!(asked(&test).len(), 1, "the next one waits for this one");
+
+        let mut snapshot = test.demo.snapshot();
+        let answer = |snapshot: &mut Snapshot, outcome, cx: &mut VisualTestContext| {
+            let request = asked(&test).pop().unwrap();
+            let history = Arc::make_mut(&mut snapshot.changes.history);
+            let id = history.next_id();
+            let time = LocalTime { year: 2026, month: 12, day: 27, hour: 10, minute: 0 };
+            let ChangeRequest { name, commands, undoes } = request;
+            history.put(Record { id, time, name, commands, outcome, undoes });
+            test.snapshots.try_send(snapshot.clone()).unwrap();
+            draw(cx);
+        };
+        answer(&mut snapshot, Outcome::Done, cx);
+        assert_eq!(asked(&test).len(), 2);
+        assert_ne!(asked(&test)[0].commands, asked(&test)[1].commands);
+
+        // Whoever says no to Windows is not asked again for the others.
+        answer(&mut snapshot, Outcome::NotDone, cx);
+        assert_eq!(asked(&test).len(), 2);
+        assert!(
+            test.view.read_with(cx, |view, _| view.notice.clone().unwrap().starts_with("Stopped after 1 of"))
+        );
     }
 }

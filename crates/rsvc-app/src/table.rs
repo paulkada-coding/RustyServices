@@ -1,6 +1,6 @@
 //! The list: tells the table widget what to draw for each cell.
 
-use crate::{heat, icons, text};
+use crate::{heat, icons, look, text};
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, SelectionKey, Sizable as _, h_flex,
     menu::{PopupMenu, PopupMenuItem},
@@ -78,6 +78,8 @@ pub struct EntryList {
     pointed: bool,
     /// Some names are still missing.
     incomplete: bool,
+    /// The tabs whose names are still on their way.
+    loading: [bool; EntryKind::COUNT],
     /// Who made each entry has been read once: until then those of Windows are among the others.
     sorted_out: bool,
     visible: Range<usize>,
@@ -104,6 +106,7 @@ impl EntryList {
             sorts: Default::default(),
             pointed: false,
             incomplete: true,
+            loading: [true; EntryKind::COUNT],
             sorted_out: false,
             visible: 0..0,
             widths: TABS.map(|columns| columns.map(|(_, _, width)| px(width))),
@@ -118,6 +121,8 @@ impl EntryList {
         self.rows.update(snapshot);
         let progress = [&snapshot.services_progress, &snapshot.tasks_progress, &snapshot.startup_progress];
         self.incomplete = progress.iter().any(|progress| !progress.listed);
+        // A list that failed is not on its way: the status bar says why.
+        self.loading = progress.map(|progress| !progress.listed && progress.problem.is_none());
         self.counts = Counts::new(self.rows.list(), &self.query);
         let sorted_out = !self.incomplete && !snapshot.origins_progress.reading;
         // Only once, and even under the pointer: the window often opens there, and the sections would stay wrong.
@@ -478,6 +483,20 @@ impl TableDelegate for EntryList {
         menu.item(PopupMenuItem::new(label).icon(icon).on_click(move |_, _, cx| {
             table.update(cx, |table, cx| toggle(table, &branch, cx)).ok();
         }))
+    }
+
+    fn loading(&self, _: &App) -> bool {
+        // What is already known is shown, also if the rest is not.
+        self.loading[self.tab()] && self.outline.lines.is_empty()
+    }
+
+    fn render_loading(
+        &mut self,
+        _: gpui_kit::component::Size,
+        _: &mut Window,
+        _: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        look::skeleton(30)
     }
 
     fn render_empty(&mut self, _: &mut Window, cx: &mut Context<TableState<Self>>) -> impl IntoElement {

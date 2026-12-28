@@ -45,6 +45,8 @@ pub enum SourceError {
     Denied,
     /// The entry disappeared between the list and the read.
     NotFound,
+    /// Windows refused a filter query, with its reason.
+    InvalidQuery(Arc<str>),
     Failed(Problem),
 }
 
@@ -53,6 +55,7 @@ impl From<SourceError> for Problem {
         match error {
             SourceError::Denied => Self { code: 5, message: "Access denied.".into() },
             SourceError::NotFound => Self { code: 2, message: "Not found.".into() },
+            SourceError::InvalidQuery(reason) => Self { code: 0, message: reason },
             SourceError::Failed(problem) => problem,
         }
     }
