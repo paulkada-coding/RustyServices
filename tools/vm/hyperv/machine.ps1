@@ -1,6 +1,6 @@
 # On the PC with Hyper-V: creates and removes the virtual machines of the tests. Sent and used by vm.py. It touches only the machines whose
 # name begins with "rsvc-" and the folder where it is.
-param([Parameter(Mandatory)][ValidateSet('Install', 'Keep', 'Copy', 'Remove')][string]$Do, [string]$Name = 'rsvc-install', [int]$Memory = 6)
+param([Parameter(Mandatory)][ValidateSet('Install', 'Keep', 'Copy', 'Builder', 'Remove')][string]$Do, [string]$Name = 'rsvc-install', [int]$Memory = 6)
 $ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'
 $root = $PSScriptRoot
 $folder = "$root\$Name"
@@ -44,11 +44,11 @@ namespace Rsvc { public static class Iso {
     [Rsvc.Iso]::Save($image.CreateResultImage().ImageStream, $To)
 }
 
-# No network card: nothing of the tests can leave the machine.
-function New-Machine([string[]]$Discs) {
+# Without a network card nothing of the tests can leave the machine.
+function New-Machine([string[]]$Discs, [switch]$Network, [int]$Processors = 4) {
     $vm = New-VM -Name $Name -Generation 2 -MemoryStartupBytes ($Memory * 1GB) -VHDPath "$folder\disk.vhdx" -Path $folder
-    Get-VMNetworkAdapter $vm | Remove-VMNetworkAdapter
-    Set-VM $vm -ProcessorCount 4 -StaticMemory -CheckpointType Disabled -AutomaticCheckpointsEnabled $false -AutomaticStartAction Nothing -AutomaticStopAction TurnOff
+    if ($Network) { Get-VMNetworkAdapter $vm | Connect-VMNetworkAdapter -SwitchName 'Default Switch' } else { Get-VMNetworkAdapter $vm | Remove-VMNetworkAdapter }
+    Set-VM $vm -ProcessorCount $Processors -StaticMemory -CheckpointType Disabled -AutomaticCheckpointsEnabled $false -AutomaticStartAction Nothing -AutomaticStopAction TurnOff
     Set-VMVideo $vm -ResolutionType Single -HorizontalResolution 1280 -VerticalResolution 800
     Set-VMComPort $vm -Number 1 -Path "\\.\pipe\$Name"
     foreach ($disc in $Discs) { Add-VMDvdDrive $vm -Path $disc }
@@ -84,6 +84,18 @@ switch ($Do) {
         Set-ItemProperty "$root\base\disk.vhdx" IsReadOnly $true
         Remove-Item $folder -Recurse -Force
         'The base is ready: {0:N1} GB' -f ((Get-Item "$root\base\disk.vhdx").Length / 1GB)
+    }
+    # For builder.ps1. A whole copy, so that the base can be made again without losing it.
+    'Builder' {
+        if (-not (Test-Path "$root\base\disk.vhdx")) { throw 'Windows is not installed yet: vm.py prepare' }
+        Remove-Machine
+        New-Item -ItemType Directory $folder | Out-Null
+        Copy-Item "$root\base\disk.vhdx" "$folder\disk.vhdx"
+        Set-ItemProperty "$folder\disk.vhdx" IsReadOnly $false
+        Resize-VHD "$folder\disk.vhdx" -SizeBytes 128GB
+        $Memory = 12
+        # Some stay free for who is using the PC.
+        New-Machine -Network -Processors ([Math]::Max(2, [Environment]::ProcessorCount - 4))
     }
     'Copy' {
         if (-not (Test-Path "$root\base\disk.vhdx")) { throw 'Windows is not installed yet: vm.py prepare' }

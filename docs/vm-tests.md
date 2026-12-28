@@ -188,19 +188,26 @@ minutes after the start, not at once.
 
 ### On another PC, with Hyper-V
 
-The same tests, with the same scripts, on a PC of the same network with Windows Pro and Hyper-V turned on. The programs are not
-built there: they come from the artifact `vm-kit` of a run on GitHub, or from another folder with `setup.exe`.
+The same tests, with the same scripts, on a PC of the same network with Windows Pro and Hyper-V turned on. The programs are built there too,
+in a virtual machine of their own.
 
 ```
 $env:RSVC_VM_SSH = 'ssh me@pc'
 python tools\vm\hyperv\vm.py prepare
-python tools\vm\hyperv\vm.py test --kit <folder>
+python tools\vm\hyperv\vm.py builder
+python tools\vm\hyperv\vm.py build
+python tools\vm\hyperv\vm.py test
 ```
 
 - `RSVC_VM_SSH` is the command that reaches that PC as an administrator, without questions. The address of a real PC stays out of the repository.
 - `prepare` is needed once. It wants the evaluation version of Windows in `C:\rsvc-vm\windows.iso`, installs it in about 8 minutes, and
   keeps its disk, which is then only read. Who starts it accepts the license.
-- `test` makes three copies of that Windows, one for each group of parts, and deletes them at the end. `--parts` takes only some,
+- `builder` is needed once, after `prepare`. It copies that Windows into a machine with the network, and installs in it Rust, the Build Tools of
+  Visual Studio and Inno Setup, from the sites of who makes them. Who starts it accepts their licenses.
+- `build` sends the files of the project as they are now, also those not committed yet, and turns that machine off at the end. The first time it takes 8
+  minutes, then less than 4; with `--quick`, without the two versions that test an update, less than 2. `--project` takes another folder.
+  What it makes is only for the tests: a release is built by GitHub.
+- `test` uses what was built last, or the programs of `--kit <folder>`, such as the artifact `vm-kit` of a run on GitHub. It makes three copies of that Windows, one for each group of parts, and deletes them at the end. `--parts` takes only some,
   `--keep` leaves the machines on. Each copy has 4 processors and 6 GB of memory, and no network.
 - `link.ps1` runs there and has the keyboard, the screen and the serial port of a machine; `remote_hyperv.py` gives them to the scripts of `windows`,
   which do not know the difference. While it runs that PC does not go to sleep. No setting is changed.

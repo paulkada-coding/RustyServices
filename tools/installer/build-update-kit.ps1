@@ -1,10 +1,10 @@
 # Builds what test-update.ps1 needs: the installer of this version, the one of an invented later version, and invented releases, good and bad.
 # Both look for new versions on the same PC and trust a key made here, which is not kept: they must never be published. It changes the
-# version in Cargo.toml, so it runs only on GitHub.
+# version in Cargo.toml, so it runs only on GitHub, or in the copy of the project that tools\vm\hyperv\builder.ps1 makes for this.
 param([Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Stop'
-if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Only for GitHub Actions: nothing was done.' }
 $root = (Resolve-Path "$PSScriptRoot\..\..").Path
+if ($env:GITHUB_ACTIONS -ne 'true' -and -not (Test-Path "$root\target-only-for-tests")) { throw 'Only for GitHub Actions: nothing was done.' }
 . "$root\tools\release\key.ps1"
 New-Item -ItemType Directory -Force "$Out\releases" | Out-Null
 $Out = (Resolve-Path $Out).Path
