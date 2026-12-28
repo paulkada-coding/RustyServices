@@ -43,7 +43,7 @@ A sixth tab, **Registry** (`Ctrl+6`), after "Network and firewall". Until that o
 
 - **Its search is separate.** That of the other tabs filters lists that are already in memory; the registry is read only on request. In this tab the search box gives way to
   the address, and [Find](#find) has its own.
-- "Hide Windows" and the filters of the left column do not act here.
+- "Hide Windows" and the filters of the lists do not act here.
 - The kinds have words, with the name that Windows uses (`REG_DWORD`) in the details and under the pointer.
 - In the details of a service, "Show in Registry" opens its key; the same for a startup app.
 - "Open Registry Editor" goes in the `⋯` menu, as for the other tools. Windows then asks for permission, if the user is an administrator.

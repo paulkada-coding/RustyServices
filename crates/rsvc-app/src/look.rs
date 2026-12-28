@@ -4,13 +4,18 @@
 //! selection with a small accent bar. Several values come from its `src/look/palette.rs` and `src/look/kit.rs`,
 //! Copyright (c) 2026 denfry, MIT: see `docs/third-party.md`. Here every surface is opaque.
 
+use crate::{icons, text};
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, Theme, ThemeMode,
     alert::Alert,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
+    h_flex,
+    skeleton::Skeleton,
     theme::{ThemeColor, ThemeToken, ThemeTokens},
+    v_flex,
 };
 use gpui_kit::*;
+use rsvc_core::{event_filter::FilterLevel, logs::Level};
 use std::sync::{Arc, LazyLock};
 
 /// The width of the small bar that marks what is selected.
@@ -115,6 +120,8 @@ impl Palette {
         colors.foreground = self.text;
         colors.muted = self.hover;
         colors.muted_foreground = self.secondary_text;
+        // The lines that pulse while something is read.
+        colors.skeleton = self.pressed;
         colors.border = self.line;
         colors.input = self.edge;
         colors.ring = self.accent;
@@ -209,6 +216,59 @@ fn load(mode: ThemeMode, cx: &mut App) {
     });
 }
 
+/// The top of a dialog: below the title bar, which stays above it.
+pub const DIALOG_TOP: Pixels = px(46.);
+
+/// The height left to what a dialog holds, between the title bar and the bottom of the window, without its title and buttons.
+pub fn dialog_room(window: &Window) -> Pixels {
+    (window.viewport_size().height - DIALOG_TOP - px(166.)).max(px(120.))
+}
+
+/// What a dialog holds: it scrolls instead of making the dialog leave the window.
+pub fn dialog_body(content: impl IntoElement, window: &Window) -> Stateful<Div> {
+    div().id("dialog-body").w_full().max_h(dialog_room(window)).overflow_y_scroll().child(content)
+}
+
+/// Lines that pulse where the content will be. A screen reader says that it is being read.
+pub fn skeleton(lines: usize) -> Stateful<Div> {
+    // Not all of the same length, as texts are.
+    const WIDTHS: [f32; 5] = [220., 160., 260., 190., 140.];
+    let bar = |width: f32| Skeleton::new().w(px(width)).h(px(12.)).flex_none();
+    let lines = (0..lines).map(|line| {
+        h_flex()
+            .w_full()
+            .h(px(32.))
+            .flex_none()
+            .px_3()
+            .gap_6()
+            .child(bar(WIDTHS[line % WIDTHS.len()]))
+            .child(bar(70.))
+            .child(bar(WIDTHS[(line + 2) % WIDTHS.len()] / 2.))
+    });
+    v_flex()
+        .id("loading")
+        .debug_selector(|| "loading".into())
+        .role(Role::Label)
+        .aria_value(text::READING)
+        .size_full()
+        .overflow_hidden()
+        .children(lines)
+}
+
+/// The sign of the level of an event: the same icon as the button that filters by it.
+pub fn level_mark(level: Level) -> Icon {
+    let icon = match level {
+        Level::Critical => icons::level(FilterLevel::Critical),
+        Level::Error => icons::level(FilterLevel::Error),
+        Level::Warning => icons::level(FilterLevel::Warning),
+        Level::Information | Level::Other(_) => icons::level(FilterLevel::Information),
+        Level::Verbose => icons::level(FilterLevel::Verbose),
+        Level::AuditSuccess => icons::AUDIT_SUCCESS,
+        Level::AuditFailure => icons::AUDIT_FAILURE,
+    };
+    Icon::new(icon).xsmall()
+}
+
 /// The logo, as small as a line of text.
 pub fn logo() -> Img {
     static LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
@@ -226,6 +286,38 @@ pub fn mark(cx: &App) -> Div {
 /// A title above a group of lines. A screen reader does not need it: each line says what it is.
 pub fn caption(text: &'static str, cx: &App) -> Div {
     div().px_2().pt_2().pb_1().text_xs().text_color(cx.theme().muted_foreground).child(text)
+}
+
+/// The button that closes a dialog or a side panel: as large as the others, and red.
+pub fn close_button(id: impl Into<ElementId>, cx: &App) -> Button {
+    let theme = cx.theme();
+    let (red, text) = (theme.danger, theme.foreground);
+    let style = ButtonCustomVariant::new(cx).color(red.opacity(0.5)).foreground(text);
+    Button::new(id)
+        .outline()
+        .custom(style.hover(red.opacity(0.25)).active(red.opacity(0.4)))
+        .icon(Icon::new(IconName::Close).text_color(red))
+}
+
+/// The title of a dialog, with the button that closes it at its right, as `close_button`.
+pub fn dialog_title(title: impl IntoElement, cx: &App) -> Div {
+    let theme = cx.theme();
+    let (red, radius) = (theme.danger, theme.radius);
+    let icon = Icon::new(IconName::Close).text_color(red);
+    let close = gpui_kit::base::DialogClose::new().trigger(move |button| {
+        button
+            .size_8()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .rounded(radius)
+            .border_1()
+            .border_color(red.opacity(0.5))
+            .hover(move |style| style.bg(red.opacity(0.25)))
+            .child(icon)
+    });
+    h_flex().w_full().gap_3().items_start().child(div().flex_1().min_w_0().child(title)).child(close)
 }
 
 /// Makes a button evident without filling it with colour: what it does is important, not urged.

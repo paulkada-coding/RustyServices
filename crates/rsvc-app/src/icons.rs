@@ -8,6 +8,7 @@ use gpui_kit::{
 use rsvc_core::{
     account::AccountKind,
     change::Change,
+    event_filter::FilterLevel,
     model::{RecoveryAction, StartType},
     outline::{Section, View},
     row::EntryKind,
@@ -26,10 +27,28 @@ icon_assets!(
         ArrowRight,
         CalendarClock,
         CircleCheck,
+        CircleX,
+        Columns3,
+        Group,
+        MessageSquareText,
+        OctagonAlert,
+        ChevronsLeft,
+        ChevronsRight,
+        Boxes,
+        CalendarDays,
+        Hash,
+        Tags,
+        Bug,
+        Forward,
+        Maximize2,
+        Wrench,
+        Pause,
+        FileText,
         Database,
         Hand,
         FileX,
         FolderOpen,
+        Funnel,
         KeyRound,
         Link,
         List,
@@ -68,18 +87,46 @@ impl AssetSource for Assets {
     }
 }
 
+pub const AUDIT_FAILURE: IconName = IconName::Lock;
+pub const AUDIT_SUCCESS: IconName = IconName::KeyRound;
+pub const COLUMNS: IconName = IconName::Columns3;
 pub const BACK: IconName = IconName::ArrowLeft;
 pub const COPY: IconName = IconName::Copy;
+pub const GROUP: IconName = IconName::Group;
+pub const HIDE_TREE: IconName = IconName::ChevronsLeft;
+pub const SHOW_TREE: IconName = IconName::ChevronsRight;
+pub const ENLARGE: IconName = IconName::Maximize2;
+pub const DIRECT_LOGS: IconName = IconName::Bug;
+pub const APP_LOGS: IconName = IconName::Boxes;
+pub const LOGGED: IconName = IconName::CalendarDays;
+pub const SOURCES: IconName = IconName::Boxes;
+pub const CATEGORIES: IconName = IconName::Hash;
+pub const KEYWORDS: IconName = IconName::Tags;
+pub const USER: IconName = IconName::User;
+pub const COMPUTER: IconName = IconName::Monitor;
+/// The logs of Windows, for the narrow column that takes the place of their list.
+pub const WINDOWS_LOGS: [(&str, IconName); 5] = [
+    ("Application", IconName::AppWindow),
+    ("Security", IconName::Shield),
+    ("Setup", IconName::Wrench),
+    ("System", IconName::Monitor),
+    ("ForwardedEvents", IconName::Forward),
+];
+pub const PAUSE: IconName = IconName::Pause;
+pub const PLAY: IconName = IconName::Play;
 pub const DELETE: IconName = IconName::Trash;
 pub const EDIT: IconName = IconName::Pencil;
+pub const EVENT_LOGS: IconName = IconName::FileText;
 pub const FORWARD: IconName = IconName::ArrowRight;
 pub const HISTORY: IconName = IconName::RotateCcwClock;
+pub const FILTER: IconName = IconName::Funnel;
 pub const FOLDER: IconName = IconName::FolderOpen;
 pub const LINK: IconName = IconName::Link;
 pub const LOCK: IconName = IconName::Lock;
 pub const NEW: IconName = IconName::Plus;
 pub const OPEN_OUTSIDE: IconName = IconName::ExternalLink;
 pub const PROPERTIES: IconName = IconName::SlidersHorizontal;
+pub const SETTINGS: IconName = IconName::Settings;
 pub const REGISTRY: IconName = IconName::Database;
 pub const REGISTRY_KEY: IconName = IconName::Folder;
 pub const REGISTRY_KEY_OPEN: IconName = IconName::FolderOpen;
@@ -111,6 +158,16 @@ pub fn view(view: View) -> IconName {
         View::Sections => IconName::Rows3,
         View::List => IconName::List,
         View::Tree => IconName::ListTree,
+    }
+}
+
+pub fn level(level: FilterLevel) -> IconName {
+    match level {
+        FilterLevel::Critical => IconName::OctagonAlert,
+        FilterLevel::Error => IconName::CircleX,
+        FilterLevel::Warning => IconName::TriangleAlert,
+        FilterLevel::Information => IconName::Info,
+        FilterLevel::Verbose => IconName::MessageSquareText,
     }
 }
 
@@ -200,6 +257,8 @@ mod tests {
             COPY,
             DELETE,
             EDIT,
+            EVENT_LOGS,
+            FILTER,
             FOLDER,
             FORWARD,
             HISTORY,
@@ -208,6 +267,7 @@ mod tests {
             NEW,
             OPEN_OUTSIDE,
             PROPERTIES,
+            SETTINGS,
             REGISTRY,
             REGISTRY_KEY,
             REGISTRY_KEY_OPEN,
@@ -216,6 +276,21 @@ mod tests {
         icons.extend(Section::ALL.map(section));
         icons.extend(View::ALL.map(view));
         icons.extend(Filter::ALL.map(filter));
+        icons.extend(FilterLevel::ALL.map(level));
+        icons.extend([
+            HIDE_TREE,
+            SHOW_TREE,
+            ENLARGE,
+            DIRECT_LOGS,
+            APP_LOGS,
+            LOGGED,
+            CATEGORIES,
+            KEYWORDS,
+            USER,
+            COMPUTER,
+        ]);
+        icons.extend(WINDOWS_LOGS.map(|(_, icon)| icon));
+        icons.extend([AUDIT_FAILURE, AUDIT_SUCCESS, COLUMNS, GROUP, PAUSE, PLAY]);
         icons.extend(AccountKind::ALL.map(account));
         icons.extend(RunAs::ALL.map(run_as));
         icons.extend([true, false].map(access));

@@ -553,6 +553,7 @@ fn write_error(out: &mut impl Write, path_units: &[u16], error: &SourceError) ->
         SourceError::Denied => out.write_all(b"\tdenied\n"),
         SourceError::NotFound => out.write_all(b"\tnotfound\n"),
         SourceError::Failed(problem) => writeln!(out, "\t{}", problem.code),
+        SourceError::InvalidQuery(reason) => writeln!(out, "\t{reason}"),
     }
 }
 

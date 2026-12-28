@@ -655,7 +655,7 @@ pub fn open(
     let is_new = choices.before.is_none();
     let form = cx.new(|cx| TaskEditor::new(choices, window, cx));
     let (shown, preview) = (form.clone(), Rc::new(preview));
-    window.open_dialog(cx, move |dialog, _, cx| {
+    window.open_dialog(cx, move |dialog, window, cx| {
         let editor = shown.read(cx);
         let change = editor.choices.change();
         let problem = change.as_ref().err().and_then(Option::as_ref).map(|flaw| problem(editor, flaw, cx));
@@ -695,14 +695,16 @@ pub fn open(
         let path = choices.path.as_ref().map(ToString::to_string);
         let body = v_flex().gap_3().text_sm().child(tabs(editor, &shown));
         dialog
-            .title(heading(EntryKind::Task, title, path, cx))
+            .title(look::dialog_title(heading(EntryKind::Task, title, path, cx), cx))
+            .close_button(false)
             .w(px(620.))
+            .margin_top(look::DIALOG_TOP)
             .bg(cx.theme().popover)
             // Only the buttons and Esc close it: a click outside would lose all that is written.
             .overlay_closable(false)
             .on_ok(|_, _, _| false)
             // The buttons do not move when another page is shown.
-            .child(body.child(page.min_h(px(300.))).children(problem))
+            .child(look::dialog_body(body.child(page.min_h(px(300.))).children(problem), window))
             .footer(footer)
     });
     if is_new {

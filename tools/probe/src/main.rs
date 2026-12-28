@@ -5,9 +5,9 @@
 //! The rest is for `tools/vm`: a service made for the tests, and the tests that change it, which refuse to run outside a
 //! virtual machine.
 //!
-//! With `--entries`, `--plans`, `--processes` or `--origins` it prints instead what the app would show, for
-//! `tools/compare.ps1`. With `--startup` it measures only the programs that start at sign-in, and prints
-//! them. With `--events`, what Windows recorded about each service and task.
+//! With `--entries`, `--plans`, `--processes` or `--origins` it prints instead what the app would show, for `tools/compare.ps1`.
+//! With `--startup` it measures only the programs that start at sign-in, and prints them. With `--events`, what Windows recorded
+//! about each service and task. With `--logs`, what the tab of the logs costs.
 //!
 //! Registry switches (all read-only):
 //! - `--registry`                                         measures key and value reads
@@ -22,6 +22,7 @@
 
 mod entries;
 mod events;
+mod logs;
 mod origins;
 mod registry;
 mod scheduler;
@@ -170,6 +171,25 @@ fn main() -> windows::core::Result<()> {
     }
     if std::env::args().any(|argument| argument == "--events") {
         events::measure();
+        return Ok(());
+    }
+    if arguments.first().is_some_and(|argument| argument == "--logs") {
+        match arguments.get(1).map(String::as_str) {
+            Some("count") => logs::print_counts(),
+            Some("wait") => logs::wait_for_new_ones(),
+            Some("watch") => logs::watch_every_log(),
+            Some("find") => logs::find(
+                arguments.get(2).map_or("System", String::as_str),
+                arguments.get(3).map_or("service", String::as_str),
+            ),
+            Some("filters") => logs::filters(arguments.get(2).map_or("System", String::as_str)),
+            Some("properties") => logs::properties(),
+            Some("about") => logs::about(&arguments[2..]),
+            Some("columns") => logs::columns(arguments.get(2).map_or("System", String::as_str)),
+            Some("events") => logs::whole_events(arguments.get(2).map_or("System", String::as_str)),
+            Some("lines") => logs::lines(arguments.get(2).map_or("System", String::as_str)),
+            _ => logs::measure(),
+        }
         return Ok(());
     }
     services::measure()?;

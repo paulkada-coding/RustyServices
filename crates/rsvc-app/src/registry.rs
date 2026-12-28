@@ -2223,6 +2223,7 @@ impl Registry {
             Err(SourceError::NotFound) => FavoritesState::Missing,
             Err(SourceError::Denied) => FavoritesState::Denied,
             Err(SourceError::Failed(problem)) => FavoritesState::Failed(problem.to_string()),
+            Err(SourceError::InvalidQuery(reason)) => FavoritesState::Failed(reason.to_string()),
         };
 
         if let Some(menu) = self.favorites_menu.as_ref().and_then(WeakEntity::upgrade) {

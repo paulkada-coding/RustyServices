@@ -91,6 +91,11 @@ impl Harness {
         let asks = Rc::new(RefCell::new(Vec::new()));
         let requests = Rc::new(RefCell::new(Vec::new()));
         let link = Link {
+            log_updates: async_channel::unbounded().1,
+            send_log: std::rc::Rc::new(|_| {}),
+            open_page: std::sync::Arc::new(|_| Ok(())),
+            load_columns: std::sync::Arc::new(|| None),
+            save_columns: std::sync::Arc::new(|_| {}),
             snapshots: snap_rx,
             send: {
                 let requests = requests.clone();

@@ -155,9 +155,9 @@ impl Tree {
                 self.lines[ix].state.inside = Inside::Denied;
                 self.drop_descendants(ix, &canonical);
             }
-            Err(SourceError::Failed(problem)) => {
+            Err(error) => {
                 self.lines[ix].state.open = false;
-                self.lines[ix].state.inside = Inside::Failed(problem);
+                self.lines[ix].state.inside = Inside::Failed(error.into());
                 self.drop_descendants(ix, &canonical);
             }
             Ok(mut names) => {
@@ -206,9 +206,9 @@ impl Tree {
                     self.drop_descendants(ix, &canonical);
                 }
             }
-            Err(SourceError::Failed(problem)) => {
+            Err(error) => {
                 self.lines[ix].stale = false;
-                self.lines[ix].state.inside = Inside::Failed(problem);
+                self.lines[ix].state.inside = Inside::Failed(error.into());
                 if self.lines[ix].state.open {
                     let canonical = self.lines[ix].path.clone();
                     self.lines[ix].state.open = false;

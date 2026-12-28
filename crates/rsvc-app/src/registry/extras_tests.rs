@@ -107,6 +107,11 @@ impl ExtrasHarness {
         let asks = Rc::new(RefCell::new(Vec::new()));
         let rem_cmds = Rc::new(RefCell::new(Vec::new()));
         let link = Link {
+            log_updates: async_channel::unbounded().1,
+            send_log: std::rc::Rc::new(|_| {}),
+            open_page: std::sync::Arc::new(|_| Ok(())),
+            load_columns: std::sync::Arc::new(|| None),
+            save_columns: std::sync::Arc::new(|_| {}),
             snapshots: snap_rx,
             send: Rc::new(|_| {}),
             registry_answers: ans_rx,
@@ -524,6 +529,11 @@ fn second_window_starts_at_key_handles_f5_does_not_persist_and_closes_with_main(
         let (_, ans_rx) = async_channel::unbounded();
         let (_, long_rx) = async_channel::unbounded();
         let link = Link {
+            log_updates: async_channel::unbounded().1,
+            send_log: std::rc::Rc::new(|_| {}),
+            open_page: std::sync::Arc::new(|_| Ok(())),
+            load_columns: std::sync::Arc::new(|| None),
+            save_columns: std::sync::Arc::new(|_| {}),
             snapshots: snap_rx,
             send: Rc::new(|_| {}),
             registry_answers: ans_rx,

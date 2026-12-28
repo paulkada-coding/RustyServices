@@ -81,6 +81,11 @@ impl ViewHarness {
         let (_, long_rx) = async_channel::unbounded();
         let asks = Rc::new(RefCell::new(Vec::new()));
         let link = Link {
+            log_updates: async_channel::unbounded().1,
+            send_log: std::rc::Rc::new(|_| {}),
+            open_page: std::sync::Arc::new(|_| Ok(())),
+            load_columns: std::sync::Arc::new(|| None),
+            save_columns: std::sync::Arc::new(|_| {}),
             snapshots: snap_rx,
             send: Rc::new(|_| {}),
             registry_answers: ans_rx,

@@ -9,7 +9,7 @@ services, here every change shows its effects first and can be undone.
 
 > **Status: early development (M3).** The app lists the real services and scheduled tasks with their memory, CPU, origin and
 > details, and can hide what belongs to Windows. It previews changes, makes them after a
-> confirmation, and undoes them ([tests](docs/vm-tests.md)). There is nothing to download yet: the first version will be 0.1.0.
+> confirmation, and undoes them ([tests](docs/vm-tests.md)). The first version is 0.1.1: [download](https://github.com/paulkada-coding/RustyServices/releases/latest).
 
 ## What it will do
 

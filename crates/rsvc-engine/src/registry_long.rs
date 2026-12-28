@@ -652,6 +652,7 @@ fn source_error_text(error: &SourceError) -> String {
         SourceError::Denied => "Access denied".to_owned(),
         SourceError::NotFound => "Not found".to_owned(),
         SourceError::Failed(problem) => problem.to_string(),
+        SourceError::InvalidQuery(reason) => reason.to_string(),
     }
 }
 
@@ -787,6 +788,7 @@ fn starting_keys_error(source: &mut dyn RegistrySource, from: &[KeyPath]) -> Str
                 SourceError::NotFound => "There is no such key.".to_owned(),
                 SourceError::Denied => "Access denied.".to_owned(),
                 SourceError::Failed(problem) => problem.to_string(),
+                SourceError::InvalidQuery(reason) => reason.to_string(),
             };
         }
     }

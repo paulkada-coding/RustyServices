@@ -4,58 +4,72 @@
 
 ```text
 ┌───────────────────────────────────────────────────────────────────────────────────┐
-│  Services 289   Scheduled tasks 184   Startup apps 19                             │
-│  ‾‾‾‾‾‾‾‾‾‾‾‾                                                                     │
-│  [ Search services, tasks and ...    ]       [▤|☰|⊢]                 [⊞] [↻] [⋯]  │
-├──────────────┬────────────────────────────────────────────────┬───────────────────┤
-│ Running  139 │ Name              State     Starts     Memory  │ Example Updater   │
-│ Automatic    │ ● Example Updater Running   Automatic   48 MB  │ Service, running  │
-│ Failed       │ ○ Example Sync    Stopped   Manual       —     │ [▷] [□] [↻]       │
-│ Disabled     │ ✕ Example Report  Failed    Manual       —     │ [Automatic ▾] [⚙] │
-│              │ ● Shared host A   Running   Automatic  12 MB*  │                   │
-│              │                                                │                   │
-│              │                                                │ Starts: automatic │
-│              │                                                │ Used by: 2        │
-│              │                                                │ Needs: 1          │
-│ History      │                                                │ File, account...  │
-├──────────────┴────────────────────────────────────────────────┴───────────────────┤
+│  RustyServices                                                        ─   □   ✕   │
+├──────────────────┬────────────────────────────────────────────────────────────────┤
+│▍Services        │ [ Search ...      ] [▤|☰|⊢] [▶|⚡|⚠|⊘]        [⊞] [↻] [↗]     │
+│ Scheduled tasks  ├──────────────────────────────────────────────┬─────────────────┤
+│ Startup apps     │ Name              State    Starts     Memory │ Example Updater │
+│                  │ ● Example Updater Running  Automatic   48 MB │ Service, running│
+│                  │ ○ Example Sync    Stopped  Manual         —  │ [▷] [□] [↻]     │
+│                  │ ✕ Example Report  Failed   Manual         —  │                 │
+│                  │ ● Shared host A   Running  Automatic  12 MB* │ Starts: auto    │
+│ History          │                                              │ Used by: 2      │
+│ Settings         │                                              │ Needs: 1        │
+├──────────────────┴──────────────────────────────────────────────┴─────────────────┤
 │ 289 entries · 1 could not be read · updated 2 s ago   CPU 0.1% · 48 MB  ⛨ Standard│
 └───────────────────────────────────────────────────────────────────────────────────┘
   * shared with 3 other services
 ```
 
 This is the complete design. The buttons open a preview, but in the normal version nothing can be confirmed until the
-[tests in a virtual machine](vm-tests.md) pass. Settings are not there yet.
+[tests in a virtual machine](vm-tests.md) pass.
 
-- **Each kind of entry has its tab.** Services have the columns Memory and CPU, tasks have Last run and Next run, startup apps have For
+- **Each kind of entry has its tab**, a line of the bar on the left, with its icon and name, without numbers. The line of the open tab has a small
+  accent bar. "History" and "Settings" are at the bottom of the bar. In a window narrower than 900 px the bar has only the icons, 52 px
+  instead of 192, and the names appear under the pointer. A screen reader always says them, as tabs, with the number of their entries. Services have the columns Memory and CPU, tasks have Last run and Next run, startup apps have For
   (you or everyone) and Made by. Each tab keeps its own selection, order and width of the columns until the app closes; search, filter and
   view are the same for all.
-- During a search the number of each tab says how many of its entries match. If the open tab has none, the list says how many are in
-  another one.
+- "[Event logs](events.md)" is a line of the bar too, without a number. It takes the whole room next to the bar, without the search and the filters of the lists. Its own bar looks like the toolbar: the five levels, filter, find, columns, group, properties, and at the end pause, refresh and the Event Viewer. More than one level can be chosen; none means all. They are part of the filter of the log. Each level has the same icon on its button and in the list. The list of the logs can be made wider or narrower, or narrowed to a column with one icon for each log of Windows and one for those of applications and services, until the app closes. The analytic and debug logs are turned on by the button next to the search of a log. The search in the events is always there, on the same line as the buttons; Esc stops it, then leaves the box. The details of an event are on the right, as those of the other tabs; their actions are icons at the top, so that they stay where they are from one event to the next. Every dialog and side panel is closed by the same red button. The history of changes can be narrowed to services, tasks or startup apps, and to today, 7 or 30 days. The details of an event are in boxes, as those of a service; a sentence that is on its way is a pulsing line.
+- "[Registry](registry.md#the-tab)" is the last line of the tabs in the bar, without a number. It too takes the whole room next to the bar.
+- During a search, if the open tab has no match, the list says how many are in another one. A screen reader also says, for each tab, how
+  many match.
 - **Startup apps** can be turned on and off. The status bar of their tab also says how many scheduled tasks start at sign-in: they are in the
-  other tab, and are not repeated here. "Open Startup apps in Windows Settings" is at the bottom of the details. Their
+  other tab, and are not repeated here. The icon at the end of the toolbar opens Startup apps in Windows Settings. Their
   filters are Automatic (on), Disabled (off) and File missing. [Their design](startup.md#the-tab) says the rest.
-- The left column has one filter at a time, for the open tab. Choosing the active filter again removes it.
+- The filters are icons next to those of the view: one at a time, those of the open tab. Choosing the active one again removes it. The name
+  of each and how many entries it has appear under the pointer, and a screen reader says them. With a filter on, the status bar says how many
+  are shown.
 - **Automatic** means "starts by itself": it includes manual services that Windows starts when something happens, and tasks
   with an enabled trigger or run during maintenance.
 - **Failed** is a stopped service that ended with an error, or a task whose last run did. The filter also finds those that are
   running again or disabled.
-- The details panel can be closed; the list then takes its space. Its texts can be selected and copied.
+- The details panel can be closed; the list then takes its space. Dragging its left edge makes it wider or narrower, until the app closes. Its texts can be selected and copied.
 - **"New task…"** is in the toolbar of the tasks. For a service there is nothing like it.
 - **The actions of an entry** are icons at the top of the details: start, stop and restart for a service; run, stop,
   enable or disable, delete and edit for a task; turn on or off, and open the folder of the file, for a startup app. Each stays in its place, and is switched off while it is not possible. Then come the start type, with
   its present value, and the properties. The name of each appears under the pointer, and a screen reader says it.
+- **The details are in boxes**, one for each subject, with the name of a thing on the left and its value on the right; a long value goes
+  under its name. At the top are the name, the state as a symbol and a word, the actions and the description.
+  [Recorded by Windows](events.md#what-the-details-say) is after the first box.
 - **Details** list what an entry needs and what needs it, with the state of each, every trigger in words, what a task does, what
   Windows does if a service fails, who made it and the file that says so.
-- **"Recorded by Windows"**, first in the details of services and tasks, says what went wrong, how many times, since when, and why.
+- **"Recorded by Windows"**, after the first box of the details of services and tasks, says what went wrong, how many times, since when, and why.
   "Not known" and "no problem" are two different answers ([all the cases](events.md#what-the-details-say)). "Open Event Viewer" is under it.
+- **Several tasks at once** (tab of the tasks only): `Ctrl`+click adds or removes one, `Shift`+click or `Shift` with the arrows takes a
+  range, `Ctrl+A` takes all, `Esc` clears. In place of the details are the number of tasks selected, "Run", "Stop", "Enable", "Disable" and
+  "Delete", each with the number of tasks for which it is possible now, and their names. A button opens one confirmation that lists every
+  task with its warnings; `Enter` does not confirm. The tasks are changed one after the other, each with its own line in History and its
+  own undo, and it stops at the first that does not go through. A change of one task (keys, menu of the right button) still acts on one.
 - **Memory and CPU** are those of the process. If it hosts several services the number has a star, and the details name the others.
   CPU is a percentage of the whole PC, like in Task Manager.
 - **Clicking a column** sorts by it; again, reverses the order. Numbers start from the largest.
-- `⋯` holds "Open Windows Services", "Open Windows Task Scheduler", "Open Startup apps in Windows Settings", "Open in place of Windows Services" and "Open in place of
-  Windows Task Scheduler", then settings and about.
-  The last two have a mark when they are on, and ask for permission. When one cannot be chosen it says why. While they are on,
-  `services.msc` opens the app on the services and `taskschd.msc` on the tasks; the first two still open those of Windows.
+- **The Windows tool** of the open tab is opened by the last icon of the toolbar, after "Refresh": Services, Task Scheduler or Startup apps
+  in Settings.
+- **"Settings"** opens a dialog with one box for each subject, so that later ones have their place. "Windows tools" has the switches "Open in
+  place of Windows Services" and "Open in place of Windows Task Scheduler": they show how things are, ask for permission, and when one cannot
+  be used it says why under its name. While they are on, `services.msc` opens the app on the services and `taskschd.msc` on the tasks; the
+  icon of the toolbar still opens those of Windows. "Updates" has "Check for updates automatically", the version of the app and "Check for
+  updates now", with the answer under the version.
 - **There is one window.** Opening the app again brings it to the front, on the tab that was asked for. If it does not answer within 5
   seconds, a new one opens.
 
@@ -85,8 +99,9 @@ the program with administrator rights is running, the hint also has its numbers,
 - Nothing is remembered: each time the app starts with "Standard".
 
 **A new version.** When one is downloaded and checked, "Update to 0.2.0" appears before these two, with the accent. It opens nothing by itself.
-After the click a dialog covers the window until the app closes and opens again, or says why nothing was installed. In the menu "More" there are
-the version of the app, "Check for updates now", whose answer is in the status bar, and "Check for updates automatically" ([updates](updates.md)).
+After the click a dialog covers the window until the app closes and opens again, or says why nothing was installed. The version of the app,
+"Check for updates now", whose answer is also in the status bar, and "Check for updates automatically" are in the settings
+([updates](updates.md)).
 
 ## Menu of the right mouse button
 
@@ -125,15 +140,17 @@ In all of them:
   and for one that now belongs in another section or under another service. One exception: just after the start, when the app has
   learned which entries are part of Windows, it puts them in their sections at once.
 - **Selection follows the entry**, not its position.
+- **The window opens at once.** While the names of a list, the list of the logs or the events of a log are on their way, pulsing lines
+  take their place, and a screen reader says "Reading…". A list that failed does not pulse: it says why.
 - **Loading** values show a faint placeholder. `—` means "does not apply"; "Access denied" is written out.
 - **State is never shown by color alone**: there is always a symbol and a word.
 - **Search** matches every word typed, in any order, ignoring case and accents. It covers the name, display
   name, path and description.
-- **Hide Windows** is the button with the logo of Windows crossed out: its name appears under the pointer, and a screen reader says it. It is
+- **Hide Windows** is the button with four squares, the last one replaced by a cross: its name appears under the pointer, and a screen reader says it. It is
   off at first start, so the first view is complete. The status bar says how many entries
   are hidden, and the button stays colored. It hides only what is
   [certainly part of Windows](architecture.md#origin): programs of Microsoft that are not part of it, and what could not be checked,
-  stay in the list. The numbers of the left column do not include what is hidden.
+  stay in the list. The numbers of the filters do not include what is hidden.
 
 ## Properties of a service
 
@@ -218,15 +235,17 @@ back.
 | `Enter` or `↓` in the search | Move to the list |
 | `Esc` | Clear the search, then close the details |
 | `↑` `↓` | Move in the list |
+| `Shift+↑` `Shift+↓`, `Ctrl+A` | In the list: select more than one line |
 | `←` `→` | Close or open a heading, a folder or a service with others under it. Otherwise move to what holds it, or to the first inside |
 | `Enter` | Open or close the details. On a heading or a folder, close or open it |
-| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` / `Ctrl+5` | Services / scheduled tasks / startup apps / [registry](registry.md#the-tab). `Ctrl+Tab` goes to the next |
+| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` / `Ctrl+4` / `Ctrl+5` | Services / scheduled tasks / startup apps / event logs / [registry](registry.md#the-tab). `Ctrl+Tab` goes to the next |
 | `Ctrl+L`, `Alt+D` | In the registry: writes in the address. `Alt+Left` and `Alt+Right` go back and forward |
 | `Ctrl+P` | In the registry: prints the selected key and what is inside |
 | `Alt+Enter` | Properties of the service, or edit the task |
 | `Ctrl+N` | New task, in the tab of the tasks |
 | `Shift+F10` | Menu of the selected line |
 | `F5` | Refresh everything |
+| `Ctrl+4` | [Event logs](events.md). There `Ctrl+F` finds a text in the events, or a log if none is open; `F3` and `Shift+F3` go to the next and to the previous, and `Alt+Enter` shows the properties of the log |
 | `Ctrl+Z` | Undo the last change (with preview). In the search it undoes the typing |
 
 No shortcut stops or disables anything without a preview. `Del` does nothing: a task is deleted only from its icon or its menu, and then
@@ -248,6 +267,7 @@ from the preview.
 - **Normal text has a contrast of at least 4.5:1** on every surface, in both themes. A test checks it.
 - **The title bar is drawn by the app**, in one surface with the toolbar. It stays above the dialogs, so the window can be moved and
   closed while one is open.
+- **Dialogs** open below the title bar, and what does not fit in the window scrolls inside them.
 - In a preview the warnings are the most evident thing. The confirm button has the accent as border and tint, but is not filled: easy
   to find, without inviting to press it. The same style says that "Hide Windows" is on.
 - One scale for all the parts: text of 14 px, 12 px for captions and status bar, 16 px for titles; corners of 6 px, 8 px for dialogs.

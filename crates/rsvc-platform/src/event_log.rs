@@ -60,14 +60,14 @@ pub enum Order {
 /// How many events are taken from Windows at a time.
 const TOGETHER: usize = 64;
 /// A search in a large log answers only when it finds something, or at the end.
-const PATIENCE: u32 = 60_000;
+pub(crate) const PATIENCE: u32 = 60_000;
 /// In UTF-16 units. Windows does not accept larger events, but the text also has names and marks.
-const LONGEST_XML: usize = 512 * 1024;
-const LONGEST_SENTENCE: usize = 32 * 1024;
+pub(crate) const LONGEST_XML: usize = 512 * 1024;
+pub(crate) const LONGEST_SENTENCE: usize = 32 * 1024;
 
 /// An event that is being read.
 pub struct Event {
-    event: Owned<EVT_HANDLE>,
+    pub(crate) event: Owned<EVT_HANDLE>,
 }
 
 /// Whether Windows writes in the log now.
@@ -185,10 +185,20 @@ impl Event {
 }
 
 /// `write` fills the buffer and says how long the text is, with its final zero. If the buffer is too short it is asked again.
-fn text(
+pub(crate) fn text(
+    longest: usize,
+    write: impl FnMut(&mut [u16], &mut u32) -> windows::core::Result<()>,
+) -> Result<String, SourceError> {
+    let units = units(longest, write)?;
+    let end = units.iter().position(|letter| *letter == 0).unwrap_or(units.len());
+    Ok(String::from_utf16_lossy(&units[..end]))
+}
+
+/// Same as [`text`], returning the raw UTF-16 units so callers can split multi-zero strings (such as keywords).
+pub(crate) fn units(
     longest: usize,
     mut write: impl FnMut(&mut [u16], &mut u32) -> windows::core::Result<()>,
-) -> Result<String, SourceError> {
+) -> Result<Vec<u16>, SourceError> {
     let mut buffer = vec![0u16; 4096];
     let mut used = 0;
     if let Err(error) = write(&mut buffer, &mut used) {
@@ -199,9 +209,8 @@ fn text(
         buffer = vec![0u16; used as usize + 1];
         write(&mut buffer, &mut used).map_err(source_error)?;
     }
-    let text = buffer.get(..used as usize).ok_or_else(|| source_error(Error::empty()))?;
-    let end = text.iter().position(|letter| *letter == 0).unwrap_or(text.len());
-    Ok(String::from_utf16_lossy(&text[..end]))
+    let slice = buffer.get(..used as usize).ok_or_else(|| source_error(Error::empty()))?;
+    Ok(slice.to_vec())
 }
 
 /// They only read, and work on any PC.

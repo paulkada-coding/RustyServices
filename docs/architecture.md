@@ -290,6 +290,11 @@ answer, write, read back. What would be refused is refused before the permission
   import, such as `12 Backup.xml`: the number is that of the change in the history. If the copy cannot be written, nothing is deleted.
   The copies are never removed by the app.
 
+### Files of the user
+
+In `%LOCALAPPDATA%\RustyServices`, written by the app and never by the helper: the history below, and `event-columns.txt`, the columns of the tab "Event logs", one for each
+line with its width. At most 16 KB are read; unknown lines are skipped.
+
 ### History and undo
 
 The history is a file with one JSON record per line, in `%LOCALAPPDATA%\RustyServices\history.jsonl`. Lines are only added: a

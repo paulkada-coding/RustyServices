@@ -1,7 +1,7 @@
 # Distribution
 
 **Status:** the installer passes its [test](https://github.com/paulkada-coding/RustyServices/actions/runs/51608269990) on Windows Server 2025 (2026-12-24, 7.6 MB). It has
-not been tried by hand with its pages; silently it installs on Windows 11 too. Nothing is published yet: the first release will be 0.1.0, without a certificate.
+not been tried by hand with its pages; silently it installs on Windows 11 too. The first release is 0.1.1, without a certificate.
 How a version is published, and how the app updates itself, is in [Updates](updates.md).
 
 ## Installer
@@ -15,8 +15,8 @@ Made with [Inno Setup](https://jrsoftware.org/isinfo.php): `tools/installer`.
 - The programs hold the C library they need (`.cargo/config.toml`), so a new Windows needs nothing else.
 - A new version installs over the old one, closing the app if it is open. The app can also [do it by itself](updates.md).
 - Uninstalling first gives the [consoles](security.md#replacing-the-windows-consoles) back to Windows, if the app was in their place.
-- Uninstalling removes everything except the history of the changes (`%LOCALAPPDATA%\RustyServices`), which belongs to each user and is
-  needed to know what was changed.
+- Uninstalling removes everything except what belongs to each user in `%LOCALAPPDATA%\RustyServices`: the history of the changes, needed to know what was changed, and
+  the columns chosen for the events.
 
 To build it, on a PC with Inno Setup 6:
 

@@ -8,7 +8,7 @@ use rsvc_core::{
     source::{Problem, SourceError},
 };
 use rsvc_engine::{
-    Engine, Request, Router, Sources, Timing,
+    Engine, LogReader, LogRequest, LogUpdate, Request, Router, Sources, Timing,
     history::HistoryFile,
     registry::{Answer as RegistryAnswer, Ask as RegistryAsk, Reader},
     registry_long::{Job as RegistryJob, Long, LongAnswer, LongSource, PrintTarget},
@@ -16,6 +16,7 @@ use rsvc_engine::{
     updates::{self, Ask, Rhythm, UpdateSource, Updates},
 };
 use rsvc_platform::{
+    browser::{self, Page},
     helper::Helper,
     print::{self as platform_print, Printer},
     registry::{WindowsRegistry, local_file_time, to_code_page},
@@ -103,6 +104,15 @@ pub fn remembered_link() -> RememberedLink {
     }
 }
 
+/// Opens a fixed Microsoft help address in the user's browser. May wait for the shell, so never call on the UI thread.
+pub type OpenPage = Arc<dyn Fn(Page) -> Result<(), Problem> + Send + Sync>;
+
+/// Loads the saved Event logs columns text, if present and within size limits. Never call on the UI thread.
+pub type LoadColumns = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+
+/// Saves the Event logs columns text; errors are ignored. Never call on the UI thread.
+pub type SaveColumns = Arc<dyn Fn(String) + Send + Sync>;
+
 pub struct Link {
     pub snapshots: Receiver<Snapshot>,
     /// Never waits.
@@ -117,6 +127,12 @@ pub struct Link {
     pub registry_remembered: Option<RememberedLink>,
     /// Factory for "New window" in the Registry tab (`None` in tests that do not open extra windows).
     pub new_registry: Option<Rc<dyn Fn() -> RegistryLink>>,
+    pub log_updates: Receiver<LogUpdate>,
+    /// Never waits.
+    pub send_log: Rc<dyn Fn(LogRequest)>,
+    pub open_page: OpenPage,
+    pub load_columns: LoadColumns,
+    pub save_columns: SaveColumns,
     /// Otherwise the changes can only be previewed.
     pub can_change: bool,
     pub replace: Replace,
@@ -232,6 +248,15 @@ impl Link {
             let _ = sender.try_send(snapshot);
         });
         let reg = registry_link();
+        let (log_sender, log_updates) = async_channel::unbounded();
+        let logs = LogReader::start(
+            Box::new(|| Box::new(rsvc_events::logs::WindowsLogs::default())),
+            move |update| {
+                let _ = log_sender.try_send(update);
+            },
+        );
+        let columns_folder = data_folder();
+        let save_folder = columns_folder.clone();
         Self {
             snapshots,
             send: Rc::new(move |request| engine.send(request)),
@@ -241,6 +266,11 @@ impl Link {
             ask_registry_long: reg.ask_long,
             registry_remembered: Some(remembered_link()),
             new_registry: Some(Rc::new(registry_link)),
+            log_updates,
+            send_log: Rc::new(move |request| logs.send(request)),
+            open_page: Arc::new(browser::open),
+            load_columns: Arc::new(move || crate::event_logs::columns::read_file(&columns_folder)),
+            save_columns: Arc::new(move |text| crate::event_logs::columns::write_file(&save_folder, &text)),
             can_change: cfg!(feature = "changes"),
             replace: Arc::new(|wanted| wanted.map_or_else(replacement::read, replacement::ask)),
             updates: update::is_possible().then(UpdateLink::to_windows),

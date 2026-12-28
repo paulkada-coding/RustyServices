@@ -4,11 +4,14 @@
 
 pub mod account;
 pub mod approval;
+pub mod browser;
 pub mod clock;
 pub mod console;
 pub mod download;
 pub mod error;
+pub mod event_lines;
 pub mod event_log;
+pub mod event_watch;
 pub mod helper;
 pub mod instance;
 pub mod origin;

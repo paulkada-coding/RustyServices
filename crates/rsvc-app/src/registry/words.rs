@@ -304,6 +304,7 @@ pub fn source_error(error: &SourceError) -> String {
         SourceError::Denied => DENIED.into(),
         SourceError::NotFound => KEY_GONE.into(),
         SourceError::Failed(problem) => problem.to_string(),
+        SourceError::InvalidQuery(reason) => reason.to_string(),
     }
 }
 

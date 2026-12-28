@@ -1,6 +1,6 @@
 # Updates
 
-**Status:** written, and its automatic tests on invented data pass. The [tests in a virtual machine](#tests) and the first release are still to be done.
+**Status:** written, and its [tests](#tests) pass, also in a virtual machine. The first release is 0.1.1.
 
 A new version is published only if every test on GitHub has passed. The installed app finds it, downloads it, checks it, and installs
 it when the user says so.
@@ -20,7 +20,7 @@ Starting it is the decision to publish: if every test passes, the version comes 
 
 | File | What it is |
 |---|---|
-| `RustyServices-0.1.0-setup.exe` | The installer |
+| `RustyServices-0.1.1-setup.exe` | The installer |
 | `update.json` | Version, size and SHA-256 of the installer |
 | `update.json.sig` | The signature of `update.json`: ECDSA, curve P-256, SHA-256 |
 
@@ -38,7 +38,7 @@ copy is kept by the owner.
 
 ## In the app
 
-- It looks for a new version 10 seconds after it opens, then every 24 hours; if it does not work, after an hour. In the menu "More" there are
+- It looks for a new version 10 seconds after it opens, then every 24 hours; if it does not work, after an hour. In the settings of the app there are
   the version, "Check for updates now" and "Check for updates automatically", which is on at first.
 - A new version is downloaded in `%LOCALAPPDATA%\RustyServices\update` and checked. Then "Update to 0.2.0" appears in the status bar. No window
   opens by itself.

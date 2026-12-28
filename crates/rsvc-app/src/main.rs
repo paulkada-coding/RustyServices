@@ -4,6 +4,7 @@ mod actions;
 #[cfg(feature = "bench")]
 mod bench;
 mod details;
+mod event_logs;
 mod heat;
 mod history;
 mod icons;
