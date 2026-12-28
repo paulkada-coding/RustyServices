@@ -203,7 +203,7 @@ The same in Rust (debug build, `rsvc-probe --logs`), 2026-12-26:
 | Conditions in one question | At most 23: with 24 Windows says that it is not valid. More need several `Select` |
 | Said by Windows that there are new events | About 2 s, without asking. The signal has to be on at the start, or it never comes |
 | Number of events, compared with `Get-WinEvent -ListLog` | The same in 355 logs; none different |
-| Analytic and debug logs | Only from the oldest; the other way is "not supported" |
+| Analytic and debug logs | Only from the oldest; the other way is "not supported", and so is going to one event. Their events are asked again by number |
 
 The lines of the tab compared with `Get-WinEvent` (`rsvc-probe --logs lines <log>`), 2026-12-27: `System` (13,038 events), `Application` (4,682),
 `Setup` (795), Wi-Fi (728) and Store (26,397, 20 MB) have the same number, order, time, level, source and ID in every line, and the same sentence in
@@ -226,6 +226,14 @@ found something, up to 1,588 events. Looking in every event of a log takes 0.2 t
 
 New events (`rsvc-probe --logs watch`), the same day: Windows accepts to say them for all the 355 logs that are on and can be read, except one that is of the analytic kind. Starting and
 stopping takes at most 4 ms. In 20 s four events arrived, in three logs. In the window, two events of `System` were announced, and both were really there.
+
+Properties (`rsvc-probe --logs properties`), the same day, against `EventLogConfiguration` and `GetLogInformation` of .NET: 1,197 logs, 1,115 of them with the data of their file, none
+different. All of them take 2.4 s, the slowest 20 ms. Windows also gives an "oldest record number", which was 1 for `System` when its first event had the number 1,616: the app does not show it.
+
+The events about one service (`rsvc-probe --logs about service <name>`), the same day: the same as `Get-WinEvent` for three services, with 190, 49 and 18 events. For a task Windows
+accepts the question, but here the history is off and empty: with real runs it is still to be tried in the virtual machine.
+
+One analytic log was on and could be read, with 1,077 events: 119 sentences compared, none different.
 
 What a normal user, without administrator rights, can do according to the permissions of each log and to the reads done:
 
@@ -260,7 +268,7 @@ service or a task stays only there. The details keep what they have, plus "Show 
 | Page | What it lists | Needs the permission |
 |---|---|---|
 | Summary | Critical events, errors, warnings and failed audits of the last hour, day and week, by source and number; the logs with their size | Only for `Security` |
-| Views | "Problems of this PC", ready made: critical, error and warning of every administrative log. Those made by the user, in folders. "History" of a task, with every step of every run | No |
+| Views | "Problems of this PC", ready made: critical, error and warning of every administrative log. Those made by the user, in folders | No |
 | Logs | Every log, as a tree: the logs of Windows, those of applications and services, and, if asked, the analytic and debug ones | `Security`, and the others that Windows refuses |
 | Saved logs | The files opened by the user | No |
 | Subscriptions | What is collected from other PCs, with the state of each | To change them |
@@ -283,6 +291,15 @@ service or a task stays only there. The details keep what they have, plus "Show 
 - **New events** do not move the list under the pointer: a line says how many there are, and shows them when pressed, as Windows does. With a filter only those that match count.
   - It is Windows that says it: the app never asks at intervals. It can be a few seconds late. If Windows does not do it for a log, the status bar says so, and there is `F5`.
   - Analytic and debug logs cannot be followed in this way: Windows does not allow it.
+- **Show in Event logs**, in the details of a service or a task, opens the log with a filter "About" that only comes from there; in the window of the filter it can be taken off, or put
+  together with other fields. It takes the place of the filter that the log had.
+  - For a service: `System`, what the Service Control Manager wrote with its name or its display name. For the copy of a service made for each user, only this copy; the details also
+    count the copies of before. The crashes written in `Application` are only in the details.
+  - For a task: its history, every step of every run. As in Windows, the few events that do not have the name of the task are missing. When the history is off and has nothing, the
+    tab says that nothing is known, not that there are no events.
+- **Properties** of a log, only to read: button above the list, `Alt+Enter`, or the menu of the right button in the tree. A file that Windows denies is shown as denied, with the
+  settings that can be read.
+- **Analytic and debug logs** are shown when asked, from the oldest event. With one that is on, a line says that its latest events may be missing until it is turned off.
 - **Refresh** (`F5`) reads again the list of the logs and the open one. The chosen event, the filter and the closed groups stay.
 - A log that needs the permission has the button "Show with administrator rights". The app never asks by itself.
 - "Hide Windows" does not act here: almost everything is of Windows.
@@ -307,9 +324,9 @@ the console and from the texts inside its libraries (`EventViewer.resources.dll`
 | Shows one event: sentence, fields, values, XML; goes to the previous and the next | Under the list | 2 |
 | Copies one event or several, as text or as a table | Yes | 2 |
 | Filter by every field, or written as XML; find | Yes | 2 |
-| Analytic and debug logs, hidden until asked | Yes. Windows wants them turned off to be read in order: it says so | 2 |
+| Analytic and debug logs, hidden until asked | Yes, from the oldest event. For one that is on, it says that the latest events may be missing | 2 |
 | Refresh, and "new events available" | Yes | 2 |
-| History of a task, with every step, also of the runs that went well | Page "Views", from the details of the task | 2 |
+| History of a task, with every step, also of the runs that went well | Page "Logs", from the details of the task | 2 |
 | "Event Log Online Help" | Opens the browser of the user, only when pressed, and says what it sends: source, number and version of Windows. The address of Windows only leads to the general support site today, so there is also a search on Microsoft Learn | 2 |
 | Custom views: create, edit, copy, delete, folders, import and export | Yes. The files are those of Windows, in both directions | 3 |
 | "Administrative Events" | "Problems of this PC" | 3 |

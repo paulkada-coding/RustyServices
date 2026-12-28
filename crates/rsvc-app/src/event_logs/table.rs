@@ -642,7 +642,7 @@ impl TableDelegate for EventTable {
             EmptyState::Failed(_) => (Some(Icon::new(IconName::TriangleAlert)), theme.danger),
             _ => (None, theme.muted_foreground),
         };
-        let clear = (self.empty == EmptyState::NoMatch).then(|| {
+        let clear = self.empty.is_for_the_filter().then(|| {
             let view = self.view.clone();
             Button::new("empty-clear-filter")
                 .debug_selector(|| "empty-clear-filter".into())

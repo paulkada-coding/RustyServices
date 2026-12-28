@@ -1,7 +1,7 @@
 //! Pure filter model, parsing, validation, summary text and Windows Event Log XML query generation.
 //! No Windows or UI code: everything here is tested on invented data.
 
-use crate::{log_event::EventTime, logs::LogName, time::LocalTime};
+use crate::{event_about::About, log_event::EventTime, logs::LogName, time::LocalTime};
 use std::{fmt, fmt::Write as _, sync::Arc};
 
 /// Maximum characters accepted in the Event IDs input.
@@ -500,6 +500,8 @@ pub fn normalize_sid(text: &str) -> Option<String> {
 /// Structured filter built from the fields of the Filter tab.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Filter {
+    /// Only the events about this service or task.
+    pub about: Option<About>,
     pub logged: Logged,
     pub levels: Vec<FilterLevel>,
     pub sources: Vec<String>,
@@ -531,7 +533,8 @@ impl Query {
 
 impl Filter {
     pub fn is_empty(&self) -> bool {
-        self.logged.is_any()
+        self.about.is_none()
+            && self.logged.is_any()
             && self.levels.is_empty()
             && self.sources.is_empty()
             && self.event_ids.is_empty()
@@ -574,6 +577,10 @@ impl Filter {
         resolve_user: impl Fn(&str) -> Result<String, String>,
     ) -> Result<String, String> {
         let mut conditions: Vec<String> = Vec::new();
+
+        if let Some(source) = self.about.as_ref().and_then(About::source) {
+            conditions.push(format!("Provider[@Name={}]", xpath_literal(source)?));
+        }
 
         if !self.sources.is_empty() {
             let mut parts = Vec::with_capacity(self.sources.len());
@@ -647,10 +654,13 @@ impl Filter {
         }
 
         let path = escape_xml_attr(&log.0);
-        let select = if conditions.is_empty() {
+        let system = (!conditions.is_empty()).then(|| format!("System[{}]", conditions.join(" and ")));
+        let about = self.about.as_ref().map(About::condition).transpose()?;
+        let parts: Vec<String> = system.into_iter().chain(about).collect();
+        let select = if parts.is_empty() {
             "*".to_owned()
         } else {
-            format!("*[System[{}]]", escape_xml_text(&conditions.join(" and ")))
+            format!("*[{}]", escape_xml_text(&parts.join(" and ")))
         };
 
         let mut xml =
@@ -671,7 +681,7 @@ impl Filter {
 
     /// Same as [`Self::summary`], using task and keyword names from `details` when available.
     pub fn summary_with(&self, details: Option<&SourceDetails>) -> String {
-        let mut parts: Vec<String> = Vec::new();
+        let mut parts: Vec<String> = self.about.iter().map(About::words).collect();
 
         if !self.levels.is_empty() {
             let names: Vec<&str> = FilterLevel::ALL
@@ -787,7 +797,7 @@ fn format_utc(time: EventTime, millis: &str) -> String {
 
 /// Wraps `text` as a safe Windows XPath string literal. Refuses control characters and strings containing both
 /// single and double quotes so no input can ever break out of the string literal.
-fn xpath_literal(text: &str) -> Result<String, String> {
+pub(crate) fn xpath_literal(text: &str) -> Result<String, String> {
     if text.chars().any(char::is_control) {
         return Err(TextError::ControlChar.to_string());
     }
@@ -992,6 +1002,7 @@ mod tests {
 
         // All fields together
         let all = Filter {
+            about: None,
             logged: Logged::Last24Hours,
             levels: vec![FilterLevel::Critical, FilterLevel::Verbose],
             sources: vec!["Src".into()],

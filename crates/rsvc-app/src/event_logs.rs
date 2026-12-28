@@ -1,16 +1,20 @@
 //! The "Event logs" tab: tree of logs on the left, events table and complete event pane on the right.
 
+mod about;
 pub mod columns;
 mod copy;
 mod event;
 mod filter;
 mod filter_bar;
 mod find;
+mod log_properties;
 mod news;
 mod table;
 mod tree;
 pub mod words;
 
+#[cfg(test)]
+mod about_tests;
 #[cfg(test)]
 mod filter_tests;
 #[cfg(test)]
@@ -91,7 +95,8 @@ actions!(
         FindNext,
         FindPrevious,
         EnterNext,
-        EnterPrevious
+        EnterPrevious,
+        LogProperties
     ]
 );
 
@@ -112,6 +117,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-enter", EnterPrevious, Some(IN_FILTER)),
         KeyBinding::new("f3", FindNext, Some(CONTEXT)),
         KeyBinding::new("shift-f3", FindPrevious, Some(CONTEXT)),
+        KeyBinding::new("alt-enter", LogProperties, Some(CONTEXT)),
+        // The window has another meaning for it in a list.
+        KeyBinding::new("alt-enter", LogProperties, Some(IN_TABLE)),
         KeyBinding::new("ctrl-c", CopyEvents, Some(IN_TABLE)),
         KeyBinding::new("enter", ToggleGroup, Some(IN_TABLE)),
         KeyBinding::new("right", ExpandGroup, Some(IN_TABLE)),
@@ -139,6 +147,9 @@ pub struct EventLogs {
     infos: Rc<HashMap<LogName, Loadable<LogInfo>>>,
     /// Folders currently expanded by the user (by pure `Node::Folder` id).
     expanded: HashSet<String>,
+    /// A log opened from elsewhere, to bring into sight in the tree.
+    to_reveal: Option<LogName>,
+    properties: log_properties::Shown,
     show_direct: bool,
     /// Logs in the tree, without the search.
     offered: usize,
@@ -301,6 +312,8 @@ impl EventLogs {
             logs: Vec::new(),
             infos: Rc::new(HashMap::new()),
             expanded,
+            to_reveal: None,
+            properties: None,
             show_direct: false,
             offered: 0,
             open_log: None,
@@ -1166,6 +1179,7 @@ impl EventLogs {
             self.infos.get(&log).and_then(Loadable::ready).map_or(LogKind::Operational, |info| info.kind);
         let more = self.needs_more(cx);
         let query = self.filters.get(&log).filter(|f| f.refused.is_none()).map(|f| f.query.clone());
+        self.to_reveal.take_if(|revealed| *revealed != log);
         self.open_log = Some(log.clone());
         self.open_kind = kind;
         self.open_more = more;
@@ -1290,6 +1304,7 @@ impl EventLogs {
                 if structure_changed {
                     self.rebuild_tree(cx);
                 }
+                self.forget_revealed();
                 cx.notify();
             }
             LogUpdate::Lines { opened, lines, unreadable, state } => {
@@ -1388,6 +1403,7 @@ impl EventLogs {
                     cx.notify();
                 }
             }
+            LogUpdate::Properties { log, properties } => self.on_properties(log, properties, cx),
             LogUpdate::Publishers(result) => {
                 self.publishers = Loadable::from(result.map(Arc::<[Arc<str>]>::from));
                 if let Some(dialog) = self.filter_dialog.as_ref().and_then(WeakEntity::upgrade) {
@@ -1413,6 +1429,7 @@ impl EventLogs {
         let query = self.filter.read(cx).value().to_string();
         let all = logs::tree(&self.logs, self.show_direct);
         self.offered = count_logs(&all);
+        let has_to_scroll = self.reveal(&all);
         let filtered = tree::filter_nodes(&all, &query);
         let expand_all = !query.trim().is_empty();
         let items = tree::to_items(&filtered, &self.expanded, expand_all);
@@ -1423,6 +1440,9 @@ impl EventLogs {
                 && let Some(ix) = tree.index_of(&id)
             {
                 tree.set_selected_index(Some(ix), cx);
+                if has_to_scroll {
+                    tree.scroll_to_item(ix, ScrollStrategy::Center);
+                }
             }
         });
         cx.notify();
@@ -1438,7 +1458,18 @@ impl EventLogs {
 
     fn empty_state(&self) -> words::EmptyState {
         let is_on = self.open_info().map(|info| info.is_on);
-        words::empty_state(self.open_log.is_some(), &self.reading, is_on, self.unreadable, self.is_filtered())
+        let state = words::empty_state(
+            self.open_log.is_some(),
+            &self.reading,
+            is_on,
+            self.unreadable,
+            self.is_filtered(),
+        );
+        if state == words::EmptyState::NoMatchOff && self.is_history() {
+            words::EmptyState::NoHistory
+        } else {
+            state
+        }
     }
 
     /// Left side of the window status bar while this tab is shown.
@@ -1509,6 +1540,7 @@ impl EventLogs {
         let infos = self.infos.clone();
         let filtered = self.filtered_logs.clone();
         let query = self.filter.read(cx).value();
+        let view = cx.weak_entity();
         let has_tree_rows = self.tree.read(cx).entry(0).is_some();
 
         // The tree is always drawn, also without lines: it may have the keyboard, and the shortcuts go through it.
@@ -1526,6 +1558,9 @@ impl EventLogs {
             div().id("event-logs-tree").aria_label(words::LOGS_TREE).flex_1().min_h_0().w_full().child(
                 tree_view(&self.tree, move |ix, entry, _, _, cx| {
                     tree::render_item(ix, entry, &infos, &filtered, cx)
+                })
+                .context_menu(move |_, entry, menu, _, _| {
+                    log_properties::fill_menu(menu, tree::log_of_entry(entry), view.clone())
                 }),
             ),
         );
@@ -1682,6 +1717,7 @@ impl EventLogs {
             .child(group_button)
             .children(filter_button)
             .children(find_button)
+            .children(self.render_properties_button(cx))
             .child(div().flex_1())
             .children(pause_resume)
             .children(self.render_refresh(cx))
@@ -1739,6 +1775,7 @@ impl EventLogs {
                 )
         });
         let has_any = banners.off_with_events.is_some()
+            || banners.direct_on.is_some()
             || banners.failed_halfway.is_some()
             || banners.reading_to_order.is_some()
             || limit_bar.is_some()
@@ -1750,6 +1787,11 @@ impl EventLogs {
             .children(
                 banners.off_with_events.map(|message| {
                     div().px_3().pt_2().child(look::notice("log-off-events", message, false, cx))
+                }),
+            )
+            .children(
+                banners.direct_on.map(|message| {
+                    div().px_3().pt_2().child(look::notice("log-direct-on", message, false, cx))
                 }),
             )
             .children(banners.failed_halfway.map(|message| {
@@ -1822,6 +1864,9 @@ impl Render for EventLogs {
             .on_action(cx.listener(|this, _: &FindNext, window, cx| this.find_or_open(Way::Next, window, cx)))
             .on_action(cx.listener(|this, _: &FindPrevious, window, cx| {
                 this.find_or_open(Way::Previous, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &LogProperties, window, cx| {
+                this.show_open_log_properties(window, cx);
             }))
             .on_action(cx.listener(|this, _: &CopyEvents, _, cx| this.start_copy(CopyFormat::Text, cx)))
             .on_action(cx.listener(|this, _: &ToggleGroup, _, cx| this.on_toggle_group(cx)))

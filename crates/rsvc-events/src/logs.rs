@@ -10,10 +10,12 @@ use rsvc_core::{
         EventRead, EventTime, MAX_VALUE_CHARS, clean_inline, clean_multiline, format_keywords, format_opcode,
         format_task,
     },
+    log_properties::{LogFile, LogProperties, WhenFull},
     logs::{
         Arrived, Block, EventLine, Level, LogInfo, LogKind, LogName, LogSource, MoreFields, Sentence,
         Watching, clean_sentence,
     },
+    model::Loadable,
     source::{Problem, SourceError},
     text::fold,
     time::LocalTime,
@@ -148,6 +150,41 @@ impl LogSource for WindowsLogs {
 
     fn info(&mut self, log: &LogName) -> Result<LogInfo, SourceError> {
         event_lines::channel_info(&log.0)
+    }
+
+    fn properties(&mut self, log: &LogName) -> Result<LogProperties, SourceError> {
+        let raw = event_lines::channel_properties(&log.0)?;
+        let info = event_lines::channel_info(&log.0)?;
+        let text = |text: Option<String>| {
+            text.map(|text| clean_inline(&text, MAX_VALUE_CHARS))
+                .filter(|text| !text.is_empty())
+                .map(Arc::from)
+        };
+        let mut time = |time: Option<u64>| {
+            let (time, second) = self.offset_cache.local_time(time?, clock::utc_offset)?;
+            Some(EventTime { time, second })
+        };
+        let file = match raw.file {
+            Ok(file) => Loadable::Ready(LogFile {
+                bytes: file.bytes,
+                created: time(file.created),
+                written: time(file.written),
+                opened: time(file.opened),
+                events: file.events,
+                is_full: file.is_full,
+            }),
+            Err(error) => Loadable::from(Err(error)),
+        };
+        Ok(LogProperties {
+            kind: info.kind,
+            is_on: info.is_on,
+            is_classic: raw.is_classic,
+            publisher: text(raw.publisher),
+            path: text(raw.path),
+            max_bytes: raw.max_bytes,
+            when_full: WhenFull::from_flags(raw.keeps, raw.archives),
+            file,
+        })
     }
 
     fn open(&mut self, log: &LogName, kind: LogKind) -> Result<(), SourceError> {
@@ -412,7 +449,7 @@ impl OffsetCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rsvc_core::model::Loadable;
+    use rsvc_core::{event_about::About, event_filter::Filter};
     use std::cell::Cell;
 
     #[test]
@@ -563,5 +600,30 @@ mod tests {
             matches!(result, Err(SourceError::InvalidQuery(ref reason)) if !reason.is_empty()),
             "expected InvalidQuery with reason, got {result:?}"
         );
+    }
+
+    #[test]
+    fn the_properties_of_the_logs_of_this_pc() {
+        let mut logs = WindowsLogs::default();
+        let system = logs.properties(&LogName("System".into())).unwrap();
+        assert!(system.is_on && system.is_classic && system.max_bytes > 0);
+        assert!(system.path.unwrap().to_lowercase().ends_with("system.evtx"));
+        let file = system.file.ready().unwrap();
+        assert!(!file.is_missing() && file.bytes > Some(0) && file.events > Some(0));
+        assert!(file.created <= file.written);
+        let none = logs.properties(&LogName("rsvc-there-is-no-such-log".into()));
+        assert!(none.is_err(), "{none:?}");
+    }
+
+    #[test]
+    fn windows_understands_the_question_about_a_task_and_a_service() {
+        let mut logs = WindowsLogs::default();
+        let service = About::Service { name: "rsvc-no's".into(), display_name: Some("A & <B>".into()) };
+        for about in [About::Task(r"\Example\Bob's & Ann's <copy>".into()), service] {
+            let log = about.log();
+            let query = Query::Fields(Filter { about: Some(about), ..Default::default() });
+            logs.open_query(&log, LogKind::Operational, false, Some(&query)).unwrap();
+            assert_eq!(logs.next(10).unwrap(), Block { is_end: true, ..Default::default() });
+        }
     }
 }

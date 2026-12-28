@@ -5,6 +5,7 @@ use crate::{
     event_filter::{Query, SourceDetails},
     events::{MAX_SENTENCE, clean},
     log_event::EventRead,
+    log_properties::LogProperties,
     model::Loadable,
     source::{Problem, SourceError},
     text::fold,
@@ -18,6 +19,9 @@ pub const AUDIT_FAILURE: u64 = 0x0010_0000_0000_0000;
 
 /// The main logs of Windows, shown first and in this order.
 const WINDOWS_LOGS: [&str; 5] = ["Application", "Security", "Setup", "System", "ForwardedEvents"];
+
+/// Where the Task Scheduler writes the history of the tasks.
+pub const TASK_HISTORY: &str = "Microsoft-Windows-TaskScheduler/Operational";
 
 pub const WINDOWS_FOLDER: &str = "Windows logs";
 pub const APPS_FOLDER: &str = "Applications and services";
@@ -319,6 +323,8 @@ pub type Watching = Box<dyn Any>;
 pub trait LogSource {
     fn names(&mut self) -> Result<Vec<LogName>, SourceError>;
     fn info(&mut self, log: &LogName) -> Result<LogInfo, SourceError>;
+    /// The settings of a log and of its file.
+    fn properties(&mut self, log: &LogName) -> Result<LogProperties, SourceError>;
     /// Starts from the most recent (from the oldest for analytic and debug logs, which Windows gives only in
     /// that order).
     fn open(&mut self, log: &LogName, kind: LogKind) -> Result<(), SourceError>;

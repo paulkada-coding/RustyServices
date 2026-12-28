@@ -1,7 +1,7 @@
 //! What the tab of the logs costs, for its design in `docs/events.md`: the list of the logs, blocks of events, their sentences, the
 //! memory, the kinds of question. It only reads: no log is written, cleared or turned on.
 //!
-//! With `--logs`. `--logs lines <log>` prints what the tab shows of a log, `--logs events <log>` its newest events whole, `--logs columns <log>` every column, `--logs filters <log>` the events that each kind of filter finds. `--logs find <log> <text>` the events that have a text. `--logs wait` waits for new events; `--logs watch` does it as the app does, on every log; `--logs count` prints instead each log with the number of its events, to be compared with `Get-WinEvent`.
+//! With `--logs`. `--logs lines <log>` prints what the tab shows of a log, `--logs events <log>` its newest events whole, `--logs columns <log>` every column, `--logs filters <log>` the events that each kind of filter finds. `--logs find <log> <text>` the events that have a text. `--logs properties` the settings and the file of every log, `--logs about service <name> [display name]` or `--logs about task <path>` the events about one of them. `--logs wait` waits for new events; `--logs watch` does it as the app does, on every log; `--logs count` prints instead each log with the number of its events, to be compared with `Get-WinEvent`.
 
 use crate::milliseconds;
 use std::{
@@ -852,4 +852,82 @@ pub fn watch_every_log() {
     for (log, (count, first)) in found.lock().expect("nobody fails with it").iter() {
         println!("  {log}: {count} new, the first after {first:.0} ms");
     }
+}
+
+/// The settings of every log and what Windows says of its file, as the app reads them.
+pub fn properties() {
+    use rsvc_core::{logs::LogSource as _, model::Loadable};
+    let mut logs = rsvc_events::logs::WindowsLogs::default();
+    let names = logs.names().unwrap_or_default();
+    let start = Instant::now();
+    let mut slowest = Duration::ZERO;
+    for name in &names {
+        let one = Instant::now();
+        let read = logs.properties(name);
+        slowest = slowest.max(one.elapsed());
+        let Ok(log) = read else {
+            println!("{name}\t{read:?}");
+            continue;
+        };
+        let file = match &log.file {
+            Loadable::Ready(file) => {
+                let time = |time: Option<rsvc_core::log_event::EventTime>| time.map(|time| time.format());
+                let number = |number: Option<u64>| number.map(|number| number.to_string());
+                let full = file.is_full.map(|full| full.to_string());
+                let all =
+                    [number(file.bytes), time(file.created), time(file.written), number(file.events), full];
+                all.map(Option::unwrap_or_default).join("\t")
+            }
+            other => format!("{other:?}"),
+        };
+        println!(
+            "{name}\t{:?}\t{}\t{}\t{:?}\t{}\t{}\t{}\t{file}",
+            log.kind,
+            log.is_on,
+            log.is_classic,
+            log.when_full,
+            log.max_bytes,
+            log.path.unwrap_or_default(),
+            log.publisher.unwrap_or_default(),
+        );
+    }
+    eprintln!(
+        "{} logs in {:.0} ms, the slowest {:.1} ms",
+        names.len(),
+        milliseconds(start),
+        slowest.as_secs_f64() * 1000.0
+    );
+}
+
+/// The numbers of the events about a service or a task, as "Show in Event logs" finds them.
+pub fn about(arguments: &[String]) {
+    use rsvc_core::{
+        event_about::About,
+        event_filter::{Filter, Query},
+        logs::{LogKind, LogSource as _},
+    };
+    let about = match arguments {
+        [kind, path] if kind == "task" => About::Task(path.as_str().into()),
+        [kind, name, rest @ ..] if kind == "service" => About::Service {
+            name: name.as_str().into(),
+            display_name: rest.first().map(|name| name.as_str().into()),
+        },
+        _ => return println!("--logs about service <name> [display name], or --logs about task <path>"),
+    };
+    let mut logs = rsvc_events::logs::WindowsLogs::default();
+    let start = Instant::now();
+    let log = about.log();
+    let query = Query::Fields(Filter { about: Some(about), ..Default::default() });
+    if let Err(error) = logs.open_query(&log, LogKind::Operational, false, Some(&query)) {
+        return println!("refused\t{error:?}");
+    }
+    let mut numbers = Vec::new();
+    while let Ok(block) = logs.next(2_000) {
+        numbers.extend(block.lines.iter().map(|line| line.number.to_string()));
+        if block.is_end {
+            break;
+        }
+    }
+    eprintln!("{log}: {} events in {:.0} ms", numbers.len(), milliseconds(start));
+    println!("{}", numbers.join(","));
 }

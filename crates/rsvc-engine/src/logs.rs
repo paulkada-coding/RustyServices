@@ -5,6 +5,7 @@ use rsvc_core::{
     event_filter::{Query, SourceDetails},
     event_find::Wanted,
     log_event::EventRead,
+    log_properties::LogProperties,
     logs::{Arrived, EventLine, LogInfo, LogKind, LogName, LogSource, Sentence, Watching},
     source::{Problem, SourceError},
 };
@@ -53,6 +54,8 @@ pub enum LogRequest {
     CancelFind,
     /// Reads again what is known of one log.
     Info(LogName),
+    /// The settings of a log and of its file. Replaces the one before.
+    Properties(LogName),
     Publishers,
     PublisherDetails(Arc<str>),
 }
@@ -101,6 +104,10 @@ pub enum LogUpdate {
     NotWatched {
         opened: u64,
         problem: Problem,
+    },
+    Properties {
+        log: LogName,
+        properties: Result<LogProperties, SourceError>,
     },
     Publishers(Result<Vec<Arc<str>>, SourceError>),
     PublisherDetails {
@@ -300,6 +307,7 @@ struct Schedule {
     pending_sentences: Option<Vec<u64>>,
     pending_copy: Option<PendingCopy>,
     pending_find: Option<PendingFind>,
+    pending_properties: Option<LogName>,
     pending_publishers: bool,
     pending_publisher_details: Option<Arc<str>>,
 }
@@ -323,6 +331,7 @@ impl Default for Schedule {
             pending_sentences: None,
             pending_copy: None,
             pending_find: None,
+            pending_properties: None,
             pending_publishers: false,
             pending_publisher_details: None,
         }
@@ -340,6 +349,7 @@ impl Schedule {
                     || self.pending_copy.is_some()
                     || self.pending_find.is_some()))
             || self.open.as_ref().is_some_and(|open| open.news.has_something())
+            || self.pending_properties.is_some()
             || self.pending_publishers
             || self.pending_publisher_details.is_some()
             || self.open.as_ref().is_some_and(|open| open.state == OpenState::Reading)
@@ -434,6 +444,9 @@ impl Schedule {
                 self.pending_infos.retain(|name| *name != log);
                 self.pending_infos.push_front(log);
             }
+            LogRequest::Properties(log) => {
+                self.pending_properties = Some(log);
+            }
             LogRequest::Publishers => {
                 self.pending_publishers = true;
             }
@@ -490,7 +503,7 @@ impl Schedule {
         Some(LogUpdate::Find { opened, find, looked, unreadable, state })
     }
 
-    /// Runs the single highest-priority piece of work: names, open, full event, sentences, copy batch,
+    /// Runs the single highest-priority piece of work: names, open, properties, full event, sentences, copy batch,
     /// filter source lists, new events, next block of lines, a group of events to look in, infos.
     fn step(&mut self, source: &mut dyn LogSource) -> Option<LogUpdate> {
         if self.list_wanted {
@@ -544,6 +557,11 @@ impl Schedule {
                     })
                 }
             };
+        }
+
+        if let Some(log) = self.pending_properties.take() {
+            let properties = source.properties(&log);
+            return Some(LogUpdate::Properties { log, properties });
         }
 
         if let (Some(open), Some(number)) = (self.open.as_ref(), self.pending_event.take()) {
@@ -695,6 +713,7 @@ mod tests {
     use rsvc_core::{
         event_filter::{Filter, FilterLevel, KeywordDef, TaskCategory},
         log_event::{EventTime, Field, FullEvent},
+        log_properties::WhenFull,
         logs::{Block, Level},
         model::Loadable,
         time::LocalTime,
@@ -816,6 +835,23 @@ mod tests {
         fn publishers(&mut self) -> Result<Vec<Arc<str>>, SourceError> {
             self.calls.push("publishers".into());
             Ok(vec!["Service Control Manager".into()])
+        }
+
+        fn properties(&mut self, log: &LogName) -> Result<LogProperties, SourceError> {
+            self.calls.push(format!("properties:{log}"));
+            if &*log.0 == "Security" {
+                return Err(SourceError::Denied);
+            }
+            Ok(LogProperties {
+                kind: LogKind::Admin,
+                is_on: true,
+                is_classic: true,
+                publisher: None,
+                path: None,
+                max_bytes: 20_971_520,
+                when_full: WhenFull::Overwrite,
+                file: Loadable::Denied,
+            })
         }
 
         fn publisher_details(&mut self, source: &str) -> Result<SourceDetails, SourceError> {
@@ -1514,5 +1550,18 @@ mod tests {
         schedule.receive(LogRequest::Info(LogName("Application".into())));
         drain(&mut schedule, &mut source);
         assert_eq!(source.calls, ["names", "info:Application", "info:System"]);
+    }
+
+    #[test]
+    fn the_properties_of_a_log_need_no_open_log_and_only_the_last_asked_is_read() {
+        let mut source = FakeLogs::new(&["System", "Security"], 5);
+        let mut schedule = Schedule::default();
+        schedule.receive(LogRequest::Properties(LogName("System".into())));
+        schedule.receive(LogRequest::Properties(LogName("Security".into())));
+        let updates = drain(&mut schedule, &mut source);
+        let log = LogName("Security".into());
+        assert_eq!(updates, [LogUpdate::Properties { log, properties: Err(SourceError::Denied) }]);
+        assert_eq!(source.calls, ["properties:Security"]);
+        assert!(!schedule.has_work());
     }
 }

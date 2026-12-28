@@ -5,7 +5,7 @@ mod bulk;
 #[path = "filters.rs"]
 mod filters;
 #[path = "panel.rs"]
-mod panel;
+pub mod panel;
 #[path = "rail.rs"]
 mod rail;
 #[path = "settings.rs"]
@@ -440,6 +440,14 @@ impl MainWindow {
             logs.focus(window, cx);
         });
         cx.notify();
+    }
+
+    fn show_events_of_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let entry = self.selected.as_ref();
+        if let Some(about) = entry.and_then(|entry| records::about(&self.snapshot, entry)) {
+            self.show_event_logs(window, cx);
+            self.event_logs.update(cx, |logs, cx| logs.show_about(about, window, cx));
+        }
     }
 
     fn switch_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1073,7 +1081,10 @@ impl MainWindow {
         let open_viewer = cx.listener(|this, _: &ClickEvent, _, cx| {
             this.open_outside(console::open_event_viewer, cx);
         });
-        records::render(section, self.open_record.as_ref(), toggle, open_viewer, cx)
+        let show_logs =
+            cx.listener(|this, _: &ClickEvent, window, cx| this.show_events_of_selected(window, cx));
+        let is_task = matches!(self.selected, Some(EntryId::Task(_)));
+        records::render(section, self.open_record.as_ref(), toggle, show_logs, is_task, open_viewer, cx)
     }
 
     /// What the status bar says, and whether it is about something that went wrong.

@@ -125,6 +125,8 @@ fn main() -> windows::core::Result<()> {
                 arguments.get(3).map_or("service", String::as_str),
             ),
             Some("filters") => logs::filters(arguments.get(2).map_or("System", String::as_str)),
+            Some("properties") => logs::properties(),
+            Some("about") => logs::about(&arguments[2..]),
             Some("columns") => logs::columns(arguments.get(2).map_or("System", String::as_str)),
             Some("events") => logs::whole_events(arguments.get(2).map_or("System", String::as_str)),
             Some("lines") => logs::lines(arguments.get(2).map_or("System", String::as_str)),

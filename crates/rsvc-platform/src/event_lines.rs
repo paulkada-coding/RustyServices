@@ -13,22 +13,25 @@ use rsvc_core::{
     model::Loadable,
     source::{Problem, SourceError},
 };
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use windows::{
     Win32::{
         Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_ITEMS, WIN32_ERROR},
         System::EventLog::{
             EVT_FORMAT_MESSAGE_FLAGS, EVT_HANDLE, EVT_PUBLISHER_METADATA_PROPERTY_ID, EVT_SYSTEM_PROPERTY_ID,
-            EVT_VARIANT, EvtChannelConfigEnabled, EvtChannelConfigType, EvtChannelTypeAdmin,
-            EvtChannelTypeAnalytic, EvtChannelTypeDebug, EvtChannelTypeOperational, EvtCreateBookmark,
-            EvtCreateRenderContext, EvtFormatMessage, EvtFormatMessageEvent, EvtFormatMessageId,
-            EvtFormatMessageKeyword, EvtFormatMessageLevel, EvtFormatMessageOpcode, EvtFormatMessageTask,
-            EvtGetChannelConfigProperty, EvtGetExtendedStatus, EvtGetLogInfo, EvtGetObjectArrayProperty,
-            EvtGetObjectArraySize, EvtGetPublisherMetadataProperty, EvtLogNumberOfLogRecords, EvtNext,
-            EvtNextChannelPath, EvtNextPublisherId, EvtOpenChannelConfig, EvtOpenChannelEnum,
-            EvtOpenChannelPath, EvtOpenLog, EvtOpenPublisherEnum, EvtOpenPublisherMetadata,
-            EvtPublisherMetadataKeywordMessageID, EvtPublisherMetadataKeywordName,
-            EvtPublisherMetadataKeywordValue, EvtPublisherMetadataKeywords,
+            EVT_VARIANT, EvtChannelConfigClassicEventlog, EvtChannelConfigEnabled,
+            EvtChannelConfigOwningPublisher, EvtChannelConfigType, EvtChannelLoggingConfigAutoBackup,
+            EvtChannelLoggingConfigLogFilePath, EvtChannelLoggingConfigMaxSize,
+            EvtChannelLoggingConfigRetention, EvtChannelTypeAdmin, EvtChannelTypeAnalytic,
+            EvtChannelTypeDebug, EvtChannelTypeOperational, EvtCreateBookmark, EvtCreateRenderContext,
+            EvtFormatMessage, EvtFormatMessageEvent, EvtFormatMessageId, EvtFormatMessageKeyword,
+            EvtFormatMessageLevel, EvtFormatMessageOpcode, EvtFormatMessageTask, EvtGetChannelConfigProperty,
+            EvtGetExtendedStatus, EvtGetLogInfo, EvtGetObjectArrayProperty, EvtGetObjectArraySize,
+            EvtGetPublisherMetadataProperty, EvtLogCreationTime, EvtLogFileSize, EvtLogFull,
+            EvtLogLastAccessTime, EvtLogLastWriteTime, EvtLogNumberOfLogRecords, EvtNext, EvtNextChannelPath,
+            EvtNextPublisherId, EvtOpenChannelConfig, EvtOpenChannelEnum, EvtOpenChannelPath, EvtOpenLog,
+            EvtOpenPublisherEnum, EvtOpenPublisherMetadata, EvtPublisherMetadataKeywordMessageID,
+            EvtPublisherMetadataKeywordName, EvtPublisherMetadataKeywordValue, EvtPublisherMetadataKeywords,
             EvtPublisherMetadataTaskMessageID, EvtPublisherMetadataTaskName, EvtPublisherMetadataTaskValue,
             EvtPublisherMetadataTasks, EvtQuery, EvtQueryChannelPath, EvtQueryForwardDirection,
             EvtQueryReverseDirection, EvtRender, EvtRenderContextSystem, EvtRenderContextValues,
@@ -371,6 +374,12 @@ fn is_query_error_code(code: u32) -> bool {
     matches!(code, 13 | 87 | 15000..=15001 | 15008 | 15013..=15021 | 15026)
 }
 
+/// Not found (1168), or the results are of before the log was cleared (15011), or have no such position (15012).
+/// Any other refusal of a seek does not say that the event is no longer there.
+fn is_gone_code(code: u32) -> bool {
+    matches!(code, 1168 | 15011 | 15012)
+}
+
 /// Every event log channel registered on this PC.
 pub fn channel_names() -> Result<Vec<String>, SourceError> {
     // SAFETY: no external pointer; Windows returns a valid enumeration handle on success.
@@ -453,6 +462,117 @@ pub fn channel_info(name: &str) -> Result<LogInfo, SourceError> {
     Ok(LogInfo { kind, is_on, events })
 }
 
+/// The settings of a log, and what Windows says of its file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RawProperties {
+    pub is_classic: bool,
+    pub publisher: Option<String>,
+    pub path: Option<String>,
+    pub max_bytes: u64,
+    /// The old events are not overwritten.
+    pub keeps: bool,
+    /// A full log is put aside, and a new one started.
+    pub archives: bool,
+    pub file: Result<RawLogFile, SourceError>,
+}
+
+/// `None`: Windows has no value for it. The times are file times.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RawLogFile {
+    pub bytes: Option<u64>,
+    pub created: Option<u64>,
+    pub written: Option<u64>,
+    pub opened: Option<u64>,
+    pub events: Option<u64>,
+    pub is_full: Option<bool>,
+}
+
+pub fn channel_properties(name: &str) -> Result<RawProperties, SourceError> {
+    let channel = HSTRING::from(name);
+    // SAFETY: the channel name lives until the end of the call.
+    let config = unsafe { Owned::new(EvtOpenChannelConfig(None, &channel, 0).map_err(source_error)?) };
+    let text = |property| {
+        let (values, bytes) = values(|size, buffer, used| {
+            // SAFETY: `config` is live, and `buffer` has room for `size` bytes.
+            unsafe { EvtGetChannelConfigProperty(*config, property, 0, size, buffer, used) }
+        })?;
+        let start = values.as_ptr() as usize;
+        Ok::<_, SourceError>(read_opt_string(&values[0], start, start + bytes))
+    };
+    let flag = |property| read_bool(&channel_property(*config, property)?).ok_or_else(unexpected);
+    let max_bytes = read_opt_u64(&channel_property(*config, EvtChannelLoggingConfigMaxSize)?, 0, 0);
+    Ok(RawProperties {
+        is_classic: flag(EvtChannelConfigClassicEventlog)?,
+        publisher: text(EvtChannelConfigOwningPublisher)?,
+        path: text(EvtChannelLoggingConfigLogFilePath)?,
+        max_bytes: max_bytes.ok_or_else(unexpected)?,
+        keeps: flag(EvtChannelLoggingConfigRetention)?,
+        archives: flag(EvtChannelLoggingConfigAutoBackup)?,
+        file: log_file(&channel),
+    })
+}
+
+fn log_file(channel: &HSTRING) -> Result<RawLogFile, SourceError> {
+    // SAFETY: the channel name lives until the end of the call, and the handle is closed once on drop.
+    let log = unsafe { Owned::new(EvtOpenLog(None, channel, EvtOpenChannelPath.0).map_err(source_error)?) };
+    let info = |property| {
+        let mut value = EVT_VARIANT::default();
+        let mut used = 0;
+        let size = size_of::<EVT_VARIANT>() as u32;
+        // SAFETY: `log` is live, `value` lives until the end of the call, and its byte size is passed.
+        unsafe { EvtGetLogInfo(*log, property, size, Some(&mut value), &mut used).map_err(source_error)? };
+        Ok::<_, SourceError>(value)
+    };
+    let time = |property| {
+        let value = info(property)?;
+        if value.Type != EvtVarTypeFileTime.0 as u32 {
+            return Ok(None);
+        }
+        // SAFETY: `Type` was checked to be `EvtVarTypeFileTime` (non-array).
+        Ok::<_, SourceError>(Some(unsafe { value.Anonymous.FileTimeVal }))
+    };
+    let number = |property| Ok::<_, SourceError>(read_opt_u64(&info(property)?, 0, 0));
+    Ok(RawLogFile {
+        bytes: number(EvtLogFileSize)?,
+        created: time(EvtLogCreationTime)?,
+        written: time(EvtLogLastWriteTime)?,
+        opened: time(EvtLogLastAccessTime)?,
+        events: number(EvtLogNumberOfLogRecords)?,
+        is_full: read_bool(&info(EvtLogFull)?),
+    })
+}
+
+fn read_bool(value: &EVT_VARIANT) -> Option<bool> {
+    // SAFETY: `Type` is checked to be `EvtVarTypeBoolean` (non-array).
+    (value.Type == EvtVarTypeBoolean.0 as u32).then(|| unsafe { value.Anonymous.BooleanVal.as_bool() })
+}
+
+fn unexpected() -> SourceError {
+    SourceError::Failed(Problem { code: 0, message: "Unexpected answer of Windows.".into() })
+}
+
+/// The answer of Windows, with the texts that it points to after it, and how many bytes it is.
+fn values(
+    mut call: impl FnMut(u32, Option<*mut EVT_VARIANT>, &mut u32) -> windows::core::Result<()>,
+) -> Result<(Vec<EVT_VARIANT>, usize), SourceError> {
+    let mut buffer = vec![EVT_VARIANT::default(); 64];
+    let mut used = 0;
+    loop {
+        let size = size_of_val(buffer.as_slice());
+        match call(size as u32, Some(buffer.as_mut_ptr()), &mut used) {
+            Ok(()) => return Ok((buffer, size.min(used as usize))),
+            Err(error)
+                if error.code() == ERROR_INSUFFICIENT_BUFFER.to_hresult()
+                    && (used as usize) > size
+                    && (used as usize) <= MAX_ARRAY_PROP_BYTES =>
+            {
+                buffer = vec![EVT_VARIANT::default(); (used as usize).div_ceil(size_of::<EVT_VARIANT>())];
+            }
+            Err(error) => return Err(source_error(error)),
+        }
+    }
+}
+
 fn channel_property(
     config: EVT_HANDLE,
     property: windows::Win32::System::EventLog::EVT_CHANNEL_CONFIG_PROPERTY_ID,
@@ -494,6 +614,8 @@ enum CachedName {
 pub struct Channel {
     name: String,
     flags: u32,
+    /// Analytic and debug logs, where Windows refuses `EvtSeek`.
+    is_direct: bool,
     results: Owned<EVT_HANDLE>,
     context: Owned<EVT_HANDLE>,
     extra_context: Option<Owned<EVT_HANDLE>>,
@@ -559,6 +681,7 @@ impl Channel {
         Ok(Self {
             name: name.into(),
             flags,
+            is_direct: kind.is_direct(),
             results,
             context,
             extra_context,
@@ -651,6 +774,55 @@ impl Channel {
         })
     }
 
+    /// Asks for the requested record numbers with queries, in place of seeking to them, which analytic and debug logs
+    /// do not allow.
+    fn visit_by_query<T>(
+        &mut self,
+        numbers: &[u64],
+        mut read: impl FnMut(&mut Self, Option<(&Event, &str)>) -> T,
+    ) -> Result<Vec<(u64, T)>, SourceError> {
+        let wanted: HashSet<u64> = numbers.iter().copied().collect();
+        let mut found = HashMap::with_capacity(wanted.len());
+        let path = HSTRING::from(self.name.as_str());
+        for query in record_queries(numbers) {
+            let query = HSTRING::from(query);
+            // SAFETY: both strings live until the end of the call.
+            let results = unsafe { EvtQuery(None, &path, &query, self.flags).map_err(source_error)? };
+            // SAFETY: Windows returned this handle, and it is closed once on drop.
+            let results = unsafe { Owned::new(results) };
+            loop {
+                let mut handles = [0isize; TOGETHER];
+                let mut returned = 0;
+                // SAFETY: `results` is live and the slice length is passed with it.
+                let next = unsafe { EvtNext(*results, &mut handles, PATIENCE, 0, &mut returned) };
+                // SAFETY: Windows returned `returned` valid event handles; each is closed once.
+                let events: Vec<Event> = handles[..(returned as usize).min(TOGETHER)]
+                    .iter()
+                    .map(|handle| Event { event: unsafe { Owned::new(EVT_HANDLE(*handle)) } })
+                    .collect();
+                match next {
+                    Err(error) if error.code() == ERROR_NO_MORE_ITEMS.to_hresult() => break,
+                    Err(error) => return Err(source_error(error)),
+                    Ok(()) if events.is_empty() => break,
+                    Ok(()) => {}
+                }
+                for event in &events {
+                    let Some(line) = render_system(*self.context, event, &mut self.buffer, false) else {
+                        continue;
+                    };
+                    if wanted.contains(&line.number) && !found.contains_key(&line.number) {
+                        let value = read(self, Some((event, &line.source)));
+                        found.insert(line.number, value);
+                    }
+                }
+            }
+        }
+        Ok(numbers
+            .iter()
+            .map(|number| (*number, found.remove(number).unwrap_or_else(|| read(self, None))))
+            .collect())
+    }
+
     /// Seeks to each requested record number by bookmark and calls `read` with the event and its source name, or
     /// `None` if the event is gone.
     fn visit_records<T>(
@@ -660,6 +832,9 @@ impl Channel {
     ) -> Result<Vec<(u64, T)>, SourceError> {
         if numbers.is_empty() {
             return Ok(Vec::new());
+        }
+        if self.is_direct {
+            return self.visit_by_query(numbers, read);
         }
         if self.seeker.is_none() {
             let path = HSTRING::from(self.name.as_str());
@@ -696,7 +871,11 @@ impl Channel {
                 };
                 let flags = EvtSeekRelativeToBookmark.0 | EvtSeekStrict.0;
                 // SAFETY: `seeker` and `bookmark` are live handles.
-                if unsafe { EvtSeek(seeker, 0, Some(*bookmark), None, flags) }.is_err() {
+                if let Err(error) = unsafe { EvtSeek(seeker, 0, Some(*bookmark), None, flags) } {
+                    let error = source_error(error);
+                    if !matches!(&error, SourceError::Failed(problem) if is_gone_code(problem.code)) {
+                        return Err(error);
+                    }
                     results.push((wanted, read(self, None)));
                     continue;
                 }
@@ -1251,6 +1430,34 @@ fn escape_xml(text: &str) -> String {
     out
 }
 
+/// The queries that find these record numbers. Close numbers go together: the lines on screen are one after another,
+/// but not when they are sorted by something else.
+fn record_queries(numbers: &[u64]) -> Vec<String> {
+    /// How many numbers that were not asked may be between two that were.
+    const GAP: u64 = 16;
+    /// Windows refuses a query with too many conditions.
+    const RUNS: usize = 8;
+    // Windows refuses a query with a larger number, and no event has one.
+    let mut sorted: Vec<u64> = numbers.iter().copied().filter(|number| *number <= i64::MAX as u64).collect();
+    sorted.sort_unstable();
+    let mut runs: Vec<(u64, u64)> = Vec::new();
+    for number in sorted {
+        match runs.last_mut() {
+            Some((_, last)) if number - *last <= GAP => *last = number,
+            _ => runs.push((number, number)),
+        }
+    }
+    runs.chunks(RUNS)
+        .map(|runs| {
+            let runs: Vec<String> = runs
+                .iter()
+                .map(|(first, last)| format!("(EventRecordID>={first} and EventRecordID<={last})"))
+                .collect();
+            format!("*[System[{}]]", runs.join(" or "))
+        })
+        .collect()
+}
+
 fn bookmark_xml(channel: &str, record: u64) -> String {
     let escaped = escape_xml(channel);
     format!(
@@ -1268,6 +1475,39 @@ mod tests {
         let expected = "<BookmarkList><Bookmark Channel='A&amp;B&apos;C&lt;D&gt;&quot;E' \
             RecordId='42' IsCurrent='true'/></BookmarkList>";
         assert_eq!(xml, expected);
+    }
+
+    #[test]
+    fn close_record_numbers_are_asked_together() {
+        assert_eq!(
+            record_queries(&[7, 5, 6, 6, 100]),
+            [
+                "*[System[(EventRecordID>=5 and EventRecordID<=7) or (EventRecordID>=100 and EventRecordID<=100)]]"
+            ]
+        );
+        let far: Vec<u64> = (0..20).map(|ix| ix * 1_000).collect();
+        assert_eq!(record_queries(&far).len(), 3);
+        assert!(record_queries(&[u64::MAX]).is_empty());
+    }
+
+    /// The way of the analytic logs, on a log that every PC has.
+    #[test]
+    fn events_found_by_query_are_those_found_by_seeking() {
+        let mut channel = Channel::open("System", LogKind::Admin, false, None).unwrap();
+        let mut numbers: Vec<u64> =
+            channel.next(60).unwrap().lines.iter().step_by(7).map(|line| line.number).collect();
+        numbers.push(u64::MAX);
+        let sought = channel.events(&numbers).unwrap();
+        let sentences = channel.sentences(&numbers).unwrap();
+        channel.is_direct = true;
+        assert_eq!(channel.events(&numbers).unwrap(), sought);
+        assert_eq!(channel.sentences(&numbers).unwrap(), sentences);
+    }
+
+    #[test]
+    fn a_refused_seek_is_not_a_missing_event() {
+        assert!(is_gone_code(1168));
+        assert!(!is_gone_code(50), "not supported");
     }
 
     #[test]

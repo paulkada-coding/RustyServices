@@ -20,6 +20,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 use rsvc_core::{
+    event_about::About,
     event_filter::{
         self, DateTimeError, EventIds, EventIdsError, Filter, FilterLevel, Logged, Query,
         STANDARD_KEYWORDS_MASK, SourceDetails, TextError, XmlError,
@@ -98,6 +99,7 @@ enum XmlConfirm {
 /// Editable values of the Filter dialog, kept per log so "Edit" restores every field as it was left.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FilterDraft {
+    pub about: Option<About>,
     pub logged_kind: LoggedKind,
     pub has_from: bool,
     pub from_date: String,
@@ -119,6 +121,7 @@ pub struct FilterDraft {
 impl Default for FilterDraft {
     fn default() -> Self {
         Self {
+            about: None,
             logged_kind: LoggedKind::Any,
             has_from: false,
             from_date: String::new(),
@@ -255,6 +258,7 @@ impl FilterDraft {
 
         let tasks = if self.sources.len() == 1 { self.tasks.clone() } else { Vec::new() };
         let filter = Filter {
+            about: self.about.clone(),
             logged,
             levels: self.levels.clone(),
             sources: self.sources.clone(),
@@ -295,6 +299,7 @@ impl FilterDraft {
         let computers = event_filter::parse_text_list(&self.computers).unwrap_or_default();
         let tasks = if sources.len() == 1 { self.tasks.clone() } else { Vec::new() };
         Filter {
+            about: self.about.clone(),
             logged,
             levels: self.levels.clone(),
             sources,
@@ -320,6 +325,8 @@ pub struct FilterDialog {
     log: LogName,
     tab: FilterTab,
     draft: FilterDraft,
+    /// The service or task that the filter was made for, to choose it again after leaving it out.
+    about: Option<About>,
     confirm: Option<XmlConfirm>,
     publishers: Loadable<Arc<[Arc<str>]>>,
     details: Option<(Arc<str>, Loadable<Arc<SourceDetails>>)>,
@@ -445,6 +452,7 @@ impl FilterDialog {
         let mut dialog = Self {
             log,
             tab: initial_tab,
+            about: draft.about.clone(),
             draft,
             confirm: None,
             publishers,
@@ -555,6 +563,11 @@ impl FilterDialog {
             self.draft.levels.push(level);
             self.draft.levels.sort_by_key(|l| FilterLevel::ALL.iter().position(|x| x == l).unwrap_or(0));
         }
+        cx.notify();
+    }
+
+    pub fn set_about(&mut self, only: bool, cx: &mut Context<Self>) {
+        self.draft.about = self.about.clone().filter(|_| only);
         cx.notify();
     }
 
@@ -886,6 +899,7 @@ fn render_fields_tab(
         .pr_2()
         .gap_3()
         .children(manual_notice)
+        .children(render_about_section(state, form, disabled, cx).map(|section| section.flex_none()))
         .child(render_logged_section(state, form, validation, disabled, cx).flex_none())
         .child(render_level_section(state, form, disabled, cx).flex_none())
         .child(render_sources_section(state, form, validation, disabled, cx).flex_none())
@@ -910,6 +924,27 @@ fn section_box(title: &'static str, content: impl IntoElement, cx: &App) -> Div 
             div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(theme.muted_foreground).child(title),
         )
         .child(content)
+}
+
+/// Only for a filter that comes from the details of a service or of a task.
+fn render_about_section(
+    state: &FilterDialog,
+    form: &Entity<FilterDialog>,
+    disabled: bool,
+    cx: &App,
+) -> Option<Div> {
+    let about = state.about.as_ref()?;
+    let form = form.clone();
+    let only = Checkbox::new("filter-about")
+        .small()
+        .label(words::only_about(about))
+        .checked(state.draft.about.is_some())
+        .disabled(disabled)
+        .on_change(move |checked: &bool, _, cx| {
+            form.update(cx, |form, cx| form.set_about(*checked, cx));
+        });
+    let only = div().debug_selector(|| "filter-about".into()).child(only);
+    Some(section_box(words::ABOUT, only, cx))
 }
 
 fn render_logged_section(
