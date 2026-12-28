@@ -222,6 +222,7 @@ back.
 | `Enter` | Open or close the details. On a heading or a folder, close or open it |
 | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` / `Ctrl+5` | Services / scheduled tasks / startup apps / [registry](registry.md#the-tab). `Ctrl+Tab` goes to the next |
 | `Ctrl+L`, `Alt+D` | In the registry: writes in the address. `Alt+Left` and `Alt+Right` go back and forward |
+| `Ctrl+P` | In the registry: prints the selected key and what is inside |
 | `Alt+Enter` | Properties of the service, or edit the task |
 | `Ctrl+N` | New task, in the tab of the tasks |
 | `Shift+F10` | Menu of the selected line |

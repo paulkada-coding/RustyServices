@@ -1,7 +1,7 @@
 # The registry
 
 Design of milestone [M9](roadmap.md#m9-the-registry): what `regedit` does, inside the app. The user has confirmed the [choices](#choices).
-[Part](#parts) 1, the tab that reads, is written; part 2 is being written. When a part is done, what it says moves to the document it belongs to, and here only a link remains.
+[Part](#parts) 1, the tab that reads, is written, and so is part 2, the rest of the reading ([what is missing](#parts)). When a part is done, what it says moves to the document it belongs to, and here only a link remains.
 
 ## Why
 
@@ -336,7 +336,7 @@ pub trait RegistrySource {
 |---|---|---|
 | 0 (done) | Measurements, this design | The user agreed with the [choices](#choices) |
 | 1 (done) | The tab, read-only: tree, address, values, details, copy, links, refused keys | Names, kinds and data are the same as those of Windows on several branches; `Interface` opens while the window stays smooth |
-| 2 | The rest of the reading: find, binary view, resource lists, permissions, export and print, favorites, second window, what is remembered | A `.reg` exported here is the same as that of `regedit`, byte by byte; a search finds the same |
+| 2 (written) | The rest of the reading: find, binary view, resource lists, permissions, export and print, favorites, second window, what is remembered | A `.reg` exported here is the same as that of `regedit`, byte by byte; a search finds the same |
 | 3 | Changes to keys and values, with copy and undo; favorites; "Show with administrator rights" | The [tests](#tests) of the changes pass |
 | 4 | Import of `.reg`, also from the command line | The same, and the same result as `regedit` for the same file |
 | 5 | Permissions, owner, auditing | The same |
@@ -346,11 +346,26 @@ pub trait RegistrySource {
 Part 1 was compared with Windows on 12 branches, about 129,000 keys and 197,000 values, through a second reader written apart: 11 are identical. In `Services` the only difference is
 `ADOVMPPackage\Final`, whose values can be read but whose keys cannot be listed: the tab shows the values, and says that the rest is denied.
 
-Part 2, so far: find, export, bytes, resource lists and the favorites are in the tab. Still missing: "Export everything", permissions, print, second window, what is remembered, export from the command line.
+Part 2 is written. Two things are missing before it is done: a look at its last pieces in the real app, and a print with a real printer.
 
-- **Export**: compared with `reg export` on 8 branches, up to 26 MB: 7 are identical byte by byte. In `Services` the app also writes the values of the key that Windows leaves out because it cannot list it all.
+- **Export**: compared with `reg export` on 11 branches, up to 26 MB: 10 are identical byte by byte. In `Services` the app also writes the values of the key that Windows leaves out because it cannot list it all.
+- **Export everything**: 518,873 keys, 356 MB, 162 s in a debug build. The file is as long as those of the two branches exported apart, without the second heading. Not compared with `regedit`.
 - **Find**: the same number of results as `reg query /f` in 9 searches on 3 branches.
+- **Permissions**: owner, accounts, rights, scope and inheritance are those that .NET gives for 12 keys, as a set: .NET puts them in another order. Two keys are denied to both. Which entries are inherited is asked of
+  Windows (`GetSecurityInfo`), which works it out from the key above when the list does not say it, as for `HARDWARE`. Effective access was not compared.
+- **Print**: tried only with an invented printer. On the PC where it was written the Print Spooler service is stopped, and the app says so.
 - **Not compared yet**: the format of Windows 9x, the text, and texts that already have the line breaks of Windows inside.
+
+What the user sees of it:
+
+| What | How |
+|---|---|
+| Export, print | In `⋯` and in the menu of a key; `Ctrl+P` prints. First a preview, then the window of Windows. Progress, Stop and the report are in the status bar. Keys that are closed are counted and listed |
+| Permissions | "Permissions…", in the same two menus. Nothing can be changed. An entry of a kind that the app does not know is counted, not hidden |
+| Second window | "New window": only this tab, at the same key, with its own readers. It closes with the main window |
+| What is remembered | `%LOCALAPPDATA%\RustyServices\registry.json`: the last key, the columns that the user has moved, the width of the tree, the font. Read when the tab is opened; written one second after a change and at the end. Only the main window writes it. If the key is not there any more, the nearest one above |
+| From the other tabs | "Show in Registry" in the details of a service, and of a startup app that is in the registry |
+| Command line | `rsvc-app.exe --registry-export <file> [key] [--format 5\|4\|text]`, without a window. Without a key: everything. It replaces a file that exists. Ends with 0 done, 2 done but with keys that could not be read, 1 failed: then the file that was there stays as it was |
 
 How Windows writes a text in a `.reg`, seen on about 770 unusual values: always as text, up to the first zero, without an odd byte at the end, and with a line feed alone turned into the line break of Windows.
 
@@ -385,6 +400,7 @@ others inside; when the engine reads and when it does not; `.reg` files written 
 | What does `regedit` do that is not in its menus: letters typed in the tree, keys of the keyboard, dragging, suggestions in the address bar? | 1 |
 | How does `regedit` show the names with a zero character, and the three keys of `Perflib`? | 1 |
 | Does its search look in numbers and bytes? | 2 |
+| Does the print come out well on a real printer, and does its window open in front of the app? | 2 |
 | Do the switches `/e`, `/s`, `/m` still behave as known? They are not in its texts. Are there others? | 2 |
 | Can the window of Windows for the permissions be used only to choose, leaving the preview and the writing to the app and the helper? | 5 |
 | Can an import be all or nothing, with the transactions of the registry? | 4 |
