@@ -5,6 +5,7 @@ mod bytes;
 mod details;
 mod export;
 mod find;
+mod permissions;
 mod resources;
 mod tree;
 mod values;
@@ -14,6 +15,8 @@ pub mod words;
 mod export_tests;
 #[cfg(test)]
 mod find_tests;
+#[cfg(test)]
+mod permissions_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -25,6 +28,7 @@ use crate::{
         details::{BytesView, DetailsModel},
         export::{ExportOutcome, ExportState},
         find::{FIND_CONTEXT, FindBarAction, FindState, IN_FIND_INPUT, IN_FIND_RESULTS},
+        permissions::PermissionsDialog,
         tree::{KeyAction, KeyHandler},
         values::{ValueRow, ValueTable},
     },
@@ -317,6 +321,7 @@ pub struct Registry {
     export: ExportState,
     favorites: FavoritesState,
     favorites_menu: Option<WeakEntity<PopupMenu>>,
+    permissions: Option<WeakEntity<PermissionsDialog>>,
     jump: Option<Jump>,
     history: Vec<KeyPath>,
     history_pos: usize,
@@ -395,6 +400,7 @@ impl Registry {
             export: ExportState::default(),
             favorites: FavoritesState::NotAsked,
             favorites_menu: None,
+            permissions: None,
             jump: None,
             history: Vec::new(),
             history_pos: 0,
@@ -636,7 +642,11 @@ impl Registry {
                     let info = info.map_err(|err| root_safe_error(&path, err));
                     self.tree.inside(&path, info);
                 }
-                Answer::Forbidden | Answer::Content(..) | Answer::Value(..) => {}
+                Answer::Forbidden
+                | Answer::Content(..)
+                | Answer::Value(..)
+                | Answer::Security(..)
+                | Answer::Effective(..) => {}
             }
             return;
         }
@@ -774,6 +784,16 @@ impl Registry {
                 }
                 cx.notify();
             }
+            Answer::Security(path, result) => {
+                if let Some(dialog) = self.permissions.as_ref().and_then(WeakEntity::upgrade) {
+                    dialog.update(cx, |dialog, cx| dialog.on_security(&path, result, cx));
+                }
+            }
+            Answer::Effective(path, account, result) => {
+                if let Some(dialog) = self.permissions.as_ref().and_then(WeakEntity::upgrade) {
+                    dialog.update(cx, |dialog, cx| dialog.on_effective(&path, &account, result, cx));
+                }
+            }
         }
     }
 
@@ -898,12 +918,14 @@ impl Registry {
                 Err(err) => table.delegate_mut().set_error(words::source_error(&err)),
             }
             table.clear_selection(cx);
-            if let Some(ref name) = kept_value
-                && let Some(row_ix) = table.delegate().row_of(name)
-            {
+            let target_row = kept_value.as_ref().and_then(|name| table.delegate().row_of(name));
+            if let Some(row_ix) = target_row {
                 table.set_selected_row(row_ix, cx);
             }
             values::refresh(table, cx);
+            if let Some(row_ix) = target_row {
+                table.scroll_to_row(row_ix, cx);
+            }
             cx.notify();
         });
 
@@ -1000,6 +1022,7 @@ impl Registry {
         if let Some((ix, row)) = row {
             self.values.update(cx, |table, cx| {
                 table.set_selected_row(ix, cx);
+                table.scroll_to_row(ix, cx);
                 cx.notify();
             });
             self.select_value_row(row, cx);
@@ -1092,7 +1115,10 @@ impl Registry {
                 self.start_jump(target, true, window, cx);
             }
             KeyAction::Export(path, format) => {
-                self.begin_export(path, format, window, cx);
+                self.begin_export(vec![path], format, window, cx);
+            }
+            KeyAction::Permissions(path) => {
+                self.open_permissions(path, window, cx);
             }
             KeyAction::Refresh => self.refresh(cx),
         }
@@ -1670,35 +1696,52 @@ impl Registry {
         self.start_jump(found.key, true, window, cx);
     }
 
-    /// Opens the export preview dialog for `key` and `format`.
+    /// Opens the read-only Permissions dialog for `key`.
+    pub fn open_permissions(&mut self, key: KeyPath, window: &mut Window, cx: &mut Context<Self>) {
+        let dialog = PermissionsDialog::open(key, self.ask.clone(), window, cx);
+        self.permissions = Some(dialog.downgrade());
+        cx.notify();
+    }
+
+    /// Opens the export preview dialog for one or more starting keys and `format`.
     pub fn begin_export(
         &mut self,
-        key: KeyPath,
+        keys: Vec<KeyPath>,
         format: ExportFormat,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let view = cx.weak_entity();
         let on_confirm =
-            Rc::new(move |key: KeyPath, format: ExportFormat, window: &mut Window, cx: &mut App| {
-                view.update(cx, |this, cx| this.choose_export_file(key, format, window, cx)).ok();
+            Rc::new(move |keys: Vec<KeyPath>, format: ExportFormat, window: &mut Window, cx: &mut App| {
+                view.update(cx, |this, cx| this.choose_export_file(keys, format, window, cx)).ok();
             });
-        export::open_preview(key, format, on_confirm, window, cx);
+        export::open_preview(keys, format, on_confirm, window, cx);
+    }
+
+    /// Opens the export preview dialog for exporting everything (`HKEY_LOCAL_MACHINE` and `HKEY_USERS`).
+    pub fn begin_export_everything(
+        &mut self,
+        format: ExportFormat,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.begin_export(export::everything_roots(), format, window, cx);
     }
 
     fn choose_export_file(
         &mut self,
-        key: KeyPath,
+        keys: Vec<KeyPath>,
         format: ExportFormat,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let dir = export::default_directory();
-        let suggested = export::safe_filename(&key, format);
+        let suggested = export::safe_filename_for(&keys, format);
         let receiver = cx.prompt_for_new_path(&dir, Some(&suggested));
         cx.spawn(async move |this, cx| match receiver.await {
             Ok(Ok(Some(path))) => {
-                this.update(cx, |this, cx| this.start_export(key, format, path, cx)).ok();
+                this.update(cx, |this, cx| this.start_export(keys, format, path, cx)).ok();
             }
             Ok(Ok(None)) | Err(_) => {}
             Ok(Err(err)) => {
@@ -1712,13 +1755,19 @@ impl Registry {
         .detach();
     }
 
-    fn start_export(&mut self, key: KeyPath, format: ExportFormat, file: PathBuf, cx: &mut Context<Self>) {
+    fn start_export(
+        &mut self,
+        keys: Vec<KeyPath>,
+        format: ExportFormat,
+        file: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
         if self.export.running.is_some() {
             self.notice = Some((words::EXPORT_ALREADY_RUNNING.to_owned(), true));
             cx.notify();
             return;
         }
-        let job = self.export.start(key, format, file, &mut self.next_job_id);
+        let job = self.export.start(keys, format, file, &mut self.next_job_id);
         (self.ask_long)(job);
         cx.notify();
     }
@@ -1970,20 +2019,46 @@ impl Registry {
 
                         let export_key = selected.clone();
                         let export_view = view.clone();
-                        let menu = menu.submenu(words::EXPORT, window, cx, move |sub, _, _| {
-                            export::FORMATS.into_iter().fold(sub, |sub, format| {
+                        let menu = menu.submenu(words::EXPORT, window, cx, move |sub, window, cx| {
+                            let sub = export::FORMATS.into_iter().fold(sub, |sub, format| {
                                 let key = export_key.clone();
                                 let view = export_view.clone();
                                 sub.item(PopupMenuItem::new(words::export_format(format)).on_click(
                                     move |_, window, cx| {
                                         view.update(cx, |this, cx| {
-                                            this.begin_export(key.clone(), format, window, cx);
+                                            this.begin_export(vec![key.clone()], format, window, cx);
                                         })
                                         .ok();
                                     },
                                 ))
+                            });
+                            let all_view = export_view.clone();
+                            sub.separator().submenu(words::EXPORT_EVERYTHING, window, cx, move |all, _, _| {
+                                export::FORMATS.into_iter().fold(all, |all, format| {
+                                    let view = all_view.clone();
+                                    all.item(PopupMenuItem::new(words::export_format(format)).on_click(
+                                        move |_, window, cx| {
+                                            view.update(cx, |this, cx| {
+                                                this.begin_export_everything(format, window, cx);
+                                            })
+                                            .ok();
+                                        },
+                                    ))
+                                })
                             })
                         });
+
+                        let perm_key = selected.clone();
+                        let perm_view = view.clone();
+                        let menu = menu.item(PopupMenuItem::new(words::PERMISSIONS).on_click(
+                            move |_, window, cx| {
+                                perm_view
+                                    .update(cx, |this, cx| {
+                                        this.open_permissions(perm_key.clone(), window, cx);
+                                    })
+                                    .ok();
+                            },
+                        ));
 
                         let open = view.upgrade().and_then(|this| this.read(cx).open_editor.clone());
                         menu.separator().item(

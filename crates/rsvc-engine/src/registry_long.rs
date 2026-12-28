@@ -53,8 +53,8 @@ pub struct LongSource {
 pub enum Job {
     /// Starts a search; replaces any search currently in progress.
     Find { id: u64, from: KeyPath, query: Query },
-    /// Exports a branch to `file` via a sibling `.part` file, running concurrently with any search.
-    Export { id: u64, from: KeyPath, format: ExportFormat, file: PathBuf },
+    /// Exports one or more branches to `file` via a sibling `.part` file, running concurrently with any search.
+    Export { id: u64, from: Vec<KeyPath>, format: ExportFormat, file: PathBuf },
     /// Cancels the active find or export with this `id`.
     Stop(u64),
 }

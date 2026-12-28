@@ -30,6 +30,7 @@ pub enum KeyAction {
     CopyPath(KeyPath),
     GoTo(KeyPath),
     Export(KeyPath, ExportFormat),
+    Permissions(KeyPath),
     Refresh,
 }
 
@@ -94,15 +95,22 @@ pub fn key_menu(
 
     let export_path = path.clone();
     let export_handle = handle.clone();
-    let menu = menu.separator().submenu(words::EXPORT, window, cx, move |sub, _, _| {
-        export::FORMATS.into_iter().fold(sub, |sub, format| {
-            let path = export_path.clone();
-            let handle = export_handle.clone();
-            sub.item(PopupMenuItem::new(words::export_format(format)).on_click(move |_, window, cx| {
-                handle(KeyAction::Export(path.clone(), format), window, cx);
-            }))
+    let perm_path = path.clone();
+    let perm_handle = handle.clone();
+    let menu = menu
+        .separator()
+        .submenu(words::EXPORT, window, cx, move |sub, _, _| {
+            export::FORMATS.into_iter().fold(sub, |sub, format| {
+                let path = export_path.clone();
+                let handle = export_handle.clone();
+                sub.item(PopupMenuItem::new(words::export_format(format)).on_click(move |_, window, cx| {
+                    handle(KeyAction::Export(path.clone(), format), window, cx);
+                }))
+            })
         })
-    });
+        .item(PopupMenuItem::new(words::PERMISSIONS).on_click(move |_, window, cx| {
+            perm_handle(KeyAction::Permissions(perm_path.clone()), window, cx);
+        }));
 
     menu.separator().item(
         PopupMenuItem::new(words::REFRESH)

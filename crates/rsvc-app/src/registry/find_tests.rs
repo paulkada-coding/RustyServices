@@ -57,6 +57,10 @@ fn answer_from(source: &mut dyn RegistrySource, ask: Ask) -> Vec<Answer> {
         Ask::Arrows(keys) => {
             keys.into_iter().map(|key| Answer::Inside(key.clone(), source.key(&key))).collect()
         }
+        Ask::Security(key) => vec![Answer::Security(key.clone(), source.security(&key))],
+        Ask::Effective(key, account) => {
+            vec![Answer::Effective(key.clone(), account.clone(), source.effective(&key, &account))]
+        }
         Ask::Forget => Vec::new(),
     }
 }
@@ -510,4 +514,49 @@ fn ten_thousand_results_are_capped_and_virtualized(cx: &mut TestAppContext) {
 
     let drawn_rows = cx.update(|window, _| window.find_all_by_role(Role::ListItem).len());
     assert!(drawn_rows > 0 && drawn_rows < 80, "expected virtualized results, drew {drawn_rows}");
+}
+
+#[gpui_kit::test]
+fn f3_scrolls_values_table_to_offscreen_match(cx: &mut TestAppContext) {
+    let mut source = Invented::new();
+    let key = path(r"HKLM\SOFTWARE\ManyVals");
+    for ix in 0..30 {
+        source.set_value(&key, format!("Val{ix:02}").as_str(), Kind::SZ, utf16z("plain"));
+    }
+    source.set_value(&key, "ZzzNeedle", Kind::SZ, utf16z("target"));
+
+    let (mut h, cx) = FindHarness::open(source, cx);
+    h.show_registry(cx);
+
+    cx.simulate_keystrokes("ctrl-f");
+    draw(cx);
+    h.click("reg-find-from-start", cx);
+    cx.update(|window, cx| {
+        h.reg.update(cx, |reg, cx| reg.find.input.update(cx, |input, cx| input.focus(window, cx)));
+    });
+    cx.simulate_input("ZzzNeedle");
+    cx.simulate_keystrokes("enter");
+    draw(cx);
+    for _ in 0..10 {
+        let jobs = h.take_jobs();
+        if jobs.is_empty() {
+            break;
+        }
+        for job in jobs {
+            h.run_find_job(job, cx);
+        }
+    }
+
+    cx.update(|window, cx| h.reg.update(cx, |reg, cx| reg.focus(window, cx)));
+    cx.simulate_keystrokes("f3");
+    draw(cx);
+    h.answer_all(cx);
+    draw(cx);
+
+    let (selected_row, visible_rows) = h.reg.read_with(cx, |reg, cx| {
+        let table = reg.values.read(cx);
+        (table.selected_row(), table.visible_range().rows().clone())
+    });
+    assert_eq!(selected_row, Some(31), "ZzzNeedle is row 31 after (Default) and Val00..Val29");
+    assert!(visible_rows.contains(&31), "table must scroll row 31 into view, visible={visible_rows:?}");
 }

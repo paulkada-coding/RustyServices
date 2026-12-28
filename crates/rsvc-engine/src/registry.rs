@@ -7,6 +7,7 @@ use rsvc_core::{
     registry::{
         KeyInfo, RegistrySource,
         path::{KeyPath, Name},
+        security::Descriptor,
         value::ValueSeen,
     },
     source::SourceError,
@@ -29,6 +30,10 @@ pub enum Ask {
     Value(KeyPath, Name),
     /// The keys on the screen whose arrow is not known: replaces the previous list.
     Arrows(Vec<KeyPath>),
+    /// Owner, group, and DACL of one key: replaces the previous pending security request.
+    Security(KeyPath),
+    /// Effective access mask for one account on one key: replaces the previous pending request.
+    Effective(KeyPath, String),
     /// The tab was left: what is waiting is not needed any more.
     Forget,
 }
@@ -42,6 +47,8 @@ pub enum Answer {
     Content(KeyPath, Result<KeyInfo, SourceError>, Result<Vec<ValueSeen>, SourceError>),
     Value(KeyPath, Name, Result<ValueSeen, SourceError>),
     Inside(KeyPath, Result<KeyInfo, SourceError>),
+    Security(KeyPath, Result<Descriptor, SourceError>),
+    Effective(KeyPath, String, Result<u32, SourceError>),
 }
 
 /// Reads the registry on one thread until it is dropped.
@@ -71,6 +78,8 @@ enum Job {
     Content(KeyPath),
     Value(KeyPath, Name),
     Keys(KeyPath),
+    Security(KeyPath),
+    Effective(KeyPath, String),
     Arrow(KeyPath),
 }
 
@@ -81,6 +90,8 @@ struct Waiting {
     value: Option<(KeyPath, Name)>,
     keys: VecDeque<KeyPath>,
     keys_seen: HashSet<KeyPath>,
+    security: Option<KeyPath>,
+    effective: Option<(KeyPath, String)>,
     arrows: VecDeque<KeyPath>,
 }
 
@@ -95,11 +106,13 @@ impl Waiting {
                 }
             }
             Ask::Arrows(keys) => self.arrows = keys.into(),
+            Ask::Security(key) => self.security = Some(key),
+            Ask::Effective(key, account) => self.effective = Some((key, account)),
             Ask::Forget => self.clear(),
         }
     }
 
-    /// Arrows go one at a time, so a long visible list never delays a click.
+    /// Clicks and expansions run ahead of security/domain lookups and background arrows.
     fn next(&mut self) -> Option<Job> {
         if let Some(key) = self.content.take() {
             return Some(Job::Content(key));
@@ -110,6 +123,12 @@ impl Waiting {
         if let Some(key) = self.keys.pop_front() {
             self.keys_seen.remove(&key);
             return Some(Job::Keys(key));
+        }
+        if let Some(key) = self.security.take() {
+            return Some(Job::Security(key));
+        }
+        if let Some((key, account)) = self.effective.take() {
+            return Some(Job::Effective(key, account));
         }
         self.arrows.pop_front().map(Job::Arrow)
     }
@@ -169,6 +188,14 @@ fn run(
             Job::Keys(key) => {
                 let keys = source.keys(&key);
                 Answer::Keys(key, keys)
+            }
+            Job::Security(key) => {
+                let security = source.security(&key);
+                Answer::Security(key, security)
+            }
+            Job::Effective(key, account) => {
+                let rights = source.effective(&key, &account);
+                Answer::Effective(key, account, rights)
             }
             Job::Arrow(key) => {
                 let info = source.key(&key);

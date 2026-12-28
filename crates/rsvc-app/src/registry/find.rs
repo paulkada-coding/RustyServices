@@ -341,29 +341,27 @@ impl FindState {
         let scope = {
             let to_key = on_action.clone();
             let to_start = on_action.clone();
+            let from_key_btn = Button::new("reg-find-from-key")
+                .debug_selector(|| "reg-find-from-key".into())
+                .label(words::FIND_FROM_KEY)
+                .selected(!self.from_start)
+                .toggled(!self.from_start)
+                .on_click(move |_, window, cx| {
+                    to_key(FindBarAction::SetFromStart(false), window, cx);
+                });
+            let from_start_btn = Button::new("reg-find-from-start")
+                .debug_selector(|| "reg-find-from-start".into())
+                .label(words::FIND_FROM_START)
+                .selected(self.from_start)
+                .toggled(self.from_start)
+                .on_click(move |_, window, cx| {
+                    to_start(FindBarAction::SetFromStart(true), window, cx);
+                });
             ButtonGroup::new("reg-find-scope")
                 .xsmall()
                 .outline()
-                .child(
-                    Button::new("reg-find-from-key")
-                        .debug_selector(|| "reg-find-from-key".into())
-                        .label(words::FIND_FROM_KEY)
-                        .selected(!self.from_start)
-                        .toggled(!self.from_start)
-                        .on_click(move |_, window, cx| {
-                            to_key(FindBarAction::SetFromStart(false), window, cx);
-                        }),
-                )
-                .child(
-                    Button::new("reg-find-from-start")
-                        .debug_selector(|| "reg-find-from-start".into())
-                        .label(words::FIND_FROM_START)
-                        .selected(self.from_start)
-                        .toggled(self.from_start)
-                        .on_click(move |_, window, cx| {
-                            to_start(FindBarAction::SetFromStart(true), window, cx);
-                        }),
-                )
+                .child(if !self.from_start { look::evident(from_key_btn, cx) } else { from_key_btn })
+                .child(if self.from_start { look::evident(from_start_btn, cx) } else { from_start_btn })
         };
 
         let action_btn = {

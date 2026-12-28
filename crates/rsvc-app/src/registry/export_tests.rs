@@ -124,7 +124,7 @@ fn preview_opens_save_dialog_and_starts_export_without_extra_confirm(cx: &mut Te
     let target = path(r"HKLM\SOFTWARE\Example");
 
     cx.update(|window, cx| {
-        h.reg.update(cx, |reg, cx| reg.begin_export(target.clone(), ExportFormat::Reg5, window, cx));
+        h.reg.update(cx, |reg, cx| reg.begin_export(vec![target.clone()], ExportFormat::Reg5, window, cx));
     });
     draw(cx);
     assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
@@ -144,13 +144,13 @@ fn preview_opens_save_dialog_and_starts_export_without_extra_confirm(cx: &mut Te
     assert!(matches!(
         &jobs[0],
         Job::Export { from, format: ExportFormat::Reg5, file, .. }
-            if *from == target && *file == chosen
+            if from.as_slice() == [target.clone()] && *file == chosen
     ));
     assert!(!cx.update(|window, cx| window.has_active_dialog(cx)), "no extra replace dialog");
 
     // Cancelling the Save dialog sends no new job.
     cx.update(|window, cx| {
-        h.reg.update(cx, |reg, cx| reg.begin_export(target.clone(), ExportFormat::Text, window, cx));
+        h.reg.update(cx, |reg, cx| reg.begin_export(vec![target.clone()], ExportFormat::Text, window, cx));
     });
     draw(cx);
     h.click("export-confirm", cx);
@@ -166,7 +166,7 @@ fn export_progress_stop_and_exporter_report_dialog(cx: &mut TestAppContext) {
 
     // Start export via preview + path selection.
     cx.update(|window, cx| {
-        h.reg.update(cx, |reg, cx| reg.begin_export(target.clone(), ExportFormat::Reg5, window, cx));
+        h.reg.update(cx, |reg, cx| reg.begin_export(vec![target.clone()], ExportFormat::Reg5, window, cx));
     });
     draw(cx);
     h.click("export-confirm", cx);
@@ -190,7 +190,7 @@ fn export_progress_stop_and_exporter_report_dialog(cx: &mut TestAppContext) {
 
     // Start a second export and drive it through `Exporter` + report with unread keys, too big, links.
     cx.update(|window, cx| {
-        h.reg.update(cx, |reg, cx| reg.begin_export(target.clone(), ExportFormat::Reg5, window, cx));
+        h.reg.update(cx, |reg, cx| reg.begin_export(vec![target.clone()], ExportFormat::Reg5, window, cx));
     });
     draw(cx);
     h.click("export-confirm", cx);
@@ -201,7 +201,7 @@ fn export_progress_stop_and_exporter_report_dialog(cx: &mut TestAppContext) {
     let mut source = Invented::new();
     source.set_value(&target, "Ok", Kind::SZ, utf16z("yes"));
     source.deny(&target.child(&Name::from("Locked")));
-    let mut exporter = Exporter::new(&target, Format::Reg5);
+    let mut exporter = Exporter::new(std::slice::from_ref(&target), Format::Reg5);
     let mut sink = Vec::new();
     while exporter.step(&mut source, &mut sink).unwrap() {}
     let real_report = exporter.into_report();
@@ -240,7 +240,7 @@ fn export_failure_shows_trouble_in_status_bar(cx: &mut TestAppContext) {
     let target = path(r"HKLM\SOFTWARE\Example");
 
     cx.update(|window, cx| {
-        h.reg.update(cx, |reg, cx| reg.begin_export(target.clone(), ExportFormat::Reg4, window, cx));
+        h.reg.update(cx, |reg, cx| reg.begin_export(vec![target.clone()], ExportFormat::Reg4, window, cx));
     });
     draw(cx);
     h.click("export-confirm", cx);
@@ -262,7 +262,7 @@ fn starting_second_export_while_one_runs_does_not_stop_it_and_warns(cx: &mut Tes
     let target = path(r"HKLM\SOFTWARE\Example");
 
     cx.update(|window, cx| {
-        h.reg.update(cx, |reg, cx| reg.begin_export(target.clone(), ExportFormat::Reg5, window, cx));
+        h.reg.update(cx, |reg, cx| reg.begin_export(vec![target.clone()], ExportFormat::Reg5, window, cx));
     });
     draw(cx);
     h.click("export-confirm", cx);
@@ -272,7 +272,7 @@ fn starting_second_export_while_one_runs_does_not_stop_it_and_warns(cx: &mut Tes
 
     // Try starting a second export while the first is still active.
     cx.update(|window, cx| {
-        h.reg.update(cx, |reg, cx| reg.begin_export(target.clone(), ExportFormat::Text, window, cx));
+        h.reg.update(cx, |reg, cx| reg.begin_export(vec![target.clone()], ExportFormat::Text, window, cx));
     });
     draw(cx);
     h.click("export-confirm", cx);
@@ -286,4 +286,34 @@ fn starting_second_export_while_one_runs_does_not_stop_it_and_warns(cx: &mut Tes
         "{:?}",
         h.status(cx)
     );
+}
+
+#[gpui_kit::test]
+fn export_everything_previews_hklm_and_hku_and_starts_multi_root_job(cx: &mut TestAppContext) {
+    let (h, cx) = ExportHarness::open(cx);
+
+    cx.update(|window, cx| {
+        h.reg.update(cx, |reg, cx| reg.begin_export_everything(ExportFormat::Reg5, window, cx));
+    });
+    draw(cx);
+    assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+    assert!(
+        cx.debug_bounds("reg-export-everything-notice").is_some(),
+        "preview must warn about minutes and hundreds of MB"
+    );
+    assert!(words::EXPORT_EVERYTHING_WARNING.contains("HKEY_LOCAL_MACHINE"));
+    assert!(words::EXPORT_EVERYTHING_WARNING.contains("HKEY_USERS"));
+    assert_eq!(export::safe_filename_for(&export::everything_roots(), ExportFormat::Reg5), "registry.reg");
+
+    h.click("export-confirm", cx);
+    cx.simulate_new_path_selection(|dir| Some(dir.join("all.reg")));
+    draw(cx);
+
+    let jobs = h.take_jobs();
+    assert_eq!(jobs.len(), 1);
+    assert!(matches!(
+        &jobs[0],
+        Job::Export { from, format: ExportFormat::Reg5, .. }
+            if *from == export::everything_roots()
+    ));
 }

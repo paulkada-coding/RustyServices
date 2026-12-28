@@ -1,6 +1,6 @@
 //! Virtualized monospace byte viewer for registry value details, with selectable 1/2/4/8-byte grouping.
 
-use crate::registry::words;
+use crate::{look, registry::words};
 use gpui_kit::component::{
     ActiveTheme as _, Selectable as _, Sizable as _,
     button::{Button, ButtonGroup},
@@ -52,13 +52,14 @@ pub fn render_width_selector(width: Width, on_width: WidthHandler, cx: &App) -> 
     let buttons = WIDTHS.into_iter().map(|choice| {
         let on_width = on_width.clone();
         let active = choice == width;
-        Button::new(SharedString::from(format!("reg-bytes-w-{}", choice.bytes())))
+        let btn = Button::new(SharedString::from(format!("reg-bytes-w-{}", choice.bytes())))
             .debug_selector(move || format!("reg-bytes-w-{}", choice.bytes()))
             .label(width_label(choice))
             .accessibility_label(width_a11y(choice))
             .selected(active)
             .toggled(active)
-            .on_click(move |_, window, cx| on_width(choice, window, cx))
+            .on_click(move |_, window, cx| on_width(choice, window, cx));
+        if active { look::evident(btn, cx) } else { btn }
     });
     h_flex()
         .gap_1p5()

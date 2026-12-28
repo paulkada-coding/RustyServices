@@ -69,6 +69,11 @@ pub fn find_user(account: &str) -> Result<Sid, Error> {
     if kind == SidTypeUser { Ok(sid) } else { Err(ERROR_NONE_MAPPED.into()) }
 }
 
+/// Resolves any user, group, or built-in account name to its binary Windows SID.
+pub(crate) fn find_sid(account: &str) -> Result<Sid, Error> {
+    find(account).map(|(sid, _)| sid)
+}
+
 /// The identifier (`S-1-5-18`) of any account, from its name in the language of the system.
 pub fn find_identifier(account: &str) -> Option<String> {
     let (sid, _) = find(account).ok()?;

@@ -40,7 +40,7 @@ fn to_utf16le_bom(text: &str) -> Vec<u8> {
 }
 
 fn run_export(reg: &mut Invented, from: &KeyPath, format: Format<'_>) -> (Vec<u8>, Exported) {
-    let mut exporter = Exporter::new(from, format);
+    let mut exporter = Exporter::new(std::slice::from_ref(from), format);
     let mut out = Vec::new();
     while exporter.step(reg, &mut out).unwrap() {}
     (out, exporter.into_report())
@@ -310,7 +310,7 @@ fn exports_values_over_most_data_via_whole_and_reports_oversized_closed_and_link
 
     // 1. Value over MOST_DATA (1 MB) is fetched via `whole` and exported completely.
     let mut source = UnreadableWhole { inner: reg.clone(), fail_all_whole: false, whole_calls: 0 };
-    let mut exporter = Exporter::new(&root, Format::Reg5);
+    let mut exporter = Exporter::new(std::slice::from_ref(&root), Format::Reg5);
     let mut out = Vec::new();
     while exporter.step(&mut source, &mut out).unwrap() {}
     let report = exporter.into_report();
@@ -340,7 +340,7 @@ fn exports_values_over_most_data_via_whole_and_reports_oversized_closed_and_link
     }
 
     let mut failing = UnreadableWhole { inner: reg2, fail_all_whole: true, whole_calls: 0 };
-    let mut exporter = Exporter::new(&root2, Format::Reg5);
+    let mut exporter = Exporter::new(std::slice::from_ref(&root2), Format::Reg5);
     let mut out = Vec::new();
     while exporter.step(&mut failing, &mut out).unwrap() {}
     let report = exporter.into_report();
@@ -385,9 +385,34 @@ fn exporter_can_be_stopped_after_one_step() {
     let root = path(r"HKLM\Stop");
     reg.add_key(&path(r"HKLM\Stop\One")).add_key(&path(r"HKLM\Stop\Two"));
 
-    let mut exporter = Exporter::new(&root, Format::Reg5);
+    let mut exporter = Exporter::new(std::slice::from_ref(&root), Format::Reg5);
     let mut out = Vec::new();
     assert!(exporter.step(&mut reg, &mut out).unwrap());
     assert!(!exporter.is_done());
     assert_eq!(exporter.report().keys, 1);
+}
+
+#[test]
+fn exporter_writes_multiple_roots_with_one_header_and_one_report() {
+    let mut reg = Invented::new();
+    let hklm = path("HKLM");
+    let hku = path("HKU");
+    reg.set_value(&path(r"HKLM\A"), "One", Kind::DWORD, 1u32.to_le_bytes())
+        .set_value(&path(r"HKU\B"), "Two", Kind::DWORD, 2u32.to_le_bytes())
+        .deny(&path(r"HKU\Closed"));
+
+    let mut exporter = Exporter::new(&[hklm, hku], Format::Reg5);
+    let mut out = Vec::new();
+    while exporter.step(&mut reg, &mut out).unwrap() {}
+    let report = exporter.into_report();
+
+    let units: Vec<u16> = out[2..].as_chunks::<2>().0.iter().copied().map(u16::from_le_bytes).collect();
+    let text = String::from_utf16(&units).unwrap();
+    assert_eq!(text.matches("Windows Registry Editor Version 5.00").count(), 1);
+    assert!(text.contains("[HKEY_LOCAL_MACHINE\\A]\r\n\"One\"=dword:00000001\r\n"));
+    assert!(text.contains("[HKEY_USERS\\B]\r\n\"Two\"=dword:00000002\r\n"));
+    // Keys: HKLM, HKLM\A, HKU, HKU\B (4); HKU\Closed is closed (1); values: 2.
+    assert_eq!(report.keys, 4);
+    assert_eq!(report.values, 2);
+    assert_eq!(report.closed_count, 1);
 }

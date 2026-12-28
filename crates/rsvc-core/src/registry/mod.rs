@@ -6,6 +6,7 @@ pub mod export;
 pub mod find;
 pub mod path;
 pub mod resources;
+pub mod security;
 pub mod shown;
 pub mod tree;
 pub mod value;
@@ -77,4 +78,12 @@ pub trait RegistrySource {
     }
     /// `true`: `regedit` is forbidden by an administrator, and this app follows.
     fn is_forbidden(&mut self) -> bool;
+    /// Reads owner, group, and DACL of `key`.
+    fn security(&mut self, _key: &KeyPath) -> Result<security::Descriptor, SourceError> {
+        Err(SourceError::Failed(Problem { code: 0, message: "not read here".into() }))
+    }
+    /// Computes the effective access mask of `account` on `key`.
+    fn effective(&mut self, _key: &KeyPath, _account: &str) -> Result<u32, SourceError> {
+        Err(SourceError::Failed(Problem { code: 0, message: "not read here".into() }))
+    }
 }

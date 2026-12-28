@@ -216,7 +216,12 @@ fn find_and_export_run_together_and_new_find_replaces_old() {
     });
     assert_eq!(entered.recv_timeout(PATIENCE).unwrap(), base);
 
-    long.ask(Job::Export { id: 2, from: base.clone(), format: ExportFormat::Reg5, file: out_file.clone() });
+    long.ask(Job::Export {
+        id: 2,
+        from: vec![base.clone()],
+        format: ExportFormat::Reg5,
+        file: out_file.clone(),
+    });
     long.ask(Job::Find {
         id: 3,
         from: base.clone(),
@@ -292,7 +297,7 @@ fn stop_cancels_find_and_export_between_keys_preserving_existing_file() {
 
     // 2. Stop Export after the first key: `.part` is removed and `target` keeps its original bytes.
     let (entered, release) = gate.pause_next();
-    long.ask(Job::Export { id: 11, from: base, format: ExportFormat::Reg5, file: target.clone() });
+    long.ask(Job::Export { id: 11, from: vec![base], format: ExportFormat::Reg5, file: target.clone() });
     assert_eq!(entered.recv_timeout(PATIENCE).unwrap(), path(r"HKLM\Stop"));
     long.ask(Job::Stop(11));
     release.send(()).unwrap();
@@ -323,7 +328,12 @@ fn export_avoids_existing_part_file_and_supports_reg4_and_text_formats() {
     let (long, answers) = make_long(reg, gate, starts, exits_tx, PROGRESS_INTERVAL);
 
     // REGEDIT4 overwrites `out.reg` without touching existing `out.reg.part`.
-    long.ask(Job::Export { id: 1, from: base.clone(), format: ExportFormat::Reg4, file: target.clone() });
+    long.ask(Job::Export {
+        id: 1,
+        from: vec![base.clone()],
+        format: ExportFormat::Reg4,
+        file: target.clone(),
+    });
     assert!(matches!(
         answers.recv_timeout(PATIENCE).unwrap(),
         LongAnswer::ExportDone { id: 1, result: Ok(r) } if r.keys == 1 && r.values == 1
@@ -336,7 +346,7 @@ fn export_avoids_existing_part_file_and_supports_reg4_and_text_formats() {
 
     // Text export uses the `format_time` callback passed to `start`.
     let txt_file = dir.path("out.txt");
-    long.ask(Job::Export { id: 2, from: base, format: ExportFormat::Text, file: txt_file.clone() });
+    long.ask(Job::Export { id: 2, from: vec![base], format: ExportFormat::Text, file: txt_file.clone() });
     assert!(matches!(
         answers.recv_timeout(PATIENCE).unwrap(),
         LongAnswer::ExportDone { id: 2, result: Ok(r) } if r.keys == 1 && r.values == 1
@@ -409,7 +419,47 @@ fn forbidden_blocks_find_and_export_without_creating_files() {
     });
     assert_eq!(answers.recv_timeout(PATIENCE).unwrap(), LongAnswer::Forbidden);
 
-    long.ask(Job::Export { id: 2, from: path(r"HKLM"), format: ExportFormat::Reg5, file: target.clone() });
+    long.ask(Job::Export {
+        id: 2,
+        from: vec![path(r"HKLM")],
+        format: ExportFormat::Reg5,
+        file: target.clone(),
+    });
     assert_eq!(answers.recv_timeout(PATIENCE).unwrap(), LongAnswer::Forbidden);
     assert!(!target.exists());
+}
+
+#[test]
+fn export_multiple_roots_writes_one_file_with_one_header() {
+    let mut reg = Invented::new();
+    reg.set_value(&path(r"HKLM\One"), "A", Kind::DWORD, 1u32.to_le_bytes()).set_value(
+        &path(r"HKU\Two"),
+        "B",
+        Kind::DWORD,
+        2u32.to_le_bytes(),
+    );
+
+    let dir = TempDir::new("multi");
+    let target = dir.path("all.reg");
+    let gate = Arc::new(Gate::default());
+    let starts = Arc::new(AtomicUsize::new(0));
+    let (exits_tx, _exits_rx) = channel();
+    let (long, answers) = make_long(reg, gate, starts, exits_tx, PROGRESS_INTERVAL);
+
+    long.ask(Job::Export {
+        id: 7,
+        from: vec![path("HKLM"), path("HKU")],
+        format: ExportFormat::Reg5,
+        file: target.clone(),
+    });
+    assert!(matches!(
+        answers.recv_timeout(PATIENCE).unwrap(),
+        LongAnswer::ExportDone { id: 7, result: Ok(r) } if r.keys == 4 && r.values == 2
+    ));
+    let bytes = fs::read(&target).unwrap();
+    let units: Vec<u16> = bytes[2..].as_chunks::<2>().0.iter().copied().map(u16::from_le_bytes).collect();
+    let text = String::from_utf16(&units).unwrap();
+    assert_eq!(text.matches("Windows Registry Editor Version 5.00").count(), 1);
+    assert!(text.contains("[HKEY_LOCAL_MACHINE\\One]"));
+    assert!(text.contains("[HKEY_USERS\\Two]"));
 }

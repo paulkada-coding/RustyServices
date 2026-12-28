@@ -4,6 +4,7 @@ use crate::{
     registry::{
         KeyInfo, MOST_DATA, MOST_ENTRIES, MOST_WHOLE, RegistrySource,
         path::{KeyPath, Name, Root},
+        security::{Account, Applies, Descriptor, Entry, KEY_ALL_ACCESS, KEY_READ},
         too_many_entries,
         value::{Kind, ValueSeen},
         zero_name_error,
@@ -26,6 +27,8 @@ struct Node {
     written: u64,
     link: Option<Name>,
     error: Option<SourceError>,
+    security: Option<Descriptor>,
+    effective: HashMap<String, Result<u32, SourceError>>,
     children: Vec<Node>,
     child_exact: HashMap<Name, usize>,
     child_upper: HashMap<Box<[u16]>, usize>,
@@ -173,6 +176,23 @@ impl Invented {
         self
     }
 
+    /// Sets the security descriptor returned by [`RegistrySource::security`] for `path`.
+    pub fn security(&mut self, path: &KeyPath, descriptor: Descriptor) -> &mut Self {
+        self.ensure_node(path).security = Some(descriptor);
+        self
+    }
+
+    /// Sets the result returned by [`RegistrySource::effective`] for `(path, account)`.
+    pub fn effective(
+        &mut self,
+        path: &KeyPath,
+        account: &str,
+        result: Result<u32, SourceError>,
+    ) -> &mut Self {
+        self.ensure_node(path).effective.insert(account.to_lowercase(), result);
+        self
+    }
+
     /// A deterministic registry containing normal keys, every strange case from `docs/registry.md`, and a
     /// key with 30,000 subkeys.
     pub fn example() -> Self {
@@ -201,7 +221,47 @@ impl Invented {
             .set_value(&sync, "Items", Kind::MULTI_SZ, utf16_multi(&["first", "", "third"]))
             .set_value(&sync, "Resources", Kind::RESOURCE_LIST, [1, 0, 0, 0])
             .written(&sync, 134_426_898_590_000_000)
-            .class(&sync, "ExampleClass");
+            .class(&sync, "ExampleClass")
+            .security(
+                &sync,
+                Descriptor {
+                    owner: Some(Account::named("S-1-5-18", r"NT AUTHORITY\SYSTEM")),
+                    group: Some(Account::named("S-1-5-18", r"NT AUTHORITY\SYSTEM")),
+                    entries: vec![
+                        Entry {
+                            account: Account::named("S-1-5-18", r"NT AUTHORITY\SYSTEM"),
+                            allow: true,
+                            rights: KEY_ALL_ACCESS,
+                            inherited: true,
+                            applies: Applies::ThisKeyAndSubkeys,
+                        },
+                        Entry {
+                            account: Account::named("S-1-5-32-544", r"BUILTIN\Administrators"),
+                            allow: true,
+                            rights: KEY_ALL_ACCESS,
+                            inherited: true,
+                            applies: Applies::ThisKeyAndSubkeys,
+                        },
+                        Entry {
+                            account: Account::named("S-1-5-32-545", r"BUILTIN\Users"),
+                            allow: true,
+                            rights: KEY_READ,
+                            inherited: true,
+                            applies: Applies::ThisKeyAndSubkeys,
+                        },
+                        Entry {
+                            account: Account::unknown("S-1-5-21-1-2-3-999"),
+                            allow: false,
+                            rights: KEY_ALL_ACCESS,
+                            inherited: false,
+                            applies: Applies::ThisKeyOnly,
+                        },
+                    ],
+                    protected: false,
+                    no_list: false,
+                    unknown_entries: 0,
+                },
+            );
 
         // 32-bit view and HKCU counterpart.
         reg.set_value(
@@ -380,6 +440,66 @@ impl RegistrySource for Invented {
 
     fn is_forbidden(&mut self) -> bool {
         self.forbidden
+    }
+
+    fn security(&mut self, key: &KeyPath) -> Result<Descriptor, SourceError> {
+        let node = self.find(key)?;
+        Ok(node.security.clone().unwrap_or_else(default_descriptor))
+    }
+
+    fn effective(&mut self, key: &KeyPath, account: &str) -> Result<u32, SourceError> {
+        let node = self.find(key)?;
+        let lower = account.trim().to_lowercase();
+        if let Some(result) = node.effective.get(&lower) {
+            return result.clone();
+        }
+        let desc = node.security.as_ref().cloned().unwrap_or_else(default_descriptor);
+        if desc.no_list {
+            return Ok(KEY_ALL_ACCESS);
+        }
+        let mut allowed = 0u32;
+        let mut denied = 0u32;
+        for entry in &desc.entries {
+            if entry.applies == Applies::SubkeysOnly {
+                continue;
+            }
+            let matches = entry.account.sid.eq_ignore_ascii_case(&lower)
+                || entry.account.name.as_deref().is_some_and(|n| n.to_lowercase() == lower);
+            if matches {
+                if entry.allow {
+                    allowed |= entry.rights;
+                } else {
+                    denied |= entry.rights;
+                }
+            }
+        }
+        Ok(allowed & !denied)
+    }
+}
+
+fn default_descriptor() -> Descriptor {
+    Descriptor {
+        owner: Some(Account::named("S-1-5-18", r"NT AUTHORITY\SYSTEM")),
+        group: Some(Account::named("S-1-5-18", r"NT AUTHORITY\SYSTEM")),
+        entries: vec![
+            Entry {
+                account: Account::named("S-1-5-18", r"NT AUTHORITY\SYSTEM"),
+                allow: true,
+                rights: KEY_ALL_ACCESS,
+                inherited: true,
+                applies: Applies::ThisKeyAndSubkeys,
+            },
+            Entry {
+                account: Account::named("S-1-5-32-545", r"BUILTIN\Users"),
+                allow: true,
+                rights: KEY_READ,
+                inherited: true,
+                applies: Applies::ThisKeyAndSubkeys,
+            },
+        ],
+        protected: false,
+        no_list: false,
+        unknown_entries: 0,
     }
 }
 

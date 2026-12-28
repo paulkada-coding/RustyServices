@@ -21,6 +21,8 @@ enum Call {
     Keys(KeyPath),
     Values(KeyPath, usize),
     Value(KeyPath, Name),
+    Security(KeyPath),
+    Effective(KeyPath, String),
 }
 
 #[derive(Default)]
@@ -97,6 +99,16 @@ impl RegistrySource for Fake {
         let mut state = self.world.lock().unwrap();
         state.calls.push(Call::IsForbidden);
         state.forbidden
+    }
+
+    fn security(&mut self, key: &KeyPath) -> Result<Descriptor, SourceError> {
+        self.record_and_wait(Call::Security(key.clone()));
+        Ok(Descriptor::default())
+    }
+
+    fn effective(&mut self, key: &KeyPath, account: &str) -> Result<u32, SourceError> {
+        self.record_and_wait(Call::Effective(key.clone(), account.to_owned()));
+        Ok(0x20019)
     }
 }
 
@@ -377,4 +389,27 @@ fn dropping_ends_the_thread_after_the_present_job() {
 
     assert_eq!(test.done.recv_timeout(PATIENCE), Err(RecvTimeoutError::Disconnected));
     assert_eq!(test.calls(), vec![Call::IsForbidden, Call::Keys(path("Running"))]);
+}
+
+#[test]
+fn security_and_effective_yield_to_clicks_and_replace_older_requests() {
+    let mut waiting = Waiting::default();
+    waiting.add(Ask::Arrows(vec![path("A1")]));
+    waiting.add(Ask::Effective(path("E1"), "old".into()));
+    waiting.add(Ask::Effective(path("E2"), "new".into()));
+    waiting.add(Ask::Security(path("S1")));
+    waiting.add(Ask::Security(path("S2")));
+    waiting.add(Ask::Content(path("Clicked")));
+
+    assert_eq!(waiting.next(), Some(Job::Content(path("Clicked"))));
+    assert_eq!(waiting.next(), Some(Job::Security(path("S2"))));
+    assert_eq!(waiting.next(), Some(Job::Effective(path("E2"), "new".into())));
+    assert_eq!(waiting.next(), Some(Job::Arrow(path("A1"))));
+    assert_eq!(waiting.next(), None);
+
+    let test = Test::start(State::default());
+    test.ask(Ask::Security(path("Sec")));
+    assert_eq!(test.next(), Answer::Security(path("Sec"), Ok(Descriptor::default())));
+    test.ask(Ask::Effective(path("Sec"), "Users".into()));
+    assert_eq!(test.next(), Answer::Effective(path("Sec"), "Users".into(), Ok(0x20019)));
 }

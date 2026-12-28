@@ -359,28 +359,27 @@ fn append_visible_limited(slice: &[u16], out: &mut String, remaining: &mut usize
     truncated
 }
 
-fn render_mode_toggle(as_bytes: bool, on_mode: ModeHandler) -> AnyElement {
+fn render_mode_toggle(as_bytes: bool, is_table: bool, on_mode: ModeHandler, cx: &App) -> AnyElement {
     let to_text = on_mode.clone();
     let to_bytes = on_mode;
+    let formatted_label = if is_table { words::VIEW_AS_TABLE } else { words::VIEW_AS_TEXT };
+    let text_btn = Button::new("reg-det-as-text")
+        .debug_selector(|| "reg-det-as-text".into())
+        .label(formatted_label)
+        .selected(!as_bytes)
+        .toggled(!as_bytes)
+        .on_click(move |_, window, cx| to_text(false, window, cx));
+    let bytes_btn = Button::new("reg-det-as-bytes")
+        .debug_selector(|| "reg-det-as-bytes".into())
+        .label(words::VIEW_AS_BYTES)
+        .selected(as_bytes)
+        .toggled(as_bytes)
+        .on_click(move |_, window, cx| to_bytes(true, window, cx));
     ButtonGroup::new("reg-det-mode")
         .xsmall()
         .outline()
-        .child(
-            Button::new("reg-det-as-text")
-                .debug_selector(|| "reg-det-as-text".into())
-                .label(words::VIEW_AS_TEXT)
-                .selected(!as_bytes)
-                .toggled(!as_bytes)
-                .on_click(move |_, window, cx| to_text(false, window, cx)),
-        )
-        .child(
-            Button::new("reg-det-as-bytes")
-                .debug_selector(|| "reg-det-as-bytes".into())
-                .label(words::VIEW_AS_BYTES)
-                .selected(as_bytes)
-                .toggled(as_bytes)
-                .on_click(move |_, window, cx| to_bytes(true, window, cx)),
-        )
+        .child(if !as_bytes { look::evident(text_btn, cx) } else { text_btn })
+        .child(if as_bytes { look::evident(bytes_btn, cx) } else { bytes_btn })
         .into_any_element()
 }
 
@@ -399,7 +398,7 @@ pub fn render(
 
     let body = model.map(|model| {
         let mode_toggle = (model.has_own_form && model.raw_bytes.is_some())
-            .then(|| render_mode_toggle(view.as_bytes, view.on_mode.clone()));
+            .then(|| render_mode_toggle(view.as_bytes, model.resources.is_some(), view.on_mode.clone(), cx));
         let width_bar =
             showing_bytes.then(|| bytes::render_width_selector(view.width, view.on_width.clone(), cx));
         let header_controls = (mode_toggle.is_some() || width_bar.is_some())

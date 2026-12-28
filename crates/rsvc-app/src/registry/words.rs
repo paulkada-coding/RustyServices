@@ -94,15 +94,22 @@ pub const FIND_WHAT_VALUE: &str = "Value name";
 pub const FIND_WHAT_DATA: &str = "Data";
 
 pub const EXPORT: &str = "Export…";
+pub const EXPORT_EVERYTHING: &str = "Everything…";
 pub const EXPORT_REG5: &str = "Registration file (.reg)";
 pub const EXPORT_REG4: &str = "Registration file for Windows 9x and NT 4 (.reg)";
 pub const EXPORT_TXT: &str = "Text (.txt)";
 pub const EXPORT_PREVIEW_TITLE: &str = "Export registry key";
+pub const EXPORT_EVERYTHING_TITLE: &str = "Export everything";
 pub const EXPORT_FIELD_KEY: &str = "Key";
+pub const EXPORT_FIELD_KEYS: &str = "Keys";
 pub const EXPORT_FIELD_FORMAT: &str = "Format";
 pub const EXPORT_WARNING: &str = concat!(
     "Every program you run can read the saved file, ",
     "and the exported keys may hold passwords or other secrets."
+);
+pub const EXPORT_EVERYTHING_WARNING: &str = concat!(
+    "Exports HKEY_LOCAL_MACHINE and HKEY_USERS into one file, as Registry Editor does. ",
+    "This can take several minutes and hundreds of megabytes."
 );
 pub const EXPORT_CHOOSE_FILE: &str = "Choose file…";
 pub const EXPORT_CANCEL: &str = "Cancel";
@@ -117,6 +124,7 @@ pub const EXPORT_STOPPED: &str = "Export stopped.";
 pub const EXPORT_ALREADY_RUNNING: &str = "An export is already running.";
 
 pub const VIEW_AS_TEXT: &str = "As text";
+pub const VIEW_AS_TABLE: &str = "As table";
 pub const VIEW_AS_BYTES: &str = "As bytes";
 pub const BYTES_WIDTH: &str = "Width";
 pub const BYTES_DUMP: &str = "Bytes";
@@ -129,6 +137,31 @@ pub const RES_COL_OPTION: &str = "Option";
 
 pub const FAVORITES: &str = "Favorites";
 pub const NO_FAVORITES: &str = "No favorites";
+
+pub const PERMISSIONS: &str = "Permissions…";
+pub const PERM_TITLE: &str = "Permissions";
+pub const PERM_CLOSE: &str = "Close";
+pub const PERM_OWNER: &str = "Owner";
+pub const PERM_NO_OWNER: &str = "No owner";
+pub const PERM_GROUP: &str = "Group";
+pub const PERM_INHERITANCE: &str = "Inheritance";
+pub const PERM_INHERITED_FROM_ABOVE: &str = "Inherited from above";
+pub const PERM_NOT_INHERITED: &str = "Not inherited from above";
+pub const PERM_NO_LIST: &str = "No permission list: everyone can do everything.";
+pub const PERM_EMPTY_LIST: &str = "Empty permission list: nobody has access.";
+pub const PERM_COL_WHO: &str = "Who";
+pub const PERM_COL_TYPE: &str = "Allow / Deny";
+pub const PERM_COL_WHAT: &str = "What";
+pub const PERM_COL_APPLIES: &str = "Applies to";
+pub const PERM_COL_INHERITED: &str = "Inherited";
+pub const PERM_ALLOW: &str = "Allow";
+pub const PERM_DENY: &str = "Deny";
+pub const PERM_YES: &str = "Yes";
+pub const PERM_NO: &str = "No";
+pub const PERM_EFFECTIVE: &str = "Effective access";
+pub const PERM_ACCOUNT_PLACEHOLDER: &str = r"Account name or SID (e.g. BUILTIN\Users)";
+pub const PERM_CHECK: &str = "Check";
+pub const PERM_AUDITING_NOTE: &str = "Auditing is shown by Windows only with administrator rights.";
 
 /// Visible name of a tree line: the root name or the leaf key name rendered safely.
 pub fn line_name(path: &KeyPath) -> String {
@@ -364,4 +397,13 @@ pub fn export_more(shown: usize, total: usize) -> String {
 /// Tail line below a decoded resource table capped at 200 rows.
 pub fn resources_more(hidden: usize) -> String {
     format!("and {} more: see the bytes", thousands(hidden))
+}
+
+/// Notice in Permissions when the DACL contains ACE types this app does not decode.
+pub fn perm_unknown_entries(count: u32) -> String {
+    if count == 1 {
+        "1 entry of a kind this app does not know is not shown.".to_owned()
+    } else {
+        format!("{} entries of a kind this app does not know are not shown.", thousands(count as usize))
+    }
 }

@@ -54,6 +54,10 @@ fn answer_from(source: &mut dyn RegistrySource, ask: Ask) -> Vec<Answer> {
         Ask::Arrows(keys) => {
             keys.into_iter().map(|key| Answer::Inside(key.clone(), source.key(&key))).collect()
         }
+        Ask::Security(key) => vec![Answer::Security(key.clone(), source.security(&key))],
+        Ask::Effective(key, account) => {
+            vec![Answer::Effective(key.clone(), account.clone(), source.effective(&key, &account))]
+        }
         Ask::Forget => Vec::new(),
     }
 }
@@ -289,6 +293,8 @@ fn resource_lists_kinds_8_9_10_decode_and_corrupted_falls_back_to_bytes(cx: &mut
     h.select_value("ResList", cx);
     let d8 = h.reg.read_with(cx, |reg, _| reg.details.clone().unwrap());
     assert!(d8.has_own_form);
+    assert_eq!(words::VIEW_AS_TABLE, "As table");
+    assert!(cx.debug_bounds("reg-det-as-text").is_some(), "As table toggle must be drawn for resources");
     let r8 = d8.resources.as_ref().expect("kind 8 decoded");
     assert_eq!(r8.sections.len(), 1);
     assert_eq!(r8.sections[0].rows.len(), 2);

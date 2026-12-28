@@ -61,6 +61,10 @@ fn answer_from(source: &mut dyn RegistrySource, ask: Ask) -> Vec<Answer> {
         Ask::Arrows(keys) => {
             keys.into_iter().map(|key| Answer::Inside(key.clone(), source.key(&key))).collect()
         }
+        Ask::Security(key) => vec![Answer::Security(key.clone(), source.security(&key))],
+        Ask::Effective(key, account) => {
+            vec![Answer::Effective(key.clone(), account.clone(), source.effective(&key, &account))]
+        }
         Ask::Forget => Vec::new(),
     }
 }

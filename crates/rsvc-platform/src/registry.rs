@@ -49,7 +49,7 @@ const RETRY_ATTEMPTS: usize = 4;
 pub struct WindowsRegistry;
 
 /// An open registry key handle returned by `RegOpenKeyExW`, closed automatically on drop.
-struct OwnedKey(HKEY);
+pub(crate) struct OwnedKey(pub(crate) HKEY);
 
 impl Drop for OwnedKey {
     fn drop(&mut self) {
@@ -263,6 +263,14 @@ impl RegistrySource for WindowsRegistry {
         }
         false
     }
+
+    fn security(&mut self, key: &KeyPath) -> Result<rsvc_core::registry::security::Descriptor, SourceError> {
+        crate::registry_security::read(key)
+    }
+
+    fn effective(&mut self, key: &KeyPath, account: &str) -> Result<u32, SourceError> {
+        crate::registry_security::effective(key, account)
+    }
 }
 
 /// Converts raw UTF-16 units to the PC's ANSI code page (`CP_ACP`), substituting the code page's default
@@ -448,7 +456,7 @@ fn open_key(key: &KeyPath, fallback: REG_SAM_FLAGS) -> Result<OwnedKey, SourceEr
     }
 }
 
-fn open_raw(
+pub(crate) fn open_raw(
     root: Root,
     subkey: &[u16],
     options: u32,
@@ -463,7 +471,7 @@ fn open_raw(
 }
 
 /// Joins subkey names with `\` and a terminating zero, never passing through UTF-8.
-fn wide_path(key: &KeyPath) -> Result<Vec<u16>, SourceError> {
+pub(crate) fn wide_path(key: &KeyPath) -> Result<Vec<u16>, SourceError> {
     if key.names.iter().any(Name::has_zero) {
         return Err(zero_name_error());
     }
@@ -599,7 +607,7 @@ fn hkcr_places(key: &KeyPath) -> Vec<KeyPath> {
     places
 }
 
-fn reg_error(error: WIN32_ERROR) -> SourceError {
+pub(crate) fn reg_error(error: WIN32_ERROR) -> SourceError {
     source_error(error.to_hresult().into())
 }
 

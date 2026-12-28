@@ -9,6 +9,7 @@ use rsvc_core::{
         find::{Query, Search, What},
         path::{KeyPath, Name, Root, cmp_names},
         resources::{decode_full_descriptor, decode_requirements_list, decode_resource_list},
+        security::Account,
         shown::visible,
         tree::Tree,
         value::Kind,
@@ -122,9 +123,10 @@ pub fn dump(text: &str) {
     }
 }
 
-/// Exports `key` to a new `file` in `.reg` v5 (default), `.reg` v4 (`"4"`), or text (`"text"`).
+/// Exports `key` (or `"all"` for `HKEY_LOCAL_MACHINE` and `HKEY_USERS`) to a new `file` in `.reg` v5
+/// (default), `.reg` v4 (`"4"`), or text (`"text"`).
 pub fn export(key: &str, file: &str, format: Option<&str>) {
-    let root = parse_key_or_exit(key);
+    let roots = parse_export_roots(key);
     let export_format = match format {
         None => Format::Reg5,
         Some("4") => Format::Reg4 { encode: &to_code_page },
@@ -147,7 +149,7 @@ pub fn export(key: &str, file: &str, format: Option<&str>) {
     };
     let mut reg = WindowsRegistry;
     let mut out = BufWriter::new(handle);
-    let mut exporter = Exporter::new(&root, export_format);
+    let mut exporter = Exporter::new(&roots, export_format);
     let start = Instant::now();
     let result = (|| -> io::Result<()> {
         while exporter.step(&mut reg, &mut out)? {}
@@ -219,6 +221,62 @@ pub fn resources(key: &str) {
         eprintln!("Failed to write output: {error}");
         std::process::exit(1);
     }
+}
+
+/// Prints the security descriptor of `key`: owner first, then one line per ACE
+/// (`account sid\tallow/deny\t0xrights\tapplies\tinherited`).
+pub fn security(key: &str) {
+    let root = parse_key_or_exit(key);
+    let mut reg = WindowsRegistry;
+    let stdout = io::stdout();
+    let mut out = BufWriter::new(stdout.lock());
+    let result = security_to(&mut reg, &root, &mut out).and_then(|()| out.flush());
+    if let Err(error) = result
+        && error.kind() != io::ErrorKind::BrokenPipe
+    {
+        eprintln!("Failed to read security descriptor: {error}");
+        std::process::exit(1);
+    }
+}
+
+fn parse_export_roots(text: &str) -> Vec<KeyPath> {
+    if text.eq_ignore_ascii_case("all") {
+        vec![KeyPath::root(Root::LocalMachine), KeyPath::root(Root::Users)]
+    } else {
+        vec![parse_key_or_exit(text)]
+    }
+}
+
+fn format_account(account: &Account) -> String {
+    match &account.name {
+        Some(name) => format!("{name} {}", account.sid),
+        None => account.sid.clone(),
+    }
+}
+
+fn security_to(source: &mut impl RegistrySource, key: &KeyPath, out: &mut impl Write) -> io::Result<()> {
+    let desc = source.security(key).map_err(|err| io::Error::other(format!("{err:?}")))?;
+    let owner = desc.owner.as_ref().map_or_else(|| "-".to_owned(), format_account);
+    writeln!(out, "owner\t{owner}")?;
+    if desc.no_list {
+        writeln!(out, "no_list\ttrue")?;
+        return Ok(());
+    }
+    for entry in &desc.entries {
+        writeln!(
+            out,
+            "{}\t{}\t0x{:08x}\t{}\t{}",
+            format_account(&entry.account),
+            if entry.allow { "allow" } else { "deny" },
+            entry.rights,
+            entry.applies.words(),
+            if entry.inherited { "inherited" } else { "direct" },
+        )?;
+    }
+    if desc.unknown_entries > 0 {
+        writeln!(out, "unknown\t{}", desc.unknown_entries)?;
+    }
+    Ok(())
 }
 
 fn parse_key_or_exit(text: &str) -> KeyPath {
@@ -588,5 +646,39 @@ mod tests {
         assert_eq!(summary.errors, 1);
         let text = String::from_utf8(res_out).unwrap();
         assert!(text.starts_with("HKEY_LOCAL_MACHINE\\Probe\tBadFull\tREG_FULL_RESOURCE_DESCRIPTOR\t3\t"));
+    }
+
+    #[test]
+    fn export_all_selects_hklm_and_hku_and_security_formats_owner_first() {
+        assert_eq!(
+            parse_export_roots("all"),
+            vec![KeyPath::root(Root::LocalMachine), KeyPath::root(Root::Users)]
+        );
+        let mut reg = Invented::example();
+        let sync = KeyPath::parse(r"HKLM\SOFTWARE\Example\Sync").unwrap();
+        let mut out = Vec::new();
+        security_to(&mut reg, &sync, &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], r"owner	NT AUTHORITY\SYSTEM S-1-5-18");
+        assert_eq!(
+            lines[1],
+            "NT AUTHORITY\\SYSTEM S-1-5-18\tallow\t0x000f003f\tThis key and subkeys\tinherited"
+        );
+        assert_eq!(lines[4], "S-1-5-21-1-2-3-999\tdeny\t0x000f003f\tThis key only\tdirect");
+        assert!(!text.contains("unknown\t"));
+
+        let extra = KeyPath::parse(r"HKLM\SOFTWARE\UnknownAces").unwrap();
+        reg.security(
+            &extra,
+            rsvc_core::registry::security::Descriptor {
+                unknown_entries: 3,
+                ..rsvc_core::registry::security::Descriptor::default()
+            },
+        );
+        let mut out2 = Vec::new();
+        security_to(&mut reg, &extra, &mut out2).unwrap();
+        let text2 = String::from_utf8(out2).unwrap();
+        assert_eq!(text2, "owner\t-\nunknown\t3\n");
     }
 }

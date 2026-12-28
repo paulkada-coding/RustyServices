@@ -11,6 +11,7 @@ use crate::registry::{
     walk::{Step, Walk},
 };
 use std::{
+    collections::VecDeque,
     fmt::Write as _,
     io::{self, Write},
 };
@@ -77,9 +78,11 @@ impl Exported {
     }
 }
 
-/// Writes a registry branch one key per [`step`](Self::step).
+/// Writes one or more registry branches into one output stream, one key per [`step`](Self::step), with a
+/// single header and one combined [`Exported`] report.
 pub struct Exporter<'a> {
-    walk: Walk,
+    walk: Option<Walk>,
+    remaining: VecDeque<KeyPath>,
     format: Format<'a>,
     header_written: bool,
     done: bool,
@@ -89,13 +92,17 @@ pub struct Exporter<'a> {
 }
 
 impl<'a> Exporter<'a> {
-    /// Prepares an export starting at `from` in `format`.
-    pub fn new(from: &KeyPath, format: Format<'a>) -> Self {
+    /// Prepares an export covering each branch in `roots` in order, in `format`.
+    pub fn new(roots: &[KeyPath], format: Format<'a>) -> Self {
+        let mut remaining: VecDeque<KeyPath> = roots.iter().cloned().collect();
+        let walk = remaining.pop_front().map(|first| Walk::new(&first));
+        let done = walk.is_none();
         Self {
-            walk: Walk::new(from),
+            walk,
+            remaining,
             format,
             header_written: false,
-            done: false,
+            done,
             report: Exported::default(),
             buf: Vec::new(),
         }
@@ -134,7 +141,23 @@ impl<'a> Exporter<'a> {
             write_header(&self.format, &mut self.buf);
         }
 
-        match self.walk.next(source) {
+        let next_step = loop {
+            let Some(walk) = &mut self.walk else {
+                break None;
+            };
+            if let Some(step) = walk.next(source) {
+                break Some(step);
+            }
+            match self.remaining.pop_front() {
+                Some(next_root) => self.walk = Some(Walk::new(&next_root)),
+                None => {
+                    self.walk = None;
+                    break None;
+                }
+            }
+        };
+
+        match next_step {
             None => {
                 self.done = true;
             }
@@ -175,7 +198,7 @@ impl<'a> Exporter<'a> {
         if !self.buf.is_empty() {
             out.write_all(&self.buf)?;
         }
-        if self.walk.is_done() {
+        if self.walk.as_ref().is_none_or(Walk::is_done) && self.remaining.is_empty() {
             self.done = true;
         }
         Ok(!self.done)

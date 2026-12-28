@@ -8,12 +8,20 @@ use gpui_kit::component::{
     ActiveTheme as _, WindowExt as _, button::Button, dialog::DialogFooter, label::Label, v_flex,
 };
 use gpui_kit::*;
-use rsvc_core::registry::{export::Exported, path::KeyPath};
+use rsvc_core::registry::{
+    export::Exported,
+    path::{KeyPath, Root},
+};
 use rsvc_engine::registry_long::{ExportFormat, Job};
 use std::{path::PathBuf, rc::Rc};
 
 /// All formats offered in the Export submenu.
 pub const FORMATS: [ExportFormat; 3] = [ExportFormat::Reg5, ExportFormat::Reg4, ExportFormat::Text];
+
+/// Starting roots exported by "Export everything…", matching Windows Registry Editor (`HKLM` + `HKU`).
+pub fn everything_roots() -> Vec<KeyPath> {
+    vec![KeyPath::root(Root::LocalMachine), KeyPath::root(Root::Users)]
+}
 
 /// Maximum stem length (in characters) for a proposed export file name.
 const MAX_STEM_CHARS: usize = 120;
@@ -24,7 +32,7 @@ const RESERVED_NAMES: [&str; 22] = [
 ];
 
 /// Invoked when the user confirms the export preview dialog and is ready to pick a file path.
-pub type ConfirmExport = Rc<dyn Fn(KeyPath, ExportFormat, &mut Window, &mut App)>;
+pub type ConfirmExport = Rc<dyn Fn(Vec<KeyPath>, ExportFormat, &mut Window, &mut App)>;
 
 /// An export job currently running on the long worker.
 #[derive(Clone, Debug)]
@@ -50,7 +58,13 @@ pub struct ExportState {
 
 impl ExportState {
     /// Starts tracking a new export and builds the corresponding `Job::Export`.
-    pub fn start(&mut self, from: KeyPath, format: ExportFormat, file: PathBuf, next_id: &mut u64) -> Job {
+    pub fn start(
+        &mut self,
+        from: Vec<KeyPath>,
+        format: ExportFormat,
+        file: PathBuf,
+        next_id: &mut u64,
+    ) -> Job {
         let id = alloc_id(next_id);
         self.running = Some(RunningExport { id, keys: 0 });
         self.outcome = None;
@@ -122,6 +136,14 @@ pub fn extension(format: ExportFormat) -> &'static str {
     }
 }
 
+/// Builds a proposed Windows-safe file name from the starting key(s) and `format`.
+pub fn safe_filename_for(keys: &[KeyPath], format: ExportFormat) -> String {
+    match keys {
+        [single] => safe_filename(single, format),
+        _ => format!("registry.{}", extension(format)),
+    }
+}
+
 /// Builds a proposed Windows-safe file name from the last segment of `key` and `format`.
 pub fn safe_filename(key: &KeyPath, format: ExportFormat) -> String {
     let raw = match key.name() {
@@ -161,17 +183,20 @@ pub fn default_directory() -> PathBuf {
 
 /// Opens the export preview dialog before asking Windows for a destination file.
 pub fn open_preview(
-    key: KeyPath,
+    keys: Vec<KeyPath>,
     format: ExportFormat,
     on_confirm: ConfirmExport,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let key_text: SharedString = words::visible_path(&key).into();
+    let is_everything = keys.len() > 1;
+    let title = if is_everything { words::EXPORT_EVERYTHING_TITLE } else { words::EXPORT_PREVIEW_TITLE };
+    let key_label = if is_everything { words::EXPORT_FIELD_KEYS } else { words::EXPORT_FIELD_KEY };
+    let key_text: SharedString = keys.iter().map(words::visible_path).collect::<Vec<_>>().join("\n").into();
     let format_text: SharedString = words::export_format(format).into();
     window.open_dialog(cx, move |dialog, _, cx| {
         let muted = cx.theme().muted_foreground;
-        let confirm_key = key.clone();
+        let confirm_keys = keys.clone();
         let on_confirm = on_confirm.clone();
         let footer = DialogFooter::new()
             .child(
@@ -184,10 +209,19 @@ pub fn open_preview(
                 look::evident(Button::new("export-confirm"), cx).label(words::EXPORT_CHOOSE_FILE).on_click(
                     move |_, window, cx| {
                         window.close_dialog(cx);
-                        on_confirm(confirm_key.clone(), format, window, cx);
+                        on_confirm(confirm_keys.clone(), format, window, cx);
                     },
                 ),
             ));
+
+        let everything_notice = is_everything.then(|| {
+            div().debug_selector(|| "reg-export-everything-notice".into()).child(look::notice(
+                "reg-export-everything-warning",
+                words::EXPORT_EVERYTHING_WARNING,
+                true,
+                cx,
+            ))
+        });
 
         let body = v_flex()
             .gap_3()
@@ -195,12 +229,7 @@ pub fn open_preview(
             .child(
                 v_flex()
                     .gap_0p5()
-                    .child(
-                        Label::new(words::EXPORT_FIELD_KEY)
-                            .id("reg-export-key-label")
-                            .text_xs()
-                            .text_color(muted),
-                    )
+                    .child(Label::new(key_label).id("reg-export-key-label").text_xs().text_color(muted))
                     .child(Label::new(key_text.clone()).id("reg-export-key-val").selectable(true)),
             )
             .child(
@@ -214,10 +243,11 @@ pub fn open_preview(
                     )
                     .child(Label::new(format_text.clone()).id("reg-export-fmt-val").selectable(true)),
             )
+            .children(everything_notice)
             .child(look::notice("reg-export-warning", words::EXPORT_WARNING, true, cx));
 
         dialog
-            .title(words::EXPORT_PREVIEW_TITLE)
+            .title(title)
             .w(px(500.))
             .bg(cx.theme().popover)
             // Pressing Enter by mistake does not start the export: only clicking the button does.

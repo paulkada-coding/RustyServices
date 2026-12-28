@@ -12,9 +12,10 @@
 //! Registry switches (all read-only):
 //! - `--registry`                                         measures key and value reads
 //! - `--registry <key>`                                   lossless dump of a branch
-//! - `--registry-export <key> <file> [4|text]`            exports a branch (refuses existing files)
+//! - `--registry-export <key|all> <file> [4|text]`        exports a branch or HKLM+HKU (refuses existing files)
 //! - `--registry-find <key> <text> [keys|names|data|all] [whole]`  searches a branch
 //! - `--registry-resources <key>`                         decodes hardware resource values (kinds 8, 9, 10)
+//! - `--registry-security <key>`                          prints owner and DACL entries of a key
 
 #![allow(unsafe_code)] // it exists to call Windows directly
 
@@ -136,6 +137,10 @@ fn main() -> windows::core::Result<()> {
             registry::resources(key);
             return Ok(());
         }
+        ["--registry-security", key] => {
+            registry::security(key);
+            return Ok(());
+        }
         _ => {}
     }
     if std::env::args().any(|argument| argument == "--entries") {
@@ -179,9 +184,10 @@ rsvc-probe [switch]
   --startup | --events                                     measure startup apps or event logs
   --registry                                               measure registry reads
   --registry <key>                                         lossless dump of a registry branch
-  --registry-export <key> <file> [4|text]                  export a branch (refuses existing files)
+  --registry-export <key|all> <file> [4|text]              export a branch or HKLM+HKU (refuses existing files)
   --registry-find <key> <text> [keys|names|data|all] [whole]
                                                            search a registry branch
-  --registry-resources <key>                               decode hardware resource values (8, 9, 10)"
+  --registry-resources <key>                               decode hardware resource values (8, 9, 10)
+  --registry-security <key>                                print owner and DACL entries of a key"
     );
 }
