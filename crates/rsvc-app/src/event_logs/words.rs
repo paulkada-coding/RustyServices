@@ -151,6 +151,24 @@ pub const FILTERED_XML: &str = "Filtered by a query in XML";
 pub const NO_EVENT_MATCHES: &str = "No event matches the filter.";
 pub const FILTERED_A11Y: &str = "filtered";
 
+pub const FIND: &str = "Find";
+pub const FIND_HINT: &str = "Find a text in the events, also in their sentences (Ctrl+F)";
+pub const FIND_TEXT: &str = "Find in the events…";
+pub const FIND_NEXT: &str = "Find next (F3)";
+pub const FIND_PREVIOUS: &str = "Find previous (Shift+F3)";
+pub const STOP: &str = "Stop";
+pub const STOP_FINDING: &str = "Stop looking (Esc)";
+pub const CLOSE_FIND: &str = "Close the search (Esc)";
+pub const FIND_WAITS: &str = "It starts when the log has been read…";
+pub const FINDING: &str = "Looking…";
+pub const FIND_STOPPED: &str = "Stopped.";
+pub const FROM_THE_TOP: &str = "Reached the end, went on from the top.";
+pub const FROM_THE_BOTTOM: &str = "Reached the top, went on from the end.";
+
+pub const REFRESH: &str = "Refresh (F5)";
+pub const OPEN_EVENT_VIEWER: &str = "Open Windows Event Viewer";
+pub const SHOW_NEW: &str = "Show";
+
 /// What is shown when there are no event lines in the table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EmptyState {
@@ -378,6 +396,42 @@ pub fn status_matching(read: usize, since: Option<LocalTime>) -> String {
         Some(since) => format!("{count} since {}", date(since)),
         None => count,
     }
+}
+
+pub fn finding(looked: usize, total: usize) -> String {
+    format!("Looked in {} of {} events…", number(looked as u64), number(total as u64))
+}
+
+/// `read`: only when the log has other events, which were not read.
+pub fn found_nowhere(unreadable: usize, read: Option<usize>) -> String {
+    let mut text = match read {
+        Some(read) => format!("Not found in the {} events read so far.", number(read as u64)),
+        None => "Not found.".into(),
+    };
+    if unreadable == 1 {
+        text.push_str(" 1 event could not be read.");
+    } else if unreadable > 1 {
+        text.push_str(&format!(" {} events could not be read.", number(unreadable as u64)));
+    }
+    text
+}
+
+pub fn find_failed(problem: &Problem) -> String {
+    format!("The search could not go on: {problem}")
+}
+
+pub fn new_events(count: usize, is_filtered: bool) -> String {
+    let (events, verb) = if count == 1 { ("event", "matches") } else { ("events", "match") };
+    let count = number(count as u64);
+    if is_filtered {
+        format!("{count} new {events} {verb} the filter.")
+    } else {
+        format!("{count} new {events}.")
+    }
+}
+
+pub fn not_watched(problem: &Problem) -> String {
+    format!("New events are only seen with F5: {problem}")
 }
 
 pub fn filter_dialog_title(log: &LogName) -> String {

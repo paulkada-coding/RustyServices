@@ -11,7 +11,8 @@ use rsvc_core::{
         format_task,
     },
     logs::{
-        Block, EventLine, Level, LogInfo, LogKind, LogName, LogSource, MoreFields, Sentence, clean_sentence,
+        Arrived, Block, EventLine, Level, LogInfo, LogKind, LogName, LogSource, MoreFields, Sentence,
+        Watching, clean_sentence,
     },
     source::{Problem, SourceError},
     text::fold,
@@ -20,6 +21,7 @@ use rsvc_core::{
 use rsvc_platform::{
     account, clock,
     event_lines::{self, Channel, RawEventRead, RawMore, RawSentence},
+    event_watch::Watch,
 };
 use std::{collections::HashMap, sync::Arc};
 
@@ -33,6 +35,7 @@ const MAX_INTERNED: usize = 5_000;
 pub struct WindowsLogs {
     open_log: Option<LogName>,
     channel: Option<Channel>,
+    is_direct: bool,
     /// Shared source names while a log is open.
     sources: HashMap<String, Arc<str>>,
     /// Cached SID -> account name lookups while a log is open.
@@ -162,25 +165,7 @@ impl LogSource for WindowsLogs {
         more: bool,
         query: Option<&Query>,
     ) -> Result<(), SourceError> {
-        let query_xml = match query {
-            None => None,
-            Some(Query::Fields(filter)) if filter.is_empty() => None,
-            Some(Query::Fields(filter)) => {
-                let xml = filter
-                    .to_xml_resolved(
-                        log,
-                        |local| EventTime { time: clock::local_to_utc(local.time), second: local.second },
-                        resolve_user_to_sid,
-                    )
-                    .map_err(|reason| SourceError::InvalidQuery(reason.into()))?;
-                Some(xml)
-            }
-            Some(Query::Xml(xml)) => {
-                xml::validate_query_xml(xml, log)
-                    .map_err(|error| SourceError::InvalidQuery(error.to_string().into()))?;
-                Some(xml.clone())
-            }
-        };
+        let query_xml = query_xml(log, query)?;
         // Open before replacing `self.channel` so a refused filter never drops the open log.
         let channel = Channel::open(&log.0, kind, more, query_xml.as_deref())?;
         self.sources.clear();
@@ -188,6 +173,7 @@ impl LogSource for WindowsLogs {
         self.texts.clear();
         self.channel = Some(channel);
         self.open_log = Some(log.clone());
+        self.is_direct = kind.is_direct();
         Ok(())
     }
 
@@ -275,6 +261,50 @@ impl LogSource for WindowsLogs {
         Ok(mapped)
     }
 
+    fn texts(&mut self, numbers: &[u64]) -> Result<Vec<Option<String>>, SourceError> {
+        let is_direct = self.is_direct;
+        let channel = self.channel.as_mut().ok_or_else(not_open)?;
+        // In the order of the log Windows goes through it once, instead of once for each event.
+        let mut in_order = numbers.to_vec();
+        in_order.sort_unstable_by(|a, b| if is_direct { a.cmp(b) } else { b.cmp(a) });
+        let mut texts = HashMap::with_capacity(numbers.len());
+        let mut without = Vec::new();
+        for (number, sentence) in channel.sentences(&in_order)? {
+            match sentence {
+                RawSentence::Text(text) => {
+                    drop(texts.insert(number, clean_multiline(&text, MAX_VALUE_CHARS)))
+                }
+                RawSentence::Missing(_) => without.push(number),
+                RawSentence::Gone => drop(texts.insert(number, String::new())),
+            }
+        }
+        for (number, read) in self.events(&without)? {
+            match read {
+                EventRead::Ready(event) => {
+                    let values: Vec<_> = event.values.into_iter().map(|value| value.value).collect();
+                    texts.insert(number, values.join(" "));
+                }
+                EventRead::Gone => drop(texts.insert(number, String::new())),
+                EventRead::Failed(_) => {}
+            }
+        }
+        Ok(numbers.iter().map(|number| texts.get(number).cloned()).collect())
+    }
+
+    fn watch(
+        &mut self,
+        log: &LogName,
+        kind: LogKind,
+        query: Option<&Query>,
+        arrived: Arrived,
+    ) -> Result<Option<Watching>, SourceError> {
+        if kind.is_direct() {
+            return Ok(None);
+        }
+        let watch = Watch::start(&log.0, query_xml(log, query)?.as_deref(), arrived)?;
+        Ok(Some(Box::new(watch)))
+    }
+
     fn publishers(&mut self) -> Result<Vec<Arc<str>>, SourceError> {
         let mut names: Vec<String> = event_lines::publishers()?
             .into_iter()
@@ -314,6 +344,29 @@ impl LogSource for WindowsLogs {
         keywords.sort_by(|a, b| fold(&a.name).cmp(&fold(&b.name)).then_with(|| a.mask.cmp(&b.mask)));
         Ok(SourceDetails { tasks, keywords })
     }
+}
+
+/// What Windows wants for a filter. `None`: every event.
+fn query_xml(log: &LogName, query: Option<&Query>) -> Result<Option<String>, SourceError> {
+    Ok(match query {
+        None => None,
+        Some(Query::Fields(filter)) if filter.is_empty() => None,
+        Some(Query::Fields(filter)) => {
+            let xml = filter
+                .to_xml_resolved(
+                    log,
+                    |local| EventTime { time: clock::local_to_utc(local.time), second: local.second },
+                    resolve_user_to_sid,
+                )
+                .map_err(|reason| SourceError::InvalidQuery(reason.into()))?;
+            Some(xml)
+        }
+        Some(Query::Xml(xml)) => {
+            xml::validate_query_xml(xml, log)
+                .map_err(|error| SourceError::InvalidQuery(error.to_string().into()))?;
+            Some(xml.clone())
+        }
+    })
 }
 
 fn resolve_user_to_sid(user: &str) -> Result<String, String> {

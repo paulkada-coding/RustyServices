@@ -988,7 +988,7 @@ fn render_values<'a>(
 
 /// Renders the system properties of `event` into `buffer`. Extra properties are read only when `want_more` is
 /// true.
-fn render_system(
+pub(crate) fn render_system(
     context: EVT_HANDLE,
     event: &Event,
     buffer: &mut Vec<u64>,

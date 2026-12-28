@@ -28,17 +28,17 @@ use std::{
     time::Duration,
 };
 
-struct Test {
-    window: Entity<MainWindow>,
-    logs: Entity<EventLogs>,
-    updates: async_channel::Sender<LogUpdate>,
-    log_requests: Rc<RefCell<Vec<LogRequest>>>,
-    engine_requests: Rc<RefCell<Vec<Request>>>,
-    opened_pages: mpsc::Receiver<Page>,
-    saved_columns: Arc<Mutex<Vec<String>>>,
+pub(super) struct Test {
+    pub(super) window: Entity<MainWindow>,
+    pub(super) logs: Entity<EventLogs>,
+    pub(super) updates: async_channel::Sender<LogUpdate>,
+    pub(super) log_requests: Rc<RefCell<Vec<LogRequest>>>,
+    pub(super) engine_requests: Rc<RefCell<Vec<Request>>>,
+    pub(super) opened_pages: mpsc::Receiver<Page>,
+    pub(super) saved_columns: Arc<Mutex<Vec<String>>>,
 }
 
-fn open(cx: &mut TestAppContext) -> (Test, &mut VisualTestContext) {
+pub(super) fn open(cx: &mut TestAppContext) -> (Test, &mut VisualTestContext) {
     open_with_columns(None, cx)
 }
 
@@ -105,17 +105,17 @@ fn open_with_columns(
     (Test { window, logs, updates, log_requests, engine_requests, opened_pages, saved_columns }, cx)
 }
 
-fn draw(cx: &mut VisualTestContext) {
+pub(super) fn draw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.run_until_parked();
 }
 
-fn log_name(name: &str) -> LogName {
+pub(super) fn log_name(name: &str) -> LogName {
     LogName(name.into())
 }
 
-fn event_line(number: u64) -> EventLine {
+pub(super) fn event_line(number: u64) -> EventLine {
     EventLine {
         number,
         time: LocalTime { year: 2026, month: 12, day: 26, hour: 12, minute: 38 },
@@ -170,7 +170,7 @@ fn full_event(number: u64) -> FullEvent {
     }
 }
 
-fn click(selector: &'static str, cx: &mut VisualTestContext) {
+pub(super) fn click(selector: &'static str, cx: &mut VisualTestContext) {
     let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("missing selector {selector}")).center();
     cx.simulate_click(at, Modifiers::default());
     draw(cx);
@@ -181,7 +181,7 @@ fn clipboard(cx: &mut VisualTestContext) -> Option<String> {
 }
 
 impl Test {
-    fn open_system(&self, numbers: &[u64], cx: &mut VisualTestContext) -> u64 {
+    pub(super) fn open_system(&self, numbers: &[u64], cx: &mut VisualTestContext) -> u64 {
         cx.simulate_keystrokes("ctrl-4");
         draw(cx);
         self.send(LogUpdate::Names(Ok(vec![log_name("System")])), cx);
@@ -193,17 +193,17 @@ impl Test {
         opened
     }
 
-    fn focus_table(&self, cx: &mut VisualTestContext) {
+    pub(super) fn focus_table(&self, cx: &mut VisualTestContext) {
         self.logs.update_in(cx, |logs, window, cx| logs.focus(window, cx));
         draw(cx);
     }
 
-    fn send(&self, update: LogUpdate, cx: &mut VisualTestContext) {
+    pub(super) fn send(&self, update: LogUpdate, cx: &mut VisualTestContext) {
         self.updates.try_send(update).unwrap();
         draw(cx);
     }
 
-    fn select_log(&self, name: &str, cx: &mut VisualTestContext) {
+    pub(super) fn select_log(&self, name: &str, cx: &mut VisualTestContext) {
         let id = tree::leaf_item_id(&log_name(name));
         self.logs.update(cx, |logs, cx| {
             logs.tree_state().update(cx, |tree, cx| {
@@ -214,25 +214,25 @@ impl Test {
         draw(cx);
     }
 
-    fn opened_id(&self, cx: &mut VisualTestContext) -> u64 {
+    pub(super) fn opened_id(&self, cx: &mut VisualTestContext) -> u64 {
         self.logs.read_with(cx, |logs, _| logs.opened_id())
     }
 
-    fn rows_count(&self, cx: &mut VisualTestContext) -> usize {
+    pub(super) fn rows_count(&self, cx: &mut VisualTestContext) -> usize {
         self.logs.read_with(cx, |logs, cx| logs.table_state().read(cx).delegate().rows_count(cx))
     }
 
-    fn empty_state(&self, cx: &mut VisualTestContext) -> words::EmptyState {
+    pub(super) fn empty_state(&self, cx: &mut VisualTestContext) -> words::EmptyState {
         self.logs.read_with(cx, |logs, cx| logs.table_state().read(cx).delegate().empty().clone())
     }
 
-    fn cell_label(&self, row: usize, col: usize, cx: &mut VisualTestContext) -> String {
+    pub(super) fn cell_label(&self, row: usize, col: usize, cx: &mut VisualTestContext) -> String {
         self.logs.read_with(cx, |logs, cx| {
             logs.table_state().read(cx).delegate().cell_label(row, col, cx).unwrap().to_string()
         })
     }
 
-    fn tree_labels(&self, cx: &mut VisualTestContext) -> Vec<String> {
+    pub(super) fn tree_labels(&self, cx: &mut VisualTestContext) -> Vec<String> {
         self.logs.read_with(cx, |logs, cx| {
             let tree = logs.tree_state().read(cx);
             let mut out = Vec::new();

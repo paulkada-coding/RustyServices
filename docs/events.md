@@ -221,6 +221,12 @@ comparisons. They are levels, ID with ranges and exclusions, one source and more
 50 of them events were found, also with a minute of last May, in summer time; in the other 30 neither finds any. A question written as XML was tried by hand, on one log. The slowest filter takes 0.5 s, on 26,378 events. The names of the 1,178 sources take 16 ms, and the tasks and keywords of
 one at most 0.1 s: the 10.8 s above were for all of them, which the filter never needs.
 
+"Find" on the same five logs (`rsvc-probe --logs find <log> <text>`), 2026-12-28, against the lines and messages of `Get-WinEvent`: the same events in all the 8 searches, 6 of which
+found something, up to 1,588 events. Looking in every event of a log takes 0.2 to 0.3 s for the small ones, about 2 s for `Application` (4,780), 5 to 7 s for `System` (13,460) and 8 s for Store (26,402).
+
+New events (`rsvc-probe --logs watch`), the same day: Windows accepts to say them for all the 355 logs that are on and can be read, except one that is of the analytic kind. Starting and
+stopping takes at most 4 ms. In 20 s four events arrived, in three logs. In the window, two events of `System` were announced, and both were really there.
+
 What a normal user, without administrator rights, can do according to the permissions of each log and to the reads done:
 
 | Log | On | Read | Write |
@@ -269,8 +275,15 @@ service or a task stays only there. The details keep what they have, plus "Show 
   - A user written by name becomes a SID before Windows gets the question. In the XML only the SID works, and the app says so.
   - Each log keeps its filter until the app closes. It is always written above the list, and marked in the tree. If it cannot be used the whole log is shown, with the reason.
   - In the XML only the open log can be named, until there are the views.
-- **Find** looks for a text in the sentences too. It takes long on a large log, so it shows how far it is and can be stopped.
-- New events do not move the list under the pointer: a line says how many there are, and shows them when pressed, as Windows does.
+- **Find** looks for a text in the columns that are shown and in the whole sentences; in the values, for the events without a sentence. `Ctrl+F` opens it, `Enter` or `F3` goes
+  to the next, with `Shift` to the previous. Case, accents and spaces do not matter.
+  - It starts from the chosen event, follows the order of the list, also in the closed groups, and goes on from the other end, saying so.
+  - On a large log it takes seconds: it shows how far it is, and `Esc` or "Stop" stops it. While the log is being read it waits for the end.
+  - "Not found" says how many events were read, if they are not all, and how many could not be read.
+- **New events** do not move the list under the pointer: a line says how many there are, and shows them when pressed, as Windows does. With a filter only those that match count.
+  - It is Windows that says it: the app never asks at intervals. It can be a few seconds late. If Windows does not do it for a log, the status bar says so, and there is `F5`.
+  - Analytic and debug logs cannot be followed in this way: Windows does not allow it.
+- **Refresh** (`F5`) reads again the list of the logs and the open one. The chosen event, the filter and the closed groups stay.
 - A log that needs the permission has the button "Show with administrator rights". The app never asks by itself.
 - "Hide Windows" does not act here: almost everything is of Windows.
 - "Open Event Viewer" goes among the buttons above the events too, as the tool of Windows does in the other tabs.

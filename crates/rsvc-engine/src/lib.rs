@@ -22,7 +22,7 @@ mod router;
 mod tests;
 pub mod updates;
 
-pub use logs::{LogReader, LogRequest, LogUpdate, Reading};
+pub use logs::{Finding, LogReader, LogRequest, LogUpdate, Reading};
 pub use router::Router;
 
 use plan::{

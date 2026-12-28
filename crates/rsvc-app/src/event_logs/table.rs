@@ -292,6 +292,28 @@ impl EventTable {
         changed
     }
 
+    /// The order of every event, also of those in closed groups. `None`: that of the lines.
+    pub fn order(&self) -> Option<Vec<u32>> {
+        self.arranged.as_ref().map(|arranged| arranged.order.clone())
+    }
+
+    pub fn is_arranged(&self) -> bool {
+        self.arranged.is_some()
+    }
+
+    /// The row of an event, after opening its group if it was closed.
+    pub fn reveal_event(&mut self, number: u64) -> Option<usize> {
+        if self.is_event_hidden(number) {
+            let arranged = self.arranged.as_ref()?;
+            let is_it = |ix: &u32| self.lines.get(*ix as usize).is_some_and(|line| line.number == number);
+            let at = arranged.order.iter().position(is_it)? as u32;
+            let group = arranged.headings.iter().find(|h| (h.start..h.start + h.count).contains(&at))?;
+            let key = group.key.clone();
+            self.set_group_open(&key, true);
+        }
+        self.row_of_event(number)
+    }
+
     pub fn parent_heading_of(&self, row_ix: usize) -> Option<usize> {
         let end = row_ix.min(self.row_count());
         (0..end).rev().find(|&ix| self.heading_at(ix).is_some())

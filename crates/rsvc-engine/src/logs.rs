@@ -3,9 +3,10 @@
 
 use rsvc_core::{
     event_filter::{Query, SourceDetails},
+    event_find::Wanted,
     log_event::EventRead,
-    logs::{EventLine, LogInfo, LogKind, LogName, LogSource, Sentence},
-    source::SourceError,
+    logs::{Arrived, EventLine, LogInfo, LogKind, LogName, LogSource, Sentence, Watching},
+    source::{Problem, SourceError},
 };
 use std::{
     collections::VecDeque,
@@ -24,14 +25,34 @@ const COPY_GROUP: usize = 50;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LogRequest {
     List,
-    Open { opened: u64, log: LogName, kind: LogKind, more: bool, query: Option<Arc<Query>> },
+    Open {
+        opened: u64,
+        log: LogName,
+        kind: LogKind,
+        more: bool,
+        query: Option<Arc<Query>>,
+    },
     Close,
     Pause,
     More,
     Sentences(Vec<u64>),
-    Event { number: u64 },
-    Copy { number_of_copy: u64, numbers: Vec<u64> },
+    Event {
+        number: u64,
+    },
+    Copy {
+        number_of_copy: u64,
+        numbers: Vec<u64>,
+    },
     CancelCopy,
+    /// Looks for a text in the events with these numbers, until the first that has it. Replaces the one before.
+    Find {
+        find: u64,
+        wanted: Wanted,
+        numbers: Vec<u64>,
+    },
+    CancelFind,
+    /// Reads again what is known of one log.
+    Info(LogName),
     Publishers,
     PublisherDetails(Arc<str>),
 }
@@ -62,6 +83,25 @@ pub enum LogUpdate {
         events: Vec<(u64, EventRead)>,
         is_end: bool,
     },
+    Find {
+        opened: u64,
+        find: u64,
+        /// How many events were looked at so far, with the one found.
+        looked: usize,
+        /// How many of them could not be read.
+        unreadable: usize,
+        state: Finding,
+    },
+    /// How many events Windows wrote in the open log since it was read.
+    NewEvents {
+        opened: u64,
+        count: usize,
+    },
+    /// Windows does not say when there are new events in the open log.
+    NotWatched {
+        opened: u64,
+        problem: Problem,
+    },
     Publishers(Result<Vec<Arc<str>>, SourceError>),
     PublisherDetails {
         source: Arc<str>,
@@ -80,8 +120,18 @@ pub enum Reading {
     Failed(SourceError),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Finding {
+    Going,
+    Found(u64),
+    /// No event of those asked has the text.
+    Nowhere,
+    Failed(Problem),
+}
+
 enum Message {
     Request(LogRequest),
+    Arrived { opened: u64, numbers: Result<Vec<u64>, SourceError> },
     Stop,
 }
 
@@ -97,7 +147,8 @@ impl LogReader {
         publish: impl FnMut(LogUpdate) + Send + 'static,
     ) -> Self {
         let (messages, inbox) = channel();
-        crate::spawn("event-logs", move || run(source, publish, inbox));
+        let sender = messages.clone();
+        crate::spawn("event-logs", move || run(source, publish, inbox, sender));
         Self { messages }
     }
 
@@ -117,19 +168,22 @@ fn run(
     source: Box<dyn FnOnce() -> Box<dyn LogSource> + Send>,
     mut publish: impl FnMut(LogUpdate),
     inbox: Receiver<Message>,
+    sender: Sender<Message>,
 ) {
     let mut source = source();
-    let mut schedule = Schedule::default();
+    let mut schedule = Schedule { sender: Some(sender), ..Schedule::default() };
     loop {
         if !schedule.has_work() {
             match inbox.recv() {
                 Ok(Message::Request(request)) => schedule.receive(request),
+                Ok(Message::Arrived { opened, numbers }) => schedule.arrived(opened, numbers),
                 Ok(Message::Stop) | Err(_) => return,
             }
         }
         while let Ok(message) = inbox.try_recv() {
             match message {
                 Message::Request(request) => schedule.receive(request),
+                Message::Arrived { opened, numbers } => schedule.arrived(opened, numbers),
                 Message::Stop => return,
             }
         }
@@ -152,6 +206,66 @@ struct OpenLog {
     read: usize,
     limit: usize,
     state: OpenState,
+    news: News,
+    /// Dropped with the log: Windows no longer says anything about it.
+    _watching: Option<Watching>,
+}
+
+/// What was written in the open log since it is open.
+#[derive(Default)]
+struct News {
+    /// Before the first lines are read, those that arrive can be among them.
+    early: Vec<u64>,
+    is_read: bool,
+    count: usize,
+    /// Why Windows does not say it, not told yet.
+    problem: Option<Problem>,
+    is_to_tell: bool,
+}
+
+impl News {
+    fn arrived(&mut self, numbers: Result<Vec<u64>, SourceError>) {
+        match numbers {
+            Ok(numbers) if self.is_read => {
+                self.count += numbers.len();
+                self.is_to_tell |= !numbers.is_empty();
+            }
+            Ok(mut numbers) => self.early.append(&mut numbers),
+            Err(error) => self.problem = Some(error.into()),
+        }
+    }
+
+    /// The newest events are in the first lines. After them everything is new, also with lower numbers: a cleared
+    /// log starts counting again.
+    fn first_lines(&mut self, lines: &[EventLine]) {
+        if self.is_read {
+            return;
+        }
+        self.is_read = true;
+        let newest = lines.iter().map(|line| line.number).max();
+        let mut early = std::mem::take(&mut self.early);
+        early.retain(|number| newest.is_none_or(|newest| *number > newest));
+        self.arrived(Ok(early));
+    }
+
+    fn has_something(&self) -> bool {
+        self.is_to_tell || self.problem.is_some()
+    }
+
+    fn tell(&mut self, opened: u64) -> Option<LogUpdate> {
+        if let Some(problem) = self.problem.take() {
+            return Some(LogUpdate::NotWatched { opened, problem });
+        }
+        std::mem::take(&mut self.is_to_tell).then_some(LogUpdate::NewEvents { opened, count: self.count })
+    }
+}
+
+struct PendingFind {
+    find: u64,
+    wanted: Wanted,
+    remaining: VecDeque<u64>,
+    looked: usize,
+    unreadable: usize,
 }
 
 struct PendingCopy {
@@ -169,6 +283,8 @@ struct PendingOpen {
 
 /// Pure scheduling of the log reader, without threads.
 struct Schedule {
+    /// How the events that arrive come back here.
+    sender: Option<Sender<Message>>,
     first_block: usize,
     block: usize,
     limit_step: usize,
@@ -183,6 +299,7 @@ struct Schedule {
     pending_event: Option<u64>,
     pending_sentences: Option<Vec<u64>>,
     pending_copy: Option<PendingCopy>,
+    pending_find: Option<PendingFind>,
     pending_publishers: bool,
     pending_publisher_details: Option<Arc<str>>,
 }
@@ -190,6 +307,7 @@ struct Schedule {
 impl Default for Schedule {
     fn default() -> Self {
         Self {
+            sender: None,
             first_block: FIRST_BLOCK,
             block: BLOCK,
             limit_step: LIMIT,
@@ -204,6 +322,7 @@ impl Default for Schedule {
             pending_event: None,
             pending_sentences: None,
             pending_copy: None,
+            pending_find: None,
             pending_publishers: false,
             pending_publisher_details: None,
         }
@@ -218,7 +337,9 @@ impl Schedule {
             || (self.open.is_some()
                 && (self.pending_event.is_some()
                     || self.pending_sentences.is_some()
-                    || self.pending_copy.is_some()))
+                    || self.pending_copy.is_some()
+                    || self.pending_find.is_some()))
+            || self.open.as_ref().is_some_and(|open| open.news.has_something())
             || self.pending_publishers
             || self.pending_publisher_details.is_some()
             || self.open.as_ref().is_some_and(|open| open.state == OpenState::Reading)
@@ -239,6 +360,7 @@ impl Schedule {
                 self.pending_event = None;
                 self.pending_sentences = None;
                 self.pending_copy = None;
+                self.pending_find = None;
             }
             LogRequest::Close => {
                 self.pending_open = None;
@@ -248,6 +370,7 @@ impl Schedule {
                 self.pending_event = None;
                 self.pending_sentences = None;
                 self.pending_copy = None;
+                self.pending_find = None;
             }
             LogRequest::Pause => {
                 if self.pending_open.is_some() {
@@ -297,6 +420,20 @@ impl Schedule {
             LogRequest::CancelCopy => {
                 self.pending_copy = None;
             }
+            LogRequest::Find { find, wanted, numbers } => {
+                if self.open.is_none() && self.pending_open.is_none() {
+                    return;
+                }
+                let remaining = numbers.into();
+                self.pending_find = Some(PendingFind { find, wanted, remaining, looked: 0, unreadable: 0 });
+            }
+            LogRequest::CancelFind => {
+                self.pending_find = None;
+            }
+            LogRequest::Info(log) => {
+                self.pending_infos.retain(|name| *name != log);
+                self.pending_infos.push_front(log);
+            }
             LogRequest::Publishers => {
                 self.pending_publishers = true;
             }
@@ -306,8 +443,55 @@ impl Schedule {
         }
     }
 
+    /// The late ones of a log that is no longer open are dropped.
+    fn arrived(&mut self, opened: u64, numbers: Result<Vec<u64>, SourceError>) {
+        if let Some(open) = self.open.as_mut().filter(|open| open.opened == opened) {
+            open.news.arrived(numbers);
+        }
+    }
+
+    fn announce(&self, opened: u64) -> Arrived {
+        let sender = self.sender.clone();
+        Box::new(move |numbers| {
+            if let Some(sender) = &sender {
+                // It fails only when the reader is closing.
+                let _ = sender.send(Message::Arrived { opened, numbers });
+            }
+        })
+    }
+
+    /// Looks in the next group of events, so that the rest is never kept waiting for long.
+    fn find_step(&mut self, source: &mut dyn LogSource) -> Option<LogUpdate> {
+        let opened = self.open.as_ref()?.opened;
+        let mut pending = self.pending_find.take()?;
+        let count = self.copy_group.min(pending.remaining.len());
+        let group: Vec<u64> = pending.remaining.drain(..count).collect();
+        let mut state = if pending.remaining.is_empty() { Finding::Nowhere } else { Finding::Going };
+        match source.texts(&group) {
+            Ok(texts) => {
+                for (number, text) in group.into_iter().zip(texts) {
+                    pending.looked += 1;
+                    match text {
+                        Some(text) if pending.wanted.is_in(&text) => {
+                            state = Finding::Found(number);
+                            break;
+                        }
+                        Some(_) => {}
+                        None => pending.unreadable += 1,
+                    }
+                }
+            }
+            Err(error) => state = Finding::Failed(error.into()),
+        }
+        let PendingFind { find, looked, unreadable, .. } = pending;
+        if state == Finding::Going {
+            self.pending_find = Some(pending);
+        }
+        Some(LogUpdate::Find { opened, find, looked, unreadable, state })
+    }
+
     /// Runs the single highest-priority piece of work: names, open, full event, sentences, copy batch,
-    /// filter source lists, next block of lines, infos.
+    /// filter source lists, new events, next block of lines, a group of events to look in, infos.
     fn step(&mut self, source: &mut dyn LogSource) -> Option<LogUpdate> {
         if self.list_wanted {
             self.list_wanted = false;
@@ -320,15 +504,29 @@ impl Schedule {
 
         if let Some(PendingOpen { opened, log, kind, more, query }) = self.pending_open.take() {
             let start_paused = std::mem::take(&mut self.pending_open_paused);
+            // Before the first line is read, or the events in between would be lost.
+            let watched = source.watch(&log, kind, query.as_deref(), self.announce(opened));
             return match source.open_query(&log, kind, more, query.as_deref()) {
                 Ok(()) => {
+                    let mut news = News::default();
+                    let watching = watched.unwrap_or_else(|error| {
+                        news.arrived(Err(error));
+                        None
+                    });
                     let state = if start_paused {
                         self.notify_paused = true;
                         OpenState::UserPaused
                     } else {
                         OpenState::Reading
                     };
-                    self.open = Some(OpenLog { opened, read: 0, limit: self.limit_step, state });
+                    self.open = Some(OpenLog {
+                        opened,
+                        read: 0,
+                        limit: self.limit_step,
+                        state,
+                        news,
+                        _watching: watching,
+                    });
                     None
                 }
                 Err(error) => {
@@ -337,6 +535,7 @@ impl Schedule {
                     self.pending_event = None;
                     self.pending_sentences = None;
                     self.pending_copy = None;
+                    self.pending_find = None;
                     Some(LogUpdate::Lines {
                         opened,
                         lines: Vec::new(),
@@ -361,7 +560,7 @@ impl Schedule {
             let sentences = match source.sentences(&numbers) {
                 Ok(sentences) => sentences,
                 Err(error) => {
-                    let problem: rsvc_core::source::Problem = error.into();
+                    let problem: Problem = error.into();
                     numbers.into_iter().map(|n| (n, Sentence::Missing(problem.clone()))).collect()
                 }
             };
@@ -388,7 +587,7 @@ impl Schedule {
                 match source.events(&batch) {
                     Ok(events) => events,
                     Err(error) => {
-                        let problem: rsvc_core::source::Problem = error.into();
+                        let problem: Problem = error.into();
                         batch.into_iter().map(|n| (n, EventRead::Failed(problem.clone()))).collect()
                     }
                 }
@@ -418,6 +617,12 @@ impl Schedule {
             }
         }
 
+        if let Some(open) = &mut self.open
+            && let Some(update) = open.news.tell(open.opened)
+        {
+            return Some(update);
+        }
+
         if let Some(open) = self.open.as_mut().filter(|open| open.state == OpenState::Reading) {
             let wanted = if open.read == 0 { self.first_block } else { self.block };
             let remaining = open.limit.saturating_sub(open.read);
@@ -435,6 +640,7 @@ impl Schedule {
                 Ok(block) => {
                     let taken = block.lines.len() + block.unreadable;
                     open.read += taken;
+                    open.news.first_lines(&block.lines);
                     let state = if block.is_end || taken < count {
                         open.state = OpenState::Done;
                         Reading::Ended
@@ -463,6 +669,10 @@ impl Schedule {
             };
         }
 
+        if let Some(update) = self.find_step(source) {
+            return Some(update);
+        }
+
         if !self.pending_infos.is_empty() {
             let count = self.info_group.min(self.pending_infos.len());
             let mut group = Vec::with_capacity(count);
@@ -487,7 +697,6 @@ mod tests {
         log_event::{EventTime, Field, FullEvent},
         logs::{Block, Level},
         model::Loadable,
-        source::Problem,
         time::LocalTime,
     };
     use std::sync::Mutex;
@@ -499,6 +708,17 @@ mod tests {
         fail_open: Option<SourceError>,
         fail_next_at: Option<usize>,
         calls: Vec<String>,
+        /// What each event says, beyond "Event" and its number. `None`: it cannot be read.
+        texts: Vec<(u64, Option<&'static str>)>,
+        fail_texts: bool,
+        /// Each log watched, whether with a filter, and after how many of `calls`.
+        watches: Vec<(String, bool, usize)>,
+        /// Given to who watches as soon as it starts.
+        arrive_at_once: Vec<u64>,
+        fail_watch: Option<SourceError>,
+        arrived: Option<Arrived>,
+        /// How many logs are watched now.
+        watched: Arc<()>,
     }
 
     impl FakeLogs {
@@ -510,6 +730,13 @@ mod tests {
                 fail_open: None,
                 fail_next_at: None,
                 calls: Vec::new(),
+                texts: Vec::new(),
+                fail_texts: false,
+                watches: Vec::new(),
+                arrive_at_once: Vec::new(),
+                fail_watch: None,
+                arrived: None,
+                watched: Arc::new(()),
             }
         }
     }
@@ -614,6 +841,36 @@ mod tests {
         fn sentences(&mut self, numbers: &[u64]) -> Result<Vec<(u64, Sentence)>, SourceError> {
             self.calls.push(format!("sentences:{numbers:?}"));
             Ok(numbers.iter().map(|&n| (n, Sentence::Text(format!("Event {n}").into()))).collect())
+        }
+
+        fn texts(&mut self, numbers: &[u64]) -> Result<Vec<Option<String>>, SourceError> {
+            self.calls.push(format!("texts:{numbers:?}"));
+            if self.fail_texts {
+                return Err(SourceError::Failed(Problem { code: 1722, message: "Lost.".into() }));
+            }
+            let text = |number: &u64| match self.texts.iter().find(|(known, _)| known == number) {
+                Some((_, text)) => text.map(String::from),
+                None => Some(format!("Event {number}")),
+            };
+            Ok(numbers.iter().map(text).collect())
+        }
+
+        fn watch(
+            &mut self,
+            log: &LogName,
+            _kind: LogKind,
+            query: Option<&Query>,
+            mut arrived: Arrived,
+        ) -> Result<Option<Watching>, SourceError> {
+            self.watches.push((log.0.to_string(), query.is_some(), self.calls.len()));
+            if let Some(error) = &self.fail_watch {
+                return Err(error.clone());
+            }
+            if !self.arrive_at_once.is_empty() {
+                arrived(Ok(self.arrive_at_once.clone()));
+            }
+            self.arrived = Some(arrived);
+            Ok(Some(Box::new(self.watched.clone())))
         }
 
         fn events(&mut self, numbers: &[u64]) -> Result<Vec<(u64, EventRead)>, SourceError> {
@@ -1087,5 +1344,175 @@ mod tests {
                 state: Reading::Failed(SourceError::InvalidQuery("Bad query.".into())),
             }]
         );
+    }
+    fn open_request(opened: u64, query: Option<Arc<Query>>) -> LogRequest {
+        LogRequest::Open { opened, log: LogName("System".into()), kind: LogKind::Admin, more: false, query }
+    }
+
+    fn find_request(find: u64, text: &str, numbers: Vec<u64>) -> LogRequest {
+        LogRequest::Find { find, wanted: Wanted::new(text).unwrap(), numbers }
+    }
+
+    /// `(find, looked, unreadable, state)` of the updates about a search.
+    fn finds(updates: &[LogUpdate]) -> Vec<(u64, usize, usize, Finding)> {
+        let find = |update: &LogUpdate| match update {
+            LogUpdate::Find { opened: 1, find, looked, unreadable, state } => {
+                Some((*find, *looked, *unreadable, state.clone()))
+            }
+            _ => None,
+        };
+        updates.iter().filter_map(find).collect()
+    }
+
+    fn news(updates: &[LogUpdate]) -> Vec<usize> {
+        let count = |update: &LogUpdate| match update {
+            LogUpdate::NewEvents { opened: 1, count } => Some(*count),
+            _ => None,
+        };
+        updates.iter().filter_map(count).collect()
+    }
+
+    #[test]
+    fn finds_in_groups_says_how_far_it_is_and_stops_at_the_first() {
+        let mut source = FakeLogs::new(&["System"], 200);
+        source.texts = vec![(130, None), (80, Some("The disk is FULL.")), (70, Some("The disk is full."))];
+        let mut schedule = Schedule::default();
+        schedule.receive(open_request(1, None));
+        schedule.receive(find_request(7, "disk is full", (1..=200).rev().collect()));
+
+        let updates = drain(&mut schedule, &mut source);
+        // The lines come first: they are fast, and the search is not.
+        assert_eq!(&source.calls[..2], ["open:System", "next:200"]);
+        assert_eq!(
+            finds(&updates),
+            [(7, 50, 0, Finding::Going), (7, 100, 1, Finding::Going), (7, 121, 1, Finding::Found(80)),]
+        );
+        assert_eq!(source.calls.len(), 5, "nothing is asked after the one found");
+
+        schedule.receive(find_request(8, "nowhere", vec![3, 2, 1]));
+        assert_eq!(finds(&drain(&mut schedule, &mut source)), [(8, 3, 0, Finding::Nowhere)]);
+        source.fail_texts = true;
+        schedule.receive(find_request(9, "nowhere", (1..=60).collect()));
+        let failed = Finding::Failed(Problem { code: 1722, message: "Lost.".into() });
+        assert_eq!(finds(&drain(&mut schedule, &mut source)), [(9, 0, 0, failed)]);
+    }
+
+    #[test]
+    fn a_search_lets_the_rest_pass_and_can_be_stopped() {
+        let mut source = FakeLogs::new(&["System"], 200);
+        let mut schedule = Schedule::default();
+        schedule.receive(open_request(1, None));
+        drain(&mut schedule, &mut source);
+        schedule.receive(find_request(1, "nowhere", (1..=200).collect()));
+        assert_eq!(finds(&[schedule.step(&mut source).unwrap()]), [(1, 50, 0, Finding::Going)]);
+        schedule.receive(LogRequest::Sentences(vec![9]));
+        assert!(matches!(schedule.step(&mut source), Some(LogUpdate::Sentences { .. })));
+
+        // A new search takes the place of the old one, which says nothing more.
+        schedule.receive(find_request(2, "nowhere", (1..=60).collect()));
+        assert_eq!(finds(&[schedule.step(&mut source).unwrap()]), [(2, 50, 0, Finding::Going)]);
+        schedule.receive(LogRequest::CancelFind);
+        assert!(!schedule.has_work());
+
+        schedule.receive(find_request(3, "nowhere", vec![1]));
+        schedule.receive(LogRequest::Close);
+        schedule.receive(find_request(4, "nowhere", vec![1]));
+        assert!(!schedule.has_work(), "nothing to look in without a log");
+    }
+
+    #[test]
+    fn counts_the_new_events_without_those_already_read() {
+        let query = Arc::new(Query::Xml("<QueryList/>".into()));
+        let mut source = FakeLogs::new(&["System"], 100);
+        // 99 and 100 were written between the start of the watch and the read, 101 after it.
+        source.arrive_at_once = vec![99, 100, 101];
+        let (sender, inbox) = channel();
+        let mut schedule = Schedule { sender: Some(sender), ..Schedule::default() };
+        let deliver = |schedule: &mut Schedule| {
+            while let Ok(Message::Arrived { opened, numbers }) = inbox.try_recv() {
+                schedule.arrived(opened, numbers);
+            }
+        };
+        schedule.receive(open_request(1, Some(query)));
+        assert_eq!(schedule.step(&mut source), None);
+        assert_eq!(
+            source.watches,
+            [("System".into(), true, 0)],
+            "watched before it is opened, with its filter"
+        );
+        deliver(&mut schedule);
+        assert_eq!(news(&drain(&mut schedule, &mut source)), [1]);
+
+        // Many together are told once. A cleared log starts again from 1.
+        let mut arrived = source.arrived.take().unwrap();
+        arrived(Ok(vec![102, 103]));
+        arrived(Ok(vec![1]));
+        deliver(&mut schedule);
+        assert_eq!(news(&drain(&mut schedule, &mut source)), [4]);
+        assert!(!schedule.has_work(), "it waits for Windows, without asking");
+
+        arrived(Err(SourceError::Denied));
+        deliver(&mut schedule);
+        let updates = drain(&mut schedule, &mut source);
+        assert!(matches!(updates[..], [LogUpdate::NotWatched { opened: 1, .. }]), "{updates:?}");
+
+        // What arrives late about the log of before does not count for the new one.
+        source.arrive_at_once.clear();
+        schedule.receive(open_request(2, None));
+        drain(&mut schedule, &mut source);
+        arrived(Ok(vec![104]));
+        deliver(&mut schedule);
+        assert!(!schedule.has_work());
+    }
+
+    #[test]
+    fn an_empty_log_counts_everything_and_an_unwatched_one_says_why() {
+        let mut source = FakeLogs::new(&["System"], 0);
+        let mut schedule = Schedule::default();
+        schedule.receive(open_request(1, None));
+        schedule.step(&mut source);
+        schedule.arrived(1, Ok(vec![1, 2]));
+        assert_eq!(news(&drain(&mut schedule, &mut source)), [2]);
+
+        source.fail_watch = Some(SourceError::Failed(Problem { code: 15, message: "No.".into() }));
+        schedule.receive(open_request(1, None));
+        let updates = drain(&mut schedule, &mut source);
+        let problem = Problem { code: 15, message: "No.".into() };
+        assert_eq!(updates[0], LogUpdate::NotWatched { opened: 1, problem });
+        assert!(
+            matches!(updates[1], LogUpdate::Lines { state: Reading::Ended, .. }),
+            "it is read all the same"
+        );
+    }
+
+    #[test]
+    fn a_log_is_no_longer_watched_when_it_is_closed_or_refused() {
+        let mut source = FakeLogs::new(&["System"], 5);
+        let watched = source.watched.clone();
+        let now = || Arc::strong_count(&watched) - 2;
+        let mut schedule = Schedule::default();
+        schedule.receive(open_request(1, None));
+        drain(&mut schedule, &mut source);
+        assert_eq!(now(), 1);
+        schedule.receive(open_request(2, None));
+        drain(&mut schedule, &mut source);
+        assert_eq!(now(), 1, "only the open one");
+        schedule.receive(LogRequest::Close);
+        assert_eq!(now(), 0);
+        source.fail_open = Some(SourceError::Denied);
+        schedule.receive(open_request(3, None));
+        assert_eq!(drain(&mut schedule, &mut source).len(), 1);
+        assert_eq!(now(), 0);
+    }
+
+    #[test]
+    fn one_log_is_asked_again_before_the_others() {
+        let mut source = FakeLogs::new(&["System", "Application"], 5);
+        let mut schedule = Schedule { info_group: 1, ..Schedule::default() };
+        schedule.receive(LogRequest::List);
+        schedule.step(&mut source);
+        schedule.receive(LogRequest::Info(LogName("Application".into())));
+        drain(&mut schedule, &mut source);
+        assert_eq!(source.calls, ["names", "info:Application", "info:System"]);
     }
 }

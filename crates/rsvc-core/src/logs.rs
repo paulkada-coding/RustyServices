@@ -10,7 +10,7 @@ use crate::{
     text::fold,
     time::LocalTime,
 };
-use std::{borrow::Cow, cmp::Ordering, collections::HashMap, fmt, sync::Arc};
+use std::{any::Any, borrow::Cow, cmp::Ordering, collections::HashMap, fmt, sync::Arc};
 
 /// Keyword bits written by Windows on audit events.
 pub const AUDIT_SUCCESS: u64 = 0x0020_0000_0000_0000;
@@ -310,6 +310,11 @@ pub enum Sentence {
     Gone,
 }
 
+/// The numbers of the events written since a log is watched, or why Windows no longer says it.
+pub type Arrived = Box<dyn FnMut(Result<Vec<u64>, SourceError>) + Send>;
+/// While it lives, the log is watched.
+pub type Watching = Box<dyn Any>;
+
 /// Used by one worker thread of the Event logs tab.
 pub trait LogSource {
     fn names(&mut self) -> Result<Vec<LogName>, SourceError>;
@@ -337,6 +342,20 @@ pub trait LogSource {
     fn sentences(&mut self, numbers: &[u64]) -> Result<Vec<(u64, Sentence)>, SourceError>;
     /// Complete events in the order asked. Never fails as a whole for one event.
     fn events(&mut self, numbers: &[u64]) -> Result<Vec<(u64, EventRead)>, SourceError>;
+    /// The whole text of each event, where to find what the user looks for: its sentence, or its values when it has none.
+    /// In the order asked, and empty if the event is no longer in the log. `None`: it could not be read.
+    fn texts(&mut self, numbers: &[u64]) -> Result<Vec<Option<String>>, SourceError>;
+    /// `arrived` is called from another thread, and must not block. It is Windows that says when there is something
+    /// new. `Ok(None)`: not possible with this log.
+    fn watch(
+        &mut self,
+        _log: &LogName,
+        _kind: LogKind,
+        _query: Option<&Query>,
+        _arrived: Arrived,
+    ) -> Result<Option<Watching>, SourceError> {
+        Ok(None)
+    }
     /// Every event source registered on this PC, sorted without case, at most 10,000.
     fn publishers(&mut self) -> Result<Vec<Arc<str>>, SourceError> {
         Ok(Vec::new())

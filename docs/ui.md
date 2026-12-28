@@ -240,6 +240,7 @@ back.
 | `Ctrl+N` | New task, in the tab of the tasks |
 | `Shift+F10` | Menu of the selected line |
 | `F5` | Refresh everything |
+| `Ctrl+4` | [Event logs](events.md). There `Ctrl+F` finds a text in the events, or a log if none is open; `F3` and `Shift+F3` go to the next and to the previous |
 | `Ctrl+Z` | Undo the last change (with preview). In the search it undoes the typing |
 
 No shortcut stops or disables anything without a preview. `Del` does nothing: a task is deleted only from its icon or its menu, and then

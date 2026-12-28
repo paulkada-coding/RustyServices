@@ -5,6 +5,7 @@ pub mod change;
 pub mod command;
 pub mod demo;
 pub mod event_filter;
+pub mod event_find;
 pub mod event_view;
 pub mod events;
 pub mod history;

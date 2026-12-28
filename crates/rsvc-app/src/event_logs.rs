@@ -5,12 +5,16 @@ mod copy;
 mod event;
 mod filter;
 mod filter_bar;
+mod find;
+mod news;
 mod table;
 mod tree;
 pub mod words;
 
 #[cfg(test)]
 mod filter_tests;
+#[cfg(test)]
+mod find_tests;
 #[cfg(test)]
 mod tests;
 
@@ -38,6 +42,7 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use rsvc_core::{
     event_filter::{Query, SourceDetails},
+    event_find::Way,
     event_view::{self, Arranged, EventColumn, EventSort},
     log_event::EventRead,
     logs::{self, EventLine, Log, LogInfo, LogKind, LogName, Node, WINDOWS_FOLDER},
@@ -74,7 +79,20 @@ const IN_FILTER: &str = "EventLogs > Input";
 
 actions!(
     event_logs,
-    [CloseEvent, PreviousEvent, NextEvent, CopyEvents, ToggleGroup, ExpandGroup, CollapseGroup]
+    [
+        CloseEvent,
+        PreviousEvent,
+        NextEvent,
+        CopyEvents,
+        ToggleGroup,
+        ExpandGroup,
+        CollapseGroup,
+        OpenFind,
+        FindNext,
+        FindPrevious,
+        EnterNext,
+        EnterPrevious
+    ]
 );
 
 /// To be called after `MainWindow`'s own bindings so Event logs shortcuts take precedence inside the tab.
@@ -87,6 +105,13 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("alt-down", NextEvent, Some(CONTEXT)),
         KeyBinding::new("alt-up", PreviousEvent, Some(event::DIALOG_CONTEXT)),
         KeyBinding::new("alt-down", NextEvent, Some(event::DIALOG_CONTEXT)),
+        KeyBinding::new("ctrl-f", OpenFind, Some(CONTEXT)),
+        KeyBinding::new("ctrl-f", OpenFind, Some(IN_FILTER)),
+        // The window gives another meaning to Enter in a box.
+        KeyBinding::new("enter", EnterNext, Some(IN_FILTER)),
+        KeyBinding::new("shift-enter", EnterPrevious, Some(IN_FILTER)),
+        KeyBinding::new("f3", FindNext, Some(CONTEXT)),
+        KeyBinding::new("shift-f3", FindPrevious, Some(CONTEXT)),
         KeyBinding::new("ctrl-c", CopyEvents, Some(IN_TABLE)),
         KeyBinding::new("enter", ToggleGroup, Some(IN_TABLE)),
         KeyBinding::new("right", ExpandGroup, Some(IN_TABLE)),
@@ -147,7 +172,12 @@ pub struct EventLogs {
     event_delay: Duration,
     pending_event: Task<()>,
     copy: CopyState,
+    /// A page or a program that Windows could not open.
     help_error: Option<String>,
+    find: find::FindBar,
+    /// How many Windows wrote in the open log after it was read.
+    new_events: usize,
+    not_watched: Option<Problem>,
     /// Per-log active or refused filter, kept in memory until the app closes.
     filters: HashMap<LogName, LogFilter>,
     /// Shared with the tree renderer to mark filtered logs without cloning the map.
@@ -250,6 +280,7 @@ impl EventLogs {
             }
         });
 
+        let find = find::FindBar::new(window, cx);
         let mut expanded = HashSet::new();
         expanded.insert(WINDOWS_FOLDER.into());
 
@@ -296,6 +327,9 @@ impl EventLogs {
             pending_event: Task::ready(()),
             copy: CopyState::default(),
             help_error: None,
+            find,
+            new_events: 0,
+            not_watched: None,
             filters: HashMap::new(),
             filtered_logs: Rc::new(HashSet::new()),
             publishers: Loadable::Pending,
@@ -340,8 +374,9 @@ impl EventLogs {
         }
     }
 
+    /// Ctrl+F.
     pub fn focus_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.filter.update(cx, |filter, cx| filter.focus(window, cx));
+        self.open_find(window, cx);
     }
 
     pub(crate) fn current_log(&self) -> Option<&LogName> {
@@ -694,6 +729,7 @@ impl EventLogs {
     }
 
     fn arrange_view(&mut self, cx: &mut Context<Self>) {
+        self.stop_find_in_old_order();
         self.view_gen += 1;
         let generation = self.view_gen;
         if self.sort.is_none() && self.group_by.is_none() {
@@ -709,6 +745,7 @@ impl EventLogs {
                 }
                 cx.notify();
             });
+            self.start_find(cx);
             return;
         }
         // While reading goes on, keep showing lines in arrival order without sorting on each block.
@@ -751,6 +788,7 @@ impl EventLogs {
             cx.notify();
         });
         self.reconcile_lead_after_load(cx);
+        self.start_find(cx);
         cx.notify();
     }
 
@@ -1039,9 +1077,11 @@ impl EventLogs {
     }
 
     fn on_close_event(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pane_open {
+        if self.is_typing_to_find(window, cx) {
+            self.close_find(window, cx);
+        } else if self.pane_open {
             self.close_pane(window, cx);
-        } else {
+        } else if !self.close_find(window, cx) {
             cx.propagate();
         }
     }
@@ -1139,6 +1179,10 @@ impl EventLogs {
         self.lead_read = None;
         self.xml_lines = Rc::default();
         self.copy.cancel();
+        // The reader forgets the search with the log it was about.
+        self.stop_find(find::FindState::Idle);
+        self.new_events = 0;
+        self.not_watched = None;
         if !keep_selection {
             self.pane_open = false;
             self.lead = None;
@@ -1292,6 +1336,7 @@ impl EventLogs {
                     self.arrange_view(cx);
                 } else {
                     self.reconcile_lead_after_load(cx);
+                    self.start_find(cx);
                 }
                 cx.notify();
             }
@@ -1325,6 +1370,23 @@ impl EventLogs {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
                 }
                 cx.notify();
+            }
+            LogUpdate::Find { opened, find, looked, unreadable, state } => {
+                if opened == self.opened {
+                    self.on_find(find, looked, unreadable, state, cx);
+                }
+            }
+            LogUpdate::NewEvents { opened, count } => {
+                if opened == self.opened {
+                    self.new_events = count;
+                    cx.notify();
+                }
+            }
+            LogUpdate::NotWatched { opened, problem } => {
+                if opened == self.opened {
+                    self.not_watched = Some(problem);
+                    cx.notify();
+                }
             }
             LogUpdate::Publishers(result) => {
                 self.publishers = Loadable::from(result.map(Arc::<[Arc<str>]>::from));
@@ -1428,6 +1490,9 @@ impl EventLogs {
             Reading::UserPaused => parts.push((words::PAUSED.into(), false)),
             Reading::Failed(error) => parts.push((words::status_failed(&error.clone().into()), true)),
             Reading::Paused | Reading::Ended => {}
+        }
+        if let Some(problem) = &self.not_watched {
+            parts.push((words::not_watched(problem), false));
         }
         if let Some(feedback) = self.copy.status() {
             parts.push(feedback.clone());
@@ -1568,6 +1633,18 @@ impl EventLogs {
                 .on_click(cx.listener(|this, _, window, cx| this.open_filter_dialog(window, cx)))
         });
 
+        let find_button = self.open_log.as_ref().map(|_| {
+            Button::new("event-find")
+                .debug_selector(|| "event-find".into())
+                .outline()
+                .xsmall()
+                .icon(IconName::Search)
+                .label(words::FIND)
+                .accessibility_label(words::FIND)
+                .tooltip(words::FIND_HINT)
+                .on_click(cx.listener(|this, _, window, cx| this.open_find(window, cx)))
+        });
+
         let pause_resume = self.open_log.as_ref().and_then(|_| match self.reading {
             Reading::Going => Some(
                 Button::new("pause-reading")
@@ -1595,6 +1672,7 @@ impl EventLogs {
             .flex_none()
             .px_3()
             .py_1p5()
+            .flex_wrap()
             .gap_2()
             .items_center()
             .border_b_1()
@@ -1603,8 +1681,10 @@ impl EventLogs {
             .child(sort_button)
             .child(group_button)
             .children(filter_button)
+            .children(find_button)
             .child(div().flex_1())
             .children(pause_resume)
+            .children(self.render_refresh(cx))
     }
 
     fn render_filter_strip(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -1734,6 +1814,15 @@ impl Render for EventLogs {
             .on_action(cx.listener(|this, _: &CloseEvent, window, cx| this.on_close_event(window, cx)))
             .on_action(cx.listener(|this, _: &PreviousEvent, _, cx| this.select_prev(cx)))
             .on_action(cx.listener(|this, _: &NextEvent, _, cx| this.select_next(cx)))
+            .on_action(cx.listener(|this, _: &OpenFind, window, cx| this.open_find(window, cx)))
+            .on_action(cx.listener(|this, _: &EnterNext, window, cx| this.on_enter(Way::Next, window, cx)))
+            .on_action(cx.listener(|this, _: &EnterPrevious, window, cx| {
+                this.on_enter(Way::Previous, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &FindNext, window, cx| this.find_or_open(Way::Next, window, cx)))
+            .on_action(cx.listener(|this, _: &FindPrevious, window, cx| {
+                this.find_or_open(Way::Previous, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &CopyEvents, _, cx| this.start_copy(CopyFormat::Text, cx)))
             .on_action(cx.listener(|this, _: &ToggleGroup, _, cx| this.on_toggle_group(cx)))
             .on_action(cx.listener(|this, _: &ExpandGroup, _, cx| this.on_expand_group(cx)))
@@ -1745,7 +1834,9 @@ impl Render for EventLogs {
                     .min_w_0()
                     .h_full()
                     .child(self.render_list_bar(cx))
+                    .children(self.render_find(cx))
                     .children(self.render_filter_strip(cx))
+                    .children(self.render_news(cx))
                     .child(self.render_banners(cx))
                     .child(div().flex_1().min_h_0().w_full().child(main)),
             )

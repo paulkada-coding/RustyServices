@@ -119,6 +119,11 @@ fn main() -> windows::core::Result<()> {
         match arguments.get(1).map(String::as_str) {
             Some("count") => logs::print_counts(),
             Some("wait") => logs::wait_for_new_ones(),
+            Some("watch") => logs::watch_every_log(),
+            Some("find") => logs::find(
+                arguments.get(2).map_or("System", String::as_str),
+                arguments.get(3).map_or("service", String::as_str),
+            ),
             Some("filters") => logs::filters(arguments.get(2).map_or("System", String::as_str)),
             Some("columns") => logs::columns(arguments.get(2).map_or("System", String::as_str)),
             Some("events") => logs::whole_events(arguments.get(2).map_or("System", String::as_str)),

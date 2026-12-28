@@ -1,7 +1,7 @@
 //! What the tab of the logs costs, for its design in `docs/events.md`: the list of the logs, blocks of events, their sentences, the
 //! memory, the kinds of question. It only reads: no log is written, cleared or turned on.
 //!
-//! With `--logs`. `--logs lines <log>` prints what the tab shows of a log, `--logs events <log>` its newest events whole, `--logs columns <log>` every column, `--logs filters <log>` the events that each kind of filter finds. `--logs wait` waits for new events; `--logs count` prints instead each log with the number of its events, to be compared with `Get-WinEvent`.
+//! With `--logs`. `--logs lines <log>` prints what the tab shows of a log, `--logs events <log>` its newest events whole, `--logs columns <log>` every column, `--logs filters <log>` the events that each kind of filter finds. `--logs find <log> <text>` the events that have a text. `--logs wait` waits for new events; `--logs watch` does it as the app does, on every log; `--logs count` prints instead each log with the number of its events, to be compared with `Get-WinEvent`.
 
 use crate::milliseconds;
 use std::{
@@ -755,4 +755,101 @@ pub fn filters(name: &str) {
         "{tasks} tasks, {keywords} keywords, {refused} sources without in {:.0} ms, slowest {slowest:.0} ms",
         milliseconds(start)
     );
+}
+
+/// Every event of a log that has a text, in its line or in its sentence, as "Find" of the tab sees them.
+pub fn find(name: &str, text: &str) {
+    use rsvc_core::{
+        event_find::{self, Wanted, Way},
+        event_view,
+        logs::{LogKind, LogName, LogSource as _},
+    };
+    let Some(wanted) = Wanted::new(text) else { return println!("nothing to find") };
+    let mut logs = rsvc_events::logs::WindowsLogs::default();
+    let log = LogName(name.into());
+    let kind = logs.info(&log).map_or(LogKind::Operational, |info| info.kind);
+    if let Err(error) = logs.open(&log, kind) {
+        return println!("refused\t{error:?}");
+    }
+    let mut lines = Vec::new();
+    while let Ok(block) = logs.next(2_000) {
+        lines.extend(block.lines);
+        if block.is_end {
+            break;
+        }
+    }
+    let start = Instant::now();
+    let columns = event_view::default_columns();
+    let (mut in_line, mut in_text, mut unreadable) = (Vec::new(), Vec::new(), 0);
+    for group in lines.chunks(50) {
+        let numbers: Vec<u64> = group.iter().map(|line| line.number).collect();
+        let texts = logs.texts(&numbers).unwrap_or_default();
+        for (line, text) in group.iter().zip(texts) {
+            // As when the search starts from the event before this one.
+            let one = std::slice::from_ref(line);
+            if event_find::search(one, None, &columns, &wanted, None, Way::Next).otherwise.is_some() {
+                in_line.push(line.number.to_string());
+            }
+            match text {
+                Some(text) if wanted.is_in(&text) => in_text.push(line.number.to_string()),
+                Some(_) => {}
+                None => unreadable += 1,
+            }
+        }
+    }
+    let took = milliseconds(start);
+    eprintln!("{name}: looked in {} events in {took:.0} ms, {unreadable} unreadable", lines.len());
+    println!("newest\t{}", lines.iter().map(|line| line.number).max().unwrap_or_default());
+    println!("line\t{}", in_line.join(","));
+    println!("text\t{}", in_text.join(","));
+}
+
+/// Which logs Windows lets this user watch, how long it takes to start and stop, and what arrives in 20 s.
+pub fn watch_every_log() {
+    use rsvc_core::logs::{Arrived, LogKind, LogSource as _};
+    use std::sync::{Arc, Mutex};
+    let mut logs = rsvc_events::logs::WindowsLogs::default();
+    let mut answers: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    let mut slowest = 0.0_f64;
+    for log in logs.names().unwrap_or_default() {
+        let info = logs.info(&log);
+        let (kind, is_on) = info.map_or((LogKind::Operational, None), |info| (info.kind, Some(info.is_on)));
+        let start = Instant::now();
+        let answer = match logs.watch(&log, kind, None, Box::new(|_| {})) {
+            Ok(Some(watching)) => {
+                drop(watching);
+                slowest = slowest.max(milliseconds(start));
+                "watched".into()
+            }
+            Ok(None) => "not possible".into(),
+            Err(error) => format!("{error:?}"),
+        };
+        let can_open = logs.open(&log, kind).is_ok();
+        let entry = answers.entry(format!("on {is_on:?}, opens {can_open}: {answer}")).or_default();
+        *entry = (entry.0 + 1, log.0.to_string());
+    }
+    answers.iter().for_each(|(answer, (count, example))| println!("  {count} x {answer}, such as {example}"));
+    println!("  started and stopped in {slowest:.1} ms at most");
+    let found = Arc::new(Mutex::new(BTreeMap::<String, (usize, f64)>::new()));
+    let start = Instant::now();
+    let names = logs.names().unwrap_or_default();
+    let watching: Vec<_> = names
+        .iter()
+        .filter_map(|log| {
+            let (found, name) = (found.clone(), log.0.to_string());
+            let arrived: Arrived = Box::new(move |numbers| {
+                let mut found = found.lock().expect("nobody fails with it");
+                let entry = found.entry(name.clone()).or_insert((0, milliseconds(start)));
+                entry.0 += numbers.map_or(0, |numbers| numbers.len());
+            });
+            let kind = logs.info(log).ok().filter(|info| info.is_on)?.kind;
+            logs.watch(log, kind, None, arrived).ok().flatten()
+        })
+        .collect();
+    println!("  {} logs watched together, ready after {:.0} ms", watching.len(), milliseconds(start));
+    std::thread::sleep(Duration::from_secs(20));
+    drop(watching);
+    for (log, (count, first)) in found.lock().expect("nobody fails with it").iter() {
+        println!("  {log}: {count} new, the first after {first:.0} ms");
+    }
 }
