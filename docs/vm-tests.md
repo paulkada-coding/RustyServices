@@ -28,6 +28,7 @@ Before a change reaches `main` it has to pass two workflows on GitHub: "Real cha
 | 2026-12-26 | GitHub Actions, Windows Server 2025 and Windows 11 Enterprise for ARM | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51966490043), with what Windows recorded about failures: 4231 checks, all passed on both |
 | 2026-12-26 | GitHub Actions, Windows 11 Enterprise (x64) in three virtual machines | [All the tests of this page](https://github.com/paulkada-coding/RustyServices/actions/runs/51969356332), with the same: 75 steps by hand and 4192 automatic checks, all passed. One machine froze before the app was opened, and was started again |
 | 2026-12-28 | Windows 11 Enterprise (x64) in Hyper-V, [on another PC](#on-another-pc-with-hyper-v) | All the tests of this page, with the programs of the release 0.1.1: 79 steps by hand and 4192 automatic checks, the same as on GitHub, all passed in 28 minutes |
+| 2026-12-28 | Hyper-V on another PC, Windows 11 Enterprise (x64) in three virtual machines | All the tests of this page, on the version 0.2.0 with the event logs, the registry and the new look: 85 steps and 4192 automatic checks, passed. Before, they found that a screen reader did not see the title of most dialogs |
 
 The pictures of the run 51770912658 show a problem that no step noticed: after a wrong password, the second request opened behind the app, and
 the test brought it to the front by itself. The app now lets it come forward, and the test checks it.
