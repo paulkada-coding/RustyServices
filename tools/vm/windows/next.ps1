@@ -4,7 +4,7 @@ param([string]$Only)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\host.ps1"
 try {
-    if ((Get-CimInstance Win32_ComputerSystem).Manufacturer -ne 'QEMU') { throw 'This is not the virtual machine: nothing was done.' }
+    if ((Get-CimInstance Win32_ComputerSystem | ForEach-Object { "$($_.Manufacturer) $($_.Model)" }) -notmatch '^QEMU |^Microsoft Corporation Virtual Machine$') { throw 'This is not the virtual machine: nothing was done.' }
     $kit = Split-Path $PSScriptRoot
 
     # The end of test 20: Windows takes the copy that the app kept of a task it could not put back.

@@ -3,7 +3,7 @@
 param([ValidateSet('admin', 'again', 'standard')][string]$As, [string]$Only)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\host.ps1"
-if ((Get-CimInstance Win32_ComputerSystem).Manufacturer -ne 'QEMU') { throw 'This is not the virtual machine: nothing was done.' }
+if ((Get-CimInstance Win32_ComputerSystem | ForEach-Object { "$($_.Manufacturer) $($_.Model)" }) -notmatch '^QEMU |^Microsoft Corporation Virtual Machine$') { throw 'This is not the virtual machine: nothing was done.' }
 . "$PSScriptRoot\..\driver.ps1"
 
 Add-Type -Namespace Rsvc -Name Keys -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, System.IntPtr extra);'

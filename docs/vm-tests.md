@@ -27,6 +27,7 @@ Before a change reaches `main` it has to pass two workflows on GitHub: "Real cha
 | 2026-12-26 | GitHub Actions, Windows 11 Enterprise (x64) in three virtual machines | [All the tests of this page](https://github.com/paulkada-coding/RustyServices/actions/runs/51967348389), with the startup apps after a sign-in: 75 steps by hand and 4129 automatic checks, all passed. One machine stopped answering while Windows was being installed, and was started again |
 | 2026-12-26 | GitHub Actions, Windows Server 2025 and Windows 11 Enterprise for ARM | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51966490043), with what Windows recorded about failures: 4231 checks, all passed on both |
 | 2026-12-26 | GitHub Actions, Windows 11 Enterprise (x64) in three virtual machines | [All the tests of this page](https://github.com/paulkada-coding/RustyServices/actions/runs/51969356332), with the same: 75 steps by hand and 4192 automatic checks, all passed. One machine froze before the app was opened, and was started again |
+| 2026-12-28 | Windows 11 Enterprise (x64) in Hyper-V, [on another PC](#on-another-pc-with-hyper-v) | All the tests of this page, with the programs of the release 0.1.1: 79 steps by hand and 4192 automatic checks, the same as on GitHub, all passed in 28 minutes |
 
 The pictures of the run 51770912658 show a problem that no step noticed: after a wrong password, the second request opened behind the app, and
 the test brought it to the front by itself. The app now lets it come forward, and the test checks it.
@@ -184,6 +185,26 @@ minutes after the start, not at once.
 - Hearing Narrator (23): the test checks that each box and choice has its name, not what is read aloud.
 - The text of Windows at 150% (13).
 - The console of Windows for the import (20): the copy is imported with `Register-ScheduledTask`, which reads the same file.
+
+### On another PC, with Hyper-V
+
+The same tests, with the same scripts, on a PC of the same network with Windows Pro and Hyper-V turned on. The programs are not
+built there: they come from the artifact `vm-kit` of a run on GitHub, or from another folder with `setup.exe`.
+
+```
+$env:RSVC_VM_SSH = 'ssh me@pc'
+python tools\vm\hyperv\vm.py prepare
+python tools\vm\hyperv\vm.py test --kit <folder>
+```
+
+- `RSVC_VM_SSH` is the command that reaches that PC as an administrator, without questions. The address of a real PC stays out of the repository.
+- `prepare` is needed once. It wants the evaluation version of Windows in `C:\rsvc-vm\windows.iso`, installs it in about 8 minutes, and
+  keeps its disk, which is then only read. Who starts it accepts the license.
+- `test` makes three copies of that Windows, one for each group of parts, and deletes them at the end. `--parts` takes only some,
+  `--keep` leaves the machines on. Each copy has 4 processors and 6 GB of memory, and no network.
+- `link.ps1` runs there and has the keyboard, the screen and the serial port of a machine; `remote_hyperv.py` gives them to the scripts of `windows`,
+  which do not know the difference. While it runs that PC does not go to sleep. No setting is changed.
+- On that PC the tests touch only the folder `C:\rsvc-vm` and the virtual machines whose name begins with `rsvc-`.
 
 ### On this PC, with Docker
 
