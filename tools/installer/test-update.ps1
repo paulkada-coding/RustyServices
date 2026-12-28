@@ -31,11 +31,13 @@ function Set-Site([string]$Name) {
     if ($Name) { Copy-Item "$Kit\update\releases\$Name" $site -Recurse }
 }
 function Test-Offered { [bool](Find-All '^Update to ') }
-# From the menu, then what the status bar says.
+# From the settings, then what they and the status bar say. They are closed, or they would be over the button of the status bar.
 function Search-Update([string]$Answer) {
-    Push-Button '^More$'
-    Push-Button '^Check for updates now$' 'MenuItem'
+    Push-Button '^Settings$'
+    Push-Button '^Check for updates now$'
     [void](Wait-Element $Answer 60)
+    Send-Key 0x1B
+    Start-Sleep 1
 }
 function Close-App { [void]$script:app.CloseMainWindow(); if (-not $script:app.WaitForExit(10000)) { throw 'the app did not close' } }
 # The app that was opened by the one of before.
@@ -111,9 +113,9 @@ try {
         Assert 'the version' (Get-Version) '99.0.0'
         foreach ($name in 'rsvc-helper.exe', 'rsvc-launcher.exe') { Assert $name (Get-Item "$folder\$name").VersionInfo.ProductVersion.Trim() '99.0.0' }
     }
-    Step 'it works: the menu says the version, and there is nothing newer' {
+    Step 'it works: the settings say the version, and there is nothing newer' {
         [void](Wait-For 'the list is read' { Find-All '^Everything read at' } 240)
-        Push-Button '^More$'
+        Push-Button '^Settings$'
         [void](Wait-Element '^RustyServices 99\.0\.0$')
         if (Test-Offered) { throw 'an update is offered' }
         if (Test-Path $waiting) { throw 'the installer was kept' }
