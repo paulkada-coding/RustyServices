@@ -55,6 +55,8 @@ fn open(is_new: bool, cx: &mut TestAppContext) -> (Test, &mut VisualTestContext)
         ask_registry: Rc::new(|_| {}),
         registry_long_answers,
         ask_registry_long: Rc::new(|_| {}),
+        registry_remembered: None,
+        new_registry: None,
         can_change: true,
         replace: Arc::new(|_| Ok(Replacement::Off)),
         updates: Some(UpdateLink {

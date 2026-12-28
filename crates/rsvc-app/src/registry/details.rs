@@ -5,6 +5,7 @@ use crate::{
     look,
     registry::{
         bytes::{self, WidthHandler},
+        font::FontChoice,
         resources::{self, ResourceModel},
         words,
     },
@@ -40,6 +41,7 @@ pub struct BytesView<'a> {
     pub as_bytes: bool,
     pub width: Width,
     pub scroll: &'a UniformListScrollHandle,
+    pub font: &'a FontChoice,
     pub on_mode: ModeHandler,
     pub on_width: WidthHandler,
 }
@@ -411,7 +413,23 @@ pub fn render(
             &model.fields[..]
         };
 
+        let font = view.font;
         let fields = shown_fields.iter().enumerate().map(|(ix, (name, value))| {
+            let is_data_field = matches!(*name, words::FIELD_DATA | words::FIELD_DECIMAL | words::FIELD_HEX);
+            let mut value_label = Label::new(value.clone())
+                .id(SharedString::from(format!("reg-det-val-{ix}")))
+                .selectable(true);
+            if is_data_field {
+                if let Some(family) = &font.family {
+                    value_label = value_label.font_family(family.clone());
+                }
+                value_label = match font.size {
+                    Some(size) => value_label.text_size(px(f32::from(size))),
+                    None => value_label.text_sm(),
+                };
+            } else {
+                value_label = value_label.text_sm();
+            }
             v_flex()
                 .gap_0p5()
                 .child(
@@ -420,24 +438,22 @@ pub fn render(
                         .text_xs()
                         .text_color(muted),
                 )
-                .child(
-                    Label::new(value.clone())
-                        .id(SharedString::from(format!("reg-det-val-{ix}")))
-                        .selectable(true)
-                        .text_sm(),
-                )
+                .child(value_label)
         });
 
         let notice =
             model.notice.as_ref().map(|(msg, warns)| look::notice("reg-det-notice", msg.clone(), *warns, cx));
 
         let resources_view = (!showing_bytes)
-            .then(|| model.resources.as_ref().map(|res| resources::render(res, cx)))
+            .then(|| model.resources.as_ref().map(|res| resources::render(res, font, cx)))
             .flatten();
 
         let bytes_rows = showing_bytes
             .then(|| {
-                model.raw_bytes.clone().map(|data| bytes::render_rows(data, view.width, view.scroll, cx))
+                model
+                    .raw_bytes
+                    .clone()
+                    .map(|data| bytes::render_rows(data, view.width, view.scroll, font, cx))
             })
             .flatten();
 

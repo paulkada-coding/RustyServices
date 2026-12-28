@@ -90,6 +90,8 @@ impl PermHarness {
             },
             registry_long_answers: long_rx,
             ask_registry_long: Rc::new(|_| {}),
+            registry_remembered: None,
+            new_registry: None,
             can_change: true,
             replace: Arc::new(|_| Ok(Replacement::Off)),
             updates: None,

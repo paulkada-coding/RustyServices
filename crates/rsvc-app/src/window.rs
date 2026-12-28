@@ -150,6 +150,7 @@ pub struct MainWindow {
     _receiver: Task<()>,
     _registry_receiver: Task<()>,
     _registry_long_receiver: Task<()>,
+    _registry_remembered_receiver: Option<Task<()>>,
     _subscriptions: [Subscription; 5],
 }
 
@@ -163,6 +164,8 @@ impl MainWindow {
             ask_registry,
             registry_long_answers,
             ask_registry_long,
+            registry_remembered,
+            new_registry,
             can_change,
             replace,
             updates,
@@ -176,8 +179,35 @@ impl MainWindow {
                 view.update(cx, |this, cx| this.open_outside(console::open_registry_editor, cx)).ok();
             })
         };
+        let (remembered_send, remembered_flush, remembered_events) = match registry_remembered {
+            Some(rem) => (Some(rem.send), Some(rem.flush), Some(rem.events)),
+            None => (None, None, None),
+        };
+        let new_window_cb =
+            new_registry.map(|make_link| registry::window::opener(make_link, open_regedit.clone()));
         let registry = cx.new(|cx| {
-            Registry::new(ask_registry, ask_registry_long, window, cx).on_open_editor(open_regedit)
+            let mut reg =
+                Registry::new(ask_registry, ask_registry_long, window, cx).on_open_editor(open_regedit);
+            if let (Some(send), Some(flush)) = (remembered_send, remembered_flush) {
+                reg = reg.on_remembered(send, flush, cx);
+            }
+            if let Some(open) = new_window_cb {
+                reg = reg.on_new_window(open);
+            }
+            reg
+        });
+        let registry_remembered_receiver = remembered_events.map(|events| {
+            let rem_entity = registry.downgrade();
+            window.spawn(cx, async move |cx| {
+                while let Ok(event) = events.recv().await {
+                    let ok = cx.update(|window, cx| {
+                        rem_entity.update(cx, |reg, cx| reg.receive_remembered(event, window, cx)).is_ok()
+                    });
+                    if !ok.unwrap_or(false) {
+                        break;
+                    }
+                }
+            })
         });
         let registry_entity = registry.downgrade();
         let registry_receiver = window.spawn(cx, async move |cx| {
@@ -276,6 +306,7 @@ impl MainWindow {
             _receiver: receiver,
             _registry_receiver: registry_receiver,
             _registry_long_receiver: registry_long_receiver,
+            _registry_remembered_receiver: registry_remembered_receiver,
             _subscriptions: subscriptions,
         };
         // The engine started before the window, so the first frame already has something to show.
@@ -445,6 +476,19 @@ impl MainWindow {
         self.focus_table_next = false;
         (self.send)(Request::Select(None));
         self.registry.update(cx, |reg, cx| reg.show(window, cx));
+        cx.notify();
+    }
+
+    fn show_in_registry(
+        &mut self,
+        target: rsvc_core::registry::target::RegistryTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.registry_shown = true;
+        self.focus_table_next = false;
+        (self.send)(Request::Select(None));
+        self.registry.update(cx, |reg, cx| reg.show_target(target, window, cx));
         cx.notify();
     }
 
@@ -1074,6 +1118,18 @@ impl MainWindow {
             Some(entry) => records::around(details.fields, &self.snapshot, entry),
             None => (Vec::new(), details.fields),
         };
+        let show_in_reg =
+            self.selected.as_ref().and_then(rsvc_core::registry::target::of_entry).map(|target| {
+                Button::new("show-in-registry")
+                    .debug_selector(|| "show-in-registry".into())
+                    .ghost()
+                    .small()
+                    .icon(Icon::new(icons::REGISTRY))
+                    .label(registry::words::SHOW_IN_REGISTRY)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.show_in_registry(target.clone(), window, cx);
+                    }))
+            });
         v_flex()
             .w(px(300.))
             .h_full()
@@ -1124,14 +1180,21 @@ impl MainWindow {
                     .children(below.into_iter().map(field)),
             )
             .child(
-                h_flex().p_2().border_t_1().border_color(cx.theme().border).child(
-                    Button::new("open-console")
-                        .ghost()
-                        .small()
-                        .icon(IconName::ExternalLink)
-                        .label(text::open_windows(kind))
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_windows(kind, cx))),
-                ),
+                h_flex()
+                    .p_2()
+                    .gap_1()
+                    .flex_wrap()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        Button::new("open-console")
+                            .ghost()
+                            .small()
+                            .icon(IconName::ExternalLink)
+                            .label(text::open_windows(kind))
+                            .on_click(cx.listener(move |this, _, _, cx| this.open_windows(kind, cx))),
+                    )
+                    .children(show_in_reg),
             )
     }
 
@@ -1500,6 +1563,8 @@ mod tests {
             ask_registry,
             registry_long_answers,
             ask_registry_long: Rc::new(|_| {}),
+            registry_remembered: None,
+            new_registry: None,
             can_change,
             replace: answer,
             updates: None,

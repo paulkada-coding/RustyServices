@@ -754,3 +754,74 @@ fn printer_chosen_after_stop_is_discarded_and_drop_exits_while_dialog_open() {
     assert_eq!(alive2.recv_timeout(PATIENCE), Err(RecvTimeoutError::Disconnected));
     let _ = release2_tx.send(());
 }
+
+#[test]
+fn export_sync_shares_part_rename_replaces_existing_and_checks_forbidden() {
+    let dir = TempDir::new("sync-export");
+    let mut reg = Invented::new();
+    let base = path(r"HKLM\SyncExport");
+    reg.set_value(&base, "Val", Kind::SZ, utf16z("ok"));
+
+    let out = dir.path("sync.reg");
+    fs::write(&out, b"previous").unwrap();
+    let report =
+        export_sync(&mut reg, std::slice::from_ref(&base), ExportFormat::Reg5, &out, &latin1, &test_time)
+            .expect("sync export succeeds");
+    assert_eq!(report.keys, 1);
+    assert!(!dir.path("sync.reg.part").exists());
+    assert!(fs::read(&out).unwrap().starts_with(&[0xFF, 0xFE]));
+
+    // Missing starting key fails without overwriting an existing file.
+    let existing = dir.path("keep.reg");
+    fs::write(&existing, b"good backup").unwrap();
+    let missing = path(r"HKLM\DoesNotExist");
+    let err = export_sync(
+        &mut reg,
+        std::slice::from_ref(&missing),
+        ExportFormat::Reg5,
+        &existing,
+        &latin1,
+        &test_time,
+    )
+    .expect_err("missing starting key must fail");
+    assert!(err.contains("There is no such key"), "{err}");
+    assert_eq!(fs::read(&existing).unwrap(), b"good backup");
+    assert!(!dir.path("keep.reg.part").exists());
+
+    // Denied starting key (and both starting keys denied) fails without overwriting existing file.
+    let denied = path(r"HKLM\LockedRoot");
+    reg.deny(&denied);
+    let err = export_sync(
+        &mut reg,
+        std::slice::from_ref(&denied),
+        ExportFormat::Reg5,
+        &existing,
+        &latin1,
+        &test_time,
+    )
+    .expect_err("denied starting key must fail");
+    assert!(err.contains("Access denied"), "{err}");
+    assert_eq!(fs::read(&existing).unwrap(), b"good backup");
+
+    let denied2 = path(r"HKU\LockedRoot2");
+    reg.deny(&denied2);
+    let err = export_sync(&mut reg, &[denied, denied2], ExportFormat::Reg5, &existing, &latin1, &test_time)
+        .expect_err("all starting keys denied must fail");
+    assert!(err.contains("Access denied"), "{err}");
+    assert_eq!(fs::read(&existing).unwrap(), b"good backup");
+
+    reg.forbid();
+    let denied_out = dir.path("blocked.reg");
+    assert!(
+        export_sync(
+            &mut reg,
+            std::slice::from_ref(&base),
+            ExportFormat::Reg5,
+            &denied_out,
+            &latin1,
+            &test_time,
+        )
+        .is_err()
+    );
+    assert!(!denied_out.exists());
+}

@@ -2,18 +2,23 @@
 //! address bar, history, find, export, favorites, and keyboard/clipboard support.
 
 mod bytes;
+pub mod cli;
 mod details;
 mod export;
 mod find;
+mod font;
 mod permissions;
 mod print;
 mod resources;
 mod tree;
 mod values;
+pub mod window;
 pub mod words;
 
 #[cfg(test)]
 mod export_tests;
+#[cfg(test)]
+mod extras_tests;
 #[cfg(test)]
 mod find_tests;
 #[cfg(test)]
@@ -27,10 +32,12 @@ mod view_tests;
 
 use crate::{
     icons,
+    link::RememberedFlush,
     registry::{
         details::{BytesView, DetailsModel},
         export::{ExportOutcome, ExportState},
         find::{FIND_CONTEXT, FindBarAction, FindState, IN_FIND_INPUT, IN_FIND_RESULTS},
+        font::{FontChoice, FontDialog},
         permissions::PermissionsDialog,
         print::PrintState,
         tree::{KeyAction, KeyHandler},
@@ -56,6 +63,8 @@ use rsvc_core::{
         binary::Width,
         find::Found,
         path::{KeyPath, Name, Root, cmp_names},
+        remembered::{self, Remembered},
+        target::RegistryTarget,
         tree::{Inside, Tree},
         value::{Meaning, ValueSeen, meaning},
     },
@@ -64,6 +73,7 @@ use rsvc_core::{
 use rsvc_engine::{
     registry::{Answer, Ask},
     registry_long::{ExportFormat, Job, LongAnswer},
+    registry_remembered::{RememberedCommand, RememberedEvent},
 };
 use std::{
     collections::HashSet,
@@ -82,9 +92,53 @@ const IN_ADDRESS: &str = "RegistryAddress > Input";
 const MAX_HISTORY: usize = 50;
 const STALE_AFTER: Duration = Duration::from_secs(60);
 const TYPEAHEAD_WINDOW: Duration = Duration::from_secs(1);
+/// Upper bound spent waiting for the final `registry.json` write when the app quits.
+const QUIT_FLUSH_LIMIT: Duration = Duration::from_millis(200);
+
+#[derive(Default)]
+struct MainRemembered {
+    reg: Option<WeakEntity<Registry>>,
+    flush: Option<RememberedFlush>,
+    pending: Option<std::sync::mpsc::Receiver<()>>,
+}
+
+impl Global for MainRemembered {}
+
+/// Flushes the main window's `registry.json` state on app quit, waiting up to 200 ms on a background
+/// thread so the UI thread never blocks indefinitely on disk.
+pub fn flush_on_quit(cx: &mut App) -> Task<()> {
+    let ack = start_quit_flush(cx);
+    cx.background_spawn(async move {
+        if let Some(ack) = ack {
+            let _ = ack.recv_timeout(QUIT_FLUSH_LIMIT);
+        }
+    })
+}
+
+fn start_quit_flush(cx: &mut App) -> Option<std::sync::mpsc::Receiver<()>> {
+    let (reg, flush, pending) = cx.try_global::<MainRemembered>().map(|state| {
+        (state.reg.as_ref().and_then(WeakEntity::upgrade), state.flush.clone(), state.pending.is_some())
+    })?;
+    if let Some(reg) = reg {
+        let flush = flush?;
+        let state = {
+            let view = reg.read(cx);
+            view.remembered_loaded.then(|| view.current_remembered(cx))
+        };
+        return state.map(|s| flush(Some(s)));
+    }
+    if pending {
+        return cx.update_global::<MainRemembered, _>(|state, _| state.pending.take());
+    }
+    flush.map(|flush| flush(None))
+}
 
 /// Callback invoked by "Open Registry Editor" in the `⋯` menu.
 pub type OpenEditor = Rc<dyn Fn(&mut Window, &mut App)>;
+/// Callback invoked by "New window" in the `⋯` menu.
+pub type NewWindow = Rc<dyn Fn(KeyPath, FontChoice, &mut Window, &mut App)>;
+/// Non-blocking sender for persisting `registry.json` on the background store thread.
+pub type RememberedSender = Rc<dyn Fn(RememberedCommand)>;
 
 actions!(
     registry,
@@ -203,6 +257,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-tab", FocusPrev, Some(IN_ADDRESS)),
         KeyBinding::new("shift-tab", FocusPrev, Some(IN_FIND_INPUT)),
     ]);
+    window::bind_keys(cx);
 }
 
 /// Multi-step navigation driven by the address bar, "Go to …", or Back/Forward into collapsed branches.
@@ -216,12 +271,14 @@ struct Jump {
     record_history: bool,
     /// Waiting on a direct `Ask::Content` for a key not yet in the tree (denied parent or newly created).
     trying_direct: bool,
+    /// True when restoring the last remembered key: missing keys silently fall back to the nearest ancestor.
+    from_remembered: bool,
 }
 
 impl Jump {
     fn new(target: KeyPath, record_history: bool) -> Self {
         let current = KeyPath::root(target.root);
-        Self { target, current, next_index: 0, record_history, trying_direct: false }
+        Self { target, current, next_index: 0, record_history, trying_direct: false, from_remembered: false }
     }
 
     /// Full path built from the canonical prefix resolved so far plus the remaining typed segments.
@@ -299,6 +356,14 @@ pub struct Registry {
     ask_long: Rc<dyn Fn(Job)>,
     next_job_id: u64,
     open_editor: Option<OpenEditor>,
+    open_new_window: Option<NewWindow>,
+    remembered_send: Option<RememberedSender>,
+    remembered_loaded: bool,
+    user_navigated: bool,
+    remembered_write_error_shown: bool,
+    font: FontChoice,
+    tree_width: f32,
+    layout_generation: usize,
     tree: Tree,
     tree_scroll: UniformListScrollHandle,
     tree_focus: FocusHandle,
@@ -385,6 +450,14 @@ impl Registry {
             ask_long,
             next_job_id: 0,
             open_editor: None,
+            open_new_window: None,
+            remembered_send: None,
+            remembered_loaded: true,
+            user_navigated: false,
+            remembered_write_error_shown: false,
+            font: FontChoice::default(),
+            tree_width: remembered::DEFAULT_TREE_WIDTH,
+            layout_generation: 0,
             tree: Tree::new(),
             tree_scroll: UniformListScrollHandle::new(),
             tree_focus: cx.focus_handle(),
@@ -436,6 +509,182 @@ impl Registry {
         self
     }
 
+    /// Sets the callback invoked by "New window" in the `⋯` menu.
+    pub fn on_new_window(mut self, open: NewWindow) -> Self {
+        self.open_new_window = Some(open);
+        self
+    }
+
+    /// Connects background persistence for `registry.json` (used only by the main window's tab) and
+    /// flushes on entity release so closing the main window never drops pending changes.
+    pub fn on_remembered(
+        mut self,
+        send: RememberedSender,
+        flush: RememberedFlush,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        self.remembered_send = Some(send);
+        self.remembered_loaded = false;
+        let weak = cx.weak_entity();
+        let release_flush = flush.clone();
+        cx.update_default_global::<MainRemembered, _>(|state, _| {
+            state.reg = Some(weak);
+            state.flush = Some(flush);
+            state.pending = None;
+        });
+        cx.on_release(move |this: &mut Registry, cx: &mut App| {
+            if !this.remembered_loaded {
+                return;
+            }
+            let ack = (release_flush)(Some(this.current_remembered(cx)));
+            cx.update_default_global::<MainRemembered, _>(|state, _| {
+                state.reg = None;
+                state.pending = Some(ack);
+            });
+        })
+        .detach();
+        self
+    }
+
+    /// Applies a font override to the tree, values table, and details data.
+    pub fn apply_font(&mut self, font: FontChoice, persist: bool, cx: &mut Context<Self>) {
+        if self.font == font {
+            return;
+        }
+        self.font = font.clone();
+        self.values.update(cx, |table, cx| {
+            table.delegate_mut().set_font(font);
+            values::refresh(table, cx);
+        });
+        if persist {
+            self.schedule_remembered_save(cx);
+        }
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn current_font(&self) -> &FontChoice {
+        &self.font
+    }
+
+    #[cfg(test)]
+    pub(crate) fn current_tree_width(&self) -> f32 {
+        self.tree_width
+    }
+
+    fn current_remembered(&self, cx: &App) -> Remembered {
+        let mut state = Remembered {
+            version: remembered::FORMAT_VERSION,
+            key: Some(self.selected.text()),
+            columns: self.values.read(cx).delegate().remembered_widths(),
+            tree_width: self.tree_width,
+            font_family: None,
+            font_size: None,
+        };
+        self.font.write_to(&mut state);
+        state
+    }
+
+    fn schedule_remembered_save(&self, cx: &App) {
+        if let Some(send) = &self.remembered_send
+            && self.remembered_loaded
+        {
+            send(RememberedCommand::Save(self.current_remembered(cx)));
+        }
+    }
+
+    fn flush_remembered(&self, cx: &App) {
+        if let Some(send) = &self.remembered_send
+            && self.remembered_loaded
+        {
+            send(RememberedCommand::Flush(Some(self.current_remembered(cx))));
+        }
+    }
+
+    /// Handles an event from the background `registry.json` persistence worker.
+    pub fn receive_remembered(
+        &mut self,
+        event: RememberedEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            RememberedEvent::Loaded(state) => {
+                self.remembered_loaded = true;
+                self.values.update(cx, |table, cx| {
+                    table.delegate_mut().apply_remembered_widths(state.columns);
+                    // Call `TableState::refresh` directly so the widget picks up the restored delegate
+                    // widths instead of `values::refresh` copying the table's old widths back.
+                    table.refresh(cx);
+                });
+                if (state.tree_width - self.tree_width).abs() > 1.0 {
+                    self.tree_width = state.tree_width;
+                    self.layout_generation = self.layout_generation.wrapping_add(1);
+                }
+                if self.font == FontChoice::default() {
+                    let loaded_font = FontChoice::from_remembered(&state);
+                    if loaded_font != FontChoice::default() {
+                        self.apply_font(loaded_font, false, cx);
+                    }
+                }
+                if !self.user_navigated
+                    && self.shown
+                    && !self.forbidden
+                    && let Some(target) = state.key_path()
+                    && target != self.selected
+                {
+                    let mut jump = Jump::new(target, false);
+                    jump.from_remembered = true;
+                    self.notice = None;
+                    self.jump = Some(jump);
+                    self.advance_jump(window, cx);
+                }
+                cx.notify();
+            }
+            RememberedEvent::WriteFailed(message) => {
+                if !self.remembered_write_error_shown {
+                    self.remembered_write_error_shown = true;
+                    self.notice = Some((words::remembered_write_failed(&message), true));
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    /// Opens the tab and jumps directly to `target` (used by "Show in Registry" from Services / Startup).
+    /// Wins over any not-yet-loaded remembered key from `registry.json`.
+    pub fn show_target(&mut self, target: RegistryTarget, window: &mut Window, cx: &mut Context<Self>) {
+        self.user_navigated = true;
+        self.show_at(target.key, target.value, window, cx);
+    }
+
+    /// Shows the tab and navigates straight to `target` (and optional `value`), used by "Show in Registry"
+    /// and by secondary windows ("New window").
+    pub fn show_at(
+        &mut self,
+        target: KeyPath,
+        value: Option<Name>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.shown = true;
+        self.forbidden = false;
+        self.focus(window, cx);
+        if !self.ever_shown {
+            self.ever_shown = true;
+            if let Some(send) = &self.remembered_send {
+                send(RememberedCommand::Load);
+            }
+            self.history = vec![target.clone()];
+            self.history_pos = 0;
+        } else {
+            self.left_at = None;
+            self.asked_arrows.clear();
+        }
+        self.pending_select_value = value.map(|name| (target.clone(), name));
+        self.start_jump(target, true, window, cx);
+    }
+
     /// Called when the user switches to the Registry tab.
     pub fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.shown {
@@ -448,6 +697,9 @@ impl Registry {
 
         if !self.ever_shown {
             self.ever_shown = true;
+            if let Some(send) = &self.remembered_send {
+                send(RememberedCommand::Load);
+            }
             let first = KeyPath::root(Root::ALL[0]);
             self.selected = first.clone();
             self.selected_unlisted = false;
@@ -500,6 +752,7 @@ impl Registry {
         if !self.shown {
             return;
         }
+        self.flush_remembered(cx);
         self.shown = false;
         self.left_at = Some(Instant::now());
         (self.ask)(Ask::Forget);
@@ -740,7 +993,10 @@ impl Registry {
                 {
                     let Some(jump) = self.jump.take() else { return };
                     if info.is_ok() || values_result.is_ok() {
-                        if jump.record_history {
+                        if jump.from_remembered && !self.user_navigated {
+                            self.history = vec![path.clone()];
+                            self.history_pos = 0;
+                        } else if jump.record_history {
                             self.push_history(path.clone());
                         }
                         self.selected = path.clone();
@@ -748,6 +1004,17 @@ impl Registry {
                         self.sync_address(window, cx);
                         self.apply_content(path, info, values_result, window, cx);
                         self.refresh_nearest_open_parent(&jump.current);
+                        self.schedule_remembered_save(cx);
+                    } else if jump.from_remembered {
+                        self.loading_content = false;
+                        self.pending_select_value = None;
+                        let nearest = jump.current;
+                        if !self.user_navigated {
+                            self.history = vec![nearest.clone()];
+                            self.history_pos = 0;
+                        }
+                        self.select_key(nearest, false, true, false, window, cx);
+                        self.flush_queued_favorites();
                     } else {
                         let msg = match info.as_ref().err().or_else(|| values_result.as_ref().err()) {
                             Some(SourceError::Denied) => words::denied_key(&jump.target),
@@ -1069,6 +1336,7 @@ impl Registry {
         self.selected_unlisted = ix.is_none();
         self.sync_address(window, cx);
         self.request_content(canonical, cx);
+        self.schedule_remembered_save(cx);
     }
 
     fn select_value_by_name(&mut self, name: &Name, cx: &mut Context<Self>) {
@@ -1159,6 +1427,7 @@ impl Registry {
     fn handle_key_action(&mut self, action: KeyAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
             KeyAction::Select(path) => {
+                self.user_navigated = true;
                 self.focus(window, cx);
                 self.select_key(path, true, false, false, window, cx);
             }
@@ -1169,6 +1438,7 @@ impl Registry {
                 cx.write_to_clipboard(ClipboardItem::new_string(path.text()));
             }
             KeyAction::GoTo(target) => {
+                self.user_navigated = true;
                 self.start_jump(target, true, window, cx);
             }
             KeyAction::Export(path, format) => {
@@ -1240,6 +1510,10 @@ impl Registry {
 
         let canonical =
             self.tree.line_of(&jump.current).map_or(jump.current, |ix| self.tree.lines()[ix].path.clone());
+        if jump.from_remembered && !self.user_navigated {
+            self.history = vec![canonical.clone()];
+            self.history_pos = 0;
+        }
         self.select_key(canonical, jump.record_history, true, false, window, cx);
     }
 
@@ -1357,6 +1631,7 @@ impl Registry {
         let text = self.address.read(cx).value().to_string();
         match KeyPath::parse(&text) {
             Some(target) => {
+                self.user_navigated = true;
                 self.focus(window, cx);
                 self.start_jump(target, true, window, cx);
             }
@@ -1423,13 +1698,16 @@ impl Registry {
             }
             TableEvent::ColumnWidthsChanged(widths) => {
                 let widths = widths.clone();
-                let need_refresh =
+                let (user_changed, need_refresh) =
                     table.update(cx, |table, _| table.delegate_mut().on_column_widths_changed(&widths));
                 if need_refresh {
                     let table = table.downgrade();
                     cx.defer(move |cx| {
-                        table.update(cx, values::refresh).ok();
+                        table.update(cx, |table, cx| table.refresh(cx)).ok();
                     });
+                }
+                if user_changed {
+                    self.schedule_remembered_save(cx);
                 }
             }
             _ => {}
@@ -1545,6 +1823,7 @@ impl Registry {
         let Some(path) = self.tree.lines().get(ix).map(|line| line.path.clone()) else {
             return;
         };
+        self.user_navigated = true;
         self.select_key(path, true, true, false, window, cx);
     }
 
@@ -2196,6 +2475,31 @@ impl Registry {
                             },
                         ));
 
+                        let font_view = view.clone();
+                        let menu = menu.separator().item(PopupMenuItem::new(words::FONT).on_click(
+                            move |_, window, cx| {
+                                font_view.update(cx, |this, cx| this.open_font_dialog(window, cx)).ok();
+                            },
+                        ));
+
+                        let new_win_key = selected.clone();
+                        let new_win_view = view.clone();
+                        let has_new_window =
+                            view.upgrade().is_some_and(|this| this.read(cx).open_new_window.is_some());
+                        let menu = menu.item(
+                            PopupMenuItem::new(words::NEW_WINDOW).disabled(!has_new_window).on_click(
+                                move |_, window, cx| {
+                                    let action = new_win_view.upgrade().and_then(|this| {
+                                        let reg = this.read(cx);
+                                        Some((reg.open_new_window.clone()?, reg.font.clone()))
+                                    });
+                                    if let Some((open, font)) = action {
+                                        open(new_win_key.clone(), font, window, cx);
+                                    }
+                                },
+                            ),
+                        );
+
                         let open = view.upgrade().and_then(|this| this.read(cx).open_editor.clone());
                         menu.separator().item(
                             PopupMenuItem::new(words::OPEN_REGEDIT)
@@ -2210,6 +2514,35 @@ impl Registry {
             )
     }
 
+    fn open_font_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.font.clone();
+        let view = cx.weak_entity();
+        window.defer(cx, move |window, cx| {
+            FontDialog::open(
+                current,
+                Rc::new(move |choice, _, cx| {
+                    view.update(cx, |this, cx| this.apply_font(choice, true, cx)).ok();
+                }),
+                window,
+                cx,
+            );
+        });
+    }
+
+    fn on_tree_width_measured(&mut self, width: Pixels, cx: &App) {
+        if !self.shown || !self.remembered_loaded {
+            return;
+        }
+        let raw = f32::from(width);
+        if !(remembered::MIN_TREE_WIDTH..=remembered::MAX_TREE_WIDTH).contains(&raw) {
+            return;
+        }
+        if (raw - self.tree_width).abs() > 1.0 {
+            self.tree_width = raw.round();
+            self.schedule_remembered_save(cx);
+        }
+    }
+
     fn render_tree(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let count = self.tree.lines().len();
         let view = cx.weak_entity();
@@ -2221,16 +2554,17 @@ impl Registry {
         };
 
         let list = uniform_list(
-            "reg-tree-list",
+            ("reg-tree-list", self.font.effective_size() as usize),
             count,
             cx.processor(move |this, range: Range<usize>, _, cx| {
                 let lines = this.tree.lines();
+                let font = &this.font;
                 range
                     .filter_map(|ix| {
                         let line = lines.get(ix)?;
                         let selected = !this.selected_unlisted && line.path == this.selected;
                         let reading = this.tree.is_reading(&line.path);
-                        Some(tree::render_line(ix, line, selected, reading, handle.clone(), cx))
+                        Some(tree::render_line(ix, line, selected, reading, font, handle.clone(), cx))
                     })
                     .collect()
             }),
@@ -2344,6 +2678,11 @@ impl Registry {
             .bordered(false)
             .stripe(true)
             .accessibility_label(words::VALUES_TABLE);
+        let table = match self.font.size {
+            Some(size) if size <= 10 => table.small(),
+            Some(size) if size >= 17 => table.large(),
+            _ => table,
+        };
 
         let values_entity = self.values.downgrade();
         let table_box = div().size_full().child(table).on_prepaint(move |bounds, window, cx| {
@@ -2364,6 +2703,7 @@ impl Registry {
             as_bytes: self.show_as_bytes,
             width: self.binary_width,
             scroll: &self.binary_scroll,
+            font: &self.font,
             on_mode: Rc::new(move |as_bytes, _, cx| {
                 view_mode.update(cx, |this, cx| this.set_binary_mode(as_bytes, cx)).ok();
             }),
@@ -2541,18 +2881,25 @@ impl Render for Registry {
             )
             .child(self.render_toolbar(cx))
             .children(find_bar)
-            .child(
-                div().w_full().flex_1().min_h_0().child(
-                    h_resizable("registry-h-split")
-                        .child(
-                            resizable_panel()
-                                .size(px(280.))
-                                .size_range(px(160.)..px(600.))
-                                .child(self.render_tree(cx)),
-                        )
-                        .child(resizable_panel().child(self.render_right(cx))),
-                ),
-            )
+            .child(div().w_full().flex_1().min_h_0().child({
+                let tree_view = cx.weak_entity();
+                let tree_pane =
+                    div().size_full().child(self.render_tree(cx)).on_prepaint(move |bounds, _, cx| {
+                        if let Some(view) = tree_view.upgrade() {
+                            view.update(cx, |this, cx| {
+                                this.on_tree_width_measured(bounds.size.width, cx);
+                            });
+                        }
+                    });
+                h_resizable(SharedString::from(format!("registry-h-split-{}", self.layout_generation)))
+                    .child(
+                        resizable_panel()
+                            .size(px(self.tree_width))
+                            .size_range(px(remembered::MIN_TREE_WIDTH)..px(remembered::MAX_TREE_WIDTH))
+                            .child(tree_pane),
+                    )
+                    .child(resizable_panel().child(self.render_right(cx)))
+            }))
             .into_any_element()
     }
 }

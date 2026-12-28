@@ -732,6 +732,67 @@ fn run(shared: Arc<Shared>, tx: Sender<Msg>, inbox: Receiver<Msg>) {
     }
 }
 
+/// Exports `from` synchronously to `file` via a sibling `.part` file and rename (replacing `file` if it
+/// already exists). Reuses the same `PartFile` and `Exporter` logic as [`Job::Export`] without spawning
+/// a background thread.
+///
+/// Fails without touching `file` if `regedit` is forbidden or if none of the starting keys in `from`
+/// could be read at all.
+pub fn export_sync(
+    source: &mut dyn RegistrySource,
+    from: &[KeyPath],
+    format: ExportFormat,
+    file: &Path,
+    encode: &dyn Fn(&[u16]) -> Vec<u8>,
+    format_time: &dyn Fn(u64) -> String,
+) -> Result<Exported, String> {
+    if source.is_forbidden() {
+        return Err("Registry editing has been disabled by your administrator.".into());
+    }
+    if from.is_empty() {
+        return Err("There is no such key.".into());
+    }
+    let mut part = PartFile::create(file).map_err(|err| err.to_string())?;
+    let export_format = match format {
+        ExportFormat::Reg5 => Format::Reg5,
+        ExportFormat::Reg4 => Format::Reg4 { encode },
+        ExportFormat::Text => Format::Text { format_time },
+    };
+    let mut exporter = Exporter::new(from, export_format);
+    loop {
+        let writer = part.writer_mut().map_err(|err| err.to_string())?;
+        if !exporter.step(source, writer).map_err(|err| err.to_string())? {
+            break;
+        }
+    }
+    let report = exporter.into_report();
+    if report.keys == 0 {
+        // Drop `part` without renaming so any existing destination file stays untouched.
+        drop(part);
+        return Err(starting_keys_error(source, from));
+    }
+    part.finish(file).map_err(|err| err.to_string())?;
+    Ok(report)
+}
+
+fn starting_keys_error(source: &mut dyn RegistrySource, from: &[KeyPath]) -> String {
+    for root in from {
+        let err = source
+            .key_quick(root)
+            .err()
+            .or_else(|| source.values(root, 0).err())
+            .or_else(|| source.keys(root).err());
+        if let Some(err) = err {
+            return match err {
+                SourceError::NotFound => "There is no such key.".to_owned(),
+                SourceError::Denied => "Access denied.".to_owned(),
+                SourceError::Failed(problem) => problem.to_string(),
+            };
+        }
+    }
+    "Could not read the starting key.".to_owned()
+}
+
 #[cfg(test)]
 #[path = "registry_long_tests.rs"]
 mod tests;

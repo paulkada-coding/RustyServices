@@ -2,7 +2,7 @@
 
 use crate::{
     icons, look,
-    registry::{export, words},
+    registry::{export, font::FontChoice, words},
 };
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, h_flex,
@@ -17,8 +17,6 @@ use rsvc_core::registry::{
 use rsvc_engine::registry_long::ExportFormat;
 use std::rc::Rc;
 
-/// Uniform height of every row in the virtualized tree.
-pub const ROW_HEIGHT: Pixels = px(26.);
 const INDENT: f32 = 16.;
 const ARROW_WIDTH: Pixels = px(18.);
 
@@ -131,6 +129,7 @@ pub fn render_line(
     line: &Line,
     selected: bool,
     reading: bool,
+    font: &FontChoice,
     handle: KeyHandler,
     cx: &App,
 ) -> AnyElement {
@@ -207,12 +206,14 @@ pub fn render_line(
         .when(can_expand, |this| this.aria_expanded(line.state.open))
         .relative()
         .w_full()
-        .h(ROW_HEIGHT)
+        .h(font.tree_row_height())
         .pl(indent)
         .pr_2()
         .gap_1()
         .items_center()
         .text_sm()
+        .when_some(font.family.clone(), |this, family| this.font_family(family))
+        .when_some(font.size, |this, size| this.text_size(px(f32::from(size))))
         .text_color(theme.foreground)
         .when(selected, |this| this.bg(theme.list_active).child(look::mark(cx)))
         .hover(move |this| if selected { this } else { this.bg(list_hover) })

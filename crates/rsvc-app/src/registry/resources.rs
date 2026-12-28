@@ -1,6 +1,6 @@
 //! Decoding and table view for Windows hardware resource registry values (kinds 8, 9, 10).
 
-use crate::registry::words;
+use crate::registry::{font::FontChoice, words};
 use gpui_kit::component::{ActiveTheme as _, h_flex, label::Label, v_flex};
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use rsvc_core::registry::{
@@ -193,13 +193,15 @@ fn format_flags(flags: u16, is_interrupt: bool) -> String {
 }
 
 /// Renders the decoded resource list as one table per descriptor/alternative section.
-pub fn render(model: &ResourceModel, cx: &App) -> AnyElement {
+pub fn render(model: &ResourceModel, font: &FontChoice, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let muted = theme.muted_foreground;
     let border = theme.border;
     let header_bg = theme.muted;
     let stripe_bg = theme.table_even;
-    let mono = theme.mono_font_family.clone();
+    let mono = font.family.clone().unwrap_or_else(|| theme.mono_font_family.clone());
+    let text_family = font.family.clone();
+    let font_size = font.size.map(|s| px(f32::from(s)));
 
     let summary = model.summary.as_ref().map(|text| {
         Label::new(text.clone()).id("reg-res-summary").selectable(true).text_xs().text_color(muted)
@@ -237,6 +239,16 @@ pub fn render(model: &ResourceModel, cx: &App) -> AnyElement {
         let rows = section.rows[..take].iter().enumerate().map(|(row_ix, row)| {
             let mono_range = mono.clone();
             let mono_flags = mono.clone();
+            let style_cell = |label: Label, family: Option<SharedString>| {
+                let label = match family {
+                    Some(family) => label.font_family(family),
+                    None => label,
+                };
+                match font_size {
+                    Some(size) => label.text_size(size),
+                    None => label.text_xs(),
+                }
+            };
             h_flex()
                 .debug_selector(move || format!("reg-res-row-{sec_ix}-{row_ix}"))
                 .w_full()
@@ -248,47 +260,45 @@ pub fn render(model: &ResourceModel, cx: &App) -> AnyElement {
                 .when(row_ix > 0, |this| this.border_t_1().border_color(border))
                 .when_some(row.option.clone(), |this, option| {
                     this.child(
-                        div().w(px(108.)).flex_none().child(
+                        div().w(px(108.)).flex_none().child(style_cell(
                             Label::new(option)
                                 .id(SharedString::from(format!("reg-res-opt-{sec_ix}-{row_ix}")))
-                                .selectable(true)
-                                .text_xs(),
-                        ),
+                                .selectable(true),
+                            text_family.clone(),
+                        )),
                     )
                 })
                 .child(
-                    div().w(px(116.)).flex_none().child(
+                    div().w(px(116.)).flex_none().child(style_cell(
                         Label::new(row.kind.clone())
                             .id(SharedString::from(format!("reg-res-kind-{sec_ix}-{row_ix}")))
-                            .selectable(true)
-                            .text_xs(),
-                    ),
+                            .selectable(true),
+                        text_family.clone(),
+                    )),
                 )
                 .child(
-                    div().flex_1().min_w_0().child(
+                    div().flex_1().min_w_0().child(style_cell(
                         Label::new(row.range.clone())
                             .id(SharedString::from(format!("reg-res-range-{sec_ix}-{row_ix}")))
-                            .selectable(true)
-                            .font_family(mono_range)
-                            .text_xs(),
-                    ),
+                            .selectable(true),
+                        Some(mono_range),
+                    )),
                 )
                 .child(
-                    div().w(px(120.)).flex_none().child(
+                    div().w(px(120.)).flex_none().child(style_cell(
                         Label::new(row.share.clone())
                             .id(SharedString::from(format!("reg-res-share-{sec_ix}-{row_ix}")))
-                            .selectable(true)
-                            .text_xs(),
-                    ),
+                            .selectable(true),
+                        text_family.clone(),
+                    )),
                 )
                 .child(
-                    div().w(px(136.)).flex_none().child(
+                    div().w(px(136.)).flex_none().child(style_cell(
                         Label::new(row.flags.clone())
                             .id(SharedString::from(format!("reg-res-flags-{sec_ix}-{row_ix}")))
-                            .selectable(true)
-                            .font_family(mono_flags)
-                            .text_xs(),
-                    ),
+                            .selectable(true),
+                        Some(mono_flags),
+                    )),
                 )
         });
 

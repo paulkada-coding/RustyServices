@@ -4,6 +4,7 @@ use async_channel::Receiver;
 use rsvc_core::update::{Package, Reply, Seal};
 use rsvc_core::{
     model::Snapshot,
+    registry::remembered::Remembered,
     source::{Problem, SourceError},
 };
 use rsvc_engine::{
@@ -11,6 +12,7 @@ use rsvc_engine::{
     history::HistoryFile,
     registry::{Answer as RegistryAnswer, Ask as RegistryAsk, Reader},
     registry_long::{Job as RegistryJob, Long, LongAnswer, LongSource, PrintTarget},
+    registry_remembered::{RememberedCommand, RememberedEvent, RememberedFile, RememberedStore},
     updates::{self, Ask, Rhythm, UpdateSource, Updates},
 };
 use rsvc_platform::{
@@ -31,6 +33,76 @@ const TASK_WORKERS: usize = 3;
 /// for the user.
 pub type Replace = Arc<dyn Fn(Option<Consoles>) -> Result<Replacement, Problem> + Send + Sync>;
 
+/// One independent set of Registry channels backed by its own `Reader` and `Long` workers.
+pub struct RegistryLink {
+    pub answers: Receiver<RegistryAnswer>,
+    /// Never waits.
+    pub ask: Rc<dyn Fn(RegistryAsk)>,
+    pub long_answers: Receiver<LongAnswer>,
+    /// Never waits.
+    pub ask_long: Rc<dyn Fn(RegistryJob)>,
+}
+
+/// Triggers an immediate flush of `registry.json` and returns a receiver signaled when written.
+pub type RememberedFlush = Rc<dyn Fn(Option<Remembered>) -> std::sync::mpsc::Receiver<()>>;
+
+/// Channels for lazy background persistence of `registry.json` (used only by the main window).
+pub struct RememberedLink {
+    pub events: Receiver<RememberedEvent>,
+    /// Never waits.
+    pub send: Rc<dyn Fn(RememberedCommand)>,
+    /// Never waits; the returned receiver signals once the background thread finishes writing.
+    pub flush: RememberedFlush,
+}
+
+/// Creates a fresh pair of Registry workers (`Reader` and `Long`) and their channels.
+/// Used by the main window and by each secondary Registry window.
+pub fn registry_link() -> RegistryLink {
+    let (registry_sender, answers) = async_channel::unbounded();
+    let reader = Reader::start(Box::new(|| Box::new(WindowsRegistry)), move |answer| {
+        // It fails only when the window is already closed.
+        let _ = registry_sender.try_send(answer);
+    });
+    let (long_sender, long_answers) = async_channel::unbounded();
+    let long_source = LongSource {
+        source: Arc::new(|| Box::new(WindowsRegistry)),
+        to_code_page: Arc::new(to_code_page),
+        format_time: Arc::new(local_file_time),
+        choose_printer: Arc::new(|owner| {
+            platform_print::choose(owner)
+                .map(|opt| opt.map(|p| Box::new(WindowsPrinter(p)) as Box<dyn PrintTarget>))
+        }),
+    };
+    let long = Long::start(long_source, move |answer| {
+        // It fails only when the window is already closed.
+        let _ = long_sender.try_send(answer);
+    });
+    RegistryLink {
+        answers,
+        ask: Rc::new(move |ask| reader.ask(ask)),
+        long_answers,
+        ask_long: Rc::new(move |job| long.ask(job)),
+    }
+}
+
+/// Creates a lazy background store for `%LOCALAPPDATA%\RustyServices\registry.json`.
+pub fn remembered_link() -> RememberedLink {
+    let (sender, events) = async_channel::unbounded();
+    let folder = data_folder();
+    let store = Arc::new(RememberedStore::new(
+        move || Box::new(RememberedFile::new(&folder)),
+        move |event| {
+            let _ = sender.try_send(event);
+        },
+    ));
+    let send_store = Arc::clone(&store);
+    RememberedLink {
+        events,
+        send: Rc::new(move |cmd| send_store.send(cmd)),
+        flush: Rc::new(move |state| store.flush_ack(state)),
+    }
+}
+
 pub struct Link {
     pub snapshots: Receiver<Snapshot>,
     /// Never waits.
@@ -41,6 +113,10 @@ pub struct Link {
     pub registry_long_answers: Receiver<LongAnswer>,
     /// Never waits.
     pub ask_registry_long: Rc<dyn Fn(RegistryJob)>,
+    /// Lazy persistence for `registry.json` (`None` in tests that do not test persistence).
+    pub registry_remembered: Option<RememberedLink>,
+    /// Factory for "New window" in the Registry tab (`None` in tests that do not open extra windows).
+    pub new_registry: Option<Rc<dyn Fn() -> RegistryLink>>,
     /// Otherwise the changes can only be previewed.
     pub can_change: bool,
     pub replace: Replace,
@@ -155,32 +231,16 @@ impl Link {
             // It fails only when the window is already closed.
             let _ = sender.try_send(snapshot);
         });
-        let (registry_sender, registry_answers) = async_channel::unbounded();
-        let reader = Reader::start(Box::new(|| Box::new(WindowsRegistry)), move |answer| {
-            // It fails only when the window is already closed.
-            let _ = registry_sender.try_send(answer);
-        });
-        let (long_sender, registry_long_answers) = async_channel::unbounded();
-        let long_source = LongSource {
-            source: Arc::new(|| Box::new(WindowsRegistry)),
-            to_code_page: Arc::new(to_code_page),
-            format_time: Arc::new(local_file_time),
-            choose_printer: Arc::new(|owner| {
-                platform_print::choose(owner)
-                    .map(|opt| opt.map(|p| Box::new(WindowsPrinter(p)) as Box<dyn PrintTarget>))
-            }),
-        };
-        let long = Long::start(long_source, move |answer| {
-            // It fails only when the window is already closed.
-            let _ = long_sender.try_send(answer);
-        });
+        let reg = registry_link();
         Self {
             snapshots,
             send: Rc::new(move |request| engine.send(request)),
-            registry_answers,
-            ask_registry: Rc::new(move |ask| reader.ask(ask)),
-            registry_long_answers,
-            ask_registry_long: Rc::new(move |job| long.ask(job)),
+            registry_answers: reg.answers,
+            ask_registry: reg.ask,
+            registry_long_answers: reg.long_answers,
+            ask_registry_long: reg.ask_long,
+            registry_remembered: Some(remembered_link()),
+            new_registry: Some(Rc::new(registry_link)),
             can_change: cfg!(feature = "changes"),
             replace: Arc::new(|wanted| wanted.map_or_else(replacement::read, replacement::ask)),
             updates: update::is_possible().then(UpdateLink::to_windows),

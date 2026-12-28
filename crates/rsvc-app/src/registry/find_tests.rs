@@ -99,6 +99,8 @@ impl FindHarness {
                 let jobs = jobs.clone();
                 Rc::new(move |job| jobs.borrow_mut().push(job))
             },
+            registry_remembered: None,
+            new_registry: None,
             can_change: true,
             replace: Arc::new(|_| Ok(Replacement::Off)),
             updates: None,

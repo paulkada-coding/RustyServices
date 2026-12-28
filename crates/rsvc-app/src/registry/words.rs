@@ -34,6 +34,22 @@ pub const GO_TO_HKCU: &str = "Go to HKEY_CURRENT_USER";
 pub const GO_TO_32: &str = "Go to the 32-bit one";
 pub const GO_TO_64: &str = "Go to the 64-bit one";
 pub const OPEN_REGEDIT: &str = "Open Registry Editor";
+pub const NEW_WINDOW: &str = "New window";
+pub const FONT: &str = "Font…";
+pub const SHOW_IN_REGISTRY: &str = "Show in Registry";
+pub const WINDOW_TITLE: &str = "Registry — RustyServices";
+
+pub const FONT_TITLE: &str = "Font";
+pub const FONT_FAMILY: &str = "Font family";
+pub const FONT_SEARCH_PLACEHOLDER: &str = "Search fonts…";
+pub const FONT_SIZE: &str = "Size";
+pub const FONT_PREVIEW: &str = "Preview";
+pub const FONT_PREVIEW_SAMPLE: &str = r"HKEY_LOCAL_MACHINE\SOFTWARE — AaBbCc 0123456789";
+pub const FONT_DEFAULT: &str = "Default";
+pub const FONT_APPLY: &str = "Apply";
+pub const FONT_CANCEL: &str = "Cancel";
+pub const FONT_NO_MATCH: &str = "No matching font";
+pub const FONT_SYSTEM_DEFAULT: &str = "(Default)";
 
 pub const EXPAND: &str = "Expand";
 pub const COLLAPSE: &str = "Collapse";
@@ -461,4 +477,9 @@ pub fn print_done(printed: &Printed) -> String {
 /// Status bar text when a print job fails.
 pub fn print_failed(message: &str) -> String {
     format!("Print failed: {message}")
+}
+
+/// Status bar text shown once when `registry.json` cannot be saved.
+pub fn remembered_write_failed(message: &str) -> String {
+    format!("Could not save Registry settings: {message}")
 }

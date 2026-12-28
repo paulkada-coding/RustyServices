@@ -1,6 +1,9 @@
 //! Virtualized monospace byte viewer for registry value details, with selectable 1/2/4/8-byte grouping.
 
-use crate::{look, registry::words};
+use crate::{
+    look,
+    registry::{font::FontChoice, words},
+};
 use gpui_kit::component::{
     ActiveTheme as _, Selectable as _, Sizable as _,
     button::{Button, ButtonGroup},
@@ -12,9 +15,6 @@ use gpui_kit::component::{
 use gpui_kit::*;
 use rsvc_core::registry::binary::{self, Width};
 use std::{ops::Range, rc::Rc, sync::Arc};
-
-/// Height of one 16-byte row in the virtualized binary list.
-pub const ROW_HEIGHT: Pixels = px(20.);
 
 /// All grouping widths offered to the user.
 pub const WIDTHS: [Width; 4] = [Width::One, Width::Two, Width::Four, Width::Eight];
@@ -71,37 +71,46 @@ pub fn render_width_selector(width: Width, on_width: WidthHandler, cx: &App) -> 
 
 /// Renders the virtualized byte viewer for `data` with the chosen `width`. Only the visible rows are
 /// built, so values up to 1 MB scroll smoothly.
-pub fn render_rows(data: Arc<[u8]>, width: Width, scroll: &UniformListScrollHandle, cx: &App) -> AnyElement {
+pub fn render_rows(
+    data: Arc<[u8]>,
+    width: Width,
+    scroll: &UniformListScrollHandle,
+    font: &FontChoice,
+    cx: &App,
+) -> AnyElement {
     let theme = cx.theme();
     let count = binary::rows(data.len());
-    let mono = theme.mono_font_family.clone();
+    let family = font.family.clone().unwrap_or_else(|| theme.mono_font_family.clone());
+    let font_size = font.size.map(|s| px(f32::from(s)));
+    let row_height = font.bytes_row_height();
+    let list_key = font.effective_bytes_size() as usize;
 
     if count == 0 {
         return div().into_any_element();
     }
 
-    let list = uniform_list("reg-bytes-list", count, move |range: Range<usize>, _, _| {
+    let list = uniform_list(("reg-bytes-list", list_key), count, move |range: Range<usize>, _, _| {
         range
             .filter_map(|ix| {
                 if ix >= count {
                     return None;
                 }
                 let line = format_row(&data, width, ix);
+                let mut label =
+                    Label::new(line).id(("reg-bytes-row", ix)).selectable(true).font_family(family.clone());
+                label = match font_size {
+                    Some(size) => label.text_size(size),
+                    None => label.text_xs(),
+                };
                 Some(
                     h_flex()
                         .id(("reg-bytes-row-box", ix))
                         .w_full()
-                        .h(ROW_HEIGHT)
+                        .h(row_height)
                         .px_2()
                         .items_center()
                         .whitespace_nowrap()
-                        .child(
-                            Label::new(line)
-                                .id(("reg-bytes-row", ix))
-                                .selectable(true)
-                                .font_family(mono.clone())
-                                .text_xs(),
-                        ),
+                        .child(label),
                 )
             })
             .collect()

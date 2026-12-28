@@ -27,6 +27,10 @@ use rsvc_platform::{
 use window::MainWindow;
 
 fn main() {
+    if let Some(code) = registry::cli::try_run_from_env() {
+        std::process::exit(code);
+    }
+
     #[cfg(feature = "bench")]
     let mut bench = bench::Options::from_args();
 
@@ -59,11 +63,13 @@ fn main() {
             bench.step("components ready");
         }
         cx.on_window_closed(|cx, _| {
+            registry::window::close_if_main_closed(cx);
             if cx.windows().is_empty() {
                 cx.quit();
             }
         })
         .detach();
+        cx.on_app_quit(registry::flush_on_quit).detach();
 
         let bounds = Bounds::centered(None, size(px(1310.), px(760.)), cx);
         let options = WindowOptions {
@@ -77,6 +83,7 @@ fn main() {
             ..TitleBar::window_options()
         };
         gpui_kit::open_window(options, cx, move |window, cx| {
+            registry::window::set_main_window(window.window_handle(), cx);
             let view = cx.new(|cx| MainWindow::new(link, window, cx));
             view.update(cx, |view, cx| view.show_kind(show, window, cx));
             if let Some(instance) = instance {

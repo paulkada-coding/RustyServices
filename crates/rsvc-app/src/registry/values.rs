@@ -1,7 +1,7 @@
 //! The values table on the right side of the Registry tab: `(Default)` pinned first, sortable columns with
 //! remembered widths, and exact formatting for copying.
 
-use crate::registry::words;
+use crate::registry::{font::FontChoice, words};
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, SelectionKey, Sizable as _, h_flex,
     label::Label,
@@ -155,7 +155,7 @@ fn name_key(name: &Name) -> u64 {
 
 /// Preserves user-dragged column widths across table refreshes.
 pub fn refresh(table: &mut TableState<ValueTable>, cx: &mut Context<TableState<ValueTable>>) {
-    let data_resized = table.delegate().data_resized;
+    let data_resized = table.delegate().user_resized[2];
     for column in 0..COLUMNS {
         if column == 2 && !data_resized {
             continue;
@@ -174,8 +174,9 @@ pub struct ValueTable {
     rows: Vec<ValueRow>,
     sort: ValueSort,
     widths: [Pixels; COLUMNS],
-    /// Once the user drags the Data column, keep their chosen width instead of auto-filling.
-    data_resized: bool,
+    /// Tracks which columns the user explicitly dragged (or restored as `Some`); `false` for Data means
+    /// it keeps auto-filling the remaining table width.
+    user_resized: [bool; COLUMNS],
     table_width: Pixels,
     /// Previous key's values are shown faint while the newly selected key is being read.
     stale: bool,
@@ -183,6 +184,7 @@ pub struct ValueTable {
     error: Option<String>,
     /// True before the very first content arrives.
     reading: bool,
+    font: FontChoice,
     pub menu: Option<ValueMenu>,
 }
 
@@ -198,13 +200,50 @@ impl ValueTable {
             rows: Vec::new(),
             sort: ValueSort::default(),
             widths: DEFAULT_WIDTHS.map(px),
-            data_resized: false,
+            user_resized: [false; COLUMNS],
             table_width: px(0.),
             stale: false,
             error: None,
             reading: true,
+            font: FontChoice::default(),
             menu: None,
         }
+    }
+
+    /// Returns only the column widths explicitly chosen by the user (`None` for auto/default columns).
+    pub fn remembered_widths(&self) -> [Option<f32>; COLUMNS] {
+        [0, 1, 2].map(|ix| self.user_resized[ix].then(|| f32::from(self.widths[ix])))
+    }
+
+    /// Returns the currently rendered widths in logical pixels (including auto-fitted Data width).
+    #[cfg(test)]
+    pub fn effective_widths(&self) -> [f32; COLUMNS] {
+        [0, 1, 2].map(|ix| f32::from(self.widths[ix]))
+    }
+
+    /// Applies column widths loaded from `registry.json`. Call `table.refresh(cx)` directly afterwards
+    /// (not `values::refresh`, which would copy the table's old widths back into the delegate).
+    pub fn apply_remembered_widths(&mut self, widths: [Option<f32>; COLUMNS]) {
+        for (ix, saved) in widths.into_iter().enumerate() {
+            match saved {
+                Some(width) => {
+                    self.widths[ix] = px(width);
+                    self.user_resized[ix] = true;
+                }
+                None => {
+                    self.widths[ix] = px(DEFAULT_WIDTHS[ix]);
+                    self.user_resized[ix] = false;
+                }
+            }
+        }
+        if !self.user_resized[2] {
+            self.fit_data_column();
+        }
+    }
+
+    /// Updates the font override applied to value cells and row heights.
+    pub fn set_font(&mut self, font: FontChoice) {
+        self.font = font;
     }
 
     /// Updates the available table width and stretches the Data column if the user has not dragged it.
@@ -216,26 +255,26 @@ impl ValueTable {
         self.fit_data_column()
     }
 
-    /// Records user-dragged column widths; keeps Data filling the remaining space unless Data itself moved.
-    pub fn on_column_widths_changed(&mut self, widths: &[Pixels]) -> bool {
+    /// Records user-dragged column widths; returns `(user_changed, need_refresh)` so window resizes or
+    /// programmatic refreshes do not trigger saves and dragging Name leaves Data auto-filling (`None`).
+    pub fn on_column_widths_changed(&mut self, widths: &[Pixels]) -> (bool, bool) {
         if widths.len() < COLUMNS {
-            return false;
+            return (false, false);
         }
-        if (widths[2] - self.widths[2]).abs() > px(1.) {
-            self.data_resized = true;
+        let mut user_changed = false;
+        for (ix, &width) in widths.iter().take(COLUMNS).enumerate() {
+            if (width - self.widths[ix]).abs() > px(1.) {
+                self.widths[ix] = width;
+                self.user_resized[ix] = true;
+                user_changed = true;
+            }
         }
-        self.widths[0] = widths[0];
-        self.widths[1] = widths[1];
-        if self.data_resized {
-            self.widths[2] = widths[2];
-            false
-        } else {
-            self.fit_data_column()
-        }
+        let need_refresh = !self.user_resized[2] && self.fit_data_column();
+        (user_changed, need_refresh)
     }
 
     fn fit_data_column(&mut self) -> bool {
-        if self.data_resized || self.table_width <= px(0.) {
+        if self.user_resized[2] || self.table_width <= px(0.) {
             return false;
         }
         let target =
@@ -424,7 +463,13 @@ impl TableDelegate for ValueTable {
         _: &mut Window,
         _: &mut Context<TableState<Self>>,
     ) -> Stateful<Div> {
-        div().id(("reg-val-row", row_ix)).debug_selector(move || format!("reg-val-row-{row_ix}"))
+        let height = self.font.table_row_height();
+        div()
+            .id(("reg-val-row", row_ix))
+            .debug_selector(move || format!("reg-val-row-{row_ix}"))
+            .h(height)
+            .min_h(height)
+            .items_center()
     }
 
     fn context_menu(
@@ -489,6 +534,8 @@ impl TableDelegate for ValueTable {
         let text: SharedString = row.cell_text(col_ix).to_owned().into();
         let base = div()
             .truncate()
+            .when_some(self.font.family.clone(), |cell, family| cell.font_family(family))
+            .when_some(self.font.size, |cell, size| cell.text_size(px(f32::from(size))))
             .when(faint, |cell| cell.text_color(theme.muted_foreground))
             .when(self.stale, |cell| cell.opacity(0.6));
         if col == ValueColumn::Kind {
