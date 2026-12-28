@@ -2,9 +2,9 @@
 //! everything here is tested on invented data.
 
 use crate::{
+    events::visible,
     logs::{Level, Sentence},
     source::Problem,
-    task_draft::is_hidden,
     time::LocalTime,
 };
 use std::sync::Arc;
@@ -315,15 +315,10 @@ fn push_field<T>(
 /// Cleans untrusted single-line text: collapses line breaks and tabs to spaces, replaces hidden characters
 /// with `?`, and cuts at `limit` characters with `… (cut)`.
 pub fn clean_inline(text: &str, limit: usize) -> String {
-    let mut chars = text.trim().chars().map(|c| {
-        if matches!(c, '\r' | '\n' | '\t') {
-            ' '
-        } else if is_hidden(c) {
-            '?'
-        } else {
-            c
-        }
-    });
+    let mut chars = text
+        .trim()
+        .chars()
+        .filter_map(|c| if matches!(c, '\r' | '\n' | '\t') { Some(' ') } else { visible(c) });
     let mut out: String = chars.by_ref().take(limit).collect();
     if chars.next().is_some() {
         out.push_str(CUT_SUFFIX);
@@ -366,8 +361,10 @@ fn sanitize_multiline(text: &str, limit: usize) -> (String, bool) {
                 '\n'
             }
             '\n' | '\t' => c,
-            other if is_hidden(other) => '?',
-            other => other,
+            other => match visible(other) {
+                Some(shown) => shown,
+                None => continue,
+            },
         };
         if count == limit {
             return (out, true);
@@ -502,10 +499,8 @@ fn table_cell(text: &str) -> String {
     for c in text.chars() {
         if matches!(c, '\r' | '\n' | '\t') {
             cleaned.push(' ');
-        } else if is_hidden(c) {
-            cleaned.push('?');
         } else {
-            cleaned.push(c);
+            cleaned.extend(visible(c));
         }
     }
     if cleaned.trim_start().starts_with(['=', '+', '-', '@']) {
@@ -889,6 +884,8 @@ mod tests {
     #[test]
     fn hidden_characters_and_cut_limits() {
         assert_eq!(clean_multiline("a\r\nb\tc\u{202E}d\u{0007}", 100), "a\nb\tc?d?");
+        assert_eq!(clean_multiline("at \u{200e}2026\u{200e}-\u{200e}12,\u{a0}ok", 14), "at 2026-12, ok");
+        assert_eq!(clean_inline("\u{200e}2026\u{200e}-\u{200e}12\u{a0}ok\u{200f}", 100), "2026-12 ok?");
         assert_eq!(clean_inline("a\nb\tc\u{202E}", 100), "a b c?");
 
         let long_val = "x".repeat(MAX_VALUE_CHARS + 50);

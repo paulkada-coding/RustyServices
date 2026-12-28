@@ -592,11 +592,22 @@ fn sentence(event: &Event) -> Arc<str> {
     clean(event.sentence.as_deref().unwrap_or_default(), MAX_SENTENCE).into()
 }
 
+/// How a character of an event is shown, if it is. Windows writes a mark of direction around each number of a date,
+/// which does nothing among letters that go from left to right, and some sources use spaces that do not break: a `?`
+/// in their place would only make the text hard to read. What can deceive the reader becomes `?`.
+pub(crate) fn visible(c: char) -> Option<char> {
+    match c {
+        '\u{200e}' => None,
+        '\u{a0}' | '\u{202f}' => Some(' '),
+        c if is_hidden(c) => Some('?'),
+        c => Some(c),
+    }
+}
+
 /// In one line, not too long, and with a mark where something could not be seen.
 pub(crate) fn clean(text: &str, longest: usize) -> String {
     let one_line = |c: char| if matches!(c, '\r' | '\n' | '\t') { ' ' } else { c };
-    let visible = |c| if is_hidden(c) { '?' } else { c };
-    let mut letters = text.trim().chars().map(one_line).map(visible);
+    let mut letters = text.trim().chars().map(one_line).filter_map(visible);
     let mut result: String = letters.by_ref().take(longest).collect();
     if letters.next().is_some() {
         result.push('…');

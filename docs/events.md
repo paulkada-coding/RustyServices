@@ -1,7 +1,7 @@
 # Why it failed
 
 Design of milestone [M6](roadmap.md#m6-why-it-failed). The first part, read-only, is done and passes its [tests in a virtual
-machine](#tests); all the rest is only designed. When a part is done, what it says moves to the document it belongs to, and
+machine](#tests). The second, the [tab](#the-tab), is written and was compared with Windows on one PC: its tests in a virtual machine are still to be done. All the rest is only designed. When a part is done, what it says moves to the document it belongs to, and
 here only a link remains.
 
 ## Why
@@ -235,6 +235,10 @@ accepts the question, but here the history is off and empty: with real runs it i
 
 One analytic log was on and could be read, with 1,077 events: 119 sentences compared, none different.
 
+Every log with the same comparisons, 2026-12-28: 253 logs, 130 of them with events, 152,349 lines and 11,093 sentences, none different in number, order or content, symbols included. One log
+that is full lost its oldest events during the reading, and was the same when read again. Of the newest events of the 130 logs, 25,166 whole ones and 361,810 fields: two are different, both in an event without
+source, where Windows writes "none" and the app nothing, and the level is in English. The columns, the 80 filters and "Find" on the five logs above: still the same.
+
 What a normal user, without administrator rights, can do according to the permissions of each log and to the reads done:
 
 | Log | On | Read | Write |
@@ -342,6 +346,9 @@ the console and from the texts inside its libraries (`EventViewer.resources.dll`
 | Subscriptions: create, edit, delete, turn on and off, try again, state of each PC, events and delay | Yes | 6 |
 | Connects to another PC, also as another user | Yes | 7 |
 
+The texts of the console also name "Delete Selected Events", "Clear Events In This Custom View", "Log Security" and "Add Application View". They are left from an old version: its code, read on
+2026-12-28, never puts the first and the last in a menu, hides the second outside the logs, and the button of the third is always invisible. So nothing is missing here.
+
 Only two things are different: a copy is made before clearing even if the user does not ask for it, and the changes to a log written by a policy of a company are only shown,
 because Windows would put them back.
 
@@ -437,6 +444,17 @@ what the log says.
 | `rsvc-app` | `records.rs`: the words and the drawing |
 | `tools/probe` | `events.rs`, for `--events` |
 
+The tab "Event logs":
+
+| Crate | What |
+|---|---|
+| `rsvc-core` | `logs.rs`: the trait `LogSource`, the tree, a line. `log_event.rs`: a whole event, and its copy. `event_view.rs`: columns, order, groups. `event_filter.rs`, `event_find.rs`, `event_about.rs`, `log_properties.rs`: what their names say |
+| `rsvc-events` | `logs.rs`: `WindowsLogs`, the source that reads this PC |
+| `rsvc-platform` | `event_lines.rs`: the calls to `wevtapi.dll` for blocks of lines, sentences, whole events, names and properties. `event_watch.rs`: the signal of Windows for the new ones |
+| `rsvc-engine` | `logs.rs`: a thread of its own, which reads one block at a time and first does what the user is looking at |
+| `rsvc-app` | `event_logs.rs` and the files in `event_logs/`: the words and the drawing |
+| `tools/probe` | `logs.rs`, for `--logs`: the measurements, and the lists to compare with `Get-WinEvent` |
+
 - **No new rule on `unsafe`, and no new library**: `windows` only needs one more part of it (`Win32_System_EventLog`), and the XML is read by `roxmltree`, used already
   for the tasks.
 - The messages between app and helper do not change in the first three parts, except for reading and saving what only administrators can read.
@@ -457,7 +475,7 @@ pub trait EventSource {
 |---|---|---|
 | 0 (done) | Measurements, this design | The user agreed with the [choices](#choices) |
 | 1 (done) | What went wrong, in the details | On invented data every rule of this page has a test; in the virtual machine the app shows the same problems as the Event Viewer |
-| 2 | The tab: every log, one event with everything, filter, find, copy, full history of a task | The same events, in number and content, as `Get-WinEvent`, for every log of the test PCs |
+| 2 (written) | The tab: every log, one event with everything, filter, find, copy, full history of a task | The same events, in number and content, as `Get-WinEvent`, for every log of the test PCs |
 | 3 | Views, summary, saved logs, saving in the four formats | A view and a log saved here open in the Event Viewer, and the other way round |
 | 4 | Turn on and off, size, when it is full, file, clear; reading `Security` | The [tests](#tests) of the changes pass |
 | 5 | Start a task when an event happens | The same |
@@ -512,7 +530,6 @@ Learned from them, on Windows Server 2025 and Windows 11 for ARM:
 | Does 7022 hold the name of the service in the binary part? | 1 |
 | Can a normal user really write in the history of the tasks? | 1 |
 | Events forwarded by another PC may keep the number that they had there: are the numbers in `ForwardedEvents` unique, and does the sentence arrive? This PC has none | 2 |
-| The texts of the console also name "Delete Selected Events", "Clear Events In This Custom View", "Log Security" and "Add Application View". Are they really in its menus, or left from an old version? To be looked at next to it | 2 |
 | Does Windows read a saved log inside the app or inside its own service? It changes who is at risk from a file made on purpose | 3 |
 | In which format does the console keep its views, and does it see one added by others? | 3 |
 | Does a smaller size lose events at once, or only when the log is cleared? | 4 |

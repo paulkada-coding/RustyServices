@@ -431,6 +431,10 @@ mod tests {
     #[test]
     fn clean_sentence_replaces_hidden_and_cuts_long_text() {
         assert_eq!(&*clean_sentence("  line1\r\nline2\t\u{202E}ok\u{0007}  "), "line1  line2 ?ok?");
+        assert_eq!(
+            &*clean_sentence("on \u{200e}2026\u{200e}-\u{200e}12\u{200e}-\u{200e}16T22:07"),
+            "on 2026-12-16T22:07"
+        );
         let long = "a".repeat(1200);
         let cleaned = clean_sentence(&long);
         assert_eq!(cleaned.chars().count(), 1001);
