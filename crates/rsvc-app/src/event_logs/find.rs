@@ -323,17 +323,12 @@ impl EventLogs {
         Some(
             h_flex()
                 .debug_selector(|| "find-bar".into())
-                .w_full()
-                .flex_none()
-                .px_3()
-                .py_1p5()
-                .gap_2()
+                .flex_1()
+                .min_w(px(230.))
+                .gap_1()
                 .items_center()
-                .bg(theme.muted)
-                .border_b_1()
-                .border_color(theme.border)
                 .child(
-                    div().w(px(260.)).child(
+                    div().flex_1().min_w(px(90.)).max_w(px(260.)).child(
                         Input::new(&self.find.input)
                             .small()
                             .aria_label(words::FIND_TEXT)

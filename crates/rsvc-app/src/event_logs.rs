@@ -34,11 +34,10 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, SelectionChange, Sizable as _,
     WindowExt as _,
     button::{Button, ButtonGroup, ButtonVariants as _},
-    checkbox::Checkbox,
     h_flex,
     input::{Input, InputEvent, InputState},
     label::Label,
-    menu::{ContextMenuExt as _, DropdownMenu as _},
+    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem},
     resizable::{ResizableState, h_resizable, resizable_panel},
     table::{DataTable, TableEvent, TableState},
     tree::{TreeEvent, TreeState, tree as tree_view},
@@ -1550,6 +1549,8 @@ impl EventLogs {
     }
 
     fn render_tree_pane(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let options = self.render_log_options(cx);
+        let toggle = self.render_tree_toggle(cx);
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let infos = self.infos.clone();
@@ -1586,40 +1587,111 @@ impl EventLogs {
             .border_r_1()
             .border_color(theme.sidebar_border)
             .child(
-                div().px_2().py_3().border_b_1().border_color(theme.sidebar_border).child(
-                    Input::new(&self.filter)
-                        .aria_label(words::FIND_LOG)
-                        .cleanable(true)
-                        .prefix(Icon::new(IconName::Search).small().text_color(muted)),
-                ),
-            )
-            .child(tree_body)
-            .child(
-                v_flex()
-                    .p_2()
+                h_flex()
+                    .px_2()
+                    .py_3()
                     .gap_1()
-                    .border_t_1()
+                    .border_b_1()
                     .border_color(theme.sidebar_border)
                     .child(
-                        Checkbox::new("show-direct-logs")
-                            .label(words::ANALYTIC_AND_DEBUG)
-                            .checked(self.show_direct)
-                            .on_change(cx.listener(|this, checked: &bool, _, cx| {
-                                this.show_direct = *checked;
-                                this.rebuild_tree(cx);
-                            })),
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.filter)
+                                .aria_label(words::FIND_LOG)
+                                .cleanable(true)
+                                .prefix(Icon::new(IconName::Search).small().text_color(muted)),
+                        ),
                     )
-                    .when(self.show_direct, |this| {
-                        this.child(
-                            div().debug_selector(|| "direct-order-note".into()).child(
-                                Label::new(words::DIRECT_ORDER_NOTE)
-                                    .id("direct-order-note")
-                                    .text_xs()
-                                    .text_color(muted),
-                            ),
-                        )
-                    }),
+                    .child(options)
+                    .child(toggle),
             )
+            .child(tree_body)
+            .when(self.show_direct, |this| {
+                this.child(
+                    div()
+                        .p_2()
+                        .border_t_1()
+                        .border_color(theme.sidebar_border)
+                        .debug_selector(|| "direct-order-note".into())
+                        .child(
+                            Label::new(words::DIRECT_ORDER_NOTE)
+                                .id("direct-order-note")
+                                .text_xs()
+                                .text_color(muted),
+                        ),
+                )
+            })
+    }
+
+    fn render_log_options(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (view, shown) = (cx.weak_entity(), self.show_direct);
+        Button::new("log-options")
+            .debug_selector(|| "log-options".into())
+            .ghost()
+            .icon(Icon::new(icons::LOG_OPTIONS))
+            .accessibility_label(words::LOG_OPTIONS)
+            .tooltip(words::LOG_OPTIONS)
+            .dropdown_menu(move |menu, _, _| {
+                let view = view.clone();
+                let item = PopupMenuItem::new(words::ANALYTIC_AND_DEBUG).checked(shown);
+                menu.item(item.on_click(move |_, _, cx| {
+                    view.update(cx, |this, cx| {
+                        this.show_direct = !shown;
+                        this.rebuild_tree(cx);
+                    })
+                    .ok();
+                }))
+            })
+    }
+
+    fn render_tree_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (icon, name) = if self.tree_hidden {
+            (icons::SHOW_TREE, words::SHOW_TREE)
+        } else {
+            (icons::HIDE_TREE, words::HIDE_TREE)
+        };
+        Button::new("toggle-tree")
+            .debug_selector(|| "toggle-tree".into())
+            .ghost()
+            .icon(Icon::new(icon))
+            .accessibility_label(name)
+            .tooltip(name)
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_tree(window, cx)))
+    }
+
+    /// The narrow column in place of the list: the logs of Windows, one icon each.
+    fn render_tree_column(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let logs = icons::WINDOWS_LOGS.into_iter().enumerate().map(|(ix, (name, icon))| {
+            let log = LogName(name.into());
+            let selected = self.open_log.as_ref() == Some(&log);
+            Button::new(("column-log", ix))
+                .debug_selector(move || format!("column-log-{ix}"))
+                .ghost()
+                .icon(Icon::new(icon))
+                .accessibility_label(name)
+                .tooltip(name)
+                .selected(selected)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.open_log.as_ref() != Some(&log) {
+                        this.open(log.clone(), false, cx);
+                        this.rebuild_tree(cx);
+                    }
+                }))
+        });
+        let logs: Vec<_> = logs.collect();
+        let theme = cx.theme();
+        v_flex()
+            .h_full()
+            .flex_none()
+            .px_1p5()
+            .py_3()
+            .gap_1()
+            .items_center()
+            .bg(theme.sidebar)
+            .border_r_1()
+            .border_color(theme.sidebar_border)
+            .child(self.render_tree_toggle(cx))
+            .child(div().w_6().h(px(1.)).my_1().bg(cx.theme().sidebar_border))
+            .children(logs)
     }
 
     /// As the filters of the lists: one icon for each level, more than one at a time.
@@ -1747,27 +1819,16 @@ impl EventLogs {
             .bg(cx.theme().title_bar)
             .border_b_1()
             .border_color(cx.theme().title_bar_border)
-            .child({
-                let (icon, name) = if self.tree_hidden {
-                    (icons::SHOW_TREE, words::SHOW_TREE)
-                } else {
-                    (icons::HIDE_TREE, words::HIDE_TREE)
-                };
-                Button::new("toggle-tree")
-                    .debug_selector(|| "toggle-tree".into())
-                    .ghost()
-                    .icon(Icon::new(icon))
-                    .accessibility_label(name)
-                    .tooltip(name)
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_tree(window, cx)))
-            })
             .children(self.render_levels(cx))
             .children(filter_button)
             .children(find_button)
             .child(columns_button)
             .child(group_button)
             .children(self.render_properties_button(cx))
-            .child(div().flex_1())
+            .child(match self.render_find(cx) {
+                Some(find) => find,
+                None => div().flex_1(),
+            })
             .children(pause_resume)
             .children(self.render_refresh(cx))
     }
@@ -1942,31 +2003,33 @@ impl Render for EventLogs {
             .on_action(cx.listener(|this, _: &ToggleGroup, _, cx| this.on_toggle_group(cx)))
             .on_action(cx.listener(|this, _: &ExpandGroup, _, cx| this.on_expand_group(cx)))
             .on_action(cx.listener(|this, _: &CollapseGroup, _, cx| this.on_collapse_group(cx)))
+            .children(self.tree_hidden.then(|| self.render_tree_column(cx)))
             .child(
-                h_resizable("event-logs-columns")
-                    // Kept here, so that the width stays while another tab is shown.
-                    .with_state(&self.tree_width)
-                    .child(
-                        resizable_panel()
-                            .size(TREE_WIDTH)
-                            .size_range(TREE_WIDTHS)
-                            .fixed()
-                            .visible(!self.tree_hidden)
-                            .child(self.render_tree_pane(cx)),
-                    )
-                    .child(
-                        resizable_panel().child(
-                            v_flex()
-                                .size_full()
-                                .min_w_0()
-                                .child(self.render_list_bar(cx))
-                                .children(self.render_find(cx))
-                                .children(self.render_filter_strip(cx))
-                                .children(self.render_news(cx))
-                                .child(self.render_banners(cx))
-                                .child(div().flex_1().min_h_0().w_full().child(main)),
+                div().flex_1().min_w_0().h_full().child(
+                    h_resizable("event-logs-columns")
+                        // Kept here, so that the width stays while another tab is shown.
+                        .with_state(&self.tree_width)
+                        .child(
+                            resizable_panel()
+                                .size(TREE_WIDTH)
+                                .size_range(TREE_WIDTHS)
+                                .fixed()
+                                .visible(!self.tree_hidden)
+                                .child(self.render_tree_pane(cx)),
+                        )
+                        .child(
+                            resizable_panel().child(
+                                v_flex()
+                                    .size_full()
+                                    .min_w_0()
+                                    .child(self.render_list_bar(cx))
+                                    .children(self.render_filter_strip(cx))
+                                    .children(self.render_news(cx))
+                                    .child(self.render_banners(cx))
+                                    .child(div().flex_1().min_h_0().w_full().child(main)),
+                            ),
                         ),
-                    ),
+                ),
             )
     }
 }

@@ -199,9 +199,9 @@ fn render_header(data: &ViewData<'_>, view: WeakEntity<EventLogs>, cx: &App) -> 
         let view = view.clone();
         Button::new(SharedString::from(format!("{prefix}-prev-event")))
             .debug_selector(move || format!("{prefix}-prev-event"))
-            .outline()
-            .xsmall()
-            .label(words::PREVIOUS)
+            .ghost()
+            .icon(IconName::ChevronUp)
+            .accessibility_label(words::PREVIOUS)
             .tooltip(words::PREVIOUS_HINT)
             .disabled(!data.has_prev)
             .on_click(move |_, _, cx| {
@@ -213,9 +213,9 @@ fn render_header(data: &ViewData<'_>, view: WeakEntity<EventLogs>, cx: &App) -> 
         let view = view.clone();
         Button::new(SharedString::from(format!("{prefix}-next-event")))
             .debug_selector(move || format!("{prefix}-next-event"))
-            .outline()
-            .xsmall()
-            .label(words::NEXT)
+            .ghost()
+            .icon(IconName::ChevronDown)
+            .accessibility_label(words::NEXT)
             .tooltip(words::NEXT_HINT)
             .disabled(!data.has_next)
             .on_click(move |_, _, cx| {
@@ -227,11 +227,10 @@ fn render_header(data: &ViewData<'_>, view: WeakEntity<EventLogs>, cx: &App) -> 
         let view = view.clone();
         Button::new(SharedString::from(format!("{prefix}-copy-event")))
             .debug_selector(move || format!("{prefix}-copy-event"))
-            .outline()
-            .xsmall()
+            .ghost()
             .icon(Icon::new(icons::COPY))
-            .label(words::COPY)
-            .dropdown_caret(true)
+            .accessibility_label(words::COPY)
+            .tooltip(words::COPY)
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 let item = |label: &'static str, format: CopyFormat| {
                     let view = view.clone();
@@ -249,11 +248,10 @@ fn render_header(data: &ViewData<'_>, view: WeakEntity<EventLogs>, cx: &App) -> 
         let view = view.clone();
         Button::new(SharedString::from(format!("{prefix}-online-help")))
             .debug_selector(move || format!("{prefix}-online-help"))
-            .outline()
-            .xsmall()
+            .ghost()
             .icon(Icon::new(IconName::ExternalLink))
-            .label(words::ONLINE_HELP)
-            .dropdown_caret(true)
+            .accessibility_label(words::ONLINE_HELP)
+            .tooltip(words::ONLINE_HELP)
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 let win_page = Page::EventHelp { source: source.clone(), id: event_id };
                 let learn_page = Page::LearnSearch { source: source.clone(), id: event_id };
@@ -285,9 +283,10 @@ fn render_header(data: &ViewData<'_>, view: WeakEntity<EventLogs>, cx: &App) -> 
         let view = view.clone();
         Button::new("enlarge-event")
             .debug_selector(|| "enlarge-event".into())
-            .outline()
-            .xsmall()
-            .label(words::ENLARGE)
+            .ghost()
+            .icon(Icon::new(icons::ENLARGE))
+            .accessibility_label(words::ENLARGE)
+            .tooltip(words::ENLARGE)
             .on_click(move |_, window, cx| {
                 view.update(cx, |this, cx| this.enlarge(window, cx)).ok();
             })
@@ -317,35 +316,48 @@ fn render_header(data: &ViewData<'_>, view: WeakEntity<EventLogs>, cx: &App) -> 
         .child(
             h_flex()
                 .w_full()
-                .min_w_0()
-                .flex_wrap()
                 .gap_2()
-                .items_center()
-                .child(level_badge)
+                .items_start()
                 .child(
-                    div()
+                    h_flex()
+                        .flex_1()
                         .min_w_0()
-                        .truncate()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(SharedString::from(line.source.clone())),
+                        .flex_wrap()
+                        .gap_2()
+                        .items_center()
+                        .child(level_badge)
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(SharedString::from(line.source.clone())),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(words::event_id_badge(line.id)),
+                        )
+                        .child(div().flex_none().text_xs().text_color(muted).child(words::event_time(line)))
+                        .children(chosen_badge),
                 )
-                .child(div().flex_none().text_xs().text_color(muted).child(words::event_id_badge(line.id)))
-                .child(div().flex_none().text_xs().text_color(muted).child(words::event_time(line)))
-                .children(chosen_badge),
+                .children(close),
         )
         .child(
             h_flex()
                 .w_full()
                 .flex_wrap()
-                .gap_1()
+                .ml(px(-8.))
+                .gap_0p5()
                 .items_center()
                 .child(prev)
                 .child(next)
                 .child(copy)
                 .child(help)
-                .children(enlarge)
-                .children(close),
+                .children(enlarge),
         )
 }
 

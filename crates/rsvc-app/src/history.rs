@@ -118,7 +118,7 @@ pub fn open(view: WeakEntity<MainWindow>, window: &mut Window, cx: &mut App) {
 }
 
 fn content(changes: &Changes, view: &WeakEntity<MainWindow>, cx: &App) -> Div {
-    let (muted, danger, border) = (cx.theme().muted_foreground, cx.theme().danger, cx.theme().border);
+    let muted = cx.theme().muted_foreground;
     let history = &changes.history;
     let problem = changes.problem.as_ref().map(text::history_problem);
     let mut notes: Vec<String> = Vec::new();
@@ -132,42 +132,84 @@ fn content(changes: &Changes, view: &WeakEntity<MainWindow>, cx: &App) -> Div {
     if history.unreadable > 0 {
         notes.push(text::unreadable_changes(history.unreadable));
     }
-    let records = history.records.iter().rev().take(SHOWN).map(|record| {
-        let id = record.id;
-        let (outcome, is_trouble) = how(history, record);
-        // Labels made in a loop need an id each, or a screen reader finds only the first one.
-        let label =
-            |text: String, part: &str| Label::new(text).id(SharedString::from(format!("{part} {id}")));
-        let undo = can_undo(history, record)
-            .then(|| undo_button(SharedString::from(format!("undo {id}")), record, view));
-        h_flex()
-            .py_3()
-            .gap_3()
-            .border_b_1()
-            .border_color(border)
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_0p5()
-                    .child(label(record.name.to_string(), "name").font_weight(FontWeight::SEMIBOLD))
-                    .child(label(what(record), "what"))
-                    .child(
-                        label(format!("{} · {outcome}", record.time), "outcome")
-                            .text_xs()
-                            .text_color(if is_trouble { danger } else { muted }),
-                    ),
-            )
-            .children(undo)
-    });
+    // The newest first, under the day of each.
+    let mut day = None;
+    let mut records = Vec::new();
+    for record in history.records.iter().rev().take(SHOWN) {
+        let time = record.time;
+        let date = (time.year, time.month, time.day);
+        if day.replace(date) != Some(date) {
+            let (year, month, number) = date;
+            let text = format!("{year:04}-{month:02}-{number:02}");
+            records.push(div().pt_1().text_xs().text_color(muted).child(text).into_any_element());
+        }
+        records.push(entry(history, record, view, cx).into_any_element());
+    }
     let notes =
         notes.into_iter().enumerate().map(|(ix, note)| Label::new(note).id(("note", ix)).text_color(muted));
     v_flex()
         .gap_2()
         .text_sm()
         .children(problem.map(|problem| look::notice("problem", problem, true, cx)))
-        .child(v_flex().id("changes").max_h(px(420.)).overflow_y_scroll().children(records))
+        .child(v_flex().id("changes").gap_2().max_h(px(460.)).overflow_y_scroll().children(records))
         .children(notes)
+}
+
+/// One change in its box: what it was on and when, what was asked, and how it went.
+fn entry(history: &History, record: &Record, view: &WeakEntity<MainWindow>, cx: &App) -> Div {
+    let theme = cx.theme();
+    let id = record.id;
+    let (outcome, is_trouble) = how(history, record);
+    let (symbol, color) = if is_trouble {
+        (IconName::TriangleAlert, theme.danger)
+    } else if history.is_undone(id) || matches!(record.outcome, Outcome::NotDone) {
+        (IconName::Minus, theme.muted_foreground)
+    } else {
+        (IconName::Check, theme.success)
+    };
+    // Labels made in a loop need an id each, or a screen reader finds only the first one.
+    let label = |text: String, part: &str| Label::new(text).id(SharedString::from(format!("{part} {id}")));
+    let time = format!("{:02}:{:02}", record.time.hour, record.time.minute);
+    let undo = can_undo(history, record)
+        .then(|| undo_button(SharedString::from(format!("undo {id}")), record, view));
+    h_flex()
+        .w_full()
+        .flex_none()
+        .p_3()
+        .gap_3()
+        .items_start()
+        .border_1()
+        .border_color(theme.border)
+        .rounded(theme.radius)
+        .child(div().pt_0p5().flex_none().child(Icon::new(symbol).small().text_color(color)))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_1()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                label(record.name.to_string(), "name").font_weight(FontWeight::SEMIBOLD),
+                            ),
+                        )
+                        .child(label(time, "time").text_xs().text_color(theme.muted_foreground)),
+                )
+                .child(label(what(record), "what").text_color(theme.muted_foreground))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(label(outcome, "outcome").text_xs().text_color(color)),
+                        )
+                        .children(undo),
+                ),
+        )
 }
 
 #[cfg(test)]

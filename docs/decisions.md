@@ -161,6 +161,10 @@ says so.
 | 216 | 2026-12-28 | The details of an event are on the right of the list, no longer under it | Chosen by the user: as in the other tabs |
 | 217 | 2026-12-28 | The details of every tab can be made wider, and the list of the logs can be closed. Neither is kept when the app closes | Asked by the user |
 | 218 | 2026-12-28 | The lines of the list of the logs are 32 high, as those of the other lists | Asked by the user: they looked crowded |
+| 219 | 2026-12-28 | The list of the logs is narrowed to a column of icons, one for each log of Windows, instead of disappearing (changes 217) | Asked by the user |
+| 220 | 2026-12-28 | Analytic and debug logs are in a menu next to the search of a log, no longer a box under the list | Asked by the user |
+| 221 | 2026-12-28 | The search in the events is in the bar, at the right of the buttons. The actions of an event are icons | Asked by the user: as the other bars |
+| 222 | 2026-12-28 | The history of changes is grouped by day, each change in its box with a sign of how it went | Asked by the user |
 
 ## Open questions
 

@@ -1033,7 +1033,7 @@ impl MainWindow {
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .gap_0p5()
+                            .gap_2()
                             .child(Label::new(details.title).text_base().font_weight(FontWeight::SEMIBOLD))
                             .child(panel::badge(details.summary, cx)),
                     )

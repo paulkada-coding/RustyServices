@@ -30,8 +30,12 @@ icon_assets!(
         Group,
         MessageSquareText,
         OctagonAlert,
-        PanelLeftClose,
-        PanelLeftOpen,
+        ChevronsLeft,
+        ChevronsRight,
+        Ellipsis,
+        Forward,
+        Maximize2,
+        Wrench,
         Pause,
         FileText,
         Hand,
@@ -80,8 +84,18 @@ pub const AUDIT_SUCCESS: IconName = IconName::KeyRound;
 pub const COLUMNS: IconName = IconName::Columns3;
 pub const COPY: IconName = IconName::Copy;
 pub const GROUP: IconName = IconName::Group;
-pub const HIDE_TREE: IconName = IconName::PanelLeftClose;
-pub const SHOW_TREE: IconName = IconName::PanelLeftOpen;
+pub const HIDE_TREE: IconName = IconName::ChevronsLeft;
+pub const SHOW_TREE: IconName = IconName::ChevronsRight;
+pub const ENLARGE: IconName = IconName::Maximize2;
+pub const LOG_OPTIONS: IconName = IconName::Ellipsis;
+/// The logs of Windows, for the narrow column that takes the place of their list.
+pub const WINDOWS_LOGS: [(&str, IconName); 5] = [
+    ("Application", IconName::AppWindow),
+    ("Security", IconName::Shield),
+    ("Setup", IconName::Wrench),
+    ("System", IconName::Monitor),
+    ("ForwardedEvents", IconName::Forward),
+];
 pub const PAUSE: IconName = IconName::Pause;
 pub const PLAY: IconName = IconName::Play;
 pub const DELETE: IconName = IconName::Trash;
@@ -236,7 +250,8 @@ mod tests {
         icons.extend(View::ALL.map(view));
         icons.extend(Filter::ALL.map(filter));
         icons.extend(FilterLevel::ALL.map(level));
-        icons.extend([HIDE_TREE, SHOW_TREE]);
+        icons.extend([HIDE_TREE, SHOW_TREE, ENLARGE, LOG_OPTIONS]);
+        icons.extend(WINDOWS_LOGS.map(|(_, icon)| icon));
         icons.extend([AUDIT_FAILURE, AUDIT_SUCCESS, COLUMNS, GROUP, PAUSE, PLAY]);
         icons.extend(AccountKind::ALL.map(account));
         icons.extend(RunAs::ALL.map(run_as));
