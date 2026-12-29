@@ -388,7 +388,7 @@ pub trait LogSource {
     fn refused(&mut self) -> Vec<(LogName, Problem)> {
         Vec::new()
     }
-    /// The next lines of the open log. Fewer than `count`: it is the end.
+    /// The next lines of the open log. Fewer than `count` without `is_end`: the next call says what went wrong.
     fn next(&mut self, count: usize) -> Result<Block, SourceError>;
     /// In the order asked. Never fails as a whole for one event.
     fn sentences(&mut self, numbers: &[u64]) -> Result<Vec<(u64, Sentence)>, SourceError>;

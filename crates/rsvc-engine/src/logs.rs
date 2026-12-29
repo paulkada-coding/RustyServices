@@ -215,6 +215,8 @@ enum OpenState {
 
 struct OpenLog {
     opened: u64,
+    /// One log, where a higher number is a newer event. Not so in a view.
+    is_log: bool,
     read: usize,
     limit: usize,
     state: OpenState,
@@ -249,14 +251,18 @@ impl News {
 
     /// The newest events are in the first lines. After them everything is new, also with lower numbers: a cleared
     /// log starts counting again.
-    fn first_lines(&mut self, lines: &[EventLine]) {
+    fn first_lines(&mut self, lines: &[EventLine], is_log: bool) {
         if self.is_read {
             return;
         }
         self.is_read = true;
-        let newest = lines.iter().map(|line| line.number).max();
         let mut early = std::mem::take(&mut self.early);
-        early.retain(|number| newest.is_none_or(|newest| *number > newest));
+        if is_log {
+            let newest = lines.iter().map(|line| line.number).max();
+            early.retain(|number| newest.is_none_or(|newest| *number > newest));
+        } else {
+            early.retain(|number| lines.iter().all(|line| line.number != *number));
+        }
         self.arrived(Ok(early));
     }
 
@@ -539,6 +545,7 @@ impl Schedule {
                     };
                     self.open = Some(OpenLog {
                         opened,
+                        is_log: log.is_log(),
                         read: 0,
                         limit: self.limit_step,
                         state,
@@ -664,8 +671,9 @@ impl Schedule {
                 Ok(block) => {
                     let taken = block.lines.len() + block.unreadable;
                     open.read += taken;
-                    open.news.first_lines(&block.lines);
-                    let state = if block.is_end || taken < count {
+                    open.news.first_lines(&block.lines, open.is_log);
+                    // Fewer lines without the end: Windows stopped halfway, and the next read says why.
+                    let state = if block.is_end || taken == 0 {
                         open.state = OpenState::Done;
                         Reading::Ended
                     } else if open.read >= open.limit {
@@ -732,6 +740,8 @@ mod tests {
         cursor: usize,
         fail_open: Option<SourceError>,
         fail_next_at: Option<usize>,
+        /// The block before the failure has fewer lines than asked.
+        is_cut_short: bool,
         calls: Vec<String>,
         /// What each event says, beyond "Event" and its number. `None`: it cannot be read.
         texts: Vec<(u64, Option<&'static str>)>,
@@ -754,6 +764,7 @@ mod tests {
                 cursor: 0,
                 fail_open: None,
                 fail_next_at: None,
+                is_cut_short: false,
                 calls: Vec::new(),
                 texts: Vec::new(),
                 fail_texts: false,
@@ -874,7 +885,8 @@ mod tests {
                 return Err(SourceError::Failed(Problem { code: 1722, message: "Lost.".into() }));
             }
             let remaining = self.total_events.saturating_sub(self.cursor);
-            let take = remaining.min(count);
+            let before = self.fail_next_at.filter(|_| self.is_cut_short).map(|at| at - self.cursor);
+            let take = remaining.min(count).min(before.unwrap_or(count));
             let lines = (0..take).map(|i| line((self.total_events - self.cursor - i) as u64)).collect();
             self.cursor += take;
             Ok(Block { lines, unreadable: 0, is_end: self.cursor >= self.total_events })
@@ -1460,6 +1472,38 @@ mod tests {
         schedule.receive(LogRequest::Close);
         schedule.receive(find_request(4, "nowhere", vec![1]));
         assert!(!schedule.has_work(), "nothing to look in without a log");
+    }
+
+    #[test]
+    fn a_block_cut_short_is_not_the_end() {
+        let mut source = FakeLogs::new(&["System"], 500);
+        source.fail_next_at = Some(120);
+        source.is_cut_short = true;
+        let mut schedule = Schedule::default();
+        schedule.receive(open_request(1, None));
+        let updates = drain(&mut schedule, &mut source);
+        let states = updates.iter().filter_map(|update| match update {
+            LogUpdate::Lines { lines, state, .. } => Some((lines.len(), state.clone())),
+            _ => None,
+        });
+        let failed = SourceError::Failed(Problem { code: 1722, message: "Lost.".into() });
+        assert_eq!(states.collect::<Vec<_>>(), [(120, Reading::Going), (0, Reading::Failed(failed))]);
+    }
+
+    #[test]
+    fn in_a_view_a_new_event_can_have_a_lower_number() {
+        let mut source = FakeLogs::new(&["System"], 100);
+        source.arrive_at_once = vec![0, 100];
+        let (sender, inbox) = channel();
+        let mut schedule = Schedule { sender: Some(sender), ..Schedule::default() };
+        let query = Some(Arc::new(Query::Xml("<QueryList/>".into())));
+        let (log, kind) = (LogName::view("x"), LogKind::Admin);
+        schedule.receive(LogRequest::Open { opened: 1, log, kind, more: false, query });
+        assert_eq!(schedule.step(&mut source), None);
+        while let Ok(Message::Arrived { opened, numbers }) = inbox.try_recv() {
+            schedule.arrived(opened, numbers);
+        }
+        assert_eq!(news(&drain(&mut schedule, &mut source)), [1]);
     }
 
     #[test]
