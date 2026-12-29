@@ -4,7 +4,8 @@ use super::*;
 use crate::event_logs::tests::{click, draw};
 use gpui_kit::{Entity, TestAppContext, VisualTestContext, base::Root};
 use rsvc_core::{event_filter::Filter, source::SourceError};
-use std::cell::RefCell;
+// Named, so that it wins over the `test` of GPUI that `super::*` brings in.
+use std::{cell::RefCell, prelude::v1::test};
 
 struct Test {
     saver: Entity<Saver>,
@@ -224,7 +225,7 @@ fn the_end_says_what_was_saved_and_what_was_not(cx: &mut TestAppContext) {
     };
 
     let id = save(cx);
-    let saved = Saved { events: Some(3), unreadable: 2, bytes: 100, without_sentences: None };
+    let saved = Saved { events: Some(3), unreadable: 2, bytes: 100, ..Default::default() };
     test.apply(LogAnswer::SaveDone { save: id, result: Ok(Some(saved)) }, cx);
     let expected = "Saved 3 events, 100 bytes. 2 events could not be read and are not in the file.";
     assert_eq!(test.status(cx), Some((expected.into(), true)));
@@ -233,13 +234,22 @@ fn the_end_says_what_was_saved_and_what_was_not(cx: &mut TestAppContext) {
 
     let id = save(cx);
     let problem = Problem { code: 267, message: "The directory name is invalid.".into() };
-    let saved = Saved { events: None, unreadable: 0, bytes: 100, without_sentences: Some(problem) };
+    let saved = Saved { bytes: 100, without_sentences: Some(problem), ..Default::default() };
     test.apply(LogAnswer::SaveDone { save: id, result: Ok(Some(saved)) }, cx);
     let (text, is_problem) = test.status(cx).unwrap();
     assert!(text.starts_with("Saved, 100 bytes. Windows does not say how many events."), "{text}");
     assert!(text.contains("(error 267)"), "{text}");
     assert!(is_problem);
     assert!(cx.debug_bounds("save-sentences-warning").is_some());
+    click("save-close", cx);
+
+    let id = save(cx);
+    let refused =
+        vec![(LogName("Security".into()), Problem { code: 5, message: "Access is denied.".into() })];
+    let saved = Saved { events: Some(3), bytes: 100, refused, ..Default::default() };
+    test.apply(LogAnswer::SaveDone { save: id, result: Ok(Some(saved)) }, cx);
+    let (text, is_problem) = test.status(cx).unwrap();
+    assert!(text.contains("not in the file: Security: ") && is_problem, "{text}");
     click("save-close", cx);
 
     let id = save(cx);

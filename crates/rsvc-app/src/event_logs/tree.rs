@@ -176,7 +176,7 @@ pub fn render_item(
 }
 
 /// The icon of "Summary", of a view or of a saved log.
-fn library_icon(id: &str) -> Option<IconName> {
+fn library_icon(id: &str) -> Option<gpui_kit::assets::IconName> {
     match library_tree::item_of(id)? {
         Item::Summary => Some(icons::SUMMARY),
         Item::Problems | Item::View(_) => Some(icons::VIEW),

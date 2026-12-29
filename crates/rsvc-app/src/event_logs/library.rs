@@ -4,14 +4,17 @@
 use crate::{
     event_logs::{
         EventLogs,
-        filter::{FilterDraft, FilterMode},
+        filter::FilterDraft,
         library_dialogs::{Form, Prefill},
         library_tree::{self, Item},
         library_words as words, tree,
     },
     look,
 };
-use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::{
+    ActiveTheme as _, WindowExt as _,
+    menu::{PopupMenu, PopupMenuItem},
+};
 use gpui_kit::*;
 use rsvc_core::{
     event_filter::{Filter, MAX_XML_QUERY_CHARS, Query},

@@ -166,7 +166,7 @@ fn query(request: &Request) -> Result<Option<Query>, String> {
         return Ok(Some(Query::Xml(text_of(file)?.trim().to_owned())));
     }
     let filter = filter(request)?;
-    Ok((!filter.is_empty()).then(|| Query::Fields(filter)))
+    Ok((!filter.is_empty()).then_some(Query::Fields(filter)))
 }
 
 /// A log, a saved log or a view, with what is asked about it.

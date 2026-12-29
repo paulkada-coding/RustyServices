@@ -63,6 +63,8 @@ pub struct Saved {
     pub events: Option<u64>,
     /// Events that could not be read, so are not in the file.
     pub unreadable: u64,
+    /// The logs of a view that Windows refused, whose events are not in the file, and why.
+    pub refused: Vec<(LogName, Problem)>,
     pub bytes: u64,
     /// The events are saved, but Windows did not add the sentences for another PC, that the user asked for.
     pub without_sentences: Option<Problem>,

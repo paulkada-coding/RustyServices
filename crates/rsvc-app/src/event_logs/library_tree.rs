@@ -154,7 +154,7 @@ impl Branch<'_> {
     }
 }
 
-fn all_folders<'a>(listed: &[Folder], used: impl Iterator<Item = &'a Folder>) -> Vec<Folder> {
+fn all_folders<'a>(listed: &'a [Folder], used: impl Iterator<Item = &'a Folder>) -> Vec<Folder> {
     let mut folders: Vec<Folder> = Vec::new();
     for folder in listed.iter().chain(used) {
         for len in 1..=folder.path.len() {

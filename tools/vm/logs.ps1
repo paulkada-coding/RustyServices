@@ -489,7 +489,7 @@ function Test-TextAndCsv($Written, [string[]]$Ask) {
     $target = "$logsWork\saved.csv"
     Save-Log 'csv' $target ($Ask + $columns)
     if (Test-Path $target) {
-        $rows = @(Import-Csv $target -Delimiter ([char](Get-Culture).TextInfo.ListSeparator) -Encoding UTF8 |
+        $rows = @(Import-Csv $target -Delimiter ',' -Encoding UTF8 |
             ForEach-Object { [pscustomobject]@{ Level = $_.'Level'; Time = $_.'Date and time'; Source = $_.'Source'; Id = $_.'Event ID' } })
         Test-Rows 'CSV' $rows $Written
     }

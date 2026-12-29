@@ -93,6 +93,9 @@ pub fn without_sentences(problem: &Problem) -> String {
     format!("The events are saved, but Windows did not add the sentences for another PC: {problem}")
 }
 
+/// Of the refused logs, how many are named.
+const REFUSED_SHOWN: usize = 3;
+
 pub fn saved(saved: &Saved) -> String {
     let mut text = match saved.events {
         Some(1) => format!("Saved 1 event, {}.", size(saved.bytes)),
@@ -103,6 +106,17 @@ pub fn saved(saved: &Saved) -> String {
         0 => {}
         1 => text.push_str(" 1 event could not be read and is not in the file."),
         n => text.push_str(&format!(" {} events could not be read and are not in the file.", number(n))),
+    }
+    if !saved.refused.is_empty() {
+        let named = saved.refused.iter().take(REFUSED_SHOWN).map(|(log, why)| format!("{log}: {why}"));
+        let named = named.collect::<Vec<_>>().join("; ");
+        let more = match saved.refused.len().saturating_sub(REFUSED_SHOWN) {
+            0 => String::new(),
+            more => format!("; and {more} more"),
+        };
+        text.push_str(&format!(
+            " Windows refused some logs, whose events are not in the file: {named}{more}."
+        ));
     }
     text
 }

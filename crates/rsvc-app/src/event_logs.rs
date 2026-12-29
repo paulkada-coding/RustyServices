@@ -250,7 +250,7 @@ pub struct EventLogs {
     computer_asked: Option<u64>,
     _receiver: Task<()>,
     _answers: Task<()>,
-    _subscriptions: [Subscription; 6],
+    _subscriptions: [Subscription; 7],
 }
 
 impl EventLogs {
@@ -285,6 +285,8 @@ impl EventLogs {
             cx.subscribe_in(&summary, window, |this, _, event, window, cx| {
                 this.on_summary(event, window, cx)
             }),
+            // The strip of a running saving.
+            cx.observe(&saver, |_, _, cx| cx.notify()),
             cx.subscribe(&filter, |this, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.rebuild_tree(cx);
@@ -468,9 +470,11 @@ impl EventLogs {
         cx.notify();
     }
 
-    /// The tree, where a log is chosen, or the events if one is already open.
+    /// The tree, where a log is chosen, or the summary or the events if they are already open.
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.open_log.is_some() {
+        if self.is_summary {
+            self.summary.update(cx, |page, cx| page.focus(window, cx));
+        } else if self.open_log.is_some() {
             self.table.update(cx, |table, cx| table.focus_handle(cx).focus(window, cx));
         } else {
             self.tree.update(cx, |tree, cx| tree.focus(window, cx));
@@ -1390,6 +1394,7 @@ impl EventLogs {
             summary::SummaryEvent::OpenKind { log, filter } => {
                 let draft = filter::FilterDraft {
                     levels: filter.levels.clone(),
+                    keywords: filter.keywords,
                     sources: filter.sources.clone(),
                     event_ids: filter.event_ids.format(),
                     ..Default::default()
@@ -1900,7 +1905,10 @@ impl EventLogs {
                             .icon(icons::SUMMARY)
                             .accessibility_label(words::SUMMARY)
                             .tooltip(words::SUMMARY)
-                            .on_click(cx.listener(|this, _, _, cx| this.show_summary(cx))),
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.show_summary(cx);
+                                this.focus(window, cx);
+                            })),
                     )
                     .child(options)
                     .child(toggle),
@@ -2086,7 +2094,10 @@ impl EventLogs {
             .accessibility_label(library_words::SUMMARY)
             .tooltip(library_words::SUMMARY)
             .selected(self.is_summary)
-            .on_click(cx.listener(|this, _, _, cx| this.show_summary(cx)));
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.show_summary(cx);
+                this.focus(window, cx);
+            }));
         // As for the others, their button brings the list back with them open.
         let shelves = [
             ("column-views", icons::VIEW, library_words::VIEWS, Shelf::Views),
@@ -2471,6 +2482,7 @@ fn count_logs(nodes: &[Node]) -> usize {
 impl Render for EventLogs {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.weak_entity();
+        let saving = self.saver.read(cx).render_strip(&self.saver, cx);
         let visible = self.table.read(cx).delegate().columns().to_vec();
         let sort = self.sort;
         let table = div()
@@ -2535,19 +2547,23 @@ impl Render for EventLogs {
                                 .visible(!self.tree_hidden)
                                 .child(self.render_tree_pane(cx)),
                         )
-                        .child(resizable_panel().child(if self.is_summary {
-                            self.summary.clone().into_any_element()
-                        } else {
-                            v_flex()
-                                .size_full()
-                                .min_w_0()
-                                .child(self.render_list_bar(cx))
-                                .children(self.render_filter_strip(cx))
-                                .children(self.render_news(cx))
-                                .child(self.render_banners(cx))
-                                .child(div().flex_1().min_h_0().w_full().child(main))
-                                .into_any_element()
-                        })),
+                        .child(resizable_panel().child(
+                            v_flex().size_full().min_w_0().children(saving).child(
+                                div().flex_1().min_h_0().w_full().child(if self.is_summary {
+                                    self.summary.clone().into_any_element()
+                                } else {
+                                    v_flex()
+                                        .size_full()
+                                        .min_w_0()
+                                        .child(self.render_list_bar(cx))
+                                        .children(self.render_filter_strip(cx))
+                                        .children(self.render_news(cx))
+                                        .child(self.render_banners(cx))
+                                        .child(div().flex_1().min_h_0().w_full().child(main))
+                                        .into_any_element()
+                                }),
+                            ),
+                        )),
                 ),
             )
     }

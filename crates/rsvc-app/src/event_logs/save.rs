@@ -6,7 +6,7 @@ mod words;
 
 use crate::look;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, WindowExt as _,
+    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _,
     button::Button,
     checkbox::Checkbox,
     dialog::DialogFooter,
@@ -172,7 +172,8 @@ impl Saver {
                 if let Some(problem) = &saved.without_sentences {
                     text = format!("{text} {}", words::without_sentences(problem));
                 }
-                (text, saved.unreadable > 0 || saved.without_sentences.is_some())
+                let is_partial = saved.unreadable > 0 || !saved.refused.is_empty();
+                (text, is_partial || saved.without_sentences.is_some())
             }
             Err(problem) => (words::failed(problem), true),
         })
@@ -387,6 +388,35 @@ impl Saver {
             .children(sentences)
             .children(columns)
             .child(access)
+    }
+
+    /// Over the tab while a file is written, so that it can be stopped from everywhere.
+    pub fn render_strip(&self, saver: &Entity<Self>, cx: &App) -> Option<Div> {
+        let running = self.running.as_ref()?;
+        let state = if running.is_stopping { words::STOPPING.into() } else { words::saving(running.events) };
+        let saver = saver.clone();
+        let stop = Button::new("strip-save-stop")
+            .debug_selector(|| "strip-save-stop".into())
+            .outline()
+            .small()
+            .label(words::STOP)
+            .accessibility_label(words::STOP)
+            .tooltip(words::STOP_HINT)
+            .disabled(running.is_stopping)
+            .on_click(move |_, _, cx| saver.update(cx, |this, cx| this.stop(cx)));
+        Some(
+            h_flex()
+                .debug_selector(|| "save-strip".into())
+                .w_full()
+                .flex_none()
+                .gap_2()
+                .px_3()
+                .py_1()
+                .border_b_1()
+                .border_color(cx.theme().border)
+                .child(Label::new(state).id("save-strip-state").text_sm().flex_1().min_w_0().truncate())
+                .child(stop),
+        )
     }
 
     /// Of the saving that is running, or of the one that ended.

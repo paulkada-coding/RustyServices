@@ -58,7 +58,7 @@ pub(crate) fn save(request: &SaveRequest, progress: Progress) -> Result<Option<S
         SaveFormat::Evtx => write_evtx(request, &names, &work, progress)?,
         SaveFormat::Xml | SaveFormat::Text | SaveFormat::Csv => write_text(request, &file, progress)?,
     };
-    let Some((events, unreadable)) = saved else { return Ok(None) };
+    let Some(Written { events, unreadable, refused }) = saved else { return Ok(None) };
     let wants_sentences = request.format == SaveFormat::Evtx && request.with_sentences;
     // On some PCs Windows always refuses: the events are worth more than their sentences.
     let without_sentences =
@@ -69,7 +69,7 @@ pub(crate) fn save(request: &SaveRequest, progress: Progress) -> Result<Option<S
     let bytes = fs::metadata(&file).map_err(|error| file_error(&error))?.len();
     let has_sentences = wants_sentences && without_sentences.is_none();
     work.put_in_place(has_sentences).map_err(|error| file_error(&error))?;
-    Ok(Some(Saved { events, unreadable, bytes, without_sentences }))
+    Ok(Some(Saved { events, unreadable, refused, bytes, without_sentences }))
 }
 
 fn ours(message: &str) -> SourceError {
@@ -94,14 +94,26 @@ fn is_same_file(name: &str, target: &Path) -> bool {
     matches!((fs::canonicalize(path), fs::canonicalize(target)), (Ok(a), Ok(b)) if a == b)
 }
 
-/// The events written, if known, and those that could not be read. `None`: stopped.
-type Written = Option<(Option<u64>, u64)>;
+struct Written {
+    /// If known.
+    events: Option<u64>,
+    /// Those that could not be read.
+    unreadable: u64,
+    /// Not told for chosen events: they were on the screen, so their logs were read.
+    refused: Vec<(LogName, Problem)>,
+}
 
-fn write_text(request: &SaveRequest, file: &Path, progress: Progress) -> Result<Written, SourceError> {
+/// `None`: stopped.
+fn write_text(
+    request: &SaveRequest,
+    file: &Path,
+    progress: Progress,
+) -> Result<Option<Written>, SourceError> {
     let io = |error: io::Error| file_error(&error);
     let (format, columns) = (request.format, &request.columns[..]);
     let mut logs = WindowsLogs::default();
     logs.open_query(&request.log, request.kind, false, request.query.as_deref())?;
+    let refused = if request.numbers.is_none() { logs.refused() } else { Vec::new() };
     let mut out = BufWriter::with_capacity(256 * 1024, File::create_new(file).map_err(io)?);
     out.write_all(event_save::start(format, columns).as_bytes()).map_err(io)?;
 
@@ -139,7 +151,7 @@ fn write_text(request: &SaveRequest, file: &Path, progress: Progress) -> Result<
     out.write_all(event_save::end(format).as_bytes()).map_err(io)?;
     // On the disk before it takes the place of another file.
     out.into_inner().map_err(|error| io(error.into_error()))?.sync_all().map_err(io)?;
-    Ok(Some((Some(written), unreadable)))
+    Ok(Some(Written { events: Some(written), unreadable, refused }))
 }
 
 fn write_evtx(
@@ -147,9 +159,10 @@ fn write_evtx(
     names: &[String],
     work: &Work,
     progress: Progress,
-) -> Result<Written, SourceError> {
+) -> Result<Option<Written>, SourceError> {
     // The export says little about what is wrong, and writes an empty file for a view where everything is refused.
-    WindowsLogs::default().open_query(&request.log, request.kind, false, request.query.as_deref())?;
+    let mut logs = WindowsLogs::default();
+    logs.open_query(&request.log, request.kind, false, request.query.as_deref())?;
     let file = work.file();
     let from = match request.log.place() {
         Place::Log(name) => ExportFrom::Log(name),
@@ -160,17 +173,18 @@ fn write_evtx(
         None => {
             let query = query_xml(&request.log, request.query.as_deref())?;
             event_export::export(from, query.as_deref(), &file)?;
-            (event_lines::file_events(&file.to_string_lossy()).ok(), 0)
+            let events = event_lines::file_events(&file.to_string_lossy()).ok();
+            Written { events, unreadable: 0, refused: logs.refused() }
         }
         Some(numbers) => {
             let Some((written, missing)) = write_chosen(request, names, numbers, work, progress)? else {
                 return Ok(None);
             };
-            (Some(written), missing)
+            Written { events: Some(written), unreadable: missing, refused: Vec::new() }
         }
     };
     // Windows cannot be stopped while it writes, only before and after.
-    if progress(result.0.unwrap_or(0)).is_break() {
+    if progress(result.events.unwrap_or(0)).is_break() {
         return Ok(None);
     }
     Ok(Some(result))
@@ -679,6 +693,28 @@ mod tests {
         };
         assert!(save(&itself, &mut |_| ControlFlow::Continue(())).is_err());
         assert_eq!(event_lines::file_events(&target.to_string_lossy()), Ok(numbers.len() as u64));
+    }
+
+    #[test]
+    fn a_view_saved_without_one_of_its_logs_says_which() {
+        let folder = Folder::new();
+        let missing = "rsvc-there-is-no-such-log";
+        let record = newest(1)[0];
+        let query = Arc::new(Query::Xml(format!(
+            "<QueryList><Query Id=\"0\"><Select Path=\"System\">*[System[EventRecordID={record}]]</Select>\
+             <Select Path=\"{missing}\">*</Select></Query></QueryList>"
+        )));
+        for (name, format) in [("a.evtx", SaveFormat::Evtx), ("a.xml", SaveFormat::Xml)] {
+            let request = SaveRequest {
+                log: LogName::view("mine"),
+                query: Some(query.clone()),
+                ..request(folder.0.join(name), format, None)
+            };
+            let saved = save(&request, &mut |_| ControlFlow::Continue(())).unwrap().unwrap();
+            assert_eq!(saved.events, Some(1), "{name}");
+            let refused: Vec<_> = saved.refused.iter().map(|(log, _)| &*log.0).collect();
+            assert_eq!(refused, [missing], "{name}");
+        }
     }
 
     #[test]

@@ -26,6 +26,7 @@ icon_assets!(
         ArrowLeft,
         ArrowRight,
         CalendarClock,
+        ChartColumn,
         CircleCheck,
         CircleX,
         Columns3,

@@ -145,6 +145,10 @@ impl SummaryPage {
         page
     }
 
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.focus.focus(window, cx);
+    }
+
     /// The page comes into view. The first time it reads everything.
     pub fn on_show(&mut self, cx: &mut Context<Self>) {
         if !std::mem::replace(&mut self.is_shown, true) {

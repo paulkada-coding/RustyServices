@@ -11,7 +11,8 @@ use rsvc_core::{
     model::Loadable,
     time::LocalTime,
 };
-use std::cell::RefCell;
+// Named, so that it wins over the `test` of GPUI that `super::*` brings in.
+use std::{cell::RefCell, prelude::v1::test};
 
 struct Test {
     page: Entity<SummaryPage>,
