@@ -1,51 +1,57 @@
 //! Reads the list of Windows event logs, their settings, blocks of event lines (without XML) and sentences by
-//! bookmark. It only reads: no function here writes, clears, enables or exports a log.
+//! bookmark; and the same of saved logs, and of several logs together. It only reads: no function here writes, clears, enables or
+//! exports a log.
 
 use crate::{
     account,
-    error::source_error,
+    error::{problem, source_error},
     event_log::{self, Event, LONGEST_SENTENCE, LONGEST_XML, PATIENCE},
 };
 use rsvc_core::{
     event_filter::{MAX_PUBLISHER_ITEMS, MAX_PUBLISHERS as MAX_SOURCE_LIST},
     log_event::clean_inline,
-    logs::{LogInfo, LogKind},
+    logs::{LogInfo, LogKind, LogName, Place},
     model::Loadable,
     source::{Problem, SourceError},
 };
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use windows::{
     Win32::{
-        Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_ITEMS, WIN32_ERROR},
+        Foundation::{
+            ERROR_ACCESS_DENIED, ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_ITEMS, ERROR_NOT_SUPPORTED,
+            WIN32_ERROR,
+        },
         System::EventLog::{
-            EVT_FORMAT_MESSAGE_FLAGS, EVT_HANDLE, EVT_PUBLISHER_METADATA_PROPERTY_ID, EVT_SYSTEM_PROPERTY_ID,
-            EVT_VARIANT, EvtChannelConfigClassicEventlog, EvtChannelConfigEnabled,
-            EvtChannelConfigOwningPublisher, EvtChannelConfigType, EvtChannelLoggingConfigAutoBackup,
-            EvtChannelLoggingConfigLogFilePath, EvtChannelLoggingConfigMaxSize,
-            EvtChannelLoggingConfigRetention, EvtChannelTypeAdmin, EvtChannelTypeAnalytic,
-            EvtChannelTypeDebug, EvtChannelTypeOperational, EvtCreateBookmark, EvtCreateRenderContext,
-            EvtFormatMessage, EvtFormatMessageEvent, EvtFormatMessageId, EvtFormatMessageKeyword,
-            EvtFormatMessageLevel, EvtFormatMessageOpcode, EvtFormatMessageTask, EvtGetChannelConfigProperty,
-            EvtGetExtendedStatus, EvtGetLogInfo, EvtGetObjectArrayProperty, EvtGetObjectArraySize,
-            EvtGetPublisherMetadataProperty, EvtLogCreationTime, EvtLogFileSize, EvtLogFull,
-            EvtLogLastAccessTime, EvtLogLastWriteTime, EvtLogNumberOfLogRecords, EvtNext, EvtNextChannelPath,
-            EvtNextPublisherId, EvtOpenChannelConfig, EvtOpenChannelEnum, EvtOpenChannelPath, EvtOpenLog,
+            EVT_FORMAT_MESSAGE_FLAGS, EVT_HANDLE, EVT_PUBLISHER_METADATA_PROPERTY_ID, EVT_QUERY_PROPERTY_ID,
+            EVT_SYSTEM_PROPERTY_ID, EVT_VARIANT, EVT_VARIANT_TYPE_ARRAY, EvtChannelConfigClassicEventlog,
+            EvtChannelConfigEnabled, EvtChannelConfigOwningPublisher, EvtChannelConfigType,
+            EvtChannelLoggingConfigAutoBackup, EvtChannelLoggingConfigLogFilePath,
+            EvtChannelLoggingConfigMaxSize, EvtChannelLoggingConfigRetention, EvtChannelTypeAdmin,
+            EvtChannelTypeAnalytic, EvtChannelTypeDebug, EvtChannelTypeOperational, EvtCreateBookmark,
+            EvtCreateRenderContext, EvtEventPath, EvtFormatMessage, EvtFormatMessageEvent,
+            EvtFormatMessageId, EvtFormatMessageKeyword, EvtFormatMessageLevel, EvtFormatMessageOpcode,
+            EvtFormatMessageTask, EvtGetChannelConfigProperty, EvtGetEventInfo, EvtGetExtendedStatus,
+            EvtGetLogInfo, EvtGetObjectArrayProperty, EvtGetObjectArraySize, EvtGetPublisherMetadataProperty,
+            EvtGetQueryInfo, EvtLogCreationTime, EvtLogFileSize, EvtLogFull, EvtLogLastAccessTime,
+            EvtLogLastWriteTime, EvtLogNumberOfLogRecords, EvtNext, EvtNextChannelPath, EvtNextPublisherId,
+            EvtOpenChannelConfig, EvtOpenChannelEnum, EvtOpenChannelPath, EvtOpenFilePath, EvtOpenLog,
             EvtOpenPublisherEnum, EvtOpenPublisherMetadata, EvtPublisherMetadataKeywordMessageID,
             EvtPublisherMetadataKeywordName, EvtPublisherMetadataKeywordValue, EvtPublisherMetadataKeywords,
             EvtPublisherMetadataTaskMessageID, EvtPublisherMetadataTaskName, EvtPublisherMetadataTaskValue,
-            EvtPublisherMetadataTasks, EvtQuery, EvtQueryChannelPath, EvtQueryForwardDirection,
-            EvtQueryReverseDirection, EvtRender, EvtRenderContextSystem, EvtRenderContextValues,
-            EvtRenderEventValues, EvtSeek, EvtSeekRelativeToBookmark, EvtSeekStrict, EvtSystemActivityID,
-            EvtSystemChannel, EvtSystemComputer, EvtSystemEventID, EvtSystemEventRecordId, EvtSystemKeywords,
-            EvtSystemLevel, EvtSystemOpcode, EvtSystemProcessID, EvtSystemProviderName,
-            EvtSystemRelatedActivityID, EvtSystemTask, EvtSystemThreadID, EvtSystemTimeCreated,
-            EvtSystemUserID, EvtSystemVersion, EvtVarTypeBoolean, EvtVarTypeByte, EvtVarTypeEvtHandle,
-            EvtVarTypeFileTime, EvtVarTypeGuid, EvtVarTypeHexInt32, EvtVarTypeHexInt64, EvtVarTypeInt32,
-            EvtVarTypeInt64, EvtVarTypeNull, EvtVarTypeSid, EvtVarTypeString, EvtVarTypeUInt16,
-            EvtVarTypeUInt32, EvtVarTypeUInt64,
+            EvtPublisherMetadataTasks, EvtQuery, EvtQueryChannelPath, EvtQueryFilePath,
+            EvtQueryForwardDirection, EvtQueryNames, EvtQueryReverseDirection, EvtQueryStatuses,
+            EvtQueryTolerateQueryErrors, EvtRender, EvtRenderContextSystem, EvtRenderContextValues,
+            EvtRenderEventValues, EvtSeek, EvtSeekRelativeToBookmark, EvtSeekRelativeToFirst, EvtSeekStrict,
+            EvtSystemActivityID, EvtSystemChannel, EvtSystemComputer, EvtSystemEventID,
+            EvtSystemEventRecordId, EvtSystemKeywords, EvtSystemLevel, EvtSystemOpcode, EvtSystemProcessID,
+            EvtSystemProviderName, EvtSystemRelatedActivityID, EvtSystemTask, EvtSystemThreadID,
+            EvtSystemTimeCreated, EvtSystemUserID, EvtSystemVersion, EvtVarTypeBoolean, EvtVarTypeByte,
+            EvtVarTypeEvtHandle, EvtVarTypeFileTime, EvtVarTypeGuid, EvtVarTypeHexInt32, EvtVarTypeHexInt64,
+            EvtVarTypeInt32, EvtVarTypeInt64, EvtVarTypeNull, EvtVarTypeSid, EvtVarTypeString,
+            EvtVarTypeUInt16, EvtVarTypeUInt32, EvtVarTypeUInt64,
         },
     },
-    core::{GUID, HSTRING, Owned, PCWSTR, w},
+    core::{Error, GUID, HSTRING, Owned, PCWSTR, w},
 };
 
 /// How many event handles are taken from Windows in one call.
@@ -62,6 +68,14 @@ const MAX_ARRAY_PROP_BYTES: usize = 64 * 1024;
 const MAX_PUBLISHERS: usize = 200;
 /// Maximum number of formatted task, opcode and keyword names cached while a log is open.
 const MAX_NAMES: usize = 5_000;
+/// Maximum buffer size for the names of the logs of a view, in bytes: this PC has 1,197 logs.
+const MAX_QUERY_INFO_BYTES: usize = 4 * 1024 * 1024;
+/// How many bits of a number are the one that Windows gave to the event. Those above say which log it is of, and which time
+/// the same number was seen.
+const RECORD_BITS: u32 = 48;
+const RECORD_MASK: u64 = (1 << RECORD_BITS) - 1;
+/// The next one could give [`crate::event_watch::UNKNOWN_NUMBER`].
+const MAX_HIGH: usize = 0xFFFE;
 
 /// XPath queries for the extra system attributes not included in `EvtRenderContextSystem`.
 const EXTRA_PATHS: [PCWSTR; 6] = [
@@ -430,36 +444,38 @@ pub fn channel_info(name: &str) -> Result<LogInfo, SourceError> {
         return Err(SourceError::Failed(Problem { code: 0, message: "Unexpected log state.".into() }));
     };
 
-    // SAFETY: the channel name lives until the end of the call.
-    let events = match unsafe { EvtOpenLog(None, &channel, EvtOpenChannelPath.0) } {
-        Ok(handle) => {
-            // SAFETY: Windows returned this handle, and it is closed once on drop.
-            let log = unsafe { Owned::new(handle) };
-            let mut value = EVT_VARIANT::default();
-            let mut used = 0;
-            // SAFETY: `value` lives until the end of the call and its byte size is passed.
-            let info = unsafe {
-                EvtGetLogInfo(
-                    *log,
-                    EvtLogNumberOfLogRecords,
-                    size_of::<EVT_VARIANT>() as u32,
-                    Some(&mut value),
-                    &mut used,
-                )
-            };
-            match info {
-                Ok(()) if value.Type == EvtVarTypeUInt64.0 as u32 => {
-                    // SAFETY: `Type` was checked to be `EvtVarTypeUInt64` (non-array).
-                    Loadable::Ready(unsafe { value.Anonymous.UInt64Val })
-                }
-                Ok(()) => Loadable::Failed(Problem { code: 0, message: "Unexpected event count.".into() }),
-                Err(error) => Loadable::from(Err(source_error(error))),
-            }
-        }
-        Err(error) => Loadable::from(Err(source_error(error))),
-    };
-
+    let events = Loadable::from(record_count(&channel, EvtOpenChannelPath.0));
     Ok(LogInfo { kind, is_on, events })
+}
+
+/// How many events a log, or a file, has.
+fn record_count(path: &HSTRING, flags: u32) -> Result<u64, SourceError> {
+    // SAFETY: the path lives until the end of the call, and the handle is closed once on drop.
+    let log = unsafe { Owned::new(EvtOpenLog(None, path, flags).map_err(source_error)?) };
+    let mut value = EVT_VARIANT::default();
+    let mut used = 0;
+    let size = size_of::<EVT_VARIANT>() as u32;
+    // SAFETY: `log` is live, `value` lives until the end of the call and its byte size is passed.
+    unsafe {
+        EvtGetLogInfo(*log, EvtLogNumberOfLogRecords, size, Some(&mut value), &mut used)
+            .map_err(source_error)?;
+    }
+    read_u64(&value).ok_or_else(|| {
+        let message = "Windows does not say how many events there are.".into();
+        SourceError::Failed(Problem { code: 0, message })
+    })
+}
+
+/// How many events a saved log has. Windows does not say it for `.etl`.
+pub fn file_events(path: &str) -> Result<u64, SourceError> {
+    record_count(&HSTRING::from(path), EvtOpenFilePath.0)
+}
+
+/// What there is to know of a saved log before opening it. [`LogKind::Analytic`]: it can only be read from the oldest event.
+pub fn file_info(path: &str) -> Result<LogInfo, SourceError> {
+    let channel = Channel::open_file(path, LogKind::Operational, false, None)?;
+    let kind = if channel.is_forward { LogKind::Analytic } else { LogKind::Operational };
+    Ok(LogInfo { kind, is_on: true, events: Loadable::from(file_events(path)) })
 }
 
 /// The settings of a log, and what Windows says of its file.
@@ -492,7 +508,7 @@ pub fn channel_properties(name: &str) -> Result<RawProperties, SourceError> {
     // SAFETY: the channel name lives until the end of the call.
     let config = unsafe { Owned::new(EvtOpenChannelConfig(None, &channel, 0).map_err(source_error)?) };
     let text = |property| {
-        let (values, bytes) = values(|size, buffer, used| {
+        let (values, bytes) = values(MAX_ARRAY_PROP_BYTES, |size, buffer, used| {
             // SAFETY: `config` is live, and `buffer` has room for `size` bytes.
             unsafe { EvtGetChannelConfigProperty(*config, property, 0, size, buffer, used) }
         })?;
@@ -553,6 +569,7 @@ fn unexpected() -> SourceError {
 
 /// The answer of Windows, with the texts that it points to after it, and how many bytes it is.
 fn values(
+    longest: usize,
     mut call: impl FnMut(u32, Option<*mut EVT_VARIANT>, &mut u32) -> windows::core::Result<()>,
 ) -> Result<(Vec<EVT_VARIANT>, usize), SourceError> {
     let mut buffer = vec![EVT_VARIANT::default(); 64];
@@ -564,7 +581,7 @@ fn values(
             Err(error)
                 if error.code() == ERROR_INSUFFICIENT_BUFFER.to_hresult()
                     && (used as usize) > size
-                    && (used as usize) <= MAX_ARRAY_PROP_BYTES =>
+                    && (used as usize) <= longest =>
             {
                 buffer = vec![EVT_VARIANT::default(); (used as usize).div_ceil(size_of::<EVT_VARIANT>())];
             }
@@ -601,67 +618,498 @@ enum NameKey {
     Keywords(Definition, u64),
 }
 
-/// Source, event ID and version. Windows looks for the names there first: the same code of the same source can
-/// have a name in one event, and none in another.
-type Definition = (String, u32, Option<u32>);
+/// Where it is described ([`Channel::describer`]), source, event ID and version. Windows looks for the names there first: the
+/// same code of the same source can have a name in one event, and none in another.
+type Definition = (usize, String, u32, Option<u32>);
 
 enum CachedName {
     Single(Option<String>),
     Many(Vec<String>),
 }
 
-/// An open event log result set, with a second result set and publisher cache for formatting sentences.
-pub struct Channel {
+/// A log, or a saved one, where the events of what is open come from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Origin {
+    /// As the question names it: `file://…` for a file.
     name: String,
+    path: String,
+    is_file: bool,
+}
+
+impl Origin {
+    pub(crate) fn new(name: &str) -> Self {
+        let (path, is_file) = match LogName(name.into()).place() {
+            Place::File(path) => (path.to_owned(), true),
+            Place::Log(_) | Place::View(_) => (name.to_owned(), false),
+        };
+        Self { name: name.to_owned(), path, is_file }
+    }
+
+    fn is_called(&self, name: &str) -> bool {
+        self.path.eq_ignore_ascii_case(name) || self.name.eq_ignore_ascii_case(name)
+    }
+}
+
+/// Which of the logs of a view an event is of. Its own field "Channel" is not enough: in a file it is that of the log it was
+/// saved from.
+pub(crate) fn origin_of(event: &Event, origins: &[Origin]) -> Option<usize> {
+    let path = event_path(event)?;
+    origins.iter().position(|origin| origin.is_called(&path))
+}
+
+fn event_path(event: &Event) -> Option<String> {
+    let (values, bytes) = values(MAX_ARRAY_PROP_BYTES, |size, buffer, used| {
+        // SAFETY: the event is live, and `buffer` has room for `size` bytes.
+        unsafe { EvtGetEventInfo(*event.event, EvtEventPath, size, buffer, used) }
+    })
+    .ok()?;
+    let start = values.as_ptr() as usize;
+    read_opt_string(&values[0], start, start + bytes)
+}
+
+/// `high` in the bits above those of the number of Windows. `None`: one of the two is too large, which no real log has.
+fn numbered(high: usize, record: u64) -> Option<u64> {
+    (high <= MAX_HIGH && record <= RECORD_MASK).then_some(((high as u64) << RECORD_BITS) | record)
+}
+
+/// For a number of an open file or view: which of its logs it is of, among `origins` of them, and the number of Windows.
+pub fn origin_and_record(number: u64, origins: usize) -> (usize, u64) {
+    ((number >> RECORD_BITS) as usize % origins.max(1), number & RECORD_MASK)
+}
+
+/// Gives the numbers of [`rsvc_core::logs::EventLine::number`], going through the events in order. Doing it again from the
+/// start gives the same ones.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Numbering {
+    /// One log: the number of Windows, as it is.
+    is_log: bool,
+    /// How many places the events can come from.
+    origins: usize,
+    /// Only the events of files, the only ones where a number can come back.
+    places: Places,
+}
+
+impl Numbering {
+    pub(crate) fn of_log() -> Self {
+        Self { is_log: true, origins: 1, places: Places::default() }
+    }
+
+    /// A file is one origin.
+    pub(crate) fn of_many(origins: usize) -> Self {
+        Self { is_log: false, origins: origins.max(1), places: Places::default() }
+    }
+
+    /// The number of the next event. `None`: it has none that can be used.
+    pub(crate) fn number(&mut self, origin: usize, is_file: bool, record: u64) -> Option<u64> {
+        if self.is_log {
+            return Some(record);
+        }
+        if !is_file {
+            return numbered(origin, record);
+        }
+        let Some(base) = numbered(origin, record) else {
+            self.places.skip();
+            return None;
+        };
+        let times = self.places.add(base);
+        numbered(times.checked_mul(self.origins)?.checked_add(origin)?, record)
+    }
+
+    /// The next event could not be read.
+    fn skip(&mut self) {
+        self.places.skip();
+    }
+
+    /// Origin, how many times its number had already been seen, and the number of Windows.
+    fn split(&self, number: u64) -> (usize, usize, u64) {
+        let (origin, record) = origin_and_record(number, self.origins);
+        (origin, (number >> RECORD_BITS) as usize / self.origins, record)
+    }
+
+    /// Where an event of a file is, if it was already gone through.
+    fn position(&self, number: u64) -> Option<u64> {
+        let (origin, times, record) = self.split(number);
+        self.places.position(times, numbered(origin, record)?)
+    }
+}
+
+/// The numbers met while going through a file, and where. They are almost always one after another, so they are kept as runs: a
+/// file of a million events takes a few bytes.
+#[derive(Clone, Debug, Default)]
+struct Places {
+    /// In order of position.
+    runs: Vec<Run>,
+    /// For those already seen 0 times, once, twice…: the first number of each run, and which one it is. No number is in two runs
+    /// of the same level, and one that is in a level is in all those before.
+    levels: Vec<BTreeMap<u64, usize>>,
+    /// How many events were gone through.
+    len: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Run {
+    position: u64,
+    first: u64,
+    count: u64,
+    is_descending: bool,
+    times: usize,
+}
+
+impl Run {
+    fn at(&self, offset: u64) -> Option<u64> {
+        if self.is_descending { self.first.checked_sub(offset) } else { self.first.checked_add(offset) }
+    }
+
+    fn offset(&self, number: u64) -> Option<u64> {
+        let offset =
+            if self.is_descending { self.first.checked_sub(number) } else { number.checked_sub(self.first) };
+        offset.filter(|offset| *offset < self.count)
+    }
+}
+
+impl Places {
+    /// How many times the number had already been seen.
+    fn add(&mut self, number: u64) -> usize {
+        let times = self.levels.partition_point(|level| self.offset_in(level, number).is_some());
+        let position = self.len;
+        self.len += 1;
+        if let Some(last) = self.runs.last_mut()
+            && last.times == times
+            && last.position + last.count == position
+        {
+            let is_next = last.at(last.count) == Some(number);
+            // One alone can go either way.
+            let turns = last.count == 1 && last.first.checked_sub(1) == Some(number);
+            if is_next || turns {
+                last.is_descending |= turns;
+                last.count += 1;
+                return times;
+            }
+        }
+        if times == self.levels.len() {
+            self.levels.push(BTreeMap::new());
+        }
+        self.levels[times].insert(number, self.runs.len());
+        self.runs.push(Run { position, first: number, count: 1, is_descending: false, times });
+        times
+    }
+
+    fn skip(&mut self) {
+        self.len += 1;
+    }
+
+    /// The run with this number, and where in it. The runs do not overlap, so it can only be that of the nearest first number on
+    /// one side or the other.
+    fn offset_in(&self, level: &BTreeMap<u64, usize>, number: u64) -> Option<(Run, u64)> {
+        let before = level.range(..=number).next_back();
+        let after = level.range(number..).next();
+        before.into_iter().chain(after).find_map(|(_, run)| {
+            let run = self.runs[*run];
+            run.offset(number).map(|offset| (run, offset))
+        })
+    }
+
+    fn position(&self, times: usize, number: u64) -> Option<u64> {
+        let (run, offset) = self.offset_in(self.levels.get(times)?, number)?;
+        Some(run.position + offset)
+    }
+}
+
+/// What Windows answers for a file that is not a log, or not a whole one. Its own words do not say it.
+fn broken_file(code: u32) -> Option<Problem> {
+    let message = match code {
+        // ERROR_UNIDENTIFIED_ERROR
+        1287 => "This file is empty, or is not a log.",
+        // ERROR_INVALID_DATA, ERROR_HANDLE_EOF, ERROR_EVENTLOG_FILE_CORRUPT
+        13 | 38 | 1500 => "This log is damaged, or a part of it is missing.",
+        _ => return None,
+    };
+    Some(Problem { code, message: message.into() })
+}
+
+/// The small number of an error of Windows.
+fn error_code(error: &Error) -> u32 {
+    let code = error.code().0 as u32;
+    if code >> 16 == 0x8007 { code & 0xFFFF } else { code }
+}
+
+/// The names of the logs of a question to several of them, and what Windows answered for each: 0 if it accepts it.
+pub(crate) fn query_answers(results: EVT_HANDLE) -> Result<Vec<(String, u32)>, SourceError> {
+    let ask = |property: EVT_QUERY_PROPERTY_ID| {
+        values(MAX_QUERY_INFO_BYTES, |size, buffer, used| {
+            // SAFETY: the result set is live, and `buffer` has room for `size` bytes.
+            unsafe { EvtGetQueryInfo(results, property, size, buffer, used) }
+        })
+    };
+    let (names, bytes) = ask(EvtQueryNames)?;
+    let names = read_strings(&names[0], names.as_ptr() as usize, bytes).ok_or_else(unexpected)?;
+    let (codes, bytes) = ask(EvtQueryStatuses)?;
+    let codes = read_numbers(&codes[0], codes.as_ptr() as usize, bytes).ok_or_else(unexpected)?;
+    if names.len() != codes.len() {
+        return Err(unexpected());
+    }
+    Ok(names.into_iter().zip(codes).collect())
+}
+
+/// Whether an array of `count` items of `size` bytes is inside the buffer that starts at `start`.
+fn is_inside(address: usize, count: usize, size: usize, start: usize, bytes: usize) -> bool {
+    let end = count.checked_mul(size).and_then(|length| address.checked_add(length));
+    address >= start && end.is_some_and(|end| end <= start + bytes) && address.is_multiple_of(size)
+}
+
+fn read_strings(value: &EVT_VARIANT, start: usize, bytes: usize) -> Option<Vec<String>> {
+    if value.Type != EvtVarTypeString.0 as u32 | EVT_VARIANT_TYPE_ARRAY {
+        return None;
+    }
+    let count = value.Count as usize;
+    if count == 0 {
+        return Some(Vec::new());
+    }
+    // SAFETY: `Type` was checked to be an array of strings.
+    let list = unsafe { value.Anonymous.StringArr };
+    if !is_inside(list as usize, count, size_of::<usize>(), start, bytes) {
+        return None;
+    }
+    // SAFETY: `count` pointers lie inside the buffer, which outlives this call, and they are aligned.
+    let list = unsafe { std::slice::from_raw_parts(list, count) };
+    list.iter().map(|text| read_units(text.0, start, start + bytes)).collect()
+}
+
+fn read_numbers(value: &EVT_VARIANT, start: usize, bytes: usize) -> Option<Vec<u32>> {
+    if value.Type != EvtVarTypeUInt32.0 as u32 | EVT_VARIANT_TYPE_ARRAY {
+        return None;
+    }
+    let count = value.Count as usize;
+    if count == 0 {
+        return Some(Vec::new());
+    }
+    // SAFETY: `Type` was checked to be an array of `u32`.
+    let list = unsafe { value.Anonymous.UInt32Arr };
+    if !is_inside(list as usize, count, size_of::<u32>(), start, bytes) {
+        return None;
+    }
+    // SAFETY: `count` numbers lie inside the buffer, which outlives this call, and they are aligned.
+    Some(unsafe { std::slice::from_raw_parts(list, count) }.to_vec())
+}
+
+/// The logs that Windows refused, with their name in the question. An error if it refused all of them.
+pub(crate) fn refused_logs(
+    answers: &[(String, u32)],
+    origins: &[Origin],
+) -> Result<Vec<(String, Problem)>, SourceError> {
+    let why = |code: u32| broken_file(code).unwrap_or_else(|| problem(code));
+    let refused: Vec<&(String, u32)> = answers.iter().filter(|(_, code)| *code != 0).collect();
+    if !refused.is_empty() && refused.len() == answers.len() {
+        // "Denied" alone would promise that administrator rights are enough.
+        let code = refused.iter().map(|(_, code)| *code).find(|code| *code != ERROR_ACCESS_DENIED.0);
+        return Err(match code {
+            None => SourceError::Denied,
+            Some(code) if broken_file(code).is_some() => SourceError::Failed(why(code)),
+            Some(code) if is_query_error_code(code) => {
+                SourceError::InvalidQuery(why(code).to_string().into())
+            }
+            Some(code) => source_error(WIN32_ERROR(code).to_hresult().into()),
+        });
+    }
+    let name = |name: &str| {
+        origins.iter().find(|origin| origin.is_called(name)).map_or(name, |origin| &*origin.name).to_owned()
+    };
+    Ok(refused.into_iter().map(|(log, code)| (name(log), why(*code))).collect())
+}
+
+/// What is asked to Windows, so that it can be asked again.
+struct Question {
+    /// `None`: the XML names the logs.
+    path: Option<HSTRING>,
+    text: HSTRING,
     flags: u32,
+}
+
+impl Question {
+    fn run(&self) -> windows::core::Result<Owned<EVT_HANDLE>> {
+        let path = self.path.as_ref().map_or(PCWSTR::null(), |path| PCWSTR(path.as_ptr()));
+        // SAFETY: both strings live until the end of the call. Windows returned the handle, closed once on drop.
+        unsafe { Ok(Owned::new(EvtQuery(None, path, &self.text, self.flags)?)) }
+    }
+}
+
+/// The next events of a result set. None: there are no others.
+fn next_events(results: EVT_HANDLE, count: usize) -> Result<Vec<Event>, SourceError> {
+    let count = count.min(TOGETHER);
+    let mut handles = [0isize; TOGETHER];
+    let mut returned = 0;
+    // SAFETY: the result set is live and the slice length is passed with it.
+    let next = unsafe { EvtNext(results, &mut handles[..count], PATIENCE, 0, &mut returned) };
+    // SAFETY: Windows returned `returned` valid event handles; each is wrapped so it is closed once.
+    let events: Vec<Event> = handles[..(returned as usize).min(count)]
+        .iter()
+        .map(|handle| Event { event: unsafe { Owned::new(EVT_HANDLE(*handle)) } })
+        .collect();
+    match next {
+        Err(error) if events.is_empty() && error.code() != ERROR_NO_MORE_ITEMS.to_hresult() => {
+            Err(source_error(error))
+        }
+        _ => Ok(events),
+    }
+}
+
+/// In words, why Windows does not open something.
+fn why_refused(error: Error, is_file: bool, is_xml: bool) -> SourceError {
+    // Asked at once: the next call of Windows would replace it.
+    let detail = if is_xml { extended_status() } else { None };
+    if is_file && let Some(problem) = broken_file(error_code(&error)) {
+        return SourceError::Failed(problem);
+    }
+    let mapped = source_error(error);
+    let is_refusal =
+        detail.is_some() || matches!(&mapped, SourceError::Failed(p) if is_query_error_code(p.code));
+    if is_xml && is_refusal && !matches!(mapped, SourceError::Denied | SourceError::NotFound) {
+        let reason = detail.unwrap_or_else(|| Problem::from(mapped).to_string());
+        return SourceError::InvalidQuery(reason.into());
+    }
+    mapped
+}
+
+fn seek_to(results: EVT_HANDLE, position: u64) -> Result<(), SourceError> {
+    let position = i64::try_from(position).map_err(|_| unexpected())?;
+    // SAFETY: the result set is live, and no bookmark is needed from its start.
+    unsafe { EvtSeek(results, position, None, None, EvtSeekRelativeToFirst.0 | EvtSeekStrict.0) }
+        .map_err(source_error)
+}
+
+fn is_gone(error: &SourceError) -> bool {
+    matches!(error, SourceError::Failed(problem) if is_gone_code(problem.code))
+}
+
+fn is_not_supported(error: &SourceError) -> bool {
+    matches!(error, SourceError::Failed(problem) if problem.code == ERROR_NOT_SUPPORTED.0)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Opened {
+    Log,
+    File,
+    View,
+}
+
+/// What is known of an event that was asked by number.
+enum Found<'a> {
+    Event {
+        event: &'a Event,
+        source: &'a str,
+        origin: usize,
+    },
+    Gone,
+    /// It could not be read. Perhaps it is still there.
+    Unknown(&'a Problem),
+}
+
+/// Goes through what is open from the start, keeping its place for the next time. For the files where Windows cannot jump to
+/// an event, and for those inside a view.
+struct Scan {
+    results: Owned<EVT_HANDLE>,
+    queued: VecDeque<Event>,
+    numbering: Numbering,
+}
+
+/// An open event log result set, or that of a file or of a view, with other result sets and a publisher cache for formatting
+/// sentences.
+pub struct Channel {
+    opened: Opened,
+    question: Question,
     /// Analytic and debug logs, where Windows refuses `EvtSeek`.
     is_direct: bool,
+    /// The oldest event comes first.
+    is_forward: bool,
+    /// Only one, if it is not a view.
+    origins: Vec<Origin>,
+    refused: Result<Vec<(String, Problem)>, Problem>,
+    numbering: Numbering,
+    /// Of a file.
+    can_seek: bool,
+    /// Which event of the file its seeker would give next. To jump there costs more the further it is, so it is done only when
+    /// it is needed: reading a long file in order would take hours.
+    seeker_at: Option<u64>,
     results: Owned<EVT_HANDLE>,
     context: Owned<EVT_HANDLE>,
     extra_context: Option<Owned<EVT_HANDLE>>,
-    seeker: Option<Owned<EVT_HANDLE>>,
+    /// To go to an event of a log, one for each origin that needed it. That of a file has the same question as `results`.
+    seekers: HashMap<usize, Owned<EVT_HANDLE>>,
+    scan: Option<Scan>,
     buffer: Vec<u64>,
     extra_buffer: Vec<u64>,
-    publishers: HashMap<String, Result<Owned<EVT_HANDLE>, Problem>>,
+    /// By [`Self::describer`], then by source.
+    publishers: HashMap<usize, HashMap<String, Result<Owned<EVT_HANDLE>, Problem>>>,
     names: HashMap<NameKey, CachedName>,
     pending_error: Option<SourceError>,
 }
 
 impl Channel {
+    /// One log.
     pub fn open(name: &str, kind: LogKind, more: bool, query: Option<&str>) -> Result<Self, SourceError> {
-        let direction = if kind.is_direct() { EvtQueryForwardDirection } else { EvtQueryReverseDirection };
-        // Never set `EvtQueryTolerateQueryErrors`: refused filters must report an error.
-        let flags = EvtQueryChannelPath.0 | direction.0;
-        let results = match query {
-            None => {
-                let path = HSTRING::from(name);
-                let all = HSTRING::from("*");
-                // SAFETY: both strings live until the end of the call.
-                unsafe { Owned::new(EvtQuery(None, &path, &all, flags).map_err(source_error)?) }
-            }
-            Some(xml) => {
-                let query_text = HSTRING::from(xml);
-                // SAFETY: null path tells Windows to read target log paths from the `QueryList` XML;
-                // `query_text` lives until the end of the call.
-                match unsafe { EvtQuery(None, PCWSTR::null(), &query_text, flags) } {
-                    // SAFETY: Windows returned a valid query handle, closed once on drop.
-                    Ok(handle) => unsafe { Owned::new(handle) },
-                    Err(error) => {
-                        let detail = extended_status();
-                        let mapped = source_error(error);
-                        if mapped == SourceError::Denied {
-                            return Err(SourceError::Denied);
-                        }
-                        let is_refusal = detail.is_some()
-                            || matches!(&mapped, SourceError::Failed(p) if is_query_error_code(p.code));
-                        if is_refusal {
-                            let reason = detail.unwrap_or_else(|| Problem::from(mapped).to_string());
-                            return Err(SourceError::InvalidQuery(reason.into()));
-                        }
-                        return Err(mapped);
-                    }
-                }
-            }
+        // The XML of a filter already names the log.
+        let path = query.is_none().then(|| HSTRING::from(name));
+        let origins = vec![Origin { name: name.to_owned(), path: name.to_owned(), is_file: false }];
+        Self::start(Opened::Log, origins, path, query, kind, more)
+    }
+
+    /// A saved log. `query` must not name any: Windows does not understand a path with `&` inside the XML, so it is given
+    /// apart.
+    pub fn open_file(
+        path: &str,
+        kind: LogKind,
+        more: bool,
+        query: Option<&str>,
+    ) -> Result<Self, SourceError> {
+        let origins = vec![Origin { name: format!("file://{path}"), path: path.to_owned(), is_file: true }];
+        Self::start(Opened::File, origins, Some(HSTRING::from(path)), query, kind, more)
+    }
+
+    /// Several logs, also saved ones. `names`: all those that `query` names, without repetitions, always in the same order.
+    pub fn open_view(names: &[String], kind: LogKind, more: bool, query: &str) -> Result<Self, SourceError> {
+        let origins = names.iter().map(|name| Origin::new(name)).collect();
+        Self::start(Opened::View, origins, None, Some(query), kind, more)
+    }
+
+    fn start(
+        opened: Opened,
+        origins: Vec<Origin>,
+        path: Option<HSTRING>,
+        query: Option<&str>,
+        kind: LogKind,
+        more: bool,
+    ) -> Result<Self, SourceError> {
+        // Tolerating errors is only for views, which say what was refused: a refused filter must report an error.
+        let place = match opened {
+            Opened::Log => EvtQueryChannelPath.0,
+            Opened::File => EvtQueryFilePath.0,
+            Opened::View => EvtQueryChannelPath.0 | EvtQueryTolerateQueryErrors.0,
+        };
+        let mut is_forward = kind.is_direct();
+        let direction = if is_forward { EvtQueryForwardDirection } else { EvtQueryReverseDirection };
+        let mut question =
+            Question { path, text: HSTRING::from(query.unwrap_or("*")), flags: place | direction.0 };
+        let mut results = question.run();
+        // Some files, and a view with an analytic log, can only be read from the oldest event.
+        if let Err(error) = &results
+            && error.code() == ERROR_NOT_SUPPORTED.to_hresult()
+            && opened != Opened::Log
+            && !is_forward
+        {
+            is_forward = true;
+            question.flags = place | EvtQueryForwardDirection.0;
+            results = question.run();
+        }
+        let results = match results {
+            Ok(results) => results,
+            Err(error) => return Err(why_refused(error, opened == Opened::File, query.is_some())),
+        };
+        let refused = match opened {
+            Opened::Log | Opened::File => Ok(Vec::new()),
+            Opened::View => match query_answers(*results) {
+                Ok(answers) => Ok(refused_logs(&answers, &origins)?),
+                Err(error) => Err(error.into()),
+            },
         };
         // SAFETY: `None` with `EvtRenderContextSystem` requests all system properties.
         let context = unsafe {
@@ -678,20 +1126,36 @@ impl Channel {
         } else {
             None
         };
+        let numbering = match opened {
+            Opened::Log => Numbering::of_log(),
+            Opened::File | Opened::View => Numbering::of_many(origins.len()),
+        };
         Ok(Self {
-            name: name.into(),
-            flags,
-            is_direct: kind.is_direct(),
+            opened,
+            question,
+            is_direct: opened == Opened::Log && kind.is_direct(),
+            is_forward,
+            origins,
+            refused,
+            numbering,
+            can_seek: true,
+            seeker_at: None,
             results,
             context,
             extra_context,
-            seeker: None,
+            seekers: HashMap::new(),
+            scan: None,
             buffer: vec![0u64; 1024],
             extra_buffer: if more { vec![0u64; 256] } else { Vec::new() },
             publishers: HashMap::new(),
             names: HashMap::new(),
             pending_error: None,
         })
+    }
+
+    /// The logs of a view that Windows refused, as the question names them, and why. `Err`: Windows does not say which.
+    pub fn refused(&self) -> &Result<Vec<(String, Problem)>, Problem> {
+        &self.refused
     }
 
     pub fn next(&mut self, count: usize) -> Result<RawBlock, SourceError> {
@@ -703,169 +1167,386 @@ impl Channel {
         let mut is_end = false;
 
         while lines.len() + unreadable < count {
-            let remaining = count - (lines.len() + unreadable);
-            let wanted = remaining.min(TOGETHER);
-            let mut handles = [0isize; TOGETHER];
-            let mut returned = 0;
-            // SAFETY: `self.results` is live and the slice length is passed with it.
-            let next = unsafe { EvtNext(*self.results, &mut handles[..wanted], PATIENCE, 0, &mut returned) };
-            // SAFETY: Windows returned `returned` valid event handles; each is wrapped so it is closed once.
-            let events: Vec<Event> = handles[..(returned as usize).min(wanted)]
-                .iter()
-                .map(|handle| Event { event: unsafe { Owned::new(EVT_HANDLE(*handle)) } })
-                .collect();
-            match next {
-                Err(error) if error.code() == ERROR_NO_MORE_ITEMS.to_hresult() => {
-                    is_end = true;
-                    break;
-                }
+            let events = match next_events(*self.results, count - (lines.len() + unreadable)) {
+                Ok(events) => events,
                 Err(error) => {
-                    let error = source_error(error);
                     if lines.is_empty() && unreadable == 0 {
                         return Err(error);
                     }
                     self.pending_error = Some(error);
                     break;
                 }
-                Ok(()) if events.is_empty() => {
-                    is_end = true;
-                    break;
-                }
-                Ok(()) => {}
+            };
+            if events.is_empty() {
+                is_end = true;
+                break;
             }
             let want_more = self.extra_context.is_some();
             for event in &events {
-                match render_system(*self.context, event, &mut self.buffer, want_more) {
-                    Some(mut line) => {
-                        if let (Some(extra_ctx), Some(more)) =
-                            (self.extra_context.as_ref().map(|h| **h), line.more.as_deref_mut())
-                        {
-                            render_extra(extra_ctx, event, &mut self.extra_buffer, more);
-                            let definition = (line.source.clone(), line.id, more.version);
-                            more.task_name = self.cached_task_name(event, &definition, more.task);
-                            more.opcode_name =
-                                self.cached_opcode_name(event, &definition, more.task, more.opcode);
-                            more.keyword_names = self.cached_keyword_names(event, &definition, line.keywords);
-                        }
-                        lines.push(line);
-                    }
-                    None => unreadable += 1,
+                let line = render_system(*self.context, event, &mut self.buffer, want_more);
+                let Some((origin, mut line)) = self.with_number(event, line) else {
+                    unreadable += 1;
+                    continue;
+                };
+                if let (Some(extra_ctx), Some(more)) =
+                    (self.extra_context.as_ref().map(|h| **h), line.more.as_deref_mut())
+                {
+                    render_extra(extra_ctx, event, &mut self.extra_buffer, more);
+                    let definition = (self.describer(origin), line.source.clone(), line.id, more.version);
+                    more.task_name = self.cached_task_name(event, &definition, more.task);
+                    more.opcode_name = self.cached_opcode_name(event, &definition, more.task, more.opcode);
+                    more.keyword_names = self.cached_keyword_names(event, &definition, line.keywords);
                 }
+                lines.push(line);
             }
         }
         Ok(RawBlock { lines, unreadable, is_end })
     }
 
-    /// Formats sentences for the given event record numbers, in the order asked. Never fails as a whole for one
-    /// event.
+    /// Where the next event of `results` comes from, and its line with the number that it has here in place of that of Windows.
+    fn with_number(&mut self, event: &Event, line: Option<RawLine>) -> Option<(usize, RawLine)> {
+        let Some(mut line) = line else {
+            self.numbering.skip();
+            return None;
+        };
+        let origin = self.origin_of(event)?;
+        line.number = self.numbering.number(origin, self.origins[origin].is_file, line.number)?;
+        Some((origin, line))
+    }
+
+    fn origin_of(&self, event: &Event) -> Option<usize> {
+        match self.opened {
+            Opened::Log | Opened::File => Some(0),
+            Opened::View => origin_of(event, &self.origins),
+        }
+    }
+
+    /// Puts the numbers in the order in which they are read in one pass, instead of going through a log once for each.
+    pub fn sort_for_reading(&self, numbers: &mut [u64]) {
+        match self.opened {
+            Opened::Log if self.is_direct => numbers.sort_unstable(),
+            // In a view it is one log at a time, and each from its newest event.
+            Opened::Log | Opened::View => numbers.sort_unstable_by(|a, b| b.cmp(a)),
+            // In a merged file the numbers say nothing about the order.
+            Opened::File => {
+                numbers.sort_by_cached_key(|number| self.numbering.position(*number).unwrap_or(u64::MAX))
+            }
+        }
+    }
+
+    /// Formats sentences for the events with these numbers, in the order asked. Never fails as a whole for one event.
     pub fn sentences(&mut self, numbers: &[u64]) -> Result<Vec<(u64, RawSentence)>, SourceError> {
         self.visit_records(numbers, |this, found| match found {
-            Some((event, source)) => this.format_sentence(event, source),
-            None => RawSentence::Gone,
+            Found::Event { event, source, origin } => this.format_sentence(event, source, origin),
+            Found::Gone => RawSentence::Gone,
+            Found::Unknown(problem) => RawSentence::Missing(problem.clone()),
         })
     }
 
-    /// Reads complete XML, sentence and formatted field names for the given record numbers, in the order asked.
+    /// Reads complete XML, sentence and formatted field names for the events with these numbers, in the order asked.
     /// Never fails as a whole for one event.
     pub fn events(&mut self, numbers: &[u64]) -> Result<Vec<(u64, RawEventRead)>, SourceError> {
         self.visit_records(numbers, |this, found| match found {
-            Some((event, source)) => this.read_raw_event(event, source),
-            None => RawEventRead::Gone,
+            Found::Event { event, source, origin } => this.read_raw_event(event, source, origin),
+            Found::Gone => RawEventRead::Gone,
+            Found::Unknown(problem) => RawEventRead::Failed(problem.clone()),
         })
+    }
+
+    /// Finds the event with each number and calls `read` with it.
+    fn visit_records<T>(
+        &mut self,
+        numbers: &[u64],
+        mut read: impl FnMut(&mut Self, Found<'_>) -> T,
+    ) -> Result<Vec<(u64, T)>, SourceError> {
+        if numbers.is_empty() {
+            return Ok(Vec::new());
+        }
+        match self.opened {
+            Opened::Log => self.visit_log(0, numbers, &mut read),
+            Opened::File => self.visit_file(numbers, &mut read),
+            Opened::View => self.visit_view(numbers, &mut read),
+        }
+    }
+
+    /// One log at a time. A log that no longer answers does not take the others with it.
+    fn visit_view<T>(
+        &mut self,
+        numbers: &[u64],
+        read: &mut impl FnMut(&mut Self, Found<'_>) -> T,
+    ) -> Result<Vec<(u64, T)>, SourceError> {
+        let mut results: Vec<Option<T>> = numbers.iter().map(|_| None).collect();
+        let mut in_files = Vec::new();
+        let mut in_logs: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (ix, number) in numbers.iter().enumerate() {
+            let (origin, times, _) = self.numbering.split(*number);
+            match self.origins.get(origin) {
+                Some(origin) if origin.is_file => in_files.push(ix),
+                // Only in a file a number can come back.
+                Some(_) if times == 0 => in_logs.entry(origin).or_default().push(ix),
+                _ => results[ix] = Some(read(self, Found::Gone)),
+            }
+        }
+        for (origin, asked) in in_logs {
+            let records: Vec<u64> = asked.iter().map(|ix| numbers[*ix] & RECORD_MASK).collect();
+            match self.visit_log(origin, &records, read) {
+                Ok(found) => {
+                    for (ix, (_, value)) in asked.into_iter().zip(found) {
+                        results[ix] = Some(value);
+                    }
+                }
+                Err(error) => {
+                    let problem = Problem::from(error);
+                    for ix in asked {
+                        results[ix] = Some(read(self, Found::Unknown(&problem)));
+                    }
+                }
+            }
+        }
+        if !in_files.is_empty() {
+            let asked: Vec<u64> = in_files.iter().map(|ix| numbers[*ix]).collect();
+            for (ix, (_, value)) in in_files.into_iter().zip(self.visit_by_scan(&asked, read)?) {
+                results[ix] = Some(value);
+            }
+        }
+        // Each has its value: the other case is only for the compiler.
+        Ok(numbers
+            .iter()
+            .zip(results)
+            .map(|(number, value)| (*number, value.unwrap_or_else(|| read(self, Found::Gone))))
+            .collect())
+    }
+
+    /// Goes through everything that is open, from where it was left. It is asked again from the start only for what was already
+    /// passed.
+    fn visit_by_scan<T>(
+        &mut self,
+        numbers: &[u64],
+        read: &mut impl FnMut(&mut Self, Found<'_>) -> T,
+    ) -> Result<Vec<(u64, T)>, SourceError> {
+        let mut wanted: HashMap<u64, Vec<usize>> = HashMap::with_capacity(numbers.len());
+        for (ix, number) in numbers.iter().enumerate() {
+            wanted.entry(*number).or_default().push(ix);
+        }
+        let has_passed =
+            |scan: &Scan| numbers.iter().any(|number| scan.numbering.position(*number).is_some());
+        let mut scan = match self.scan.take() {
+            Some(scan) if !has_passed(&scan) => scan,
+            _ => Scan {
+                results: self.question.run().map_err(source_error)?,
+                queued: VecDeque::new(),
+                numbering: Numbering::of_many(self.origins.len()),
+            },
+        };
+        let mut results: Vec<Option<T>> = numbers.iter().map(|_| None).collect();
+        let mut failure = None;
+        while !wanted.is_empty() {
+            let Some(event) = scan.queued.pop_front() else {
+                match next_events(*scan.results, TOGETHER) {
+                    Ok(events) if events.is_empty() => break,
+                    Ok(events) => scan.queued.extend(events),
+                    Err(error) => {
+                        failure = Some(Problem::from(error));
+                        break;
+                    }
+                }
+                continue;
+            };
+            let Some(line) = render_system(*self.context, &event, &mut self.buffer, false) else {
+                scan.numbering.skip();
+                continue;
+            };
+            let Some(origin) = self.origin_of(&event) else { continue };
+            let is_file = self.origins[origin].is_file;
+            let Some(number) = scan.numbering.number(origin, is_file, line.number) else { continue };
+            for ix in wanted.remove(&number).unwrap_or_default() {
+                results[ix] = Some(read(self, Found::Event { event: &event, source: &line.source, origin }));
+            }
+        }
+        // After an error nobody knows where it is.
+        if failure.is_none() {
+            self.scan = Some(scan);
+        }
+        Ok(numbers
+            .iter()
+            .zip(results)
+            .map(|(number, value)| {
+                let missing = || failure.as_ref().map_or(Found::Gone, Found::Unknown);
+                (*number, value.unwrap_or_else(|| read(self, missing())))
+            })
+            .collect())
+    }
+
+    /// The result set to jump inside the open file. `None`: Windows cannot do it with this one.
+    fn file_seeker(&mut self) -> Result<Option<EVT_HANDLE>, SourceError> {
+        if !self.can_seek {
+            return Ok(None);
+        }
+        if let Some(seeker) = self.seekers.get(&0) {
+            return Ok(Some(**seeker));
+        }
+        let seeker = self.question.run().map_err(source_error)?;
+        if seek_to(*seeker, 0).is_err_and(|error| !is_gone(&error)) {
+            self.can_seek = false;
+            return Ok(None);
+        }
+        let handle = *seeker;
+        self.seekers.insert(0, seeker);
+        self.seeker_at = None;
+        Ok(Some(handle))
+    }
+
+    /// By position, because the bookmarks of a file want a number that the events do not have. Where those not read yet are is
+    /// not known, so they are looked for from the start: also many of them in one pass, if they are asked in order.
+    fn visit_file<T>(
+        &mut self,
+        numbers: &[u64],
+        read: &mut impl FnMut(&mut Self, Found<'_>) -> T,
+    ) -> Result<Vec<(u64, T)>, SourceError> {
+        let positions: Option<Vec<u64>> =
+            numbers.iter().map(|number| self.numbering.position(*number)).collect();
+        let Some(positions) = positions else {
+            return self.visit_by_scan(numbers, read);
+        };
+        let Some(seeker) = self.file_seeker()? else {
+            return self.visit_by_scan(numbers, read);
+        };
+        let mut results = Vec::with_capacity(numbers.len());
+        let mut queued: VecDeque<(Event, u64, Option<RawLine>)> = VecDeque::new();
+        for (ix, (&wanted, position)) in numbers.iter().zip(positions).enumerate() {
+            if queued.iter().any(|(_, at, _)| *at == position) {
+                while queued.front().is_some_and(|(_, at, _)| *at != position) {
+                    queued.pop_front();
+                }
+            } else {
+                queued.clear();
+                let is_there = self.seeker_at.take() == Some(position);
+                let ready = if is_there { Ok(()) } else { seek_to(seeker, position) };
+                match ready.and_then(|()| next_events(seeker, numbers.len() - ix)) {
+                    Ok(events) => {
+                        self.seeker_at = Some(position + events.len() as u64);
+                        for (at, event) in (position..).zip(events) {
+                            let line = render_system(*self.context, &event, &mut self.buffer, false);
+                            queued.push_back((event, at, line));
+                        }
+                    }
+                    Err(error) if is_gone(&error) => {}
+                    Err(error) => {
+                        results.push((wanted, read(self, Found::Unknown(&error.into()))));
+                        continue;
+                    }
+                }
+            }
+            let value = match queued.pop_front() {
+                Some((event, _, Some(line))) if line.number == wanted & RECORD_MASK => {
+                    read(self, Found::Event { event: &event, source: &line.source, origin: 0 })
+                }
+                // Another event in its place.
+                Some(_) => {
+                    let message = "The file has changed since it was opened.".into();
+                    read(self, Found::Unknown(&Problem { code: 0, message }))
+                }
+                None => read(self, Found::Gone),
+            };
+            results.push((wanted, value));
+        }
+        Ok(results)
     }
 
     /// Asks for the requested record numbers with queries, in place of seeking to them, which analytic and debug logs
     /// do not allow.
     fn visit_by_query<T>(
         &mut self,
+        origin: usize,
         numbers: &[u64],
-        mut read: impl FnMut(&mut Self, Option<(&Event, &str)>) -> T,
+        read: &mut impl FnMut(&mut Self, Found<'_>) -> T,
     ) -> Result<Vec<(u64, T)>, SourceError> {
-        let wanted: HashSet<u64> = numbers.iter().copied().collect();
-        let mut found = HashMap::with_capacity(wanted.len());
-        let path = HSTRING::from(self.name.as_str());
+        let mut wanted: HashMap<u64, Vec<usize>> = HashMap::with_capacity(numbers.len());
+        for (ix, number) in numbers.iter().enumerate() {
+            wanted.entry(*number).or_default().push(ix);
+        }
+        let mut values: Vec<Option<T>> = numbers.iter().map(|_| None).collect();
         for query in record_queries(numbers) {
-            let query = HSTRING::from(query);
-            // SAFETY: both strings live until the end of the call.
-            let results = unsafe { EvtQuery(None, &path, &query, self.flags).map_err(source_error)? };
-            // SAFETY: Windows returned this handle, and it is closed once on drop.
-            let results = unsafe { Owned::new(results) };
+            let question = Question {
+                path: Some(HSTRING::from(self.origins[origin].path.as_str())),
+                text: HSTRING::from(query),
+                flags: EvtQueryChannelPath.0 | EvtQueryForwardDirection.0,
+            };
+            let results = question.run().map_err(source_error)?;
             loop {
-                let mut handles = [0isize; TOGETHER];
-                let mut returned = 0;
-                // SAFETY: `results` is live and the slice length is passed with it.
-                let next = unsafe { EvtNext(*results, &mut handles, PATIENCE, 0, &mut returned) };
-                // SAFETY: Windows returned `returned` valid event handles; each is closed once.
-                let events: Vec<Event> = handles[..(returned as usize).min(TOGETHER)]
-                    .iter()
-                    .map(|handle| Event { event: unsafe { Owned::new(EVT_HANDLE(*handle)) } })
-                    .collect();
-                match next {
-                    Err(error) if error.code() == ERROR_NO_MORE_ITEMS.to_hresult() => break,
-                    Err(error) => return Err(source_error(error)),
-                    Ok(()) if events.is_empty() => break,
-                    Ok(()) => {}
+                let events = next_events(*results, TOGETHER)?;
+                if events.is_empty() {
+                    break;
                 }
                 for event in &events {
                     let Some(line) = render_system(*self.context, event, &mut self.buffer, false) else {
                         continue;
                     };
-                    if wanted.contains(&line.number) && !found.contains_key(&line.number) {
-                        let value = read(self, Some((event, &line.source)));
-                        found.insert(line.number, value);
+                    for ix in wanted.remove(&line.number).unwrap_or_default() {
+                        values[ix] = Some(read(self, Found::Event { event, source: &line.source, origin }));
                     }
                 }
             }
         }
         Ok(numbers
             .iter()
-            .map(|number| (*number, found.remove(number).unwrap_or_else(|| read(self, None))))
+            .zip(values)
+            .map(|(number, value)| (*number, value.unwrap_or_else(|| read(self, Found::Gone))))
             .collect())
     }
 
-    /// Seeks to each requested record number by bookmark and calls `read` with the event and its source name, or
-    /// `None` if the event is gone.
-    fn visit_records<T>(
+    /// Seeks by bookmark to each requested record number of one log.
+    fn visit_log<T>(
         &mut self,
+        origin: usize,
         numbers: &[u64],
-        mut read: impl FnMut(&mut Self, Option<(&Event, &str)>) -> T,
+        read: &mut impl FnMut(&mut Self, Found<'_>) -> T,
     ) -> Result<Vec<(u64, T)>, SourceError> {
-        if numbers.is_empty() {
-            return Ok(Vec::new());
-        }
         if self.is_direct {
-            return self.visit_by_query(numbers, read);
+            return self.visit_by_query(origin, numbers, read);
         }
-        if self.seeker.is_none() {
-            let path = HSTRING::from(self.name.as_str());
-            let query = HSTRING::from("*");
-            // SAFETY: both strings live until the end of the call.
-            let handle = unsafe { EvtQuery(None, &path, &query, self.flags).map_err(source_error)? };
-            // SAFETY: Windows returned this handle, and it is closed once on drop.
-            self.seeker = Some(unsafe { Owned::new(handle) });
-        }
-        let Some(seeker) = self.seeker.as_ref().map(|handle| **handle) else {
-            return Ok(Vec::new());
+        let path = self.origins[origin].path.clone();
+        let seeker = match self.seekers.get(&origin) {
+            Some(seeker) => **seeker,
+            None => {
+                let question = Question {
+                    path: Some(HSTRING::from(path.as_str())),
+                    text: HSTRING::from("*"),
+                    flags: EvtQueryChannelPath.0 | EvtQueryReverseDirection.0,
+                };
+                let seeker = match question.run().map_err(source_error) {
+                    Ok(seeker) => seeker,
+                    // An analytic log inside a view.
+                    Err(error) if is_not_supported(&error) => {
+                        return self.visit_by_query(origin, numbers, read);
+                    }
+                    Err(error) => return Err(error),
+                };
+                let handle = *seeker;
+                self.seekers.insert(origin, seeker);
+                handle
+            }
         };
 
         let mut results = Vec::with_capacity(numbers.len());
         let mut queued: VecDeque<(Event, u64, String)> = VecDeque::new();
 
         for (ix, &wanted) in numbers.iter().enumerate() {
+            let mut problem = None;
             if queued.iter().any(|(_, number, _)| *number == wanted) {
                 while queued.front().is_some_and(|(_, number, _)| *number != wanted) {
                     queued.pop_front();
                 }
             } else {
                 queued.clear();
-                let xml = bookmark_xml(&self.name, wanted);
+                let xml = bookmark_xml(&path, wanted);
                 let xml = HSTRING::from(xml.as_str());
                 // SAFETY: `xml` lives until the end of the call.
                 let bookmark = match unsafe { EvtCreateBookmark(&xml) } {
                     // SAFETY: Windows returned this handle, and it is closed once on drop.
                     Ok(handle) => unsafe { Owned::new(handle) },
                     Err(_) => {
-                        results.push((wanted, read(self, None)));
+                        results.push((wanted, read(self, Found::Gone)));
                         continue;
                     }
                 };
@@ -873,45 +1554,46 @@ impl Channel {
                 // SAFETY: `seeker` and `bookmark` are live handles.
                 if let Err(error) = unsafe { EvtSeek(seeker, 0, Some(*bookmark), None, flags) } {
                     let error = source_error(error);
-                    if !matches!(&error, SourceError::Failed(problem) if is_gone_code(problem.code)) {
+                    if !is_gone(&error) {
                         return Err(error);
                     }
-                    results.push((wanted, read(self, None)));
+                    results.push((wanted, read(self, Found::Gone)));
                     continue;
                 }
-                let batch = (numbers.len() - ix).min(TOGETHER);
-                let mut handles = [0isize; TOGETHER];
-                let mut returned = 0;
-                // SAFETY: `seeker` is live and the slice length is passed with it.
-                let next = unsafe { EvtNext(seeker, &mut handles[..batch], PATIENCE, 0, &mut returned) };
-                // SAFETY: Windows returned `returned` valid event handles; each is closed once.
-                let events: Vec<Event> = handles[..(returned as usize).min(batch)]
-                    .iter()
-                    .map(|handle| Event { event: unsafe { Owned::new(EVT_HANDLE(*handle)) } })
-                    .collect();
-                if next.is_err() && events.is_empty() {
-                    results.push((wanted, read(self, None)));
-                    continue;
-                }
-                for event in events {
-                    if let Some(line) = render_system(*self.context, &event, &mut self.buffer, false) {
-                        queued.push_back((event, line.number, line.source));
+                match next_events(seeker, numbers.len() - ix) {
+                    Ok(events) => {
+                        for (at, event) in events.into_iter().enumerate() {
+                            match render_system(*self.context, &event, &mut self.buffer, false) {
+                                Some(line) => queued.push_back((event, line.number, line.source)),
+                                // The first is the one that was asked: it is there.
+                                None if at == 0 => problem = Some(unexpected().into()),
+                                None => {}
+                            }
+                        }
                     }
+                    Err(error) => problem = Some(Problem::from(error)),
                 }
             }
 
-            if let Some((event, _, source)) = queued.pop_front().filter(|(_, number, _)| *number == wanted) {
-                let value = read(self, Some((&event, &source)));
-                results.push((wanted, value));
-            } else {
-                results.push((wanted, read(self, None)));
-            }
+            let found = queued.pop_front().filter(|(_, number, _)| *number == wanted);
+            let value = match (&found, &problem) {
+                (Some((event, _, source)), _) => read(self, Found::Event { event, source, origin }),
+                (None, Some(problem)) => read(self, Found::Unknown(problem)),
+                (None, None) => read(self, Found::Gone),
+            };
+            results.push((wanted, value));
         }
         Ok(results)
     }
 
+    /// Whose descriptions of the sources are to be used for the events of this origin: a saved log can have its own.
+    fn describer(&self, origin: usize) -> usize {
+        if self.origins.get(origin).is_some_and(|origin| origin.is_file) { origin } else { usize::MAX }
+    }
+
     fn with_publisher<R>(
         &mut self,
+        describer: usize,
         source: &str,
         use_handle: impl FnOnce(Result<EVT_HANDLE, &Problem>) -> R,
     ) -> R {
@@ -919,10 +1601,11 @@ impl Channel {
             let problem = Problem { code: 0, message: "No source.".into() };
             return use_handle(Err(&problem));
         }
-        if !self.publishers.contains_key(source) {
-            let opened = open_publisher(source);
-            if self.publishers.len() < MAX_PUBLISHERS {
-                self.publishers.insert(source.to_owned(), opened);
+        let known = self.publishers.entry(describer).or_default();
+        if !known.contains_key(source) {
+            let opened = open_publisher(source, self.origins.get(describer).map(|origin| &*origin.path));
+            if known.len() < MAX_PUBLISHERS {
+                known.insert(source.to_owned(), opened);
             } else {
                 return match &opened {
                     Ok(publisher) => use_handle(Ok(**publisher)),
@@ -930,7 +1613,7 @@ impl Channel {
                 };
             }
         }
-        match self.publishers.get(source) {
+        match known.get(source) {
             Some(Ok(publisher)) => use_handle(Ok(**publisher)),
             Some(Err(problem)) => use_handle(Err(problem)),
             None => {
@@ -950,7 +1633,7 @@ impl Channel {
         if let Some(CachedName::Single(name)) = self.names.get(&key) {
             return name.clone();
         }
-        let name = self.with_publisher(&definition.0, |publisher| match publisher {
+        let name = self.with_publisher(definition.0, &definition.1, |publisher| match publisher {
             Ok(publisher) => format_name(publisher, event, EvtFormatMessageTask),
             Err(_) => None,
         });
@@ -971,7 +1654,7 @@ impl Channel {
         if let Some(CachedName::Single(name)) = self.names.get(&key) {
             return name.clone();
         }
-        let name = self.with_publisher(&definition.0, |publisher| match publisher {
+        let name = self.with_publisher(definition.0, &definition.1, |publisher| match publisher {
             Ok(publisher) => format_name(publisher, event, EvtFormatMessageOpcode),
             Err(_) => None,
         });
@@ -986,7 +1669,7 @@ impl Channel {
         if let Some(CachedName::Many(names)) = self.names.get(&key) {
             return names.clone();
         }
-        let names = self.with_publisher(&definition.0, |publisher| match publisher {
+        let names = self.with_publisher(definition.0, &definition.1, |publisher| match publisher {
             Ok(publisher) => format_keywords(publisher, event),
             Err(_) => Vec::new(),
         });
@@ -996,19 +1679,19 @@ impl Channel {
         names
     }
 
-    fn format_sentence(&mut self, event: &Event, source: &str) -> RawSentence {
-        self.with_publisher(source, |publisher| match publisher {
+    fn format_sentence(&mut self, event: &Event, source: &str, origin: usize) -> RawSentence {
+        self.with_publisher(self.describer(origin), source, |publisher| match publisher {
             Ok(publisher) => format_with(publisher, event),
             Err(problem) => RawSentence::Missing(problem.clone()),
         })
     }
 
-    fn read_raw_event(&mut self, event: &Event, source: &str) -> RawEventRead {
+    fn read_raw_event(&mut self, event: &Event, source: &str, origin: usize) -> RawEventRead {
         let xml = match event.xml() {
             Ok(xml) => xml,
             Err(error) => return RawEventRead::Failed(error.into()),
         };
-        self.with_publisher(source, |publisher| {
+        self.with_publisher(self.describer(origin), source, |publisher| {
             let (sentence, level_name, task_name, opcode_name, keyword_names) = match publisher {
                 Ok(publisher) => (
                     format_with(publisher, event),
@@ -1031,10 +1714,13 @@ impl Channel {
     }
 }
 
-fn open_publisher(source: &str) -> Result<Owned<EVT_HANDLE>, Problem> {
+/// `file`: a saved log. Windows looks first in the descriptions saved next to it, then in those of this PC.
+fn open_publisher(source: &str, file: Option<&str>) -> Result<Owned<EVT_HANDLE>, Problem> {
     let name = HSTRING::from(source);
-    // SAFETY: `name` lives until the end of the call. Null path uses the registered publisher metadata.
-    let handle = unsafe { EvtOpenPublisherMetadata(None, &name, PCWSTR::null(), 0, 0) }
+    let file = file.map(HSTRING::from);
+    let path = file.as_ref().map_or(PCWSTR::null(), |file| PCWSTR(file.as_ptr()));
+    // SAFETY: `name` and `file` live until the end of the call. Null path uses the registered publisher metadata.
+    let handle = unsafe { EvtOpenPublisherMetadata(None, &name, path, 0, 0) }
         .map_err(|error| Problem::from(source_error(error)))?;
     // SAFETY: Windows returned this handle, and it is closed once on drop.
     Ok(unsafe { Owned::new(handle) })
@@ -1345,7 +2031,12 @@ fn read_string(variant: &EVT_VARIANT, buf_start: usize, buf_end: usize) -> Optio
         return None;
     }
     // SAFETY: `Type` was checked to be `EvtVarTypeString` (non-array).
-    let ptr = unsafe { variant.Anonymous.StringVal }.0;
+    read_units(unsafe { variant.Anonymous.StringVal }.0, buf_start, buf_end)
+}
+
+/// The text at `ptr`, which Windows wrote inside `[buf_start, buf_end)` of a buffer that is still there. `None` if it is not
+/// inside it.
+fn read_units(ptr: *const u16, buf_start: usize, buf_end: usize) -> Option<String> {
     if ptr.is_null() {
         return Some(String::new());
     }
@@ -1562,5 +2253,149 @@ mod tests {
         assert!(split_multi_utf16(&[0, 0]).is_empty());
         let single: Vec<u16> = "Only".encode_utf16().chain([0]).collect();
         assert_eq!(split_multi_utf16(&single), ["Only"]);
+    }
+
+    fn in_order(numbering: &mut Numbering, records: &[(usize, bool, u64)]) -> Vec<Option<u64>> {
+        records.iter().map(|(origin, is_file, record)| numbering.number(*origin, *is_file, *record)).collect()
+    }
+
+    #[test]
+    fn the_numbers_of_one_log_stay_those_of_windows() {
+        let mut numbering = Numbering::of_log();
+        assert_eq!(numbering.number(0, false, 7), Some(7));
+        assert_eq!(numbering.number(0, false, u64::MAX), Some(u64::MAX));
+    }
+
+    #[test]
+    fn the_events_of_a_view_have_different_numbers_always_the_same() {
+        // Two logs and a file between them, where 5 is three times.
+        let events = [
+            (0, false, 5),
+            (1, true, 5),
+            (2, false, 5),
+            (1, true, 5),
+            (1, true, 9),
+            (0, false, 4),
+            (1, true, 5),
+        ];
+        let mut numbering = Numbering::of_many(3);
+        let numbers = in_order(&mut numbering, &events);
+        let high = |high: u64, record: u64| Some((high << 48) | record);
+        assert_eq!(
+            numbers,
+            [high(0, 5), high(1, 5), high(2, 5), high(4, 5), high(1, 9), high(0, 4), high(7, 5)]
+        );
+        assert_eq!(in_order(&mut Numbering::of_many(3), &events), numbers);
+        for (number, (origin, _, record)) in numbers.iter().zip(events) {
+            let split = numbering.split(number.unwrap());
+            assert_eq!((split.0, split.2), (origin, record));
+        }
+        // One more event in a log does not change the numbers of the others.
+        let later: Vec<_> = [(0, false, 6)].into_iter().chain(events).collect();
+        assert_eq!(in_order(&mut Numbering::of_many(3), &later)[1..], numbers);
+    }
+
+    #[test]
+    fn numbers_that_come_back_in_a_file() {
+        let mut numbering = Numbering::of_many(1);
+        let records = [9, 8, 7, 9, 8, 20, 21, 7, 9, 6];
+        let numbers: Vec<u64> =
+            records.iter().map(|record| numbering.number(0, true, *record).unwrap()).collect();
+        let times: Vec<u64> = numbers.iter().map(|number| number >> 48).collect();
+        assert_eq!(times, [0, 0, 0, 1, 1, 0, 0, 1, 2, 0]);
+        for (position, number) in numbers.iter().enumerate() {
+            assert_eq!(numbering.position(*number), Some(position as u64));
+        }
+        assert_eq!(numbering.position((3 << 48) | 9), None);
+    }
+
+    #[test]
+    fn a_long_file_takes_little_memory_and_what_cannot_be_read_keeps_its_place() {
+        let mut places = Places::default();
+        (1..=10_000).rev().for_each(|record| assert_eq!(places.add(record), 0));
+        assert_eq!(places.runs.len(), 1);
+        places.skip();
+        assert_eq!(places.add(0), 0);
+        assert_eq!((places.runs.len(), places.position(0, 0)), (2, Some(10_001)));
+        assert_eq!(places.position(0, 10_000), Some(0));
+        // A file made on purpose, with always the same number.
+        let mut same = Places::default();
+        (0..70_000).for_each(|times| assert_eq!(same.add(5), times));
+        assert_eq!(numbered(65_535, 5), None);
+        assert_eq!(numbered(0, 1 << 48), None);
+    }
+
+    #[test]
+    fn a_view_says_who_refused_and_fails_only_if_all_did() {
+        let origins = ["System", "Security", r"file://C:\a.evtx"].map(Origin::new);
+        let answer = |name: &str, code| (name.to_owned(), code);
+        let some = [answer("system", 0), answer("Security", 5), answer(r"C:\a.evtx", 1287)];
+        let refused = refused_logs(&some, &origins).unwrap();
+        let names: Vec<_> = refused.iter().map(|(name, problem)| (&**name, problem.code)).collect();
+        assert_eq!(names, [("Security", 5), (r"file://C:\a.evtx", 1287)]);
+        assert_eq!(refused_logs(&some[1..2], &origins), Err(SourceError::Denied));
+        let Err(SourceError::Failed(why)) = refused_logs(&some[1..], &origins) else { panic!() };
+        assert_eq!(why.code, 1287);
+        let wrong = [answer("System", 15001)];
+        assert!(matches!(refused_logs(&wrong, &origins), Err(SourceError::InvalidQuery(_))));
+        assert_eq!(refused_logs(&[], &origins), Ok(Vec::new()));
+    }
+
+    const TWO_LOGS: &str = "<QueryList><Query Id='0' Path='System'><Select Path='System'>*</Select>\
+        <Select Path='Application'>*</Select></Query></QueryList>";
+
+    #[test]
+    fn a_view_gives_back_the_events_of_the_right_log() {
+        let names = ["System".to_owned(), "Application".to_owned()];
+        let mut view = Channel::open_view(&names, LogKind::Admin, true, TWO_LOGS).unwrap();
+        assert_eq!(view.refused(), &Ok(Vec::new()));
+        let lines = view.next(300).unwrap().lines;
+        assert!(!lines.is_empty());
+        let mut numbers: Vec<u64> = lines.iter().map(|line| line.number).collect();
+        let asked: Vec<u64> = numbers.iter().copied().step_by(7).collect();
+        for ((number, read), line) in view.events(&asked).unwrap().into_iter().zip(lines.iter().step_by(7)) {
+            assert_eq!(number, line.number);
+            // Windows can delete the oldest while they are read.
+            let RawEventRead::Ready(raw) = read else { continue };
+            let log = &names[(number >> 48) as usize];
+            assert!(raw.xml.contains(&format!("<EventRecordID>{}<", number & RECORD_MASK)), "{}", raw.xml);
+            assert_eq!(line.more.as_ref().unwrap().channel.as_ref(), Some(log));
+        }
+        numbers.sort_unstable();
+        numbers.dedup();
+        assert_eq!(numbers.len(), lines.len());
+        // The third origin does not exist, nor does the same event twice.
+        assert_eq!(view.events(&[(2 << 48) | 1]).unwrap()[0].1, RawEventRead::Gone);
+    }
+
+    #[test]
+    fn a_view_of_logs_that_do_not_exist_is_an_error() {
+        let query = "<QueryList><Query Id='0' Path='No-Such-Log'><Select Path='No-Such-Log'>*</Select></Query></QueryList>";
+        let view = Channel::open_view(&["No-Such-Log".to_owned()], LogKind::Admin, false, query);
+        assert!(view.is_err());
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_log_is_an_error_in_words() {
+        for (name, bytes) in [
+            ("text.evtx", &b"not a log"[..]),
+            ("empty.evtx", &b""[..]),
+            ("text.etl", &b"not a log"[..]),
+            ("head.evt", &b"0\0\0\0LfLe"[..]),
+        ] {
+            let file = std::env::temp_dir().join(format!("rsvc-lines-{}-{name}", std::process::id()));
+            std::fs::write(&file, bytes).unwrap();
+            let path = file.to_string_lossy().into_owned();
+            let opened = Channel::open_file(&path, LogKind::Operational, false, None).map(|_| ());
+            let info = file_info(&path);
+            std::fs::remove_file(&file).unwrap();
+            assert!(
+                matches!(&opened, Err(SourceError::Failed(why)) if !why.message.is_empty()),
+                "{opened:?}"
+            );
+            assert!(info.is_err(), "{name}: {info:?}");
+        }
+        let missing = std::env::temp_dir().join("rsvc-no-such-log.evtx");
+        assert_eq!(file_info(&missing.to_string_lossy()), Err(SourceError::NotFound));
     }
 }

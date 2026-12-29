@@ -1,10 +1,10 @@
-//! Reads every event log of this PC for the Event logs tab. It only reads; all `unsafe` calls stay in
-//! `rsvc_platform::event_lines`.
+//! Reads every event log of this PC for the Event logs tab, the saved ones, and several together (views). It only reads; all
+//! `unsafe` calls stay in `rsvc_platform::event_lines`.
 
 use crate::xml::{self, FormattedNames};
 use rsvc_core::{
     event_filter::{
-        self, KeywordDef, MAX_PUBLISHER_ITEMS, MAX_PUBLISHERS, Query, SourceDetails, TaskCategory,
+        self, KeywordDef, MAX_PUBLISHER_ITEMS, MAX_PUBLISHERS, Query, SourceDetails, TaskCategory, XmlError,
     },
     log_event::{
         EventRead, EventTime, MAX_VALUE_CHARS, clean_inline, clean_multiline, format_keywords, format_opcode,
@@ -12,7 +12,7 @@ use rsvc_core::{
     },
     log_properties::{LogFile, LogProperties, WhenFull},
     logs::{
-        Arrived, Block, EventLine, Level, LogInfo, LogKind, LogName, LogSource, MoreFields, Sentence,
+        Arrived, Block, EventLine, Level, LogInfo, LogKind, LogName, LogSource, MoreFields, Place, Sentence,
         Watching, clean_sentence,
     },
     model::Loadable,
@@ -22,10 +22,11 @@ use rsvc_core::{
 };
 use rsvc_platform::{
     account, clock,
+    error::file_error,
     event_lines::{self, Channel, RawEventRead, RawMore, RawSentence},
     event_watch::Watch,
 };
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, os::windows::fs::MetadataExt as _, sync::Arc};
 
 /// Maximum number of SID-to-account resolutions kept while a log is open.
 const MAX_USERS: usize = 1_000;
@@ -37,7 +38,6 @@ const MAX_INTERNED: usize = 5_000;
 pub struct WindowsLogs {
     open_log: Option<LogName>,
     channel: Option<Channel>,
-    is_direct: bool,
     /// Shared source names while a log is open.
     sources: HashMap<String, Arc<str>>,
     /// Cached SID -> account name lookups while a log is open.
@@ -90,6 +90,41 @@ impl WindowsLogs {
         self.resolve_user_arc(sid).map_or_else(String::new, |s| s.to_string())
     }
 
+    /// The log of an event that does not name it. Of an event in a view or in a file it is not known.
+    fn default_log(&self) -> &str {
+        self.open_log.as_ref().filter(|log| log.is_log()).map_or("", |log| &log.0)
+    }
+
+    /// What there is to know of a saved log is in the file itself. It has neither settings nor a largest size: they stay at 0
+    /// and at the first choice of Windows.
+    fn file_properties(&mut self, path: &str) -> Result<LogProperties, SourceError> {
+        let info = event_lines::file_info(path)?;
+        let file = std::fs::metadata(path).map_err(|error| file_error(&error))?;
+        let mut time = |time: u64| {
+            // 0: the disk does not keep it.
+            let time = Some(time).filter(|time| *time != 0)?;
+            let (time, second) = self.offset_cache.local_time(time, clock::utc_offset)?;
+            Some(EventTime { time, second })
+        };
+        Ok(LogProperties {
+            kind: info.kind,
+            is_on: info.is_on,
+            is_classic: false,
+            publisher: None,
+            path: Some(clean_inline(path, MAX_VALUE_CHARS).into()),
+            max_bytes: 0,
+            when_full: WhenFull::Overwrite,
+            file: Loadable::Ready(LogFile {
+                bytes: Some(file.file_size()),
+                created: time(file.creation_time()),
+                written: time(file.last_write_time()),
+                opened: time(file.last_access_time()),
+                events: info.events.ready().copied(),
+                is_full: None,
+            }),
+        })
+    }
+
     fn build_more(&mut self, raw: RawMore, keywords_raw: u64) -> Box<MoreFields> {
         let task_name = raw.task_name.map(|s| clean_inline(&s, MAX_VALUE_CHARS)).filter(|s| !s.is_empty());
         let opcode_name =
@@ -108,7 +143,7 @@ impl WindowsLogs {
 
         let channel =
             raw.channel.map(|s| clean_inline(&s, MAX_VALUE_CHARS)).filter(|s| !s.is_empty()).or_else(|| {
-                self.open_log.as_ref().map(|l| clean_inline(&l.0, MAX_VALUE_CHARS)).filter(|s| !s.is_empty())
+                Some(clean_inline(self.default_log(), MAX_VALUE_CHARS)).filter(|s| !s.is_empty())
             });
         let log = channel.map(|s| self.intern_text(s));
         let computer = raw
@@ -149,10 +184,19 @@ impl LogSource for WindowsLogs {
     }
 
     fn info(&mut self, log: &LogName) -> Result<LogInfo, SourceError> {
-        event_lines::channel_info(&log.0)
+        match log.place() {
+            Place::Log(name) => event_lines::channel_info(name),
+            Place::File(path) => event_lines::file_info(path),
+            Place::View(_) => Err(only_of_logs()),
+        }
     }
 
     fn properties(&mut self, log: &LogName) -> Result<LogProperties, SourceError> {
+        match log.place() {
+            Place::Log(_) => {}
+            Place::File(path) => return self.file_properties(path),
+            Place::View(_) => return Err(only_of_logs()),
+        }
         let raw = event_lines::channel_properties(&log.0)?;
         let info = event_lines::channel_info(&log.0)?;
         let text = |text: Option<String>| {
@@ -204,14 +248,34 @@ impl LogSource for WindowsLogs {
     ) -> Result<(), SourceError> {
         let query_xml = query_xml(log, query)?;
         // Open before replacing `self.channel` so a refused filter never drops the open log.
-        let channel = Channel::open(&log.0, kind, more, query_xml.as_deref())?;
+        let query_xml = query_xml.as_deref();
+        let channel = match log.place() {
+            Place::Log(name) => Channel::open(name, kind, more, query_xml)?,
+            Place::File(path) => Channel::open_file(path, kind, more, query_xml)?,
+            Place::View(_) => {
+                let query = query_xml.ok_or_else(no_question)?;
+                Channel::open_view(&xml::query_paths(query), kind, more, query)?
+            }
+        };
         self.sources.clear();
         self.users.clear();
         self.texts.clear();
         self.channel = Some(channel);
         self.open_log = Some(log.clone());
-        self.is_direct = kind.is_direct();
         Ok(())
+    }
+
+    fn refused(&mut self) -> Vec<(LogName, Problem)> {
+        match (&self.channel, &self.open_log) {
+            (Some(channel), Some(open)) => match channel.refused() {
+                Ok(logs) => {
+                    logs.iter().map(|(name, why)| (LogName(name.as_str().into()), why.clone())).collect()
+                }
+                // Not to be hidden: some logs can be missing, and nobody knows which.
+                Err(problem) => vec![(open.clone(), problem.clone())],
+            },
+            _ => Vec::new(),
+        }
     }
 
     fn next(&mut self, count: usize) -> Result<Block, SourceError> {
@@ -256,7 +320,7 @@ impl LogSource for WindowsLogs {
 
     fn events(&mut self, numbers: &[u64]) -> Result<Vec<(u64, EventRead)>, SourceError> {
         let raw = self.channel.as_mut().ok_or_else(not_open)?.events(numbers)?;
-        let default_log = self.open_log.as_ref().map_or("", |log| &*log.0).to_owned();
+        let default_log = self.default_log().to_owned();
         let mut mapped = Vec::with_capacity(raw.len());
         for (number, read) in raw {
             let read = match read {
@@ -299,11 +363,10 @@ impl LogSource for WindowsLogs {
     }
 
     fn texts(&mut self, numbers: &[u64]) -> Result<Vec<Option<String>>, SourceError> {
-        let is_direct = self.is_direct;
         let channel = self.channel.as_mut().ok_or_else(not_open)?;
         // In the order of the log Windows goes through it once, instead of once for each event.
         let mut in_order = numbers.to_vec();
-        in_order.sort_unstable_by(|a, b| if is_direct { a.cmp(b) } else { b.cmp(a) });
+        channel.sort_for_reading(&mut in_order);
         let mut texts = HashMap::with_capacity(numbers.len());
         let mut without = Vec::new();
         for (number, sentence) in channel.sentences(&in_order)? {
@@ -338,7 +401,20 @@ impl LogSource for WindowsLogs {
         if kind.is_direct() {
             return Ok(None);
         }
-        let watch = Watch::start(&log.0, query_xml(log, query)?.as_deref(), arrived)?;
+        let query = query_xml(log, query)?;
+        let watch = match log.place() {
+            Place::Log(name) => Watch::start(name, query.as_deref(), arrived)?,
+            // Nobody writes in it any more.
+            Place::File(_) => return Ok(None),
+            Place::View(_) => {
+                let query = query.ok_or_else(no_question)?;
+                let names = xml::query_paths(&query);
+                if names.iter().all(|name| !LogName(name.as_str().into()).is_log()) {
+                    return Ok(None);
+                }
+                Watch::start_view(&names, &query, arrived)?
+            }
+        };
         Ok(Some(Box::new(watch)))
     }
 
@@ -383,11 +459,18 @@ impl LogSource for WindowsLogs {
     }
 }
 
-/// What Windows wants for a filter. `None`: every event.
-fn query_xml(log: &LogName, query: Option<&Query>) -> Result<Option<String>, SourceError> {
-    Ok(match query {
-        None => None,
-        Some(Query::Fields(filter)) if filter.is_empty() => None,
+/// What Windows wants for a filter, or for a view. `None`: every event, which cannot be for a view. That of a file does not
+/// name it: its path has to be given apart.
+pub(crate) fn query_xml(log: &LogName, query: Option<&Query>) -> Result<Option<String>, SourceError> {
+    let is_view = matches!(log.place(), Place::View(_));
+    let refused = |error: XmlError| SourceError::InvalidQuery(error.to_string().into());
+    let xml = match query {
+        None if is_view => return Err(no_question()),
+        Some(Query::Fields(filter)) if is_view && filter.logs.is_empty() => {
+            return Err(SourceError::InvalidQuery("This view does not name any log.".into()));
+        }
+        None => return Ok(None),
+        Some(Query::Fields(filter)) if filter.is_empty() => return Ok(None),
         Some(Query::Fields(filter)) => {
             let xml = filter
                 .to_xml_resolved(
@@ -396,14 +479,28 @@ fn query_xml(log: &LogName, query: Option<&Query>) -> Result<Option<String>, Sou
                     resolve_user_to_sid,
                 )
                 .map_err(|reason| SourceError::InvalidQuery(reason.into()))?;
-            Some(xml)
+            xml::check_query_paths(&xml, log).map_err(refused)?;
+            xml
         }
         Some(Query::Xml(xml)) => {
-            xml::validate_query_xml(xml, log)
-                .map_err(|error| SourceError::InvalidQuery(error.to_string().into()))?;
-            Some(xml.clone())
+            xml::validate_query_xml(xml, log).map_err(refused)?;
+            xml.clone()
         }
-    })
+    };
+    Ok(Some(match log.place() {
+        Place::Log(_) => xml,
+        Place::File(_) => xml::without_paths(&xml),
+        Place::View(_) => xml::with_plain_paths(&xml),
+    }))
+}
+
+fn no_question() -> SourceError {
+    SourceError::InvalidQuery("This view has nothing to ask to Windows.".into())
+}
+
+fn only_of_logs() -> SourceError {
+    let message = "A view has no properties of its own: it shows the events of other logs.".into();
+    SourceError::Failed(Problem { code: 0, message })
 }
 
 fn resolve_user_to_sid(user: &str) -> Result<String, String> {
@@ -525,6 +622,47 @@ mod tests {
         let unknown = LogName("rsvc-there-is-no-such-log".into());
         assert!(logs.info(&unknown).is_err());
         assert!(logs.open(&unknown, LogKind::Operational).is_err());
+    }
+
+    #[test]
+    fn a_view_has_only_its_question() {
+        let mut logs = WindowsLogs::default();
+        let view = LogName::view("mine");
+        assert!(logs.info(&view).is_err());
+        assert!(logs.properties(&view).is_err());
+        assert!(matches!(logs.open(&view, LogKind::Admin), Err(SourceError::InvalidQuery(_))));
+
+        let named = |names: &[&str]| {
+            let logs = names.iter().map(|name| LogName((*name).into())).collect();
+            Query::Fields(Filter { logs, ..Default::default() })
+        };
+        let missing = "rsvc-there-is-no-such-log";
+        logs.open_query(&view, LogKind::Admin, true, Some(&named(&["System", missing]))).unwrap();
+        let refused = logs.refused();
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert_eq!((&*refused[0].0.0, refused[0].1.code), (missing, 15007));
+        let lines = logs.next(5).unwrap().lines;
+        assert!(!lines.is_empty());
+        for line in lines {
+            assert_eq!(line.more.unwrap().log.as_deref(), Some("System"));
+        }
+        // What is open stays open.
+        assert!(logs.open_query(&view, LogKind::Admin, false, Some(&named(&[missing]))).is_err());
+        assert!(logs.next(5).is_ok());
+    }
+
+    #[test]
+    fn the_properties_of_a_file_are_those_of_the_file() {
+        let path = std::env::temp_dir().join(format!("rsvc-logs-{}.evtx", std::process::id()));
+        std::fs::write(&path, "not a log").unwrap();
+        let file = LogName::file(&path.to_string_lossy());
+        let mut logs = WindowsLogs::default();
+        let refused = (logs.properties(&file), logs.open(&file, LogKind::Operational));
+        let watched = logs.watch(&file, LogKind::Operational, None, Box::new(|_| {}));
+        std::fs::remove_file(&path).unwrap();
+        assert!(matches!(refused, (Err(_), Err(_))), "{refused:?}");
+        assert!(matches!(watched, Ok(None)));
+        assert!(matches!(logs.properties(&file), Err(SourceError::NotFound)));
     }
 
     #[test]
