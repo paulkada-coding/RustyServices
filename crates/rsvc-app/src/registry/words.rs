@@ -442,6 +442,9 @@ pub fn perm_unknown_entries(count: u32) -> String {
     }
 }
 
+/// Status bar text while the Windows printer dialog is open.
+pub const PRINT_CHOOSING: &str = "Choosing a printer…";
+
 /// Status bar text while a print job is running.
 pub fn print_running(keys: usize, pages: usize) -> String {
     if keys == 0 && pages == 0 {

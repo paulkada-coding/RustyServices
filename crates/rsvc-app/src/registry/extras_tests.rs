@@ -11,8 +11,8 @@ use crate::{
     window::{self, MainWindow},
 };
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, Entity, Focusable as _, Modifiers, SharedString, TestAppContext,
-    VisualTestContext,
+    AnyWindowHandle, AppContext as _, Bounds, Entity, Focusable as _, Modifiers, Pixels, SharedString,
+    TestAppContext, VisualTestContext,
     base::Root,
     component::{WindowExt as _, table::TableDelegate as _},
     px,
@@ -24,7 +24,7 @@ use rsvc_core::{
         RegistrySource,
         demo::Invented,
         path::{KeyPath, Name},
-        remembered::{FORMAT_VERSION, Remembered},
+        remembered::{FORMAT_VERSION, MAX_FONT_SIZE, MIN_FONT_SIZE, Remembered},
         value::Kind,
     },
     row::EntryId,
@@ -760,4 +760,82 @@ fn column_widths_save_only_dragged_columns_none_data_fills_and_resize_saves_noth
             matches!(cmd, RememberedCommand::Save(s) if s.columns == [Some(310.0), None, None])
         })
     );
+}
+
+#[test]
+fn rows_are_never_lower_than_the_line_at_every_size() {
+    let sizes = (MIN_FONT_SIZE..=MAX_FONT_SIZE).map(Some).chain([None]);
+    for size in sizes {
+        let font = FontChoice { family: None, size };
+        assert!(font.tree_row_height() >= font.line_height(), "tree, {size:?}");
+        // Cell top padding (4 px once the large preset's extra is taken back), line, row border.
+        assert!(font.table_row_height() >= font.line_height() + px(5.), "table, {size:?}");
+        assert!(font.bytes_row_height() >= font.bytes_line_height(), "bytes, {size:?}");
+        assert!(font.label_line_height() >= font.bytes_line_height(), "labels, {size:?}");
+    }
+    let default = FontChoice::default();
+    assert_eq!(default.tree_row_height(), px(26.));
+    assert_eq!(default.table_row_height(), px(28.));
+    assert_eq!(default.bytes_row_height(), px(20.));
+    assert_eq!(default.label_line_height(), px(21.));
+}
+
+fn bounds_of(selector: String, cx: &mut VisualTestContext) -> Bounds<Pixels> {
+    let selector: &'static str = Box::leak(selector.into_boxed_str());
+    cx.debug_bounds(selector).unwrap_or_else(|| panic!("missing {selector}"))
+}
+
+fn assert_inside(inner: String, outer: String, cx: &mut VisualTestContext) {
+    let what = format!("{inner} in {outer}");
+    let inner = bounds_of(inner, cx);
+    let outer = bounds_of(outer, cx);
+    assert!(
+        inner.top() >= outer.top() && inner.bottom() <= outer.bottom(),
+        "{what}: {inner:?} is not within {outer:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_change_of_font_keeps_the_selection_in_view_and_the_letters_whole(cx: &mut TestAppContext) {
+    let mut reg = Invented::new();
+    for i in 0..200 {
+        reg.add_key(&path(&format!(r"HKLM\SOFTWARE\K{i:03}")));
+    }
+    let target = path(r"HKLM\SOFTWARE\K150");
+    for i in 0..100 {
+        reg.set_value(&target, format!("V{i:03}").as_str(), Kind::SZ, utf16z("gpqy"));
+    }
+
+    let (mut h, cx) = ExtrasHarness::open(Demo::new(1, 0, 1).snapshot(), reg, cx);
+    cx.simulate_keystrokes("ctrl-5");
+    draw(cx);
+    h.answer_all(cx);
+    cx.update(|window, cx| {
+        h.reg.update(cx, |r, cx| {
+            r.address.update(cx, |input, cx| input.set_value(target.text(), window, cx));
+            r.submit_address(window, cx);
+        });
+    });
+    draw(cx);
+    h.answer_all(cx);
+    assert_eq!(h.reg.read_with(cx, |r, _| r.selected.clone()), target);
+    h.reg.update(cx, |r, cx| r.select_value_by_name(&Name::from("V060"), cx));
+    draw(cx);
+    h.answer_all(cx);
+
+    let line = h.reg.read_with(cx, |r, _| r.tree.line_of(&target)).expect("selected key is listed");
+    let row = h
+        .reg
+        .read_with(cx, |r, cx| r.values.read(cx).delegate().row_of(&Name::from("V060")))
+        .expect("selected value is listed");
+
+    for size in [Some(MAX_FONT_SIZE), Some(17), Some(16), Some(MIN_FONT_SIZE), Some(MAX_FONT_SIZE), None] {
+        h.reg.update(cx, |r, cx| r.apply_font(FontChoice { family: None, size }, false, cx));
+        draw(cx);
+        draw(cx);
+        assert_inside(format!("reg-tree-row-{line}"), "reg-tree-box".into(), cx);
+        assert_inside(format!("reg-val-row-{row}"), "reg-values-box".into(), cx);
+        assert_inside(format!("reg-tree-name-{line}"), format!("reg-tree-row-{line}"), cx);
+        assert_inside(format!("reg-val-text-{row}-0"), format!("reg-val-row-{row}"), cx);
+    }
 }

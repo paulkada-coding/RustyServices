@@ -37,7 +37,7 @@ use crate::{
         details::{BytesView, DetailsModel},
         export::{ExportOutcome, ExportState},
         find::{FIND_CONTEXT, FindBarAction, FindState, IN_FIND_INPUT, IN_FIND_RESULTS},
-        font::{FontChoice, FontDialog},
+        font::{FontChoice, FontDialog, LARGE_TABLE_FROM, SMALL_TABLE_UP_TO},
         permissions::PermissionsDialog,
         print::PrintState,
         tree::{KeyAction, KeyHandler},
@@ -552,10 +552,20 @@ impl Registry {
             return;
         }
         self.font = font.clone();
+        let selected_value = self.selected_value.clone();
         self.values.update(cx, |table, cx| {
             table.delegate_mut().set_font(font);
             values::refresh(table, cx);
+            // Both lists scroll on the next frame, once the new row heights are measured.
+            if let Some(ix) = selected_value.and_then(|name| table.delegate().row_of(&name)) {
+                table.vertical_scroll_handle.scroll_to_item(ix, ScrollStrategy::Nearest);
+            }
         });
+        if !self.selected_unlisted
+            && let Some(ix) = self.tree.line_of(&self.selected)
+        {
+            self.tree_scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
+        }
         if persist {
             self.schedule_remembered_save(cx);
         }
@@ -869,6 +879,11 @@ impl Registry {
             }
             LongAnswer::ExportDone { id, result } => {
                 if self.export.on_done(id, result) {
+                    cx.notify();
+                }
+            }
+            LongAnswer::PrintStarted { id } => {
+                if self.print.on_started(id) {
                     cx.notify();
                 }
             }
@@ -2576,6 +2591,7 @@ impl Registry {
 
         div()
             .id("reg-tree")
+            .debug_selector(|| "reg-tree-box".into())
             .test_support()
             .role(Role::Tree)
             .aria_label(words::TREE)
@@ -2680,13 +2696,14 @@ impl Registry {
             .stripe(true)
             .accessibility_label(words::VALUES_TABLE);
         let table = match self.font.size {
-            Some(size) if size <= 10 => table.small(),
-            Some(size) if size >= 17 => table.large(),
+            Some(size) if size <= SMALL_TABLE_UP_TO => table.small(),
+            Some(size) if size >= LARGE_TABLE_FROM => table.large(),
             _ => table,
         };
 
         let values_entity = self.values.downgrade();
-        let table_box = div().size_full().child(table).on_prepaint(move |bounds, window, cx| {
+        let table_box = div().debug_selector(|| "reg-values-box".into()).size_full().child(table);
+        let table_box = table_box.on_prepaint(move |bounds, window, cx| {
             let Some(table) = values_entity.upgrade() else { return };
             let changed =
                 table.update(cx, |table, _| table.delegate_mut().set_table_width(bounds.size.width));

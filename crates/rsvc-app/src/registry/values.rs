@@ -532,8 +532,12 @@ impl TableDelegate for ValueTable {
         let col = ValueColumn::ALL[col_ix];
         let faint = self.stale || (col == ValueColumn::Data && row.is_unset());
         let text: SharedString = row.cell_text(col_ix).to_owned().into();
+        let lift = self.font.table_cell_lift();
         let base = div()
+            .debug_selector(move || format!("reg-val-text-{row_ix}-{col_ix}"))
+            .line_height(self.font.line_height())
             .truncate()
+            .when(lift > px(0.), |cell| cell.mt(-lift))
             .when_some(self.font.family.clone(), |cell, family| cell.font_family(family))
             .when_some(self.font.size, |cell, size| cell.text_size(px(f32::from(size))))
             .when(faint, |cell| cell.text_color(theme.muted_foreground))

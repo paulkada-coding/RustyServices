@@ -207,3 +207,43 @@ fn print_everything_preview_warns_and_cancel_in_printer_dialog_clears_quietly(cx
             .any(|(msg, trouble)| *trouble && msg == "Print failed: No printer is installed on this PC.")
     );
 }
+
+#[gpui_kit::test]
+fn status_tells_choosing_a_printer_from_printing(cx: &mut TestAppContext) {
+    let (h, cx) = PrintHarness::open(cx);
+    let says = |h: &PrintHarness, cx: &mut VisualTestContext, text: &str| {
+        h.status(cx).iter().any(|(msg, _)| msg == text)
+    };
+    let silent = |h: &PrintHarness, cx: &mut VisualTestContext| {
+        h.status(cx).iter().all(|(msg, _)| !msg.contains("Print") && msg != words::PRINT_CHOOSING)
+    };
+    let start = |h: &PrintHarness, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("ctrl-p");
+        draw(cx);
+        h.click("print-confirm", cx);
+        let Job::Print { id, .. } = h.take_jobs()[0] else { panic!("expected Job::Print") };
+        id
+    };
+
+    // Choosing, then printing.
+    let id = start(&h, cx);
+    assert!(says(&h, cx, words::PRINT_CHOOSING));
+    assert!(!says(&h, cx, "Printing…"));
+    h.push_long(LongAnswer::PrintStarted { id }, cx);
+    assert!(says(&h, cx, "Printing…"));
+    assert!(!says(&h, cx, words::PRINT_CHOOSING));
+
+    // Cancelled in the dialog: no trace.
+    h.push_long(LongAnswer::PrintDone { id, result: Ok(None) }, cx);
+    let id = start(&h, cx);
+    h.push_long(LongAnswer::PrintDone { id, result: Ok(None) }, cx);
+    assert!(silent(&h, cx), "{:?}", h.status(cx));
+
+    // Stop while choosing; a late start of the same job changes nothing.
+    let id = start(&h, cx);
+    h.click("reg-print-stop", cx);
+    assert_eq!(h.take_jobs(), vec![Job::Stop(id)]);
+    h.push_long(LongAnswer::PrintStarted { id }, cx);
+    assert!(says(&h, cx, words::PRINT_STOPPED));
+    assert!(!says(&h, cx, "Printing…"));
+}

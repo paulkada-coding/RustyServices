@@ -222,7 +222,15 @@ pub fn render_line(
         })
         .child(arrow)
         .child(Icon::new(icon).xsmall().flex_none().text_color(icon_color))
-        .child(div().flex_1().min_w_0().truncate().child(name))
+        .child(
+            div()
+                .debug_selector(move || format!("reg-tree-name-{ix}"))
+                .flex_1()
+                .min_w_0()
+                .line_height(font.line_height())
+                .truncate()
+                .child(name),
+        )
         .when_some(suffix, |this, (text, color)| {
             this.child(div().flex_none().ml_2().text_xs().text_color(color).child(text))
         })

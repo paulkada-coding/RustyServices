@@ -19,6 +19,8 @@ pub type ConfirmPrint = Rc<dyn Fn(Vec<KeyPath>, &mut Window, &mut App)>;
 #[derive(Clone, Debug)]
 pub struct RunningPrint {
     pub id: u64,
+    /// `false` while the Windows printer dialog is open.
+    pub started: bool,
     pub keys: usize,
     pub pages: usize,
 }
@@ -42,7 +44,7 @@ impl PrintState {
     /// Starts tracking a new print job and builds the corresponding `Job::Print`.
     pub fn start(&mut self, from: Vec<KeyPath>, owner: Option<isize>, next_id: &mut u64) -> Job {
         let id = alloc_id(next_id);
-        self.running = Some(RunningPrint { id, keys: 0, pages: 0 });
+        self.running = Some(RunningPrint { id, started: false, keys: 0, pages: 0 });
         self.outcome = None;
         Job::Print { id, from, owner }
     }
@@ -54,11 +56,23 @@ impl PrintState {
         Some(Job::Stop(run.id))
     }
 
+    /// Records that the printer was chosen and printing started; ignores answers for old job IDs.
+    pub fn on_started(&mut self, id: u64) -> bool {
+        if let Some(run) = &mut self.running
+            && run.id == id
+        {
+            run.started = true;
+            return true;
+        }
+        false
+    }
+
     /// Updates progress for the active print job; ignores answers for old job IDs.
     pub fn on_progress(&mut self, id: u64, keys: usize, pages: usize) -> bool {
         if let Some(run) = &mut self.running
             && run.id == id
         {
+            run.started = true;
             run.keys = keys;
             run.pages = pages;
             return true;
@@ -85,7 +99,12 @@ impl PrintState {
     /// Status bar text and trouble flag for the current or last print job.
     pub fn status(&self) -> Option<(String, bool)> {
         if let Some(run) = &self.running {
-            return Some((words::print_running(run.keys, run.pages), false));
+            let text = if run.started {
+                words::print_running(run.keys, run.pages)
+            } else {
+                words::PRINT_CHOOSING.to_owned()
+            };
+            return Some((text, false));
         }
         match self.outcome.as_ref()? {
             PrintOutcome::Done(printed) => Some((words::print_done(printed), false)),

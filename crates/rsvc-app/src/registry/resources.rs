@@ -202,6 +202,7 @@ pub fn render(model: &ResourceModel, font: &FontChoice, cx: &App) -> AnyElement 
     let mono = font.family.clone().unwrap_or_else(|| theme.mono_font_family.clone());
     let text_family = font.family.clone();
     let font_size = font.size.map(|s| px(f32::from(s)));
+    let line_height = font.label_line_height();
 
     let summary = model.summary.as_ref().map(|text| {
         Label::new(text.clone()).id("reg-res-summary").selectable(true).text_xs().text_color(muted)
@@ -245,7 +246,7 @@ pub fn render(model: &ResourceModel, font: &FontChoice, cx: &App) -> AnyElement 
                     None => label,
                 };
                 match font_size {
-                    Some(size) => label.text_size(size),
+                    Some(size) => label.text_size(size).line_height(line_height),
                     None => label.text_xs(),
                 }
             };

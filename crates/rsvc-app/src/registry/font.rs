@@ -20,6 +20,19 @@ const FONT_LIST_ROW_HEIGHT: Pixels = px(26.);
 const DEFAULT_TEXT_SIZE: u8 = 14;
 const DEFAULT_BYTES_SIZE: u8 = 12;
 
+/// Largest chosen size drawn with the values table's small preset.
+pub const SMALL_TABLE_UP_TO: u8 = 10;
+/// Smallest chosen size drawn with the values table's large preset.
+pub const LARGE_TABLE_FROM: u8 = 17;
+/// Top and bottom padding of a values cell with the medium preset (the small one has 3 px).
+const CELL_PADDING: f32 = 4.0;
+/// Top and bottom padding of a values cell with the large preset.
+const LARGE_CELL_PADDING: f32 = 8.0;
+/// Line under each values row.
+const ROW_BORDER: f32 = 1.0;
+/// Line height that `gpui-kit`'s `Label` sets whatever the text size is.
+const LABEL_LINE_HEIGHT: f32 = 20.0;
+
 /// Active font override for the Registry tab's tree, values table, and value data in details.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FontChoice {
@@ -52,19 +65,47 @@ impl FontChoice {
         self.size.unwrap_or(DEFAULT_BYTES_SIZE)
     }
 
-    /// Row height for the virtualized tree, scaling with the chosen font size.
+    /// Line height of the tree and values text: GPUI's default for the size, set explicitly so that rows
+    /// can be sized from it.
+    pub fn line_height(&self) -> Pixels {
+        px((f32::from(self.effective_size()) * std::f32::consts::GOLDEN_RATIO).round())
+    }
+
+    /// Row height for the virtualized tree: never lower than the line.
     pub fn tree_row_height(&self) -> Pixels {
-        px((f32::from(self.effective_size()) + 12.0).max(22.0))
+        px((f32::from(self.effective_size()) + 12.0).max(22.0)).max(self.line_height())
     }
 
-    /// Row height for the values table, scaling with the chosen font size.
+    /// Row height for the values table: the line must fit between the cell's top padding and the row border,
+    /// or the cell, which hides what overflows, cuts the bottom of the letters.
     pub fn table_row_height(&self) -> Pixels {
-        px((f32::from(self.effective_size()) + 14.0).max(24.0))
+        let size = self.effective_size();
+        let line = f32::from(self.line_height());
+        if size >= LARGE_TABLE_FROM {
+            px(line + 2.0 * CELL_PADDING + ROW_BORDER)
+        } else {
+            px((f32::from(size) + 14.0).max(24.0).max(CELL_PADDING + line + ROW_BORDER))
+        }
     }
 
-    /// Row height for the virtualized binary viewer, scaling with the chosen font size.
+    /// How far the text of a values cell moves up, to take back the extra padding of the large preset.
+    pub fn table_cell_lift(&self) -> Pixels {
+        if self.effective_size() >= LARGE_TABLE_FROM { px(LARGE_CELL_PADDING - CELL_PADDING) } else { px(0.) }
+    }
+
+    /// Line height of the `Label`s that use the chosen size in the details, which otherwise stays at 20 px.
+    pub fn label_line_height(&self) -> Pixels {
+        px((f32::from(self.effective_size()) * 1.5).round().max(LABEL_LINE_HEIGHT))
+    }
+
+    /// Line height of a row of the binary viewer.
+    pub fn bytes_line_height(&self) -> Pixels {
+        px((f32::from(self.effective_bytes_size()) * 1.5).round())
+    }
+
+    /// Row height for the virtualized binary viewer: never lower than the line.
     pub fn bytes_row_height(&self) -> Pixels {
-        px((f32::from(self.effective_bytes_size()) + 8.0).max(18.0))
+        px((f32::from(self.effective_bytes_size()) + 8.0).max(18.0)).max(self.bytes_line_height())
     }
 }
 

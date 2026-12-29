@@ -98,6 +98,8 @@ pub enum LongAnswer {
     Exporting { id: u64, keys: usize },
     /// Export completed, was stopped, or failed.
     ExportDone { id: u64, result: Result<Exported, String> },
+    /// A printer was chosen and the document was started. Not sent if the dialog is cancelled.
+    PrintStarted { id: u64 },
     /// Print progress tick.
     Printing { id: u64, keys: usize, pages: usize },
     /// Print completed (`Ok(Some(_))`), cancelled in the printer dialog (`Ok(None)`), stopped, or failed.
@@ -579,6 +581,7 @@ impl<'a> WorkerState<'a> {
                     });
                     return;
                 }
+                self.shared.emit(LongAnswer::PrintStarted { id: choosing.id });
                 let (columns, lines) = printer.size();
                 self.print = Some(ActivePrint {
                     id: choosing.id,

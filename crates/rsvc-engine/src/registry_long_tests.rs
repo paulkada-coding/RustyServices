@@ -536,6 +536,7 @@ fn print_streams_pages_aborts_on_stop_blocks_concurrent_export_and_keeps_search_
         Arc::new(move |_| Ok(Some(Box::new(FakePrinter { log: Arc::clone(&log_for_chooser) })))),
     );
     long.ask(Job::Print { id: 1, from: vec![base.clone()], owner: None });
+    assert_eq!(answers.recv_timeout(PATIENCE).unwrap(), LongAnswer::PrintStarted { id: 1 });
     let done = answers.recv_timeout(PATIENCE).unwrap();
     match done {
         LongAnswer::PrintDone { id: 1, result: Ok(Some(report)) } => {
@@ -611,6 +612,7 @@ fn print_streams_pages_aborts_on_stop_blocks_concurrent_export_and_keeps_search_
     assert_eq!(entered.recv_timeout(PATIENCE).unwrap(), base);
     long2.ask(Job::Stop(2));
     release.send(()).unwrap();
+    assert_eq!(answers2.recv_timeout(PATIENCE).unwrap(), LongAnswer::PrintStarted { id: 2 });
     assert!(matches!(
         answers2.recv_timeout(PATIENCE).unwrap(),
         LongAnswer::PrintDone { id: 2, result: Err(_) }
@@ -753,6 +755,64 @@ fn printer_chosen_after_stop_is_discarded_and_drop_exits_while_dialog_open() {
     drop(long2);
     assert_eq!(alive2.recv_timeout(PATIENCE), Err(RecvTimeoutError::Disconnected));
     let _ = release2_tx.send(());
+}
+
+#[test]
+fn print_started_is_said_only_after_a_printer_is_chosen() {
+    let mut reg = Invented::new();
+    let base = path(r"HKLM\Choose");
+    reg.set_value(&base, "A", Kind::SZ, utf16z("hello"));
+
+    // The test decides what each opening of the dialog returns: a printer, or a cancel.
+    let (choose_tx, choose_rx) = channel::<bool>();
+    let choose_rx = Mutex::new(choose_rx);
+    let log = Arc::new(Mutex::new(FakePrinterLog::default()));
+    let log_for_chooser = Arc::clone(&log);
+    let gate = Arc::new(Gate::default());
+    let starts = Arc::new(AtomicUsize::new(0));
+    let (exits_tx, _exits_rx) = channel();
+    let (long, answers) = make_long_with_printer(
+        reg,
+        gate,
+        starts,
+        exits_tx,
+        PROGRESS_INTERVAL,
+        Arc::new(move |_| {
+            if choose_rx.lock().unwrap().recv() != Ok(true) {
+                return Ok(None);
+            }
+            let printer: Box<dyn PrintTarget> = Box::new(FakePrinter { log: Arc::clone(&log_for_chooser) });
+            Ok(Some(printer))
+        }),
+    );
+    let short = Duration::from_millis(200);
+
+    // Choosing: nothing is said while the dialog is open. Then printing, once chosen.
+    long.ask(Job::Print { id: 1, from: vec![base.clone()], owner: None });
+    assert_eq!(answers.recv_timeout(short), Err(RecvTimeoutError::Timeout));
+    choose_tx.send(true).unwrap();
+    assert_eq!(answers.recv_timeout(PATIENCE).unwrap(), LongAnswer::PrintStarted { id: 1 });
+    assert!(matches!(
+        answers.recv_timeout(PATIENCE).unwrap(),
+        LongAnswer::PrintDone { id: 1, result: Ok(Some(_)) }
+    ));
+
+    // Cancelled in the dialog: never said to be printing.
+    long.ask(Job::Print { id: 2, from: vec![base.clone()], owner: None });
+    choose_tx.send(false).unwrap();
+    assert_eq!(answers.recv_timeout(PATIENCE).unwrap(), LongAnswer::PrintDone { id: 2, result: Ok(None) });
+
+    // Stopped while choosing: the printer chosen afterwards says and prints nothing.
+    log.lock().unwrap().title = None;
+    long.ask(Job::Print { id: 3, from: vec![base], owner: None });
+    long.ask(Job::Stop(3));
+    assert_eq!(
+        answers.recv_timeout(PATIENCE).unwrap(),
+        LongAnswer::PrintDone { id: 3, result: Err("Print stopped.".into()) }
+    );
+    choose_tx.send(true).unwrap();
+    assert!(answers.recv_timeout(short).is_err());
+    assert!(log.lock().unwrap().title.is_none());
 }
 
 #[test]
