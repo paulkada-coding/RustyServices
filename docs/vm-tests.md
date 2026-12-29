@@ -151,9 +151,9 @@ services, tasks and startup apps with `run.ps1 -Prepare`; at the end remove them
 | 41 | "Open the folder of the file" for "rsvc-test-pcrun-stays" | The folder opens with the file selected |
 | 42 | In "Event logs" choose "System", then an event | The logs, the events and the details are read |
 | 43 | In "Registry" write the address of `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion` | Its values are listed, with "CurrentVersion" |
-| 44 | Open every other tab and the settings, and go back to "Services" | Each has its content, and the app did not close on the way |
+| 44 | Open every other tab and the settings, and go back to "Services". There choose "List", sort by memory and select the first one | Each has its content, and the app did not close on the way. The services that use the most memory come first |
 | 45 | In "Services" select "Print Spooler", press "Stop", and close the preview without confirming | The preview says what would happen. The service still runs |
-| 46 | With the app open, change Windows to the dark theme, look at the preview of 45, "Event logs" and "Registry", and change it back | The app changes at once, and everything can be read |
+| 46 | With the app open, change Windows to the dark theme, look at the list of 44, the preview of 45, "Event logs" and "Registry", and change it back | The app changes at once, and everything can be read |
 
 ### Without hands
 
