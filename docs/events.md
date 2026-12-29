@@ -578,7 +578,7 @@ and the Event Viewer opened a log saved by the app. They found two defects of th
 - The category and the operation could be those of another event. `EvtFormatMessage` repeats the first name that it gave with the same handle of a source, so the app now opens the source
   again for each kind of event. On one PC all the 242 kinds of event in `System` then had the names that Windows gives. `Get-WinEvent` has the same defect: to compare, use a new session for each kind.
 
-The tests had four: they took the categories from one session of `Get-WinEvent`, the text file has the sentence as its last column, the large log could lose some of its events while it was written, and the Event Viewer sometimes refuses to be looked at.
+The tests had four: they took the categories from one session of `Get-WinEvent`, the text file has the sentence as its last column, the large log was given a limit too close to its size, so it probably lost its oldest events, and the Event Viewer sometimes refuses to be looked at.
 
 Those of the details are in `tools/vm/events.ps1`, except for: battery (no machine has one), a log that fills while the app is open, false events, Windows in another
 language, many events.

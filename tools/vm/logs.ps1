@@ -158,10 +158,10 @@ function Write-BigLog {
     $tag = [guid]::NewGuid().ToString('N').Substring(0, 4)
     $script:bigLog = "RsvcB$tag"
     New-EventLog -LogName $script:bigLog -Source "rsvc-big-$tag"
-    Limit-EventLog -LogName $script:bigLog -MaximumSize 24576KB -OverflowAction OverwriteAsNeeded
+    Limit-EventLog -LogName $script:bigLog -MaximumSize 65536KB -OverflowAction OverwriteAsNeeded
     Start-Sleep 5
-    # Until Windows knows the new size, the oldest events are lost.
-    foreach ($attempt in 1..30) { if ((Get-WinEvent -ListLog $script:bigLog).MaximumSizeInBytes -ge 24576KB) { break }; Start-Sleep 1 }
+    # Much more than they need: near the limit Windows deletes the oldest. Until it knows the new size, the oldest events are lost.
+    foreach ($attempt in 1..30) { if ((Get-WinEvent -ListLog $script:bigLog).MaximumSizeInBytes -ge 65536KB) { break }; Start-Sleep 1 }
     $writer = New-Object Diagnostics.EventLog $script:bigLog, '.', "rsvc-big-$tag"
     $filler = 'x' * 800
     foreach ($i in 1..10000) {
