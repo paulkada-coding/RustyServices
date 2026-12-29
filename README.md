@@ -9,6 +9,11 @@ change shows its effects first, and most can be undone.
 
 The app never runs as administrator: a separate small program does, only for the changes that need it, after the permission prompt of Windows.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/preview-dark.png">
+  <img src="docs/images/preview-light.png" alt="The preview before stopping the service Print Spooler: it says that the service will be back after a restart, offers to set it to manual, and says that Windows will ask for permission">
+</picture>
+
 > **Status: early development.** Services, scheduled tasks and startup apps can be read and changed ([tests](docs/vm-tests.md)). The event
 > logs and the registry can only be read, for now. The last version is 0.2.0, still with the old name, RustyServices:
 > [download](https://github.com/paulkada-coding/RustyWinAdmin/releases/latest).
@@ -24,6 +29,22 @@ The app never runs as administrator: a separate small program does, only for the
 - Optionally opens in place of the Windows consoles, without touching any system file.
 
 Next: changes to the event logs and to the registry, the network and the firewall, the devices ([roadmap](docs/roadmap.md)).
+
+## A look at it
+
+The event logs, with the details of an event on the right:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/event-logs-dark.png">
+  <img src="docs/images/event-logs-light.png" alt="The tab Event logs: the list of the logs, the events of System, and the message and the values of the selected one">
+</picture>
+
+The registry, for now only to read, search, export and print:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/registry-dark.png">
+  <img src="docs/images/registry-light.png" alt="The tab Registry: the tree of the keys, the values of CurrentVersion and the details of the key">
+</picture>
 
 ## Documentation
 
