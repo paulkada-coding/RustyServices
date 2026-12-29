@@ -10,8 +10,8 @@ change shows its effects first, and most can be undone.
 The app never runs as administrator: a separate small program does, only for the changes that need it, after the permission prompt of Windows.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/event-logs-dark.png">
-  <img src="docs/images/event-logs-light.png" alt="The tab Event logs: the list of the logs, the events of System, and the message and the values of the selected one">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/services-dark.png">
+  <img src="docs/images/services-light.png" alt="The tab Services: the services sorted by the memory they use, and on the right the details of the first one">
 </picture>
 
 > **Status: early development.** Services, scheduled tasks and startup apps can be read and changed ([tests](docs/vm-tests.md)). The event
@@ -37,6 +37,13 @@ Before a change, what it would do:
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/preview-dark.png">
   <img src="docs/images/preview-light.png" alt="The preview before stopping the service Print Spooler: it says that the service will be back after a restart, offers to set it to manual, and says that Windows will ask for permission">
+</picture>
+
+The event logs, with the details of an event on the right:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/event-logs-dark.png">
+  <img src="docs/images/event-logs-light.png" alt="The tab Event logs: the list of the logs, the events of System, and the message and the values of the selected one">
 </picture>
 
 The registry, for now only to read, search, export and print:

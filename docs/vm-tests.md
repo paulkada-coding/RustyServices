@@ -32,6 +32,8 @@ Before a change reaches `main` it has to pass "Real changes" on GitHub and all t
 | 2026-12-28 | Hyper-V on another PC, Windows 11 Enterprise (x64) in three virtual machines | All the tests of this page, on the version 0.2.0 with the new look. The event logs and the registry are only opened and read (42 to 44): 85 steps and 4192 automatic checks, passed. Before, they found that a screen reader did not see the title of most dialogs |
 | 2026-12-29 | GitHub Actions, Windows Server 2025 and Windows 11 Enterprise for ARM | [Automatic tests](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/52515436608), with the name RustyWinAdmin: all passed on both |
 | 2026-12-29 | GitHub Actions, Windows 11 Enterprise (x64) in a virtual machine | [Only the part `reading`](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/52515745305), with the steps 45 and 46: all passed. The installation of Windows stopped once, and was started again |
+| 2026-12-29 | GitHub Actions, Windows 11 Enterprise (x64) in a virtual machine | [All the parts](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/52527253944), with the name RustyWinAdmin: all passed |
+| 2026-12-29 | GitHub Actions, Windows 11 Enterprise (x64) in a virtual machine | [Only the part `reading`](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/52541339416), with the list sorted by memory (44 and 46): all passed |
 
 The pictures of the run 51770912658 show a problem that no step noticed: after a wrong password, the second request opened behind the app, and
 the test brought it to the front by itself. The app now lets it come forward, and the test checks it.
