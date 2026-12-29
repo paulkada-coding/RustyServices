@@ -111,12 +111,12 @@ mod tests {
     /// Made with `tools/release/key.ps1` and a key that was not kept.
     #[test]
     fn what_the_release_script_signs_is_good() {
-        let key = "6015588d31245f3ef425a844b0f8ec6d9f960765c6dd04bd1f18386df6d314f5\
-                   28a2b9e14f4b676bf6517fcb3ae28081c038331ea1a5f0840cd18d0641ea6edd";
-        let signature = "04913507b310f0d7807ebcd8733d1e4e32c1024ffb2001c736d70d578080b8b8\
-                         002ac937686ddaf19a604adc5a420f818b46c390595eda901be430be0d5370ce";
+        let key = "2c022213f2aafa79d0827f27cc666f5f17e77a49607d995109a65fead3010e9e\
+                   100e9fac64db9bb680dc3df3c6962f4f559485c769086fe801ea4c6db2253877";
+        let signature = "ac27b447ea277222efe01e5cb2582b456136e262efd947d65d78b7316a12bae2\
+                         ce9571c3b625882bf53e91151555770d9b132b5fa57ecb284337db09e7383f3d";
         let text = concat!(
-            r#"{"app":"RustyServices","version":"9.9.9","size":98304,"sha256":"#,
+            r#"{"app":"RustyWinAdmin","version":"9.9.9","size":98304,"sha256":"#,
             r#""23240ef9f8b0a9a324110b1c2331de31dc1b0e08f5359cb707e51a939af56cd3"}"#
         );
         let (seal, signature) = (ProjectSeal::with_key(key), from_hex(signature).unwrap());

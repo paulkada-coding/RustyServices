@@ -319,7 +319,7 @@ EndProcess      { process: ProcessSeen, children: Vec<ProcessSeen> }, SuspendPro
 | End a process | Which services and windows it holds, and that what is not saved is lost | None for those of the user, except the usual yes in the preview. Prompt and yes for the others | **None.** A service can be started again |
 | Suspend, resume | What will stop answering | The same | The other one |
 
-**Copies.** Before a deletion the app writes the text of the rule in `%LOCALAPPDATA%\RustyServices\deleted\`, as for the tasks. Before an
+**Copies.** Before a deletion the app writes the text of the rule in `%LOCALAPPDATA%\RustyWinAdmin\deleted\`, as for the tasks. Before an
 import or a reset the helper exports the whole policy in a folder of `ProgramData` where only administrators can write, the same that
 [M6](events.md#changes) proposes for the logs. Without the copy, nothing is done.
 

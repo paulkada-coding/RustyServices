@@ -21,6 +21,6 @@ try {
 } finally { Pop-Location }
 New-Item -ItemType Directory -Force "$root\target\installer" | Out-Null
 & "$PSScriptRoot\notices.ps1" -Out "$root\target\installer\THIRD-PARTY.txt" -Cargo $Cargo
-& $compiler /Qp "/DAppVersion=$version" "/DSource=$root\target\release" "/DOutput=$root\target\installer" "$PSScriptRoot\rustyservices.iss"
+& $compiler /Qp "/DAppVersion=$version" "/DSource=$root\target\release" "/DOutput=$root\target\installer" "$PSScriptRoot\rustywinadmin.iss"
 if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed.' }
-Get-ChildItem "$root\target\installer\RustyServices-$version-setup.exe" | ForEach-Object { '{0} ({1:N1} MB)' -f $_.FullName, ($_.Length / 1MB) }
+Get-ChildItem "$root\target\installer\RustyWinAdmin-$version-setup.exe" | ForEach-Object { '{0} ({1:N1} MB)' -f $_.FullName, ($_.Length / 1MB) }

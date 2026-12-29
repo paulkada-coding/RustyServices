@@ -203,7 +203,7 @@ fn installed_folder() -> Result<PathBuf, Error> {
         CoTaskMemFree(Some(path.0.cast()));
         text.to_os_string()
     };
-    Ok(PathBuf::from(programs).join("RustyServices"))
+    Ok(PathBuf::from(programs).join("RustyWinAdmin"))
 }
 
 fn launcher() -> Result<PathBuf, Error> {
@@ -243,7 +243,7 @@ mod tests {
     const BOTH: Consoles = Consoles { services: true, tasks: true };
 
     fn ours(consoles: Consoles) -> String {
-        command(Path::new(r"C:\Program Files\RustyServices\rsvc-launcher.exe"), consoles)
+        command(Path::new(r"C:\Program Files\RustyWinAdmin\rsvc-launcher.exe"), consoles)
     }
 
     fn write(key: &Key, wanted: Consoles, is_installed: bool) -> bool {
@@ -252,7 +252,7 @@ mod tests {
 
     #[test]
     fn the_command_says_which_consoles_and_keeps_what_follows() {
-        let expected = r#""C:\Program Files\RustyServices\rsvc-launcher.exe" --consoles=services "%1" %*"#;
+        let expected = r#""C:\Program Files\RustyWinAdmin\rsvc-launcher.exe" --consoles=services "%1" %*"#;
         assert_eq!(ours(SERVICES), expected);
         for consoles in [Consoles::NONE, SERVICES, TASKS, BOTH] {
             assert_eq!(Consoles::from_argument(consoles.argument().as_ref()), Some(consoles));

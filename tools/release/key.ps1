@@ -21,10 +21,10 @@ function Get-PublicHalf($Key) {
 function Write-Release($Key, [string]$Setup, [string]$Version, [string]$Out) {
     New-Item -ItemType Directory -Force $Out | Out-Null
     $Out = (Resolve-Path $Out).Path
-    $file = "$Out\RustyServices-$Version-setup.exe"
+    $file = "$Out\RustyWinAdmin-$Version-setup.exe"
     Copy-Item $Setup $file
     $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
-    $text = '{"app":"RustyServices","version":"' + $Version + '","size":' + (Get-Item $file).Length + ',"sha256":"' + $hash + '"}'
+    $text = '{"app":"RustyWinAdmin","version":"' + $Version + '","size":' + (Get-Item $file).Length + ',"sha256":"' + $hash + '"}'
     $bytes = [Text.Encoding]::ASCII.GetBytes($text)
     $signer = New-Object Security.Cryptography.ECDsaCng $Key
     $signature = $signer.SignData($bytes, [Security.Cryptography.HashAlgorithmName]::SHA256)

@@ -286,18 +286,18 @@ answer, write, read back. What would be refused is refused before the permission
 - **Creating** fails if there is already a task with that name.
 - **Editing** changes the text of the present definition only where it differs. What comes out is read again before and after giving it
   to Windows: if anything else was lost, the edit is refused or the previous definition is put back.
-- **Deleting** comes after writing a copy of the definition in `%LOCALAPPDATA%\RustyServices\deleted\`, in a file that Windows can
+- **Deleting** comes after writing a copy of the definition in `%LOCALAPPDATA%\RustyWinAdmin\deleted\`, in a file that Windows can
   import, such as `12 Backup.xml`: the number is that of the change in the history. If the copy cannot be written, nothing is deleted.
   The copies are never removed by the app.
 
 ### Files of the user
 
-In `%LOCALAPPDATA%\RustyServices`, written by the app and never by the helper: the history below, and `event-columns.txt`, the columns of the tab "Event logs", one for each
+In `%LOCALAPPDATA%\RustyWinAdmin`, written by the app and never by the helper: the history below, and `event-columns.txt`, the columns of the tab "Event logs", one for each
 line with its width. At most 16 KB are read; unknown lines are skipped.
 
 ### History and undo
 
-The history is a file with one JSON record per line, in `%LOCALAPPDATA%\RustyServices\history.jsonl`. Lines are only added: a
+The history is a file with one JSON record per line, in `%LOCALAPPDATA%\RustyWinAdmin\history.jsonl`. Lines are only added: a
 change is written before it is made, and again with its result. The last line with the same number counts, and a damaged line does
 not hide the others.
 The app writes it, not the helper: an elevated process should not write to a folder the user controls.
@@ -327,7 +327,7 @@ in the meantime: a start type that is no longer the one we set is left alone, an
 - A failed entry shows its error in its row and in the details. The rest of the list keeps working.
 - If the Task Scheduler does not respond, services keep working, and the other way round.
 - Error codes are shown with Windows' own message and the numeric code, which can be searched online.
-- Logs (not written yet) go to `%LOCALAPPDATA%\RustyServices\logs`, never include command-line arguments (they can hold
+- Logs (not written yet) go to `%LOCALAPPDATA%\RustyWinAdmin\logs`, never include command-line arguments (they can hold
   passwords) and are never sent anywhere.
 
 ## Testing

@@ -4,7 +4,7 @@
 
 ```text
 ┌───────────────────────────────────────────────────────────────────────────────────┐
-│  RustyServices                                                        ─   □   ✕   │
+│  RustyWinAdmin                                                        ─   □   ✕   │
 ├──────────────────┬────────────────────────────────────────────────────────────────┤
 │▍Services        │ [ Search ...      ] [▤|☰|⊢] [▶|⚡|⚠|⊘]        [⊞] [↻] [↗]     │
 │ Scheduled tasks  ├──────────────────────────────────────────────┬─────────────────┤
@@ -262,7 +262,7 @@ from the preview.
   [drawn here](../assets/README.md), because Lucide has no logo of Windows. They are all in `icons.rs`: the
   same thing has the same icon everywhere. The properties are laid out like those of
   [RustyFiles](https://github.com/gelenmedya/rustyfiles): lines with the name on the left and the choice on the right, in boxes.
-- The accent is the blue of the logo, `#4F8CFF` in the dark theme and `#2F6FE8` in the light one. Violet is only for small touches.
+- The accent is blue, `#4F8CFF` in the dark theme and `#2F6FE8` in the light one. Violet is only for small touches.
   All the colours are in `look.rs`; the rest of the app takes them from the theme.
 - **Normal text has a contrast of at least 4.5:1** on every surface, in both themes. A test checks it.
 - **The title bar is drawn by the app**, in one surface with the toolbar. It stays above the dialogs, so the window can be moved and

@@ -74,7 +74,7 @@ pub fn answer_questions() {
             let Some((question, title)) = find_question() else { continue };
             // It appears a little before it can answer.
             thread::sleep(Duration::from_millis(300));
-            // A long question continues in other windows: "RustyServices - part 2 of 3".
+            // A long question continues in other windows: "RustyWinAdmin - part 2 of 3".
             let continues = title.contains(" - part ") && !title.contains(" - part 1 of ");
             let text = text_of(question);
             {

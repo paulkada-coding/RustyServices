@@ -237,7 +237,7 @@ Whether the user can write is asked to Windows by opening the key, not guessed f
 | Unload a hive | That what was running from there can stop working | Loads it again, if the file is there |
 | Import a hive over a key | That everything in the key is deleted first | From the copy |
 
-- **No copy, no deletion.** The copy of a key goes in `%LOCALAPPDATA%\RustyServices\deleted\` if it was of the user. If only administrators could read it, in the folder of `ProgramData` of [M6](events.md#changes): otherwise a
+- **No copy, no deletion.** The copy of a key goes in `%LOCALAPPDATA%\RustyWinAdmin\deleted\` if it was of the user. If only administrators could read it, in the folder of `ProgramData` of [M6](events.md#changes): otherwise a
   secret would end in a file that every program can read.
 - If a part of a key cannot be read, the app says that the undo would not be complete, and asks for the yes of the changes without an undo ([decision 93](decisions.md)).
 - The copy is a file of the app, because a `.reg` loses permissions, classes and links. A `.reg` is written next to it, for who wants to use it without the app.
@@ -363,7 +363,7 @@ What the user sees of it:
 | Export, print | In `⋯` and in the menu of a key; `Ctrl+P` prints. First a preview, then the window of Windows. Progress, Stop and the report are in the status bar. Keys that are closed are counted and listed |
 | Permissions | "Permissions…", in the same two menus. Nothing can be changed. An entry of a kind that the app does not know is counted, not hidden |
 | Second window | "New window": only this tab, at the same key, with its own readers. It closes with the main window |
-| What is remembered | `%LOCALAPPDATA%\RustyServices\registry.json`: the last key, the columns that the user has moved, the width of the tree, the font. Read when the tab is opened; written one second after a change and at the end. Only the main window writes it. If the key is not there any more, the nearest one above |
+| What is remembered | `%LOCALAPPDATA%\RustyWinAdmin\registry.json`: the last key, the columns that the user has moved, the width of the tree, the font. Read when the tab is opened; written one second after a change and at the end. Only the main window writes it. If the key is not there any more, the nearest one above |
 | From the other tabs | "Show in Registry" in the details of a service, and of a startup app that is in the registry |
 | Command line | `rsvc-app.exe --registry-export <file> [key] [--format 5\|4\|text]`, without a window. Without a key: everything. It replaces a file that exists. Ends with 0 done, 2 done but with keys that could not be read, 1 failed: then the file that was there stays as it was |
 

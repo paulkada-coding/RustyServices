@@ -8,8 +8,8 @@ if ((Get-CimInstance Win32_ComputerSystem | ForEach-Object { "$($_.Manufacturer)
 
 Add-Type -Namespace Rsvc -Name Keys -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, System.IntPtr extra);'
 
-$program = "$env:ProgramFiles\RustyServices\rsvc-app.exe"
-$historyFile = "$env:LOCALAPPDATA\RustyServices\history.jsonl"
+$program = "$env:ProgramFiles\RustyWinAdmin\rsvc-app.exe"
+$historyFile = "$env:LOCALAPPDATA\RustyWinAdmin\history.jsonl"
 $user, $base, $slow = 'RSVC test: needs base', 'RSVC test: base', 'RSVC test: slow to stop'
 $person = 'rsvctestann'
 
@@ -80,7 +80,7 @@ function Get-Front {
 }
 # A long question is in several windows, one after the other.
 $question = {
-    foreach ($title in 'RustyServices', 'RustyServices - part 1 of 2', 'RustyServices - part 2 of 2') {
+    foreach ($title in 'RustyWinAdmin', 'RustyWinAdmin - part 1 of 2', 'RustyWinAdmin - part 2 of 2') {
         $found = [Rsvc.Window]::FindWindow('#32770', $title)
         if ($found -ne 0) { return $found }
     }
@@ -650,7 +650,7 @@ try {
         Expect-Outcome 'done' { Confirm-Preview '^Delete .*\?$' 'Delete'; Allow-Helper; Accept-Question 'question-about-a-deletion' }
         if (Get-Task 'other-system' '\rsvc-test\') { throw 'it is still there' }
         if (Find-All '^Undo the change to other-system$') { throw 'an undo is offered' }
-        Assert 'the copies' @(Get-ChildItem "$env:LOCALAPPDATA\RustyServices\deleted" -Filter '*other-system*.xml').Count 1
+        Assert 'the copies' @(Get-ChildItem "$env:LOCALAPPDATA\RustyWinAdmin\deleted" -Filter '*other-system*.xml').Count 1
     }
     Step '16 a task at the startup, one minute later' {
         Show-Tasks

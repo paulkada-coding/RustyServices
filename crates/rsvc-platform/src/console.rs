@@ -182,7 +182,7 @@ mod tests {
         let rest = |line: &str| after_word(&after_word(line.as_ref())).into_string().unwrap();
         let file = r#""C:\Windows\system32\compmgmt.msc" /s  /computer="A B""#;
         assert_eq!(
-            rest(&format!(r#""C:\Program Files\RustyServices\rsvc-launcher.exe" --consoles=both {file}"#)),
+            rest(&format!(r#""C:\Program Files\RustyWinAdmin\rsvc-launcher.exe" --consoles=both {file}"#)),
             file
         );
         assert_eq!(rest(&format!("rsvc-launcher.exe \t --consoles=both  {file}")), file);

@@ -9,7 +9,7 @@ try {
 
     # The end of test 20: Windows takes the copy that the app kept of a task it could not put back.
     if (Test-Part 'tasks') { try {
-        $copy = @(Get-ChildItem "$env:LOCALAPPDATA\RustyServices\deleted" -Filter '*other-system*.xml')
+        $copy = @(Get-ChildItem "$env:LOCALAPPDATA\RustyWinAdmin\deleted" -Filter '*other-system*.xml')
         Register-ScheduledTask -TaskPath '\rsvc-test\' -TaskName 'other-system' -Xml (Get-Content $copy[0].FullName -Raw) | Out-Null
         # Windows writes the permissions again in its own way.
         $texts = (Get-Content "$env:LOCALAPPDATA\rsvc-other-system.xml" -Raw), (Export-ScheduledTask -TaskPath '\rsvc-test\' -TaskName 'other-system') |

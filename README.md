@@ -1,24 +1,29 @@
-<img src="assets/rustyservices.svg" alt="The logo of RustyServices: a gear with a clock face" width="96" height="96">
+<img src="assets/rustywinadmin.svg" alt="The logo of RustyWinAdmin: a window from which three tools hang, as in a tree" width="96" height="96">
 
-# RustyServices
+# RustyWinAdmin
 
-A native Windows app, written in Rust, to **manage services and scheduled tasks in one window**.
-It answers a question Windows splits across two tools (`services.msc` and `taskschd.msc`):
-*what starts by itself on this PC, and what is it costing me?* Then it lets you act on the answer: task managers can list the
-services, here every change shows its effects first and can be undone.
+A native Windows app, written in Rust, to **manage Windows from one window**: services, scheduled tasks, startup apps, event logs and
+the registry, which Windows splits across as many tools.
+It began with one question: *what starts by itself on this PC, and what is it costing me?* Then it lets you act on the answer: every
+change shows its effects first, and most can be undone.
 
-> **Status: early development (M3).** The app lists the real services and scheduled tasks with their memory, CPU, origin and
-> details, and can hide what belongs to Windows. It previews changes, makes them after a
-> confirmation, and undoes them ([tests](docs/vm-tests.md)). The first version is 0.1.1: [download](https://github.com/paulkada-coding/RustyServices/releases/latest).
+The app never runs as administrator: a separate small program does, only for the changes that need it, after the permission prompt of Windows.
 
-## What it will do
+> **Status: early development.** Services, scheduled tasks and startup apps can be read and changed ([tests](docs/vm-tests.md)). The event
+> logs and the registry can only be read, for now. The last version is 0.2.0, still with the old name, RustyServices:
+> [download](https://github.com/paulkada-coding/RustyWinAdmin/releases/latest).
 
-- List services and scheduled tasks together, with instant search and filters.
-- Hide what belongs to Windows, so third-party entries stand out.
-- Show the memory and CPU used by each service, and say so when a process is shared.
-- Preview the effects of a change before making it, and undo it afterwards.
-- Create, edit and delete scheduled tasks of the common kinds.
-- Optionally open in place of the Windows consoles, without touching any system file.
+## What it does
+
+- Lists services, scheduled tasks and startup apps, with instant search and filters.
+- Hides what belongs to Windows, so third-party entries stand out.
+- Shows the memory and CPU used by each service, and says so when a process is shared.
+- Previews the effects of a change before making it, and undoes it afterwards.
+- Creates, edits and deletes scheduled tasks of the common kinds.
+- Says why a service or a task failed, and shows the event logs and the registry.
+- Optionally opens in place of the Windows consoles, without touching any system file.
+
+Next: changes to the event logs and to the registry, the network and the firewall, the devices ([roadmap](docs/roadmap.md)).
 
 ## Documentation
 
@@ -52,4 +57,4 @@ cargo test --workspace
 
 ## License
 
-[GPL-3.0-or-later](LICENSE). This is an independent project, not affiliated with Microsoft.
+[GPL-3.0-or-later](LICENSE). This is an independent project, not affiliated with Microsoft or with Windows Admin Center.

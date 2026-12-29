@@ -24,7 +24,11 @@ use rsvc_platform::{
     update::{self, WindowsUpdates},
 };
 use rsvc_tasks::WindowsTasks;
-use std::{path::PathBuf, rc::Rc, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::{Arc, OnceLock},
+};
 
 /// Reading several tasks at the same time takes about half the time; more than this gains little
 /// (`docs/windows-apis.md`). One of them is busy with the names at first.
@@ -86,7 +90,7 @@ pub fn registry_link() -> RegistryLink {
     }
 }
 
-/// Creates a lazy background store for `%LOCALAPPDATA%\RustyServices\registry.json`.
+/// Creates a lazy background store for `%LOCALAPPDATA%\RustyWinAdmin\registry.json`.
 pub fn remembered_link() -> RememberedLink {
     let (sender, events) = async_channel::unbounded();
     let folder = data_folder();
@@ -220,9 +224,25 @@ impl PrintTarget for WindowsPrinter {
     }
 }
 
-/// `%LOCALAPPDATA%\RustyServices`. Without that variable the path is not valid, and the history says so.
+/// `%LOCALAPPDATA%\RustyWinAdmin`. Without that variable the path is not valid, and the history says so.
 fn data_folder() -> PathBuf {
-    PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("RustyServices")
+    // Decided once: everything has to stay in the same folder, also if the move succeeds only at the next start.
+    static FOLDER: OnceLock<PathBuf> = OnceLock::new();
+    FOLDER
+        .get_or_init(|| data_folder_in(Path::new(&std::env::var_os("LOCALAPPDATA").unwrap_or_default())))
+        .clone()
+}
+
+/// Up to 0.2.0 the app was called RustyServices: what it kept, first of all the history needed to undo, moves to the new
+/// name. If it cannot be moved now, for example because the old app is open, it is used where it is.
+fn data_folder_in(parent: &Path) -> PathBuf {
+    let (folder, old) = (parent.join("RustyWinAdmin"), parent.join("RustyServices"));
+    // Another copy of the app may move it at the same time: so the new folder is looked for again.
+    if folder.exists() || !old.is_dir() || std::fs::rename(&old, &folder).is_ok() || folder.exists() {
+        folder
+    } else {
+        old
+    }
 }
 
 impl Link {
@@ -276,5 +296,69 @@ impl Link {
             updates: update::is_possible().then(UpdateLink::to_windows),
             is_new,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    /// Removed also if the test fails.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let folder = std::env::temp_dir().join(format!("rsvc-test-{name}-{}", std::process::id()));
+            fs::create_dir_all(&folder).unwrap();
+            Self(folder)
+        }
+
+        fn write(&self, folder: &str, text: &str) {
+            fs::create_dir_all(self.0.join(folder)).unwrap();
+            fs::write(self.0.join(folder).join("history.jsonl"), text).unwrap();
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn what_was_kept_with_the_old_name_moves_to_the_new_one() {
+        let scratch = Scratch::new("move");
+        scratch.write("RustyServices", "old");
+        let folder = data_folder_in(&scratch.0);
+        assert_eq!(folder, scratch.0.join("RustyWinAdmin"));
+        assert_eq!(fs::read_to_string(folder.join("history.jsonl")).unwrap(), "old");
+        assert!(!scratch.0.join("RustyServices").exists());
+    }
+
+    #[test]
+    fn a_folder_with_the_new_name_is_never_replaced() {
+        let scratch = Scratch::new("keep");
+        scratch.write("RustyServices", "old");
+        scratch.write("RustyWinAdmin", "new");
+        let folder = data_folder_in(&scratch.0);
+        assert_eq!(fs::read_to_string(folder.join("history.jsonl")).unwrap(), "new");
+        assert!(scratch.0.join("RustyServices").exists());
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_moved_is_used_where_it_is() {
+        let scratch = Scratch::new("busy");
+        scratch.write("RustyServices", "old");
+        // Windows does not rename a folder with an open file.
+        let _open = fs::File::open(scratch.0.join("RustyServices").join("history.jsonl")).unwrap();
+        assert_eq!(data_folder_in(&scratch.0), scratch.0.join("RustyServices"));
+    }
+
+    #[test]
+    fn the_first_time_nothing_is_made() {
+        let scratch = Scratch::new("first");
+        assert_eq!(data_folder_in(&scratch.0), scratch.0.join("RustyWinAdmin"));
+        assert!(!scratch.0.join("RustyWinAdmin").exists());
     }
 }

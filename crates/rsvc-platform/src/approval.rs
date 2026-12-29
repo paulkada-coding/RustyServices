@@ -21,7 +21,7 @@ use windows::{
     core::{Error, HSTRING, PCWSTR, PWSTR},
 };
 
-pub const TITLE: &str = "RustyServices";
+pub const TITLE: &str = "RustyWinAdmin";
 const LOGON_AS_SERVICE: &str = "SeServiceLogonRight";
 /// The longest that Windows accepts.
 const MAX_PASSWORD: usize = 256;

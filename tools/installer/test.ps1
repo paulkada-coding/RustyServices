@@ -1,5 +1,6 @@
 # Installs the app, checks it, updates it over itself and removes it. ONLY FOR A VIRTUAL MACHINE: it refuses to run elsewhere.
-param([Parameter(Mandatory)][string]$Setup)
+# -Previous is the installer of the last version called RustyServices, 0.2.0.
+param([Parameter(Mandatory)][string]$Setup, [string]$Previous)
 $ErrorActionPreference = 'Stop'
 $computer = Get-CimInstance Win32_ComputerSystem
 if ("$($computer.Manufacturer) $($computer.Model)" -notmatch 'VirtualBox|VMware|Virtual Machine|QEMU') {
@@ -15,10 +16,10 @@ function Invoke-Setup([string]$Program, [string[]]$More) {
     $process.ExitCode
 }
 
-$folder = "$env:ProgramFiles\RustyServices"
-$shortcut = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\RustyServices.lnk"
+$folder = "$env:ProgramFiles\RustyWinAdmin"
+$shortcut = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\RustyWinAdmin.lnk"
 $entries = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
-function Get-EntryCount { @(Get-ItemProperty $entries | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'RustyServices' }).Count }
+function Get-EntryCount { @(Get-ItemProperty $entries | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'RustyWinAdmin' }).Count }
 
 $other = Join-Path $env:TEMP 'rsvc-elsewhere'
 $code = Invoke-Setup $Setup "/DIR=`"$other`""
@@ -176,6 +177,41 @@ while ((Test-Path $folder) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds
 Check 'it is removed' ($code -eq 0) $code
 Check '  with nothing left' (-not (Test-Path $folder) -and -not (Test-Path $shortcut) -and (Get-EntryCount) -eq 0) "$(Test-Path $folder) $(Test-Path $shortcut) $((Get-EntryCount))"
 Check '  and the consoles of Windows are back' ((Get-Association) -eq $before) (Get-Association)
+# From the last version with the old name, which had the same AppId in another folder.
+if ($Previous) {
+    $oldFolder = "$env:ProgramFiles\RustyServices"
+    $oldShortcut = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\RustyServices.lnk"
+    $code = Invoke-Setup $Previous @()
+    Check 'the version with the old name installs' ($code -eq 0 -and (Test-Path "$oldFolder\rsvc-app.exe")) $code
+    $code = (Start-Process "$oldFolder\rsvc-helper.exe" '--consoles=services' -PassThru -Wait).ExitCode
+    Check '  and takes the place of a console' ($code -eq 0 -and (Get-Association) -match 'RustyServices') "$code $(Get-Association)"
+    $oldData = "$env:LOCALAPPDATA\RustyServices"
+    $data = "$env:LOCALAPPDATA\RustyWinAdmin"
+    Remove-Item $oldData, $data -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory $oldData | Out-Null
+    [IO.File]::WriteAllText("$oldData\rsvc-test.txt", 'kept')
+    $app = Start-Process "$oldFolder\rsvc-app.exe" -PassThru
+    Start-Sleep 8
+
+    $code = Invoke-Setup $Setup @()
+    Check 'this version installs over it, with the old app open' ($code -eq 0 -and (Test-Path "$folder\rsvc-app.exe")) $code
+    Check '  nothing is left of the old programs' (-not (Test-Path $oldFolder) -and -not (Test-Path $oldShortcut)) "$(Test-Path $oldFolder) $(Test-Path $oldShortcut)"
+    $names = @(Get-ItemProperty $entries | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -match '^Rusty(Services|WinAdmin)$' }).DisplayName
+    Check '  once among the installed apps, with the new name' ("$names" -eq 'RustyWinAdmin') "$names"
+    $moved = "ExpandString `"$folder\rsvc-launcher.exe`" --consoles=services `"%1`" %*"
+    Check '  the same console is replaced, by the new programs' ((Get-Association) -eq $moved) (Get-Association)
+    $app.Refresh()
+    if (-not $app.HasExited) { Stop-Process $app -Force; $app.WaitForExit() }
+    $app = Start-Process "$folder\rsvc-app.exe" -PassThru
+    Start-Sleep 8
+    Check '  the app moves what the user keeps' ((Test-Path "$data\rsvc-test.txt") -and -not (Test-Path $oldData)) "$(Test-Path $data) $(Test-Path $oldData)"
+    if (-not $app.HasExited) { Stop-Process $app -Force; $app.WaitForExit() }
+    $code = Invoke-Setup "$folder\unins000.exe" @()
+    $end = (Get-Date).AddSeconds(20)
+    while ((Test-Path $folder) -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 300 }
+    Check '  and it is removed as usual' ($code -eq 0 -and -not (Test-Path $folder) -and (Get-Association) -eq $before) "$code $(Get-Association)"
+}
+
 if ($script:failed) { "`nTOTAL: $script:failed FAILED"; exit 1 }
 "`nTOTAL: everything passed"
 exit 0

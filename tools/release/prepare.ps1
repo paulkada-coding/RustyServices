@@ -2,7 +2,7 @@
 # only the workflow "Release" can use it, from main, and in a file to be kept in a safe place. It needs GitHub CLI (gh).
 #
 #   powershell -ExecutionPolicy Bypass -File tools\release\prepare.ps1
-param([string]$Backup = "$([Environment]::GetFolderPath('MyDocuments'))\RustyServices-update-key.txt")
+param([string]$Backup = "$([Environment]::GetFolderPath('MyDocuments'))\RustyWinAdmin-update-key.txt")
 $ErrorActionPreference = 'Stop'
 # Nothing before the text that goes to gh, or GitHub would keep a key that cannot be read.
 $OutputEncoding = New-Object Text.ASCIIEncoding
@@ -10,7 +10,7 @@ $OutputEncoding = New-Object Text.ASCIIEncoding
 $public = "$PSScriptRoot\..\..\crates\rsvc-platform\update-key.txt"
 if ((Get-Content $public -Raw)) { throw 'There is already a key. With another one, the installed apps could not be updated any more.' }
 if (Test-Path $Backup) { throw "There is already a file $Backup." }
-$repository = 'paulkada-coding/RustyServices'
+$repository = 'paulkada-coding/RustyWinAdmin'
 
 gh auth status | Out-Null
 if ($LASTEXITCODE) { throw 'GitHub CLI is not signed in: gh auth login.' }

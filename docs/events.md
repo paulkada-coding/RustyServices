@@ -1,7 +1,7 @@
 # Why it failed
 
 Design of milestone [M6](roadmap.md#m6-why-it-failed). The first part, read-only, is done and passes its [tests in a virtual
-machine](#tests). The second, the [tab](#the-tab), is written and was compared with Windows on one PC: its tests in a virtual machine are still to be done. All the rest is only designed. When a part is done, what it says moves to the document it belongs to, and
+machine](#tests). The second, the [tab](#the-tab), is written and was compared with Windows on one PC: in a virtual machine it is only opened and read, and its [tests](#tests) there are still to be done. All the rest is only designed. When a part is done, what it says moves to the document it belongs to, and
 here only a link remains.
 
 ## Why

@@ -8,7 +8,7 @@ function Test-Raised([int]$Id) { try { -not (Get-Process -Id $Id).Handle } catch
 $script:server = $null
 Step 'U the app that looks for new versions on this PC' {
     Close-App
-    [IO.File]::WriteAllText("$env:LOCALAPPDATA\RustyServices\updates.json", '{"automatic":false}')
+    [IO.File]::WriteAllText("$env:LOCALAPPDATA\RustyWinAdmin\updates.json", '{"automatic":false}')
     $script:server = Start-Process powershell '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$kit\update\serve.ps1", '-Folder', "$kit\update\releases\good" -PassThru -WindowStyle Hidden
     Ask-Host "run `"$kit\update\old.exe`" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART"
     Answer-Prompt $true
@@ -47,7 +47,7 @@ Step 'U accept it: the new app opens in front, without administrator rights' {
     try { Test-Front } catch { throw "$_ Before: $($fronts -join ', then ')" }
 }
 Step 'U a normal user cannot write where the update was prepared' {
-    foreach ($place in "$env:ProgramFiles\RustyServices", "$env:ProgramFiles\RustyServices\update") {
+    foreach ($place in "$env:ProgramFiles\RustyWinAdmin", "$env:ProgramFiles\RustyWinAdmin\update") {
         if (-not (Test-Path $place)) { continue }
         $written = try { [IO.File]::WriteAllText("$place\x.txt", 'x'); $true } catch { $false }
         Assert "writing in $place" $written $false

@@ -1,6 +1,9 @@
 # Updates
 
-**Status:** written, and its [tests](#tests) pass, also in a virtual machine. The first release is 0.1.1.
+**Status:** written, and its [tests](#tests) pass, also in a virtual machine. The first release was 0.1.1, the last is 0.2.0.
+
+**The change of name stops the updates once.** The versions up to 0.2.0, called RustyServices, accept only a release signed with that name, and only
+in their folder. So the first version called RustyWinAdmin has to be [installed by hand](distribution.md#from-rustyservices); from then on the updates work as before.
 
 A new version is published only if every test on GitHub has passed. The installed app finds it, downloads it, checks it, and installs
 it when the user says so.
@@ -20,7 +23,7 @@ Starting it is the decision to publish: if every test passes, the version comes 
 
 | File | What it is |
 |---|---|
-| `RustyServices-0.1.1-setup.exe` | The installer |
+| `RustyWinAdmin-0.3.0-setup.exe` | The installer |
 | `update.json` | Version, size and SHA-256 of the installer |
 | `update.json.sig` | The signature of `update.json`: ECDSA, curve P-256, SHA-256 |
 
@@ -40,7 +43,7 @@ copy is kept by the owner.
 
 - It looks for a new version 10 seconds after it opens, then every 24 hours; if it does not work, after an hour. In the settings of the app there are
   the version, "Check for updates now" and "Check for updates automatically", which is on at first.
-- A new version is downloaded in `%LOCALAPPDATA%\RustyServices\update` and checked. Then "Update to 0.2.0" appears in the status bar. No window
+- A new version is downloaded in `%LOCALAPPDATA%\RustyWinAdmin\update` and checked. Then "Update to 0.2.0" appears in the status bar. No window
   opens by itself.
 - After the click Windows asks for the administrator permission. The app stays open until the new one is in its place, then closes and
   opens again.

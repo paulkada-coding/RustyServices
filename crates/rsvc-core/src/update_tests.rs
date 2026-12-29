@@ -27,7 +27,7 @@ fn a_newer_release_is_accepted_with_its_file() {
     let release = read(&package, "0.1.9").unwrap();
     assert_eq!(release.version, version("0.2.0"));
     assert_eq!(release.check(&OURS, &package.setup), Ok(()));
-    assert_eq!(release.setup_address(), "download/v0.2.0/RustyServices-0.2.0-setup.exe");
+    assert_eq!(release.setup_address(), "download/v0.2.0/RustyWinAdmin-0.2.0-setup.exe");
 }
 
 #[test]
@@ -73,10 +73,10 @@ fn a_signed_text_that_makes_no_sense_is_refused() {
         "".to_owned(),
         "{}".into(),
         format!(r#"{{"app":"Another","version":"0.2.0","size":1,"sha256":"{hash}"}}"#),
-        format!(r#"{{"app":"RustyServices","version":"0.2","size":1,"sha256":"{hash}"}}"#),
-        format!(r#"{{"app":"RustyServices","version":"0.2.0","size":0,"sha256":"{hash}"}}"#),
-        format!(r#"{{"app":"RustyServices","version":"0.2.0","size":999999999,"sha256":"{hash}"}}"#),
-        format!(r#"{{"app":"RustyServices","version":"0.2.0","size":-1,"sha256":"{hash}"}}"#),
+        format!(r#"{{"app":"RustyWinAdmin","version":"0.2","size":1,"sha256":"{hash}"}}"#),
+        format!(r#"{{"app":"RustyWinAdmin","version":"0.2.0","size":0,"sha256":"{hash}"}}"#),
+        format!(r#"{{"app":"RustyWinAdmin","version":"0.2.0","size":999999999,"sha256":"{hash}"}}"#),
+        format!(r#"{{"app":"RustyWinAdmin","version":"0.2.0","size":-1,"sha256":"{hash}"}}"#),
     ] {
         let signature = OURS.sign(text.as_bytes());
         let result = Release::read(&OURS, text.as_bytes(), &signature, version("0.1.0"));

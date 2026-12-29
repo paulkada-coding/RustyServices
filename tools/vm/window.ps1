@@ -10,8 +10,8 @@ if ("$($computer.Manufacturer) $($computer.Model)" -notmatch 'VirtualBox|VMware|
 . "$PSScriptRoot\driver.ps1"
 New-Item -ItemType Directory -Force $Pictures | Out-Null
 $program = "$PSScriptRoot\rsvc-app.exe"
-$historyFile = "$env:LOCALAPPDATA\RustyServices\history.jsonl"
-$deletedFolder = "$env:LOCALAPPDATA\RustyServices\deleted"
+$historyFile = "$env:LOCALAPPDATA\RustyWinAdmin\history.jsonl"
+$deletedFolder = "$env:LOCALAPPDATA\RustyWinAdmin\deleted"
 $user, $base, $slow = 'RSVC test: needs base', 'RSVC test: base', 'RSVC test: slow to stop'
 $script:failed = 0; $script:picture = 0
 
@@ -276,7 +276,7 @@ try {
         Push-Button '^Standard\.'
         [void](Wait-Element '^Administrator\. .*or close the app')
         if ((Get-Helper).Count -ne 1) { throw "$((Get-Helper).Count) helpers" }
-        [void](Wait-Element '^Used by RustyServices itself: .*CPU of this PC\. Apart, .*CPU of this PC\.$')
+        [void](Wait-Element '^Used by RustyWinAdmin itself: .*CPU of this PC\. Apart, .*CPU of this PC\.$')
     }
     Step 'lock while a service is stopping: only when the change ends' {
         $helper = (Get-Helper)[0].Id

@@ -19,7 +19,7 @@ use rsvc_core::{
 use rsvc_engine::updates::Trouble;
 use rsvc_platform::{console::Console, replacement::Replacement, update::installed_version};
 
-pub const APP_NAME: &str = "RustyServices";
+pub const APP_NAME: &str = "RustyWinAdmin";
 pub const SEARCH: &str = "Search services, tasks and startup apps...";
 pub const REFRESH: &str = "Refresh everything (F5)";
 pub const HIDE_WINDOWS: &str = "Hide Windows";
@@ -851,7 +851,7 @@ mod tests {
         }
         let mut own = Own { usage: usage(Some(0.14)), ..Default::default() };
         let alone = own_usage_in_words(&own);
-        assert_eq!(alone, "Used by RustyServices itself: 48 MB of memory, 0.1% of the CPU of this PC.");
+        assert_eq!(alone, "Used by RustyWinAdmin itself: 48 MB of memory, 0.1% of the CPU of this PC.");
         own.helper = Some(Helper { process: 7, until_locked: true });
         own.helper_usage = Loadable::Ready(Usage { memory: 3 << 20, cpu: Some(0.) });
         let both = own_usage_in_words(&own);

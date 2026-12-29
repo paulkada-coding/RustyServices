@@ -37,7 +37,7 @@ pub const OPEN_REGEDIT: &str = "Open Registry Editor";
 pub const NEW_WINDOW: &str = "New window";
 pub const FONT: &str = "Font…";
 pub const SHOW_IN_REGISTRY: &str = "Show in Registry";
-pub const WINDOW_TITLE: &str = "Registry — RustyServices";
+pub const WINDOW_TITLE: &str = "Registry — RustyWinAdmin";
 
 pub const FONT_TITLE: &str = "Font";
 pub const FONT_FAMILY: &str = "Font family";

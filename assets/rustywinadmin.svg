@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>RustyWinAdmin</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4E6078"/>
+      <stop offset="1" stop-color="#314054"/>
+    </linearGradient>
+    <linearGradient id="amber" gradientUnits="userSpaceOnUse" x1="44" y1="44" x2="212" y2="212">
+      <stop offset="0" stop-color="#F9C054"/>
+      <stop offset="1" stop-color="#E58B22"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="60" fill="url(#tile)"/>
+  <!-- One window, and the tools of Windows that hang from it. The line and its branches. -->
+  <path d="M70 84V184Q70 198 84 198H116M70 118H116M70 158H116" fill="none" stroke="url(#amber)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- The window, with a hole over the line. -->
+  <path fill="url(#amber)" fill-rule="evenodd" d="M55 44H149A11 11 0 0 1 160 55V73A11 11 0 0 1 149 84H55A11 11 0 0 1 44 73V55A11 11 0 0 1 55 44ZM70 55A9 9 0 1 0 70 73A9 9 0 1 0 70 55Z"/>
+  <!-- The tools. -->
+  <rect x="108" y="104" width="104" height="28" rx="9" fill="url(#amber)"/>
+  <rect x="108" y="144" width="88" height="28" rx="9" fill="url(#amber)"/>
+  <rect x="108" y="184" width="72" height="28" rx="9" fill="url(#amber)"/>
+</svg>

@@ -28,7 +28,13 @@ jobs:
           path: vm-kit
       - name: Install, install again and remove
         shell: powershell
-        run: .\tools\installer\test.ps1 -Setup (Resolve-Path vm-kit\setup.exe)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The last version with the old name, to test that this one takes its place.
+          gh release download v0.2.0 --repo $env:GITHUB_REPOSITORY --pattern RustyServices-0.2.0-setup.exe --dir previous
+          if ($LASTEXITCODE) { throw "The previous version was not downloaded." }
+          .\tools\installer\test.ps1 -Setup (Resolve-Path vm-kit\setup.exe) -Previous (Resolve-Path previous\*-setup.exe)
   update:
     needs: build
     if: ${{ !cancelled() && (inputs.built || needs.build.result == 'success') }}

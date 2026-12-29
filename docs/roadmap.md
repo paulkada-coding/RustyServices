@@ -51,8 +51,8 @@ the helper are refused, and closing the app halfway through a change leaves a co
 
 ## M4: Replacement of the consoles
 
-`rsvc-launcher` and the two switches (now in the settings) are written, and pass their [automatic test](https://github.com/paulkada-coding/RustyServices/actions/runs/51776109123).
-On Windows 11, with the permission prompt, `Win+R` and the Start menu, [they pass too](https://github.com/paulkada-coding/RustyServices/actions/runs/51780555041).
+`rsvc-launcher` and the two switches (now in the settings) are written, and pass their [automatic test](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/51776109123).
+On Windows 11, with the permission prompt, `Win+R` and the Start menu, [they pass too](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/51780555041).
 
 **Done when**, in a virtual machine, `services.msc` and `taskschd.msc` open the app from Start and from `Win+R`, every other
 console in `System32` still opens as before, and turning the options off or uninstalling restores the original association
@@ -87,7 +87,7 @@ the next sign-in, and starts again after the undo.
 
 What Windows recorded about a service or a task, in its details: when, how many times and in words, instead of a code to look up in the
 Event Viewer. And, in a tab, everything that the Event Viewer does, as asked by the user. In seven [parts](events.md#parts): the first, in the details, is done and
-passes its tests in a virtual machine; the second, the tab, is written and waits for those tests; the others are designed. M7 comes after the fifth part, and the last two after M7 ([decision 123](decisions.md)).
+passes its tests in a virtual machine; the second, the tab, is written, and in a virtual machine only opened and read: it waits for its own tests; the others are designed. M7 comes after the fifth part, and the last two after M7 ([decision 123](decisions.md)).
 
 - For services, what the service manager writes in the `System` log: did not start, stopped by itself, wrong account.
 - For tasks, the history of the Task Scheduler. Windows can keep it turned off: then the details say so, do not say "no errors", and offer

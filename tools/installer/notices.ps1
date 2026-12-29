@@ -32,7 +32,7 @@ foreach ($name in $used | ForEach-Object { ($_ -split ' ')[0..1] -join ' ' } | W
         $texts[$text] += $name
     }
 }
-$parts = @("RustyServices contains these libraries.`n`n" + ($list -join "`n"))
+$parts = @("RustyWinAdmin contains these libraries.`n`n" + ($list -join "`n"))
 foreach ($text in $texts.Keys) { $parts += (($texts[$text] | Sort-Object -Unique) -join ', ') + "`n`n" + $text }
 # Not a library: a few parts of another project are in our own code.
 $parts += [IO.File]::ReadAllText("$PSScriptRoot\..\..\docs\third-party.md").Replace("`r", '').Trim()

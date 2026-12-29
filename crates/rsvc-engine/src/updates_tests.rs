@@ -89,7 +89,7 @@ impl Test {
     fn publish(&self, version: &str, change: impl FnOnce(&mut Package)) {
         let mut package = OURS.package(version, SETUP);
         change(&mut package);
-        let address = format!("download/v{version}/RustyServices-{version}-setup.exe");
+        let address = format!("download/v{version}/RustyWinAdmin-{version}-setup.exe");
         self.source.0.lock().unwrap().files = Some(HashMap::from([
             (TEXT.to_owned(), package.text),
             (SIGNATURE.to_owned(), package.signature),

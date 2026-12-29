@@ -188,7 +188,7 @@ mod tests {
 
     #[test]
     fn a_log_that_does_not_exist_is_refused() {
-        assert!(Watch::start("No-Such-Log-Of-RustyServices", None, |_| {}).is_err());
+        assert!(Watch::start("No-Such-Log-Of-RustyWinAdmin", None, |_| {}).is_err());
         assert!(Watch::start("System", Some("not a query"), |_| {}).is_err());
     }
 }

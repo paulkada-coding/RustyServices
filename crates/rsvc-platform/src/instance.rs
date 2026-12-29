@@ -70,7 +70,7 @@ pub fn start(show: Show) -> io::Result<Option<Instance>> {
 /// The part before the first `\` means: only for this session of this user.
 fn name_of(program: &Path) -> String {
     let program = program.to_string_lossy().to_lowercase().replace('\\', "/");
-    format!(r"Local\RustyServices:{program}")
+    format!(r"Local\RustyWinAdmin:{program}")
 }
 
 fn start_as(name: &str, show: Show, patience: Duration) -> io::Result<Option<Instance>> {
@@ -149,8 +149,8 @@ mod tests {
 
     #[test]
     fn the_name_is_valid_and_each_copy_has_its_own() {
-        let name = name_of(Path::new(r"C:\Program Files\RustyServices\rsvc-app.exe"));
-        assert_eq!(name, r"Local\RustyServices:c:/program files/rustyservices/rsvc-app.exe");
+        let name = name_of(Path::new(r"C:\Program Files\RustyWinAdmin\rsvc-app.exe"));
+        assert_eq!(name, r"Local\RustyWinAdmin:c:/program files/rustywinadmin/rsvc-app.exe");
     }
 
     #[test]

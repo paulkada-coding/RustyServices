@@ -10,9 +10,9 @@ if ("$($computer.Manufacturer) $($computer.Model)" -notmatch 'VirtualBox|VMware|
 . "$Kit\driver.ps1"
 New-Item -ItemType Directory -Force $Pictures | Out-Null
 $Pictures = (Resolve-Path $Pictures).Path
-$folder = "$env:ProgramFiles\RustyServices"
+$folder = "$env:ProgramFiles\RustyWinAdmin"
 $program = "$folder\rsvc-app.exe"
-$waiting = "$env:LOCALAPPDATA\RustyServices\update"
+$waiting = "$env:LOCALAPPDATA\RustyWinAdmin\update"
 $site = Join-Path $env:TEMP 'rsvc-releases'
 $script:failed = 0; $script:picture = 0
 
@@ -64,8 +64,8 @@ try {
     }
     $server = Start-Process powershell '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$Kit\update\serve.ps1`"", '-Folder', "`"$site`"" -PassThru -WindowStyle Hidden
     Start-Sleep 5
-    foreach ($case in @('', 'the server answered 404'), @('older', "^RustyServices $([regex]::Escape($old)) is the latest version"),
-        @('same', "^RustyServices $([regex]::Escape($old)) is the latest version"), @('stranger', 'the signature is not the one of RustyServices'),
+    foreach ($case in @('', 'the server answered 404'), @('older', "^RustyWinAdmin $([regex]::Escape($old)) is the latest version"),
+        @('same', "^RustyWinAdmin $([regex]::Escape($old)) is the latest version"), @('stranger', 'the signature is not the one of RustyWinAdmin'),
         @('damaged', 'the downloaded file is damaged'), @('interrupted', 'the downloaded file is damaged')) {
         Step "a release that must not be offered: $(if ($case[0]) { $case[0] } else { 'none' })" {
             Set-Site $case[0]
@@ -116,7 +116,7 @@ try {
     Step 'it works: the settings say the version, and there is nothing newer' {
         [void](Wait-For 'the list is read' { Find-All '^Everything read at' } 240)
         Push-Button '^Settings$'
-        [void](Wait-Element '^RustyServices 99\.0\.0$')
+        [void](Wait-Element '^RustyWinAdmin 99\.0\.0$')
         if (Test-Offered) { throw 'an update is offered' }
         if (Test-Path $waiting) { throw 'the installer was kept' }
     }
@@ -127,7 +127,7 @@ try {
         $left = @(Get-ChildItem "$folder\update" -Recurse -File -ErrorAction SilentlyContinue).Name -join ' '
         # The program that did the update cannot delete itself: Windows does it at the next start.
         if ($left -and $left -ne 'rsvc-helper.exe') { throw "left: $left" }
-        $entries = @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -like 'RustyServices*' })
+        $entries = @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -like 'RustyWinAdmin*' })
         Assert 'the entries' "$($entries.Count) $($entries[0].DisplayVersion)" '1 99.0.0'
     }
     Step 'it is removed, with nothing left' {

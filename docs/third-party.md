@@ -1,6 +1,6 @@
 # Code taken from other projects
 
-RustyServices is GPL-3.0-or-later. These parts come from projects with a compatible license, whose notice has to stay with them.
+RustyWinAdmin is GPL-3.0-or-later. These parts come from projects with a compatible license, whose notice has to stay with them.
 The libraries are not here: the installer collects their licenses, and adds this page to them.
 
 ## HyperTask

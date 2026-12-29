@@ -28,7 +28,7 @@ pub const RELEASES: Server = Server {
     is_secure: true,
     host: "github.com",
     port: 443,
-    folder: "/paulkada-coding/RustyServices/releases/",
+    folder: "/paulkada-coding/RustyWinAdmin/releases/",
 };
 /// For the test of an update from one version to the next: a server on the same PC.
 #[cfg(feature = "update-test")]
@@ -80,7 +80,7 @@ pub fn fetch(server: &Server, address: &str, limit: usize) -> Result<Vec<u8>, Pr
     // those made from it, because it was made before them.
     unsafe {
         let session = Handle::new(WinHttpOpen(
-            w!("RustyServices"),
+            w!("RustyWinAdmin"),
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
             PCWSTR::null(),
             PCWSTR::null(),
@@ -181,7 +181,7 @@ mod tests {
             let request = asked.recv().unwrap();
             assert!(request.starts_with("GET /releases/latest/update.json HTTP/1.1\r\n"), "{request}");
             assert!(
-                request.contains("User-Agent: RustyServices\r\n") && !request.contains("Cookie"),
+                request.contains("User-Agent: RustyWinAdmin\r\n") && !request.contains("Cookie"),
                 "{request}"
             );
         }

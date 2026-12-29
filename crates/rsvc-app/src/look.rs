@@ -273,7 +273,7 @@ pub fn level_mark(level: Level) -> Icon {
 /// The logo, as small as a line of text.
 pub fn logo() -> Img {
     static LOGO: LazyLock<Arc<Image>> = LazyLock::new(|| {
-        let drawing = include_bytes!("../../../assets/rustyservices-small.svg");
+        let drawing = include_bytes!("../../../assets/rustywinadmin-small.svg");
         Arc::new(Image::from_bytes(ImageFormat::Svg, drawing.to_vec()))
     });
     img(LOGO.clone()).size_4().flex_none()

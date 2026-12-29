@@ -61,7 +61,7 @@ pub trait Seal {
     fn sha256(&self, bytes: &[u8]) -> Option<[u8; 32]>;
 }
 
-const APP: &str = "RustyServices";
+const APP: &str = "RustyWinAdmin";
 /// The text that describes a release is shorter than this.
 pub const MAX_TEXT: usize = 4 * 1024;
 /// Two numbers of 256 bits.
@@ -94,7 +94,7 @@ pub enum Refusal {
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotOurs => f.write_str("the signature is not the one of RustyServices"),
+            Self::NotOurs => f.write_str("the signature is not the one of RustyWinAdmin"),
             Self::Unreadable => f.write_str("the description of the new version makes no sense"),
             Self::NotNewer(version) => write!(f, "version {version} is not newer than the installed one"),
             Self::Damaged => f.write_str("the downloaded file is damaged or was changed"),
@@ -240,7 +240,7 @@ pub mod invented {
         pub fn text(&self, version: &str, setup: &[u8]) -> Vec<u8> {
             let hash = hex(&self.sha256(setup).unwrap());
             format!(
-                r#"{{"app":"RustyServices","version":"{version}","size":{},"sha256":"{hash}"}}"#,
+                r#"{{"app":"RustyWinAdmin","version":"{version}","size":{},"sha256":"{hash}"}}"#,
                 setup.len()
             )
             .into_bytes()

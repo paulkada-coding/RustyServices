@@ -181,10 +181,13 @@ says so.
 | 226 | 2026-12-28 | One button closes every dialog and side panel: as large as the others, with a red icon and edge | Asked by the user |
 | 227 | 2026-12-28 | The history of changes is filtered by kind and by days; the choice is kept while the app is open | Asked by the user |
 | 228 | 2026-12-28 | Each part of the filter of events is a card with a name and an icon; the wheel over a list in it moves only the list | Asked by the user |
+| 229 | 2026-12-29 | Name: RustyWinAdmin. It replaces 17, and the folder of 128. The crates and the programs stay `rsvc-...`, and so do the `AppId` and the key of the updates | Chosen by the user: the app is becoming what Computer Management is in Windows, not only services. RustyAdmin was too close to RustAdmin, RustyPanel was taken. Nothing called RustyWinAdmin was found on GitHub, winget and the web; the trademarks were not checked officially |
+| 230 | 2026-12-29 | The installer removes the programs with the old name, the app moves the files of the user. The versions up to 0.2.0 do not update themselves to the new name | The old uninstaller would also remove the new entry. Few people have those versions, and accepting two names would make the check of the updates weaker |
+| 231 | 2026-12-29 | The logo is a window from which three tools hang, as in a tree, amber on slate. It replaces 42. The colours of the app do not change | Chosen by the user among three proposals drawn with Gemini. Gear and clock were for services and tasks only |
 
 ## Open questions
 
 | Question | Proposal | Needed by |
 |---|---|---|
-| **Code signing**: which certificate, and at what cost | SignPath Foundation, free; otherwise Certum ([comparison](distribution.md#signature)). To be asked after the first release (163) | After 0.1.1 |
+| **Code signing**: which certificate, and at what cost | SignPath Foundation, free; otherwise Certum ([comparison](distribution.md#signature)). To be asked after the first release with the new name (163, 229) | Now |
 | **Tasks that only administrators can see**: show them while unlocked? | First count them in a virtual machine and on a real PC. If they are few or only of Windows, just say that some can be missing; otherwise names first, and the rest only for the selected one | After M3 |

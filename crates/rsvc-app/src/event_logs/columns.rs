@@ -1,5 +1,5 @@
 //! Columns and Group by menus for the Event logs tab, plus reading and writing the user's columns file in
-//! `%LOCALAPPDATA%\RustyServices`.
+//! `%LOCALAPPDATA%\RustyWinAdmin`.
 
 use crate::event_logs::{EventLogs, words};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};

@@ -5,30 +5,31 @@ only when it passes here.
 
 **Status:** everything on this page passes, apart from what is [left out](#left-out): the automatic tests on Windows Server 2025, on
 Windows 11 for ARM, where the programs run emulated, and on Windows 11 for ordinary (x64) PCs; the tests by hand, done
-[without hands](#without-hands), on the last one.
+[without hands](#without-hands), on the last one. The tests of the tab "Event logs" [against Windows](events.md#tests) are not on this page: they are still to be written.
 
-Before a change reaches `main` it has to pass two workflows on GitHub: "Real changes" and "Windows 11 in a virtual machine", complete
-([decision](decisions.md) 102).
+Before a change reaches `main` it has to pass "Real changes" on GitHub and all the tests on Windows 11 in
+[Hyper-V](#on-another-pc-with-hyper-v), and "Installer" too if it touches the installation or the updates ([decision](decisions.md) 167). The workflow
+"Windows 11 in a virtual machine" does the same tests when that PC is off.
 
 | Date | Where | Result |
 |---|---|---|
-| 2026-12-24 | GitHub Actions, Windows Server 2025 | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51596584817): 105 checks, all passed |
-| 2026-12-24 | GitHub Actions, Windows Server 2025 and Windows 11 Enterprise for ARM | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51611183176): 105 checks, and 10 steps from the window, all passed on both |
-| 2026-12-24 | The same two | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51628655409), with what happens if a service fails: 200 checks and 12 steps from the window, all passed on both |
-| 2026-12-24 | The same two | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51634336566), with the account of a service: 273 checks passed on both. From the window, everything passed until a wrong password for the account; the rest failed |
-| 2026-12-25 | The same two | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51770912658), with the menu of the right button: 273 checks and 19 steps from the window, all passed on both |
-| 2026-12-25 | The same two | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51780554899), with the second request for a password in front of the app: everything passed on both |
-| 2026-12-25 | GitHub Actions, Windows 11 Enterprise (x64) in a virtual machine | [Tests by hand without hands](https://github.com/paulkada-coding/RustyServices/actions/runs/51780555041): all ten, the consoles from `Win+R` and Start, and the automatic tests of the commands. Everything passed |
-| 2026-12-25 | The same, with the normal installer and the changes turned on | [The same tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51809755720): everything passed |
+| 2026-12-24 | GitHub Actions, Windows Server 2025 | [Automatic tests](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/51596584817): 105 checks, all passed |
+| 2026-12-24 | GitHub Actions, Windows Server 2025 and Windows 11 Enterprise for ARM | [Automatic tests](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/51611183176): 105 checks, and 10 steps from the window, all passed on both |
+| 2026-12-24 | The same two | [Automatic tests](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/51628655409), with what happens if a service fails: 200 checks and 12 steps from the window, all passed on both |
+| 2026-12-24 | The same two | [Automatic tests](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/51634336566), with the account of a service: 273 checks passed on both. From the window, everything passed until a wrong password for the account; the rest failed |
+| 2026-12-25 | The same two | [Automatic tests](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/51770912658), with the menu of the right button: 273 checks and 19 steps from the window, all passed on both |
+| 2026-12-25 | The same two | [Automatic tests](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/51780554899), with the second request for a password in front of the app: everything passed on both |
+| 2026-12-25 | GitHub Actions, Windows 11 Enterprise (x64) in a virtual machine | [Tests by hand without hands](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/51780555041): all ten, the consoles from `Win+R` and Start, and the automatic tests of the commands. Everything passed |
+| 2026-12-25 | The same, with the normal installer and the changes turned on | [The same tests](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/51809755720): everything passed |
 | 2026-12-25 | Windows 11 Enterprise (x64) in Docker, [on a PC](#on-this-pc-with-docker) | The same tests, with the programs built there: 297 checks, the same as in the run above, all passed |
-| 2026-12-26 | GitHub Actions, Windows Server 2025 and Windows 11 Enterprise for ARM | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51919110658), with tasks and unlocking: 6772 checks, all passed on both |
+| 2026-12-26 | GitHub Actions, Windows Server 2025 and Windows 11 Enterprise for ARM | [Automatic tests](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/51919110658), with tasks and unlocking: 6772 checks, all passed on both |
 | 2026-12-26 | Windows 11 Enterprise (x64) in Docker | All the tests of this page, with the steps from 11 on, unlocking and a PC turned off and on: 55 steps by hand and 3353 automatic checks, all passed |
-| 2026-12-26 | GitHub Actions, Windows Server 2025 and Windows 11 Enterprise for ARM | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51966291560), with the startup apps: 4164 checks, all passed on both |
-| 2026-12-26 | GitHub Actions, Windows 11 Enterprise (x64) in three virtual machines | [All the tests of this page](https://github.com/paulkada-coding/RustyServices/actions/runs/51967348389), with the startup apps after a sign-in: 75 steps by hand and 4129 automatic checks, all passed. One machine stopped answering while Windows was being installed, and was started again |
-| 2026-12-26 | GitHub Actions, Windows Server 2025 and Windows 11 Enterprise for ARM | [Automatic tests](https://github.com/paulkada-coding/RustyServices/actions/runs/51966490043), with what Windows recorded about failures: 4231 checks, all passed on both |
-| 2026-12-26 | GitHub Actions, Windows 11 Enterprise (x64) in three virtual machines | [All the tests of this page](https://github.com/paulkada-coding/RustyServices/actions/runs/51969356332), with the same: 75 steps by hand and 4192 automatic checks, all passed. One machine froze before the app was opened, and was started again |
+| 2026-12-26 | GitHub Actions, Windows Server 2025 and Windows 11 Enterprise for ARM | [Automatic tests](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/51966291560), with the startup apps: 4164 checks, all passed on both |
+| 2026-12-26 | GitHub Actions, Windows 11 Enterprise (x64) in three virtual machines | [All the tests of this page](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/51967348389), with the startup apps after a sign-in: 75 steps by hand and 4129 automatic checks, all passed. One machine stopped answering while Windows was being installed, and was started again |
+| 2026-12-26 | GitHub Actions, Windows Server 2025 and Windows 11 Enterprise for ARM | [Automatic tests](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/51966490043), with what Windows recorded about failures: 4231 checks, all passed on both |
+| 2026-12-26 | GitHub Actions, Windows 11 Enterprise (x64) in three virtual machines | [All the tests of this page](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/51969356332), with the same: 75 steps by hand and 4192 automatic checks, all passed. One machine froze before the app was opened, and was started again |
 | 2026-12-28 | Windows 11 Enterprise (x64) in Hyper-V, [on another PC](#on-another-pc-with-hyper-v) | All the tests of this page, with the programs of the release 0.1.1: 79 steps by hand and 4192 automatic checks, the same as on GitHub, all passed in 28 minutes |
-| 2026-12-28 | Hyper-V on another PC, Windows 11 Enterprise (x64) in three virtual machines | All the tests of this page, on the version 0.2.0 with the event logs, the registry and the new look: 85 steps and 4192 automatic checks, passed. Before, they found that a screen reader did not see the title of most dialogs |
+| 2026-12-28 | Hyper-V on another PC, Windows 11 Enterprise (x64) in three virtual machines | All the tests of this page, on the version 0.2.0 with the new look. The event logs and the registry are only opened and read (42 to 44): 85 steps and 4192 automatic checks, passed. Before, they found that a screen reader did not see the title of most dialogs |
 
 The pictures of the run 51770912658 show a problem that no step noticed: after a wrong password, the second request opened behind the app, and
 the test brought it to the front by itself. The app now lets it come forward, and the test checks it.
@@ -124,7 +125,7 @@ services, tasks and startup apps with `run.ps1 -Prepare`; at the end remove them
 | 17 | On a laptop, or by changing the battery of the virtual machine: a new task on battery, then the same without that option | The first runs, the second does not |
 | 18 | Create a task for a time when the virtual machine is off | It runs soon after the start |
 | 19 | Try to press "Yes" in the question with a program without administrator rights | It does not work |
-| 20 | Delete "other-system" (folder `rsvc-test`), then import the copy from `%LOCALAPPDATA%\RustyServices\deleted` in the Task Scheduler of Windows | The preview warns that there is no undo. The imported task has the same settings |
+| 20 | Delete "other-system" (folder `rsvc-test`), then import the copy from `%LOCALAPPDATA%\RustyWinAdmin\deleted` in the Task Scheduler of Windows | The preview warns that there is no undo. The imported task has the same settings |
 | 21 | Delete a task of yours, close the app, open it and undo, once with `Ctrl+Z` and once from the history | The task is back |
 | 22 | Edit "other-mine" (folder `rsvc-test`), and look at it in the Task Scheduler of Windows before and after (View > Show Hidden Tasks) | Only what was changed is different |
 | 23 | Fill in the form with the keyboard only, then with Narrator | Every box and choice has its name, and what is wrong is read |

@@ -117,7 +117,7 @@ function Select-Entry([string]$Words, [string]$Name, [switch]$Right) {
 
 # Answers the question that the helper asks in its own window. $Picture: where to save how it looks.
 function Answer-Question([bool]$Yes, [string]$Picture) {
-    $question = Wait-For 'the question of the helper' { $found = [Rsvc.Window]::FindWindow('#32770', 'RustyServices'); if ($found -ne 0) { $found } } 30
+    $question = Wait-For 'the question of the helper' { $found = [Rsvc.Window]::FindWindow('#32770', 'RustyWinAdmin'); if ($found -ne 0) { $found } } 30
     Start-Sleep -Milliseconds 500
     if ($Picture) { Save-Screen $Picture }
     [void][Rsvc.Window]::PostMessage($question, 0x111, [IntPtr]$(if ($Yes) { 6 } else { 7 }), [IntPtr]0)
