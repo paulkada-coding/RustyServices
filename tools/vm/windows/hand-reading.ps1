@@ -82,3 +82,4 @@ Step '46 light again' {
     Start-Sleep 1
     Assert 'the app' @(Get-Process 'rsvc-app')[0].Id $first
 } 'reading'
+. "$PSScriptRoot\hand-logs.ps1"
