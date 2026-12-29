@@ -8,13 +8,14 @@ use rsvc_core::{
     source::{Problem, SourceError},
 };
 use rsvc_engine::{
-    Engine, LogReader, LogRequest, LogUpdate, Request, Router, Sources, Timing,
+    Engine, LogAnswer, LogJob, LogReader, LogRequest, LogUpdate, LogWorker, Request, Router, Sources, Timing,
     history::HistoryFile,
     registry::{Answer as RegistryAnswer, Ask as RegistryAsk, Reader},
     registry_long::{Job as RegistryJob, Long, LongAnswer, LongSource, PrintTarget},
     registry_remembered::{RememberedCommand, RememberedEvent, RememberedFile, RememberedStore},
     updates::{self, Ask, Rhythm, UpdateSource, Updates},
 };
+use rsvc_events::{library::Shelves, work::WindowsLogWork};
 use rsvc_platform::{
     browser::{self, Page},
     helper::Helper,
@@ -46,6 +47,37 @@ pub struct RegistryLink {
     pub long_answers: Receiver<LongAnswer>,
     /// Never waits.
     pub ask_long: Rc<dyn Fn(RegistryJob)>,
+}
+
+/// The long or occasional work of the tab "Event logs": views, saved logs, saving, summary.
+pub struct LogWorkLink {
+    pub answers: Receiver<LogAnswer>,
+    /// Never waits.
+    pub ask: Rc<dyn Fn(LogJob)>,
+}
+
+impl LogWorkLink {
+    fn to_windows() -> Self {
+        let folder =
+            |name| Path::new(&std::env::var_os(name).unwrap_or_default()).join(r"Microsoft\Event Viewer");
+        let shelves =
+            Shelves { user: folder("LOCALAPPDATA"), shared: folder("ProgramData"), app: data_folder() };
+        let (sender, answers) = async_channel::unbounded();
+        let worker = LogWorker::start(
+            Arc::new(move || Box::new(WindowsLogWork::new(shelves.clone()))),
+            move |answer| {
+                // It fails only when the window is already closed.
+                let _ = sender.try_send(answer);
+            },
+        );
+        Self { answers, ask: Rc::new(move |job| worker.ask(job)) }
+    }
+
+    /// Never answers.
+    #[cfg(test)]
+    pub fn none() -> Self {
+        Self { answers: async_channel::unbounded().1, ask: Rc::new(|_| {}) }
+    }
 }
 
 /// Triggers an immediate flush of `registry.json` and returns a receiver signaled when written.
@@ -134,6 +166,7 @@ pub struct Link {
     pub log_updates: Receiver<LogUpdate>,
     /// Never waits.
     pub send_log: Rc<dyn Fn(LogRequest)>,
+    pub log_work: LogWorkLink,
     pub open_page: OpenPage,
     pub load_columns: LoadColumns,
     pub save_columns: SaveColumns,
@@ -288,6 +321,7 @@ impl Link {
             new_registry: Some(Rc::new(registry_link)),
             log_updates,
             send_log: Rc::new(move |request| logs.send(request)),
+            log_work: LogWorkLink::to_windows(),
             open_page: Arc::new(browser::open),
             load_columns: Arc::new(move || crate::event_logs::columns::read_file(&columns_folder)),
             save_columns: Arc::new(move |text| crate::event_logs::columns::write_file(&save_folder, &text)),

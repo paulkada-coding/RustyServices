@@ -108,6 +108,7 @@ impl ExtrasHarness {
         let rem_cmds = Rc::new(RefCell::new(Vec::new()));
         let link = Link {
             log_updates: async_channel::unbounded().1,
+            log_work: crate::link::LogWorkLink::none(),
             send_log: std::rc::Rc::new(|_| {}),
             open_page: std::sync::Arc::new(|_| Ok(())),
             load_columns: std::sync::Arc::new(|| None),
@@ -530,6 +531,7 @@ fn second_window_starts_at_key_handles_f5_does_not_persist_and_closes_with_main(
         let (_, long_rx) = async_channel::unbounded();
         let link = Link {
             log_updates: async_channel::unbounded().1,
+            log_work: crate::link::LogWorkLink::none(),
             send_log: std::rc::Rc::new(|_| {}),
             open_page: std::sync::Arc::new(|_| Ok(())),
             load_columns: std::sync::Arc::new(|| None),

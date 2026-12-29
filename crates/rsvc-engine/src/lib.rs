@@ -15,6 +15,7 @@
 mod changes;
 pub mod history;
 pub mod logs;
+pub mod logs_work;
 mod plan;
 mod records;
 pub mod registry;
@@ -26,6 +27,7 @@ mod tests;
 pub mod updates;
 
 pub use logs::{Finding, LogReader, LogRequest, LogUpdate, Reading};
+pub use logs_work::{LogAnswer, LogJob, LogWorker};
 pub use router::Router;
 
 use plan::{

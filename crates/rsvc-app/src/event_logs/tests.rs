@@ -85,6 +85,7 @@ fn open_with_columns(
         snapshots,
         send,
         log_updates,
+        log_work: crate::link::LogWorkLink::none(),
         send_log,
         open_page,
         load_columns,

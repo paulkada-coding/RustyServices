@@ -352,6 +352,43 @@ The texts of the console also name "Delete Selected Events", "Clear Events In Th
 Only two things are different: a copy is made before clearing even if the user does not ask for it, and the changes to a log written by a policy of a company are only shown,
 because Windows would put them back.
 
+### The files of the Event Viewer
+
+Read on 2026-12-29 from the files of one PC and from the code of `MIGUIControls.dll`, without changing anything. Still to be tried with the console: what is marked with (?).
+
+| What | Where |
+|---|---|
+| For one user | `%LOCALAPPDATA%\Microsoft\Event Viewer` |
+| For every user; only administrators can write | `%ProgramData%\Microsoft\Event Viewer` |
+| Views | `Views\View_<n>.xml`; a folder of the tree is a folder on the disk. `n` is the first free number, from 0 |
+| Saved logs | `ExternalLogs\Log_<n>.xml`, in folders in the same way |
+| Others, not to be touched | `Settings.Xml`, `RecentViews.xml`, and `Views\ApplicationViewsRootNode`, the views of the programs, only to read |
+
+The console reads them when it opens its tree, so it sees a file added by others only after it is opened again (?). A view, UTF-8, without XML declaration, on one line:
+
+```xml
+<ViewerConfig><QueryConfig>
+  <QueryParams><Simple><BySource>False</BySource><Channel>System,Application</Channel><Level>1,2,3</Level><RelativeTimeInfo>0</RelativeTimeInfo></Simple></QueryParams>
+  <QueryNode><Name>My view</Name><Description>…</Description>
+    <SuppressQueryExecutionErrors>1</SuppressQueryExecutionErrors>
+    <QueryList><Query Id="0" Path="System"><Select Path="System">*[System[(Level=1 or Level=2 or Level=3)]]</Select></Query></QueryList>
+  </QueryNode></QueryConfig>
+  <ResultsConfig><Columns><Column Name="Level" Type="System.String" Path="Event/System/Level" Visible="">217</Column></Columns></ResultsConfig>
+</ViewerConfig>
+```
+
+- `<Simple>` only fills the fields of the console: `BySource`, `Channel`, `Source`, `Level` ("information" is `4,0`), `Task`, `EventId`, `KeyWords`, `User`, `Computer`, `RelativeTimeInfo` (the
+  position in its list: 0 any time, then hour, 12 hours, 24 hours, 7 days, 30 days, and the chosen dates (?)), `FromDate` and `ToDate` (ticks of .NET, as a number). What is asked to Windows is always the `<QueryList>`.
+- A question written by hand has `<QueryParams><UserQuery/></QueryParams>`. `Name` and `Description` can have the attributes `LanguageNeutralValue` and `ResourceId` (`dll,-number`, a text in
+  the language of the PC). `Query` can be without `Id` and `Path`. `ResultsConfig`, `SortConfig` and `GroupConfig` are optional.
+- An exported view is the same file, without `ResultsConfig`. The console also imports a bare `<QueryList>`.
+- A saved log: `<ViewerConfig><ExternalLog><Name>…</Name><Description>…</Description><FilePath>C:\…\x.evtx</FilePath></ExternalLog></ViewerConfig>`; whether `ExternalLog` is directly inside the root is to be tried (?).
+
+Saving: `.evtx` is written by Windows; XML is UTF-8, the events one after the other inside `<Events>`; text is UTF-8 with a line of titles, the shown columns and tabs; CSV is the same with the
+separator of the language. The sentences for another PC are in `LocaleMetaData\<name>_<language>.MTA`, next to the file.
+
+One question to 89 administrative logs answers in 0.2 s, and to 399 logs in 0.6 s. Windows puts their events in order of time by itself: of 16,638, 49 were out of place, by 14 s at most.
+
 ## Changes
 
 Only designed: no code before the first part is in `main`.

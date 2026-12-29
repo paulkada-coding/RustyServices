@@ -184,6 +184,7 @@ impl MainWindow {
             send,
             log_updates,
             send_log,
+            log_work,
             open_page,
             load_columns,
             save_columns,
@@ -199,7 +200,8 @@ impl MainWindow {
             is_new,
         } = link;
         let event_logs = cx.new(|cx| {
-            EventLogs::new(log_updates, send_log, open_page, load_columns, save_columns, window, cx)
+            let reading = (log_updates, send_log);
+            EventLogs::new(reading, log_work, open_page, load_columns, save_columns, window, cx)
         });
         let mut list = EntryList::new(send.clone());
         let view = cx.weak_entity();
@@ -1617,6 +1619,7 @@ mod tests {
             new_registry: None,
             log_updates,
             send_log: Rc::new(|_| {}),
+            log_work: crate::link::LogWorkLink::none(),
             open_page: Arc::new(|_| Ok(())),
             load_columns: Arc::new(|| None),
             save_columns: Arc::new(|_| {}),

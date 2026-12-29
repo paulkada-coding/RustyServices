@@ -1,7 +1,11 @@
 //! Reads from the logs of Windows what went wrong with one service or one task. It only reads. What the events mean is decided by
 //! `rsvc_core::events`; why these logs and these events, in `docs/events.md`.
 
+pub mod library;
 pub mod logs;
+mod save;
+mod summary;
+pub mod work;
 mod xml;
 
 pub use xml::validate_query_xml;

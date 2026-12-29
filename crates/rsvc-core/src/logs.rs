@@ -26,9 +26,48 @@ pub const TASK_HISTORY: &str = "Microsoft-Windows-TaskScheduler/Operational";
 pub const WINDOWS_FOLDER: &str = "Windows logs";
 pub const APPS_FOLDER: &str = "Applications and services";
 
-/// The full channel name as Windows knows it, such as `System` or `Microsoft-Windows-TaskScheduler/Operational`.
+/// How Windows itself names a file where a log is expected.
+const FILE_PREFIX: &str = "file://";
+const VIEW_PREFIX: &str = "view:";
+
+/// Something with events that can be opened: a log, with its full name as Windows knows it, such as `System` or
+/// `Microsoft-Windows-TaskScheduler/Operational`; or a file, or a view ([`Self::place`]). No log can be called like the
+/// last two: Windows does not accept `:` in a name.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LogName(pub Arc<str>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place<'a> {
+    Log(&'a str),
+    /// A saved log, with its full path.
+    File(&'a str),
+    /// Events of several logs, with the identifier of the view. What it asks is always in the [`Query`] it is opened with.
+    View(&'a str),
+}
+
+impl LogName {
+    pub fn file(path: &str) -> Self {
+        Self(format!("{FILE_PREFIX}{path}").into())
+    }
+
+    pub fn view(id: &str) -> Self {
+        Self(format!("{VIEW_PREFIX}{id}").into())
+    }
+
+    pub fn place(&self) -> Place<'_> {
+        if let Some(path) = strip_prefix_ci(&self.0, FILE_PREFIX) {
+            Place::File(path)
+        } else if let Some(id) = self.0.strip_prefix(VIEW_PREFIX) {
+            Place::View(id)
+        } else {
+            Place::Log(&self.0)
+        }
+    }
+
+    pub fn is_log(&self) -> bool {
+        matches!(self.place(), Place::Log(_))
+    }
+}
 
 impl fmt::Display for LogName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -149,6 +188,9 @@ pub struct MoreFields {
 /// One event in the list, without its sentence.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EventLine {
+    /// Names the event among those of the open place, and is the same when it is opened again with the same query. In a log
+    /// it is the number that Windows gave to it. In a view and in a file more events can have that number, so this one is
+    /// made to be different: the real one is in [`crate::log_event::FullEvent`].
     pub number: u64,
     pub time: LocalTime,
     pub second: u8,
@@ -342,6 +384,10 @@ pub trait LogSource {
     ) -> Result<(), SourceError> {
         self.open_more(log, kind, more)
     }
+    /// The logs of the open view that Windows refused, so their events are missing, and why.
+    fn refused(&mut self) -> Vec<(LogName, Problem)> {
+        Vec::new()
+    }
     /// The next lines of the open log. Fewer than `count`: it is the end.
     fn next(&mut self, count: usize) -> Result<Block, SourceError>;
     /// In the order asked. Never fails as a whole for one event.
@@ -404,6 +450,15 @@ mod tests {
                 collect_folder_ids(children, out);
             }
         }
+    }
+
+    #[test]
+    fn a_name_says_what_it_opens() {
+        assert_eq!(LogName("System".into()).place(), Place::Log("System"));
+        assert_eq!(LogName::file(r"C:\a b.evtx").place(), Place::File(r"C:\a b.evtx"));
+        assert_eq!(LogName("FILE://C:/x".into()).place(), Place::File("C:/x"));
+        assert_eq!(LogName::view("problems").place(), Place::View("problems"));
+        assert!(LogName("Viewer".into()).is_log());
     }
 
     #[test]

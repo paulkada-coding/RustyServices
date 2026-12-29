@@ -178,6 +178,8 @@ pub const FROM_THE_TOP: &str = "Reached the end, went on from the top.";
 pub const FROM_THE_BOTTOM: &str = "Reached the top, went on from the end.";
 
 pub const PROPERTIES: &str = "Properties";
+pub const SUMMARY: &str = "Summary";
+pub const SAVE_EVENTS: &str = "Save events";
 pub const PROPERTIES_HINT: &str = "Properties of this log (Alt+Enter)";
 pub const PROPERTIES_ONLY_READ: &str =
     "Here they are only shown. Windows Event Viewer can change them, with administrator rights.";

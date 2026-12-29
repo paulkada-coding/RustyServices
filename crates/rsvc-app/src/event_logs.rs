@@ -9,6 +9,8 @@ mod filter_bar;
 mod find;
 mod log_properties;
 mod news;
+mod save;
+mod summary;
 mod table;
 mod tree;
 pub mod words;
@@ -24,7 +26,7 @@ mod tests;
 
 use crate::{
     icons,
-    link::{LoadColumns, OpenPage, SaveColumns},
+    link::{LoadColumns, LogWorkLink, OpenPage, SaveColumns},
     look,
 };
 use async_channel::Receiver;
@@ -47,6 +49,7 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use rsvc_core::{
     event_filter::{FilterLevel, Query, SourceDetails},
     event_find::Way,
+    event_library::Library,
     event_view::{self, Arranged, EventColumn, EventSort},
     log_event::EventRead,
     logs::{self, EventLine, Log, LogInfo, LogKind, LogName, Node, WINDOWS_FOLDER},
@@ -54,7 +57,7 @@ use rsvc_core::{
     source::{Problem, SourceError},
     time::LocalTime,
 };
-use rsvc_engine::{LogRequest, LogUpdate, Reading};
+use rsvc_engine::{LogAnswer, LogJob, LogRequest, LogUpdate, Reading};
 use rsvc_platform::browser::Page;
 use std::{
     collections::{HashMap, HashSet},
@@ -207,14 +210,24 @@ pub struct EventLogs {
     publisher_details: HashMap<Arc<str>, Loadable<Arc<SourceDetails>>>,
     wanted_source: Option<Arc<str>>,
     filter_dialog: Option<WeakEntity<filter::FilterDialog>>,
+    /// The long or occasional work: views, saved logs, saving, summary.
+    ask: Rc<dyn Fn(LogJob)>,
+    library: Loadable<Library>,
+    /// The logs of the open view that Windows refused.
+    refused: Vec<(LogName, Problem)>,
+    summary: Entity<summary::SummaryPage>,
+    /// The page "Summary" is in place of the events.
+    is_summary: bool,
+    saver: Entity<save::Saver>,
     _receiver: Task<()>,
-    _subscriptions: [Subscription; 5],
+    _answers: Task<()>,
+    _subscriptions: [Subscription; 6],
 }
 
 impl EventLogs {
     pub fn new(
-        updates: Receiver<LogUpdate>,
-        send: Rc<dyn Fn(LogRequest)>,
+        (updates, send): (Receiver<LogUpdate>, Rc<dyn Fn(LogRequest)>),
+        work: LogWorkLink,
         open_page: OpenPage,
         load_columns: LoadColumns,
         save_columns: SaveColumns,
@@ -236,7 +249,13 @@ impl EventLogs {
         });
         let selection_events = table.read(cx).selection_events().clone();
 
+        let LogWorkLink { answers, ask } = work;
+        let summary = cx.new(|cx| summary::SummaryPage::new(ask.clone(), window, cx));
+        let saver = cx.new(|cx| save::Saver::new(ask.clone(), cx));
         let subscriptions = [
+            cx.subscribe_in(&summary, window, |this, _, event, window, cx| {
+                this.on_summary(event, window, cx)
+            }),
             cx.subscribe(&filter, |this, _, event, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.rebuild_tree(cx);
@@ -275,6 +294,14 @@ impl EventLogs {
         let receiver = cx.spawn(async move |this, cx| {
             while let Ok(update) = updates.recv().await {
                 if this.update(cx, |this, cx| this.apply(update, cx)).is_err() {
+                    break;
+                }
+            }
+        });
+
+        let answers = cx.spawn(async move |this, cx| {
+            while let Ok(answer) = answers.recv().await {
+                if this.update(cx, |this, cx| this.on_answer(answer, cx)).is_err() {
                     break;
                 }
             }
@@ -362,7 +389,14 @@ impl EventLogs {
             publisher_details: HashMap::new(),
             wanted_source: None,
             filter_dialog: None,
+            ask,
+            library: Loadable::Pending,
+            refused: Vec::new(),
+            summary,
+            is_summary: false,
+            saver,
             _receiver: receiver,
+            _answers: answers,
             _subscriptions: subscriptions,
         }
     }
@@ -374,6 +408,7 @@ impl EventLogs {
             self.listing = true;
             self.list_error = None;
             (self.send)(LogRequest::List);
+            (self.ask)(LogJob::Library);
             cx.notify();
         }
     }
@@ -384,7 +419,10 @@ impl EventLogs {
         self.listing = true;
         self.list_error = None;
         (self.send)(LogRequest::List);
-        if let Some(log) = self.open_log.clone() {
+        (self.ask)(LogJob::Library);
+        if self.is_summary {
+            self.summary.update(cx, |page, cx| page.refresh(cx));
+        } else if let Some(log) = self.open_log.clone() {
             self.open(log, true, cx);
         }
         cx.notify();
@@ -1188,6 +1226,8 @@ impl EventLogs {
     }
 
     fn open(&mut self, log: LogName, keep_selection: bool, cx: &mut Context<Self>) {
+        self.is_summary = false;
+        self.refused.clear();
         self.opened += 1;
         let opened = self.opened;
         let kind =
@@ -1234,6 +1274,66 @@ impl EventLogs {
             self.schedule_event_read(lead.number, cx);
         }
         cx.notify();
+    }
+
+    pub(crate) fn show_summary(&mut self, cx: &mut Context<Self>) {
+        self.is_summary = true;
+        self.summary.update(cx, |page, cx| page.on_show(cx));
+        cx.notify();
+    }
+
+    fn on_summary(&mut self, event: &summary::SummaryEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            summary::SummaryEvent::Open(log) => self.open(log.clone(), false, cx),
+            summary::SummaryEvent::OpenKind { log, filter } => {
+                let draft = filter::FilterDraft {
+                    levels: filter.levels.clone(),
+                    sources: filter.sources.clone(),
+                    event_ids: filter.event_ids.format(),
+                    ..Default::default()
+                };
+                let query = Query::Fields((**filter).clone());
+                self.apply_filter(log.clone(), draft, Some(query), window, cx);
+                self.open(log.clone(), false, cx);
+            }
+        }
+        self.rebuild_tree(cx);
+        self.focus_table(window, cx);
+    }
+
+    fn on_answer(&mut self, answer: LogAnswer, cx: &mut Context<Self>) {
+        match answer {
+            LogAnswer::Library(result) => {
+                self.library = Loadable::from(result);
+                let seen = self.library.ready().map(|library| library.seen.clone()).unwrap_or_default();
+                self.summary.update(cx, |page, cx| page.set_seen(&seen, cx));
+                self.rebuild_tree(cx);
+            }
+            LogAnswer::Changed { .. } | LogAnswer::ViewRead { .. } | LogAnswer::ViewWritten { .. } => {}
+            LogAnswer::Saving { .. } | LogAnswer::SaveDone { .. } => {
+                self.saver.update(cx, |saver, cx| saver.apply(answer, cx));
+            }
+            LogAnswer::Summing { .. } | LogAnswer::SummaryDone { .. } | LogAnswer::Sizes { .. } => {
+                self.summary.update(cx, |page, cx| page.apply(answer, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    fn save_events(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(log) = self.open_log.clone() else { return };
+        let table = self.table.read(cx);
+        let chosen = table.selected_rows(cx).into_iter();
+        let chosen = chosen.filter_map(|ix| table.delegate().event_at(ix).map(|line| line.number)).collect();
+        let what = save::ToSave {
+            name: log.0.to_string(),
+            kind: self.open_kind,
+            query: self.filters.get(&log).filter(|f| f.refused.is_none()).map(|f| f.query.clone()),
+            chosen,
+            columns: table.delegate().columns().iter().map(|spec| spec.column).collect(),
+            log,
+        };
+        self.saver.update(cx, |saver, cx| saver.open(what, window, cx));
     }
 
     fn reconcile_lead_after_load(&mut self, cx: &mut Context<Self>) {
@@ -1320,6 +1420,7 @@ impl EventLogs {
                     self.rebuild_tree(cx);
                 }
                 self.forget_revealed();
+                self.summary.update(cx, |page, cx| page.set_logs(&self.logs, cx));
                 cx.notify();
             }
             LogUpdate::Lines { opened, lines, unreadable, state } => {
@@ -1418,6 +1519,12 @@ impl EventLogs {
                     cx.notify();
                 }
             }
+            LogUpdate::Refused { opened, logs } => {
+                if opened == self.opened {
+                    self.refused = logs;
+                    cx.notify();
+                }
+            }
             LogUpdate::Properties { log, properties } => self.on_properties(log, properties, cx),
             LogUpdate::Publishers(result) => {
                 self.publishers = Loadable::from(result.map(Arc::<[Arc<str>]>::from));
@@ -1441,6 +1548,7 @@ impl EventLogs {
     }
 
     fn rebuild_tree(&mut self, cx: &mut Context<Self>) {
+        self.summary.update(cx, |page, cx| page.set_logs(&self.logs, cx));
         let query = self.filter.read(cx).value().to_string();
         let all = logs::tree(&self.logs, self.show_direct);
         self.offered = count_logs(&all);
@@ -1489,6 +1597,12 @@ impl EventLogs {
 
     /// Left side of the window status bar while this tab is shown.
     pub fn status(&self, cx: &App) -> Vec<(String, bool)> {
+        let mut parts = if self.is_summary { self.summary.read(cx).status() } else { self.events_status(cx) };
+        parts.extend(self.saver.read(cx).status());
+        parts
+    }
+
+    fn events_status(&self, cx: &App) -> Vec<(String, bool)> {
         let Some(open) = &self.open_log else {
             if let Some(problem) = &self.list_error {
                 return vec![(words::list_failed(problem), true)];
@@ -1536,6 +1650,9 @@ impl EventLogs {
             Reading::UserPaused => parts.push((words::PAUSED.into(), false)),
             Reading::Failed(error) => parts.push((words::status_failed(&error.clone().into()), true)),
             Reading::Paused | Reading::Ended => {}
+        }
+        for (log, problem) in &self.refused {
+            parts.push((format!("{log}: {problem}"), true));
         }
         if let Some(problem) = &self.not_watched {
             parts.push((words::not_watched(problem), false));
@@ -1601,6 +1718,15 @@ impl EventLogs {
                                 .cleanable(true)
                                 .prefix(Icon::new(IconName::Search).small().text_color(muted)),
                         ),
+                    )
+                    .child(
+                        Button::new("event-summary-open")
+                            .debug_selector(|| "event-summary-open".into())
+                            .outline()
+                            .icon(icons::SUMMARY)
+                            .accessibility_label(words::SUMMARY)
+                            .tooltip(words::SUMMARY)
+                            .on_click(cx.listener(|this, _, _, cx| this.show_summary(cx))),
                     )
                     .child(options)
                     .child(toggle),
@@ -1787,6 +1913,16 @@ impl EventLogs {
                 .on_click(cx.listener(|this, _, window, cx| this.open_filter_dialog(window, cx)))
         });
 
+        let save_button = self.open_log.as_ref().map(|_| {
+            Button::new("events-save")
+                .debug_selector(|| "events-save".into())
+                .outline()
+                .icon(icons::SAVE)
+                .accessibility_label(words::SAVE_EVENTS)
+                .tooltip(words::SAVE_EVENTS)
+                .on_click(cx.listener(|this, _, window, cx| this.save_events(window, cx)))
+        });
+
         let pause_resume = self.open_log.as_ref().and_then(|_| match self.reading {
             Reading::Going => Some(
                 Button::new("pause-reading")
@@ -1826,6 +1962,7 @@ impl EventLogs {
             .child(columns_button)
             .child(group_button)
             .children(self.render_properties_button(cx))
+            .children(save_button)
             .child(match self.render_find(cx) {
                 Some(find) => find,
                 None => div().flex_1(),
@@ -2018,18 +2155,19 @@ impl Render for EventLogs {
                                 .visible(!self.tree_hidden)
                                 .child(self.render_tree_pane(cx)),
                         )
-                        .child(
-                            resizable_panel().child(
-                                v_flex()
-                                    .size_full()
-                                    .min_w_0()
-                                    .child(self.render_list_bar(cx))
-                                    .children(self.render_filter_strip(cx))
-                                    .children(self.render_news(cx))
-                                    .child(self.render_banners(cx))
-                                    .child(div().flex_1().min_h_0().w_full().child(main)),
-                            ),
-                        ),
+                        .child(resizable_panel().child(if self.is_summary {
+                            self.summary.clone().into_any_element()
+                        } else {
+                            v_flex()
+                                .size_full()
+                                .min_w_0()
+                                .child(self.render_list_bar(cx))
+                                .children(self.render_filter_strip(cx))
+                                .children(self.render_news(cx))
+                                .child(self.render_banners(cx))
+                                .child(div().flex_1().min_h_0().w_full().child(main))
+                                .into_any_element()
+                        })),
                 ),
             )
     }

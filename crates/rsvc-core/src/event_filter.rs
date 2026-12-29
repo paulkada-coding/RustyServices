@@ -500,6 +500,8 @@ pub fn normalize_sid(text: &str) -> Option<String> {
 /// Structured filter built from the fields of the Filter tab.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Filter {
+    /// For a view: the logs where to look, in place of the open one.
+    pub logs: Vec<LogName>,
     /// Only the events about this service or task.
     pub about: Option<About>,
     pub logged: Logged,
@@ -533,7 +535,8 @@ impl Query {
 
 impl Filter {
     pub fn is_empty(&self) -> bool {
-        self.about.is_none()
+        self.logs.is_empty()
+            && self.about.is_none()
             && self.logged.is_any()
             && self.levels.is_empty()
             && self.sources.is_empty()
@@ -653,7 +656,6 @@ impl Filter {
             conditions.push(format!("({})", parts.join(" or ")));
         }
 
-        let path = escape_xml_attr(&log.0);
         let system = (!conditions.is_empty()).then(|| format!("System[{}]", conditions.join(" and ")));
         let about = self.about.as_ref().map(About::condition).transpose()?;
         let parts: Vec<String> = system.into_iter().chain(about).collect();
@@ -663,12 +665,19 @@ impl Filter {
             format!("*[{}]", escape_xml_text(&parts.join(" and ")))
         };
 
-        let mut xml =
-            format!("<QueryList><Query Id=\"0\" Path=\"{path}\"><Select Path=\"{path}\">{select}</Select>");
+        let logs = if self.logs.is_empty() { std::slice::from_ref(log) } else { &self.logs[..] };
+        let paths: Vec<String> = logs.iter().map(|log| escape_xml_attr(&log.0)).collect();
+        // One question for all of them, as the Event Viewer writes it.
+        let mut xml = format!("<QueryList><Query Id=\"0\" Path=\"{}\">", paths[0]);
+        for path in &paths {
+            let _ = write!(xml, "<Select Path=\"{path}\">{select}</Select>");
+        }
         if !self.event_ids.exclude.is_empty() {
             let parts: Vec<String> = self.event_ids.exclude.iter().map(|r| r.format_xpath()).collect();
             let suppress = escape_xml_text(&format!("*[System[({})]]", parts.join(" or ")));
-            let _ = write!(xml, "<Suppress Path=\"{path}\">{suppress}</Suppress>");
+            for path in &paths {
+                let _ = write!(xml, "<Suppress Path=\"{path}\">{suppress}</Suppress>");
+            }
         }
         xml.push_str("</Query></QueryList>");
         Ok(xml)
@@ -1002,6 +1011,7 @@ mod tests {
 
         // All fields together
         let all = Filter {
+            logs: Vec::new(),
             about: None,
             logged: Logged::Last24Hours,
             levels: vec![FilterLevel::Critical, FilterLevel::Verbose],
@@ -1024,6 +1034,24 @@ mod tests {
                 "</Suppress></Query></QueryList>",
             )
         );
+    }
+
+    #[test]
+    fn a_view_asks_the_same_to_each_of_its_logs() {
+        let f = Filter {
+            logs: vec![log("A"), log("B")],
+            event_ids: EventIds::parse("-76").unwrap(),
+            ..Default::default()
+        };
+        assert_eq!(
+            f.to_xml(&LogName::view("x")),
+            concat!(
+                "<QueryList><Query Id=\"0\" Path=\"A\"><Select Path=\"A\">*</Select><Select Path=\"B\">*</Select>",
+                "<Suppress Path=\"A\">*[System[(EventID=76)]]</Suppress>",
+                "<Suppress Path=\"B\">*[System[(EventID=76)]]</Suppress></Query></QueryList>",
+            )
+        );
+        assert!(!Filter { logs: vec![log("A")], ..Default::default() }.is_empty());
     }
 
     #[test]

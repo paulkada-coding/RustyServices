@@ -58,6 +58,7 @@ fn open(is_new: bool, cx: &mut TestAppContext) -> (Test, &mut VisualTestContext)
         registry_remembered: None,
         new_registry: None,
         log_updates: async_channel::unbounded().1,
+        log_work: crate::link::LogWorkLink::none(),
         send_log: Rc::new(|_| {}),
         open_page: Arc::new(|_| Ok(())),
         load_columns: Arc::new(|| None),

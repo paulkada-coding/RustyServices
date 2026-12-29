@@ -105,6 +105,11 @@ pub enum LogUpdate {
         opened: u64,
         problem: Problem,
     },
+    /// The logs of the open view that Windows refused: their events are missing. Before the first lines.
+    Refused {
+        opened: u64,
+        logs: Vec<(LogName, Problem)>,
+    },
     Properties {
         log: LogName,
         properties: Result<LogProperties, SourceError>,
@@ -540,7 +545,8 @@ impl Schedule {
                         news,
                         _watching: watching,
                     });
-                    None
+                    let logs = source.refused();
+                    (!logs.is_empty()).then_some(LogUpdate::Refused { opened, logs })
                 }
                 Err(error) => {
                     self.open = None;

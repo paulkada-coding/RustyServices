@@ -100,6 +100,8 @@ enum XmlConfirm {
 /// Editable values of the Filter dialog, kept per log so "Edit" restores every field as it was left.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FilterDraft {
+    /// For a view: the logs where to look, in place of the open one.
+    pub logs: Vec<LogName>,
     pub about: Option<About>,
     pub logged_kind: LoggedKind,
     pub has_from: bool,
@@ -122,6 +124,7 @@ pub struct FilterDraft {
 impl Default for FilterDraft {
     fn default() -> Self {
         Self {
+            logs: Vec::new(),
             about: None,
             logged_kind: LoggedKind::Any,
             has_from: false,
@@ -272,6 +275,7 @@ impl FilterDraft {
 
         let tasks = if self.sources.len() == 1 { self.tasks.clone() } else { Vec::new() };
         let filter = Filter {
+            logs: self.logs.clone(),
             about: self.about.clone(),
             logged,
             levels: self.levels.clone(),
@@ -313,6 +317,7 @@ impl FilterDraft {
         let computers = event_filter::parse_text_list(&self.computers).unwrap_or_default();
         let tasks = if sources.len() == 1 { self.tasks.clone() } else { Vec::new() };
         Filter {
+            logs: self.logs.clone(),
             about: self.about.clone(),
             logged,
             levels: self.levels.clone(),

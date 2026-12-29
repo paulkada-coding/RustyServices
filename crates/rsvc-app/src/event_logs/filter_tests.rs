@@ -56,6 +56,7 @@ fn setup(cx: &mut TestAppContext) -> (Harness, &mut VisualTestContext) {
         snapshots,
         send,
         log_updates,
+        log_work: crate::link::LogWorkLink::none(),
         send_log,
         open_page: Arc::new(|_| Ok(())),
         load_columns: Arc::new(|| None),
