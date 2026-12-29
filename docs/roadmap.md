@@ -87,7 +87,7 @@ the next sign-in, and starts again after the undo.
 
 What Windows recorded about a service or a task, in its details: when, how many times and in words, instead of a code to look up in the
 Event Viewer. And, in a tab, everything that the Event Viewer does, as asked by the user. In seven [parts](events.md#parts): the first, in the details, is done and
-passes its tests in a virtual machine; the second, the tab, is written, and in a virtual machine only opened and read: it waits for its own tests; the others are designed. M7 comes after the fifth part, and the last two after M7 ([decision 123](decisions.md)).
+passes its tests in a virtual machine; the second, the tab, and the third, with views, summary, saved logs and saving, are written: their tests in a virtual machine are written too and have not run yet; the others are designed. M7 comes after the fifth part, and the last two after M7 ([decision 123](decisions.md)).
 
 - For services, what the service manager writes in the `System` log: did not start, stopped by itself, wrong account.
 - For tasks, the history of the Task Scheduler. Windows can keep it turned off: then the details say so, do not say "no errors", and offer
@@ -136,7 +136,7 @@ table and its undo work, also after a restart.
 ## M9: The registry
 
 What `regedit` does, in a tab, asked by the user on 2026-12-27 ([decision 180](decisions.md)). The [design](registry.md) and part 1, the tab that
-reads, are done; part 2 is written, with three small [known defects](releases/0.2.0.md) and the print still to be tried with a printer. In seven [parts](registry.md#parts): the first two only read, and come before the rest of the other milestones ([decision 185](decisions.md)).
+reads, are done; part 2 is written, and the three defects known in [0.2.0](releases/0.2.0.md) are corrected; the print is still to be tried with a printer. In seven [parts](registry.md#parts): the first two only read, and come before the rest of the other milestones ([decision 185](decisions.md)).
 
 - Nothing is read before the tab is opened, and the keys inside a key only when it is opened: here there are 400,000, and one has 26,750.
 - A key that Windows refuses is shown as such, never as empty.

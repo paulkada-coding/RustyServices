@@ -184,6 +184,13 @@ says so.
 | 229 | 2026-12-29 | Name: RustyWinAdmin. It replaces 17, and the folder of 128. The crates and the programs stay `rsvc-...`, and so do the `AppId` and the key of the updates | Chosen by the user: the app is becoming what Computer Management is in Windows, not only services. RustyAdmin was too close to RustAdmin, RustyPanel was taken. Nothing called RustyWinAdmin was found on GitHub, winget and the web; the trademarks were not checked officially |
 | 230 | 2026-12-29 | The installer removes the programs with the old name, the app moves the files of the user. The versions up to 0.2.0 do not update themselves to the new name | The old uninstaller would also remove the new entry. Few people have those versions, and accepting two names would make the check of the updates weaker |
 | 231 | 2026-12-29 | The logo is a window from which three tools hang, as in a tree, amber on slate. It replaces 42. The colours of the app do not change | Chosen by the user among three proposals drawn with Gemini. Gear and clock were for services and tasks only |
+| 232 | 2026-12-29 | Views and saved logs are the files of the Event Viewer, in its folder of the user. Those for every user are only read | Approved by the user: the same list in both programs, with nothing to import. Copies of our own would go out of step |
+| 233 | 2026-12-29 | What the app does not understand in those files stays there when it changes them. A file it does not recognise is never deleted | They belong to another program, and can hold more than the app knows |
+| 234 | 2026-12-29 | A saved log is opened where it is; removing it from the tree does not delete it | As in the Event Viewer. Copying would take space and hide where the file is |
+| 235 | 2026-12-29 | A view whose question names a file on the network is refused | Opening it would send the name of the user, and a proof of the password, to who wrote the view. A file with a whole path on this PC is accepted |
+| 236 | 2026-12-29 | The summary counts the events of every level in the administrative logs that are on, once and when asked, never on a timer | It reads many logs. Counting again by itself would cost without anybody looking |
+| 237 | 2026-12-29 | A file is saved in a folder next to its place, and put there only when whole. What is missing (events, refused logs, sentences) is told | A stopped saving must not spoil the file that was there, and an incomplete copy must not look complete |
+| 238 | 2026-12-29 | The CSV uses the comma, in every language | So does the Event Viewer: it is a text of its library, a comma in English and in Italian too |
 
 ## Open questions
 

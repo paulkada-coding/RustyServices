@@ -5,7 +5,7 @@ only when it passes here.
 
 **Status:** everything on this page passes, apart from what is [left out](#left-out): the automatic tests on Windows Server 2025, on
 Windows 11 for ARM, where the programs run emulated, and on Windows 11 for ordinary (x64) PCs; the tests by hand, done
-[without hands](#without-hands), on the last one. The tests of the tab "Event logs" [against Windows](events.md#tests) are not on this page: they are still to be written.
+[without hands](#without-hands), on the last one. The tests of the tab "Event logs" [against Windows](events.md#tests) are written (`logs.ps1`, and 47 and 48), and have not run yet.
 
 Before a change reaches `main` it has to pass "Real changes" on GitHub and all the tests on Windows 11 in
 [Hyper-V](#on-another-pc-with-hyper-v), and "Installer" too if it touches the installation or the updates ([decision](decisions.md) 167). The workflow
@@ -97,6 +97,8 @@ and tests refuse to run if the firmware does not say that this is a virtual mach
 | Startup apps | In every place, from each form that Windows could have written: off, on and undo, with the same bytes as Windows, and without touching the others. What is not known and what a policy decides is not changed. Those of the user without the helper, those of everyone through it. A user without administrator rights changes only their own |
 | Requests that the app would not make, about startup apps | A place of the user, a packaged app, a missing entry, another key, another command or starting point, two together |
 | What Windows recorded | Services that end with an error, with one of their own, crash, never answer, have no file, need one that does not start, have a wrong password or an account without the right, or are started again by Windows; one ended while a program with the same name crashes elsewhere, or just before and just after the crash of a service with the same program. Tasks with a small and a large code, no file, over their limit, already running, stopped, and one that ends well. The app says what Windows wrote, at the same time, and the same to a user without administrator rights. With the history of the tasks off, turned off afterwards, not readable and cleared, it says so (`events.ps1`) |
+| The tab "Event logs" | On several logs, one just written: the same events, fields and columns as `Get-WinEvent`. Every kind of filter, also about a service and a task with real runs, against the same choice made by Windows. A log of 20 MB read whole, ordered, searched and filtered. Views written by the app given to Windows, and one in the format of the Event Viewer read by the app. Logs saved as `.evtx`, XML, text and CSV compared, and one exported with `wevtutil` opened by the app. Files cut in half, empty or not logs: an error or the readable events, never a crash (`logs.ps1`) |
+| The tab "Event logs" from the window | The window answers while a log of 20 MB is read, ordered and searched; the Event Viewer opens a log and a view saved by the app |
 | Closing the app while a service is stopping | With the helper unlocked. The app closes at once, the helper completes the change and ends, and the next start says that the result is not known |
 
 ## Tests by hand
@@ -152,6 +154,8 @@ services, tasks and startup apps with `run.ps1 -Prepare`; at the end remove them
 | 44 | Open every other tab and the settings, and go back to "Services" | Each has its content, and the app did not close on the way |
 | 45 | In "Services" select "Print Spooler", press "Stop", and close the preview without confirming | The preview says what would happen. The service still runs |
 | 46 | With the app open, change Windows to the dark theme, look at the preview of 45, "Event logs" and "Registry", and change it back | The app changes at once, and everything can be read |
+| 47 | Save part of `System` with the app, and open in it the same part exported with `wevtutil epl` | The same events, with no prompt |
+| 48 | Save a view of `System` and open it | The same events that Windows gives for its question, with no prompt |
 
 ### Without hands
 
@@ -159,7 +163,7 @@ Actions > Windows 11 in a virtual machine > Run workflow does them, and also: op
 consoles from `Win+R` and from the Start menu, and the automatic tests of the commands. The scripts are in `tools/vm/windows`.
 
 They are divided in parts: `services`, `unlocking`, `consoles`, `tasks`, `restart` (the tasks that run by themselves, also with the PC turned
-off), `startup` (the startup apps, also after the PC was turned off), `reading` (42 to 46), `commands` (the automatic tests) and `standard` (a user without administrator rights). The workflow does them on three machines at the same
+off), `startup` (the startup apps, also after the PC was turned off), `reading` (42 to 48), `commands` (the automatic tests) and `standard` (a user without administrator rights). The workflow does them on three machines at the same
 time, each with its Windows. While writing, the box "only" takes the names of the parts to be tried, separated by commas: it is not enough for `main`.
 
 
@@ -177,6 +181,8 @@ tests do, nor the task of 31, which is the same as 14. The end of the 5 minutes 
 An update from one version to the next is in `hand-update.ps1`, at the end of `standard` ([updates](updates.md#tests)).
 
 The tabs that only read, and a preview that is not confirmed (42 to 46), are in `hand-reading.ps1`. The pictures of the [README](../README.md) are made here, on a Windows without anything personal. Whether they look right is for a person, in the pictures.
+
+The saved logs and the views (47 and 48) are in `hand-logs.ps1`, which `hand-reading.ps1` runs: they use the probe, not the window.
 
 The startup apps (33 to 41) are in `hand-startup.ps1`: what is changed before the PC is turned off is looked at after the next sign-in. For 36 it
 only takes two pictures, `startup-in-task-manager` and `startup-in-settings`, that a person has to compare. The entries are made by

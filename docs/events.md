@@ -1,7 +1,7 @@
 # Why it failed
 
 Design of milestone [M6](roadmap.md#m6-why-it-failed). The first part, read-only, is done and passes its [tests in a virtual
-machine](#tests). The second, the [tab](#the-tab), is written and was compared with Windows on one PC: in a virtual machine it is only opened and read, and its [tests](#tests) there are still to be done. All the rest is only designed. When a part is done, what it says moves to the document it belongs to, and
+machine](#tests). The second, the [tab](#the-tab), and the third, views, summary, saved logs and saving, are written. Their [tests](#tests) in a virtual machine are written too, but have not run yet: until now only the second part was compared with Windows, on one PC. All the rest is only designed. When a part is done, what it says moves to the document it belongs to, and
 here only a link remains.
 
 ## Why
@@ -280,13 +280,13 @@ service or a task stays only there. The details keep what they have, plus "Show 
 - **The list of events** has the columns of Windows, to choose, order and group. Under it, the chosen event: the sentence, every field, the values by name, the XML.
 - **Columns, order, groups.** The columns beyond the usual ones are read only if one is shown, or orders or groups the list. While the log is being read the lines stay in their
   order of arrival, and are ordered at the end, or when the user pauses. The columns chosen are [remembered](decisions.md), the order and the groups are not.
-- **Filter**: time, level, source, number (also ranges and exclusions), task, keywords, user, computer; or the question written by hand, as XML. It can be saved as a view.
+- **Filter**: time, level, source, number (also ranges and exclusions), task, keywords, user, computer; or the question written by hand, as XML. It can be [saved as a view](#views-summary-saved-logs).
   - The numbers are written as in Windows: `1, 3, 5-99, -76`. A mistake is told next to its field, and "Apply" stays off.
   - The tasks, and the keywords beyond the usual ones, belong to a source: they are offered when only one is chosen.
   - The XML tab shows the question made from the fields, with the times already in UTC. "Edit by hand" takes it from there, and the fields are no longer used.
   - A user written by name becomes a SID before Windows gets the question. In the XML only the SID works, and the app says so.
   - Each log keeps its filter until the app closes. It is always written above the list, and marked in the tree. If it cannot be used the whole log is shown, with the reason.
-  - In the XML only the open log can be named, until there are the views.
+  - In a log the XML can only name that log. In a view it can name several, and files of this PC with their whole path.
 - **Find** looks for a text in the columns that are shown and in the whole sentences; in the values, for the events without a sentence. `Ctrl+F` opens it, `Enter` or `F3` goes
   to the next, with `Shift` to the previous. Case, accents and spaces do not matter.
   - It starts from the chosen event, follows the order of the list, also in the closed groups, and goes on from the other end, saying so.
@@ -308,6 +308,25 @@ service or a task stays only there. The details keep what they have, plus "Show 
 - A log that needs the permission has the button "Show with administrator rights". The app never asks by itself.
 - "Hide Windows" does not act here: almost everything is of Windows.
 - "Open Event Viewer" goes among the buttons above the events too, as the tool of Windows does in the other tabs.
+
+### Views, summary, saved logs
+
+- **The tree** has "Summary", the views ("Problems of this PC" first, then those of the user in their folders, then those for every user), the logs and the saved logs. The search finds all of them by name.
+- **Views** can be made, changed, copied, deleted, imported, exported and put in folders. They are [the files of the Event Viewer](#the-files-of-the-event-viewer), so both programs show the same ones.
+  Those for every user, and those of the programs, can only be read, copied and exported.
+  - The filter of a view also chooses its logs. A view written as XML, or that asks something that the fields cannot say, is changed only as XML.
+  - A view names the users only by SID.
+  - A filter used on an open view is temporary, until "Save view". On a log, "Save as view" keeps it.
+  - The logs that Windows refuses are named above the events: a view without them is never shown as if it were whole.
+- **"Problems of this PC"** is asked once the kind and the state of every log are known.
+- **Summary** counts the administrative logs that are on, once, when the logs are known. "Refresh" or `F5` counts again, "Stop" stops. A kind opens its log filtered by level, source and number.
+  The logs that are refused are listed with the reason, and without `Security` the failed audits are shown as unknown. The table with the sizes leaves out the analytic and debug logs.
+- **Saved logs**: a file is opened where it is, and kept in the tree. Removing it from there does not delete the file. A line says that it is a file, and from which PC.
+  A file on the network named inside a view is refused, because reading it would send the name of the user there.
+- **Save events** offers all the events, those of the filter in use, or the chosen ones. One saving at a time, with "Stop" above the tab.
+  - The file is written next to its place, and put there only when it is whole: stopped or failed, what was there before stays.
+  - The window says that every program of the user can read the file, and warns for `Security`. If the app adds the extension and that file exists, it asks before replacing it.
+  - The report says how many events could not be read, which logs of a view were refused, and if Windows did not add the sentences for another PC.
 
 **Cost.** Reading an event takes much less than 0.1 ms, its sentence 1-2 ms ([measurements](#measurements)). So the list is read in blocks, and the
 sentences are asked only for the lines on the screen. Ordering or grouping by anything but the time needs the whole log: the app says so and counts, up to
@@ -384,8 +403,8 @@ The console reads them when it opens its tree, so it sees a file added by others
 - An exported view is the same file, without `ResultsConfig`. The console also imports a bare `<QueryList>`.
 - A saved log: `<ViewerConfig><ExternalLog><Name>…</Name><Description>…</Description><FilePath>C:\…\x.evtx</FilePath></ExternalLog></ViewerConfig>`; whether `ExternalLog` is directly inside the root is to be tried (?).
 
-Saving: `.evtx` is written by Windows; XML is UTF-8, the events one after the other inside `<Events>`; text is UTF-8 with a line of titles, the shown columns and tabs; CSV is the same with the
-separator of the language. The sentences for another PC are in `LocaleMetaData\<name>_<language>.MTA`, next to the file.
+Saving: `.evtx` is written by Windows; XML is UTF-8, the events one after the other inside `<Events>`; text is UTF-8 with a line of titles, the shown columns and tabs; CSV is the same with a
+comma (a text of the library that could be translated: it is a comma in English and in Italian). The sentences for another PC are in `LocaleMetaData\<name>_<language>.MTA`, next to the file.
 
 One question to 89 administrative logs answers in 0.2 s, and to 399 logs in 0.6 s. Windows puts their events in order of time by itself: of 16,638, 49 were out of place, by 14 s at most.
 
@@ -485,12 +504,12 @@ The tab "Event logs":
 
 | Crate | What |
 |---|---|
-| `rsvc-core` | `logs.rs`: the trait `LogSource`, the tree, a line. `log_event.rs`: a whole event, and its copy. `event_view.rs`: columns, order, groups. `event_filter.rs`, `event_find.rs`, `event_about.rs`, `log_properties.rs`: what their names say |
-| `rsvc-events` | `logs.rs`: `WindowsLogs`, the source that reads this PC |
-| `rsvc-platform` | `event_lines.rs`: the calls to `wevtapi.dll` for blocks of lines, sentences, whole events, names and properties. `event_watch.rs`: the signal of Windows for the new ones |
-| `rsvc-engine` | `logs.rs`: a thread of its own, which reads one block at a time and first does what the user is looking at |
+| `rsvc-core` | `logs.rs`: the trait `LogSource`, the tree, a line. `log_event.rs`: a whole event, and its copy. `event_view.rs`: columns, order, groups. `event_filter.rs`, `event_find.rs`, `event_about.rs`, `log_properties.rs`: what their names say. `event_library.rs`, `event_summary.rs`, `event_save.rs`: views and saved logs, the counts, the text formats. `event_work.rs`: the trait `LogWork`, for what is long or occasional |
+| `rsvc-events` | `logs.rs`: `WindowsLogs`, the source that reads this PC. `library.rs`: the files of the Event Viewer. `summary.rs`, `save.rs`, `work.rs` |
+| `rsvc-platform` | `event_lines.rs`: the calls to `wevtapi.dll` for blocks of lines, sentences, whole events, names and properties. `event_watch.rs`: the signal of Windows for the new ones. `event_export.rs`: has Windows write an `.evtx` |
+| `rsvc-engine` | `logs.rs`: a thread of its own, which reads one block at a time and first does what the user is looking at. `logs_work.rs`: four lines that do not wait for each other, for the library, saving, the summary and the sizes |
 | `rsvc-app` | `event_logs.rs` and the files in `event_logs/`: the words and the drawing |
-| `tools/probe` | `logs.rs`, for `--logs`: the measurements, and the lists to compare with `Get-WinEvent` |
+| `tools/probe` | `logs.rs`, for `--logs`: the measurements, and the lists to compare with `Get-WinEvent`. `vm_logs.rs`, for `--vm-logs`: what `logs.ps1` asks |
 
 - **No new rule on `unsafe`, and no new library**: `windows` only needs one more part of it (`Win32_System_EventLog`), and the XML is read by `roxmltree`, used already
   for the tasks.
@@ -513,7 +532,7 @@ pub trait EventSource {
 | 0 (done) | Measurements, this design | The user agreed with the [choices](#choices) |
 | 1 (done) | What went wrong, in the details | On invented data every rule of this page has a test; in the virtual machine the app shows the same problems as the Event Viewer |
 | 2 (written) | The tab: every log, one event with everything, filter, find, copy, full history of a task | The same events, in number and content, as `Get-WinEvent`, for every log of the test PCs |
-| 3 | Views, summary, saved logs, saving in the four formats | A view and a log saved here open in the Event Viewer, and the other way round |
+| 3 (written) | Views, summary, saved logs, saving in the four formats | A view and a log saved here open in the Event Viewer, and the other way round |
 | 4 | Turn on and off, size, when it is full, file, clear; reading `Security` | The [tests](#tests) of the changes pass |
 | 5 | Start a task when an event happens | The same |
 | 6 | Subscriptions | The same, with two virtual machines |
@@ -549,7 +568,9 @@ and opened by the other; a log of 20 MB scrolled, ordered and searched while the
 **In the virtual machine**, changes: every line of their table and its undo, compared with `wevtutil gl`; the copy of a cleared log opens in the Event Viewer and has as many events
 as before; no copy possible, nothing cleared; a file moved, with the refusals of the path; `Security` read only after the button; requests that the app would not make, refused.
 
-Written in `tools/vm/events.ps1`, except for: battery (no machine has one), a log that fills while the app is open, false events, Windows in another
+The tests of the tab are in `tools/vm/logs.ps1` and `tools/vm/windows/hand-logs.ps1` ([steps 47 and 48](vm-tests.md#tests-by-hand)). They have not run yet.
+
+Those of the details are in `tools/vm/events.ps1`, except for: battery (no machine has one), a log that fills while the app is open, false events, Windows in another
 language, many events.
 
 Learned from them, on Windows Server 2025 and Windows 11 for ARM:
@@ -568,7 +589,9 @@ Learned from them, on Windows Server 2025 and Windows 11 for ARM:
 | Can a normal user really write in the history of the tasks? | 1 |
 | Events forwarded by another PC may keep the number that they had there: are the numbers in `ForwardedEvents` unique, and does the sentence arrive? This PC has none | 2 |
 | Does Windows read a saved log inside the app or inside its own service? It changes who is at risk from a file made on purpose | 3 |
-| In which format does the console keep its views, and does it see one added by others? | 3 |
+| Does the console see at once a view added by others, and are the details marked with (?) in [its files](#the-files-of-the-event-viewer) right? | 3 |
+| Why does Windows refuse to add the sentences for another PC (error 267 of `EvtArchiveExportedLog`) on the PC where it was written, also with `wevtutil al`? The app saves the events and says it. To be tried as a normal user and as administrator | 3 |
+| Does the console list the analytic and debug logs in its table of the sizes, when they are shown? | 3 |
 | Does a smaller size lose events at once, or only when the log is cleared? | 4 |
 | Can the copy be made while clearing an analytic or debug log? | 4 |
 | Can a normal user make a task that starts with an event, and for which logs? | 5 |
