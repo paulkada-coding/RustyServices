@@ -6,6 +6,7 @@ use crate::{
     event_view::EventColumn,
     log_event::FullEvent,
     logs::{LogKind, LogName},
+    source::Problem,
 };
 use std::{path::PathBuf, sync::Arc};
 
@@ -49,13 +50,15 @@ pub struct SaveRequest {
     pub target: PathBuf,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Saved {
     /// `None`: Windows wrote the file and does not say it.
     pub events: Option<u64>,
     /// Events that could not be read, so are not in the file.
     pub unreadable: u64,
     pub bytes: u64,
+    /// The events are saved, but Windows did not add the sentences for another PC, that the user asked for.
+    pub without_sentences: Option<Problem>,
 }
 
 /// What goes before the first event.

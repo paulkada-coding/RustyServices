@@ -442,6 +442,8 @@ pub enum XmlError {
     Malformed,
     WrongRoot,
     FilePath,
+    /// In a view: opening it would send who the user is to another PC.
+    NetworkPath,
     OtherLog(String),
 }
 
@@ -455,12 +457,15 @@ impl fmt::Display for XmlError {
             Self::WrongRoot => f.write_str("The root element must be QueryList."),
             Self::FilePath => f.write_str(concat!(
                 "This query names a file. ",
-                "Only the open log can be filtered here; views of several logs come later.",
+                "Only the open log can be filtered here; to look in others make a view.",
             )),
+            Self::NetworkPath => f.write_str(
+                "This query names a file on the network. Opening it would send your credentials to that PC.",
+            ),
             Self::OtherLog(other) => write!(
                 f,
                 "This query names another log (“{other}”). \
-                 Only the open log can be filtered here; views of several logs come later.",
+                 Only the open log can be filtered here; to look in others make a view.",
             ),
         }
     }
