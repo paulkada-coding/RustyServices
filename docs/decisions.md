@@ -192,6 +192,7 @@ says so.
 | 237 | 2026-12-29 | A file is saved in a folder next to its place, and put there only when whole. What is missing (events, refused logs, sentences) is told | A stopped saving must not spoil the file that was there, and an incomplete copy must not look complete |
 | 238 | 2026-12-29 | The CSV uses the comma, in every language | So does the Event Viewer: it is a text of its library, a comma in English and in Italian too |
 | 239 | 2026-12-29 | A filter that Windows would answer with nothing, for a text with both `&` and `'`, is asked without XML. Where that is not possible it is refused, in words | An empty list would say that there are no events, which is false |
+| 240 | 2026-12-29 | Before `main` a change has to pass only the light checks: format, clippy and `cargo test`. The tests in a virtual machine, complete, are done before a release (replaces 167 for `main`). "Release" does not change: it does everything on GitHub, and publishes only if everything passes | Asked by the user: a complete round for every change is too slow, and branches stay out of `main` for long. What is in `main` can so be not yet tried in a virtual machine, and the documents say what |
 
 ## Open questions
 

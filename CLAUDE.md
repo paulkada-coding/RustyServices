@@ -10,7 +10,7 @@ Repository: https://github.com/paulkada-coding/RustyWinAdmin (public, branch `ma
 changes) of 3 done: the automatic [tests in a virtual machine](docs/vm-tests.md) pass on GitHub Actions (workflow "Real changes");
 also from the window, with the account of a service, and on Windows 11 for ARM;
 the tests by hand (permission prompt, standard account) pass too, done by scripts on Windows 11 (workflow "Windows 11 in a virtual machine").
-The confirm button is on (feature `changes`, now default): before `main` a new command has to pass "Real changes" and the tests on Windows 11 in Hyper-V, complete ([decision 167](docs/decisions.md)).
+The confirm button is on (feature `changes`, now default): before `main` the light checks are enough (format, clippy, `cargo test`); before a release everything has to pass "Real changes" and the tests on Windows 11, complete ([decision 240](docs/decisions.md)).
 Creating, editing and deleting tasks, and unlocking the administrator rights from the status bar, pass all of them.
 Part 3: [installer](docs/distribution.md) passes its test on GitHub, signature to be chosen. [Updates](docs/updates.md) pass their tests in both workflows; the last release is 0.2.0, made only by the workflow "Release". M4 (opening in place
 of the Windows consoles) is written and passes its tests, in the workflows "Installer" and "Windows 11 in a virtual machine".

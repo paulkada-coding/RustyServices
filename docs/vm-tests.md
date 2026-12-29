@@ -1,16 +1,16 @@
 # Tests in the virtual machine
 
-Changes are tested only here, never on a real PC. A new command is turned on in the normal version of the app
-only when it passes here.
+Changes are tested only here, never on a real PC. A new command is published only when it passes here.
 
 **Status:** everything on this page passes, apart from what is [left out](#left-out): the automatic tests on Windows Server 2025, on
 Windows 11 for ARM, where the programs run emulated, and on Windows 11 for ordinary (x64) PCs; the tests by hand, done
 [without hands](#without-hands), on the last one. The tests of the tab "Event logs" [against Windows](events.md#tests) (`logs.ps1`, and 47 and 48) ran once and
 do not pass yet: what they found is corrected, and they have to run again.
 
-Before a change reaches `main` it has to pass "Real changes" on GitHub and all the tests on Windows 11 in
-[Hyper-V](#on-another-pc-with-hyper-v), and "Installer" too if it touches the installation or the updates ([decision](decisions.md) 167). The workflow
-"Windows 11 in a virtual machine" does the same tests when that PC is off.
+Before a change reaches `main` it has to pass the light checks: format, clippy and `cargo test`, the same as the workflow "CI". These tests are for a release:
+before it, everything in `main` has to pass "Real changes" and "Installer" on GitHub, and all the tests on Windows 11 in
+[Hyper-V](#on-another-pc-with-hyper-v) ([decision](decisions.md) 240). The workflow "Windows 11 in a virtual machine" does the same tests when that PC is off.
+So `main` can hold code not yet tried here: the status above says which.
 
 | Date | Where | Result |
 |---|---|---|
@@ -171,7 +171,7 @@ consoles from `Win+R` and from the Start menu, and the automatic tests of the co
 
 They are divided in parts: `services`, `unlocking`, `consoles`, `tasks`, `restart` (the tasks that run by themselves, also with the PC turned
 off), `startup` (the startup apps, also after the PC was turned off), `reading` (42 to 48), `commands` (the automatic tests) and `standard` (a user without administrator rights). The workflow does them on three machines at the same
-time, each with its Windows. While writing, the box "only" takes the names of the parts to be tried, separated by commas: it is not enough for `main`.
+time, each with its Windows. While writing, the box "only" takes the names of the parts to be tried, separated by commas: it is not enough for a release.
 
 
 - `start.sh` downloads the evaluation version of Windows 11 Enterprise from Microsoft on a Linux computer of GitHub, and installs it in a
@@ -267,4 +267,4 @@ The second builds the project and does the tests on a new copy of that Windows, 
 - When the evaluation version expires, `-Do Remove` and then `-Do Prepare` download a new one.
 
 It does not replace the workflows on GitHub, which start from nothing and whose result is public: "Real changes" also uses Windows Server 2025 and
-Windows 11 for ARM. What has to pass before `main` is in decision 167.
+Windows 11 for ARM. What has to pass before a release is in decision 240.
