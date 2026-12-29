@@ -215,7 +215,7 @@ pub fn open(
             .bg(cx.theme().popover)
             // A key pressed by mistake changes nothing: only the button does.
             .on_ok(|_, _, _| false)
-            .child(look::dialog_body(content(preview, confirm.is_some(), on_also, cx), window))
+            .child(look::dialog_body(content(preview, confirm.is_some(), on_also, cx), window, cx))
             .footer(footer)
     });
     Some(preview)

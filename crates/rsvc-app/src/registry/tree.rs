@@ -17,8 +17,8 @@ use rsvc_core::registry::{
 use rsvc_engine::registry_long::ExportFormat;
 use std::rc::Rc;
 
-const INDENT: f32 = 16.;
-const ARROW_WIDTH: Pixels = px(18.);
+const INDENT: f32 = 14.;
+const ARROW_WIDTH: Pixels = px(14.);
 
 /// Actions invoked from a tree row's mouse clicks or context menu.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -177,7 +177,6 @@ pub const FINDING: &str = "Looking…";
 pub const FIND_STOPPED: &str = "Stopped.";
 
 pub const PROPERTIES: &str = "Properties";
-pub const SUMMARY: &str = "Summary";
 pub const SAVE_EVENTS: &str = "Save events";
 pub const PROPERTIES_HINT: &str = "Log properties: file, size and limits (Alt+Enter)";
 pub const PROPERTIES_ONLY_READ: &str =
@@ -238,7 +237,6 @@ pub struct Banners {
     pub off_with_events: Option<String>,
     pub direct_on: Option<String>,
     pub failed_halfway: Option<String>,
-    pub reading_to_order: Option<String>,
     pub limit_reached: Option<String>,
     pub unreadable: Option<String>,
 }
@@ -290,8 +288,6 @@ pub fn banners(
         Reading::Failed(error) if has_lines => Some(self::failed_halfway(&error.clone().into())),
         _ => None,
     };
-    let reading_to_order =
-        (needs_whole_log && *reading == Reading::Going).then(|| self::reading_to_order(read, total));
     let limit_reached = match reading {
         Reading::Paused if needs_whole_log => Some(ordered_among(read, total, is_direct)),
         Reading::Paused => Some(self::limit_reached(read, is_direct)),
@@ -299,7 +295,7 @@ pub fn banners(
         _ => None,
     };
     let unreadable = (unreadable_count > 0).then(|| self::unreadable(unreadable_count));
-    Banners { off_with_events, direct_on, failed_halfway, reading_to_order, limit_reached, unreadable }
+    Banners { off_with_events, direct_on, failed_halfway, limit_reached, unreadable }
 }
 
 /// Formats an integer with comma separators: `100,000`.
@@ -728,9 +724,10 @@ mod tests {
 
         let ordering = banners(24_000, Some(98_000), &Reading::Going, Some(true), false, true, 0);
         assert_eq!(
-            ordering.reading_to_order.as_deref(),
-            Some("Reading the whole log to order it: 24,000 of 98,000 events.")
+            reading_to_order(24_000, Some(98_000)),
+            "Reading the whole log to order it: 24,000 of 98,000 events."
         );
+        assert_eq!(ordering.limit_reached, None);
 
         let partial = banners(100_000, Some(230_000), &Reading::Paused, Some(true), false, true, 0);
         assert_eq!(

@@ -704,7 +704,7 @@ pub fn open(
             .overlay_closable(false)
             .on_ok(|_, _, _| false)
             // The buttons do not move when another page is shown.
-            .child(look::dialog_body(body.child(page.min_h(px(300.))).children(problem), window))
+            .child(look::dialog_body(body.child(page.min_h(px(300.))).children(problem), window, cx))
             .footer(footer)
     });
     if is_new {

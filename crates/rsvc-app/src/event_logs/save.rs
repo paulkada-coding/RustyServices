@@ -290,7 +290,7 @@ impl Saver {
                 .bg(cx.theme().popover)
                 // Enter by mistake does not start a saving.
                 .on_ok(|_, _, _| false)
-                .child(look::dialog_body(body, window))
+                .child(look::dialog_body(body, window, cx))
                 .footer(footer)
         });
     }

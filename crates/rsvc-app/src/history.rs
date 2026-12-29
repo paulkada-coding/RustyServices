@@ -184,7 +184,7 @@ pub fn open(view: WeakEntity<MainWindow>, window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, move |dialog, window, cx| {
         let changes = view.upgrade().map(|view| view.read(cx).changes().clone()).unwrap_or_default();
         let filter = view.upgrade().map(|view| view.read(cx).history_filter).unwrap_or_default();
-        let shown = look::dialog_body(content(&changes, filter, &view, cx), window);
+        let shown = look::dialog_body(content(&changes, filter, &view, cx), window, cx);
         dialog
             .title(look::dialog_title(text::HISTORY, cx))
             .close_button(false)

@@ -250,7 +250,7 @@ impl EventLogs {
                             })
                             .ok();
                     })
-                    .child(look::dialog_body(body, window))
+                    .child(look::dialog_body(body, window, cx))
                     .footer(footer)
             });
             let (name, has_name) = {

@@ -451,6 +451,8 @@ impl FilterDraft {
 type OnSingleSource = Rc<dyn Fn(Option<Arc<str>>, &mut App)>;
 
 pub struct FilterDialog {
+    /// Where the fields are scrolled to.
+    fields_scroll: ScrollHandle,
     log: LogName,
     tab: FilterTab,
     draft: FilterDraft,
@@ -598,6 +600,7 @@ impl FilterDialog {
         ];
 
         let mut dialog = Self {
+            fields_scroll: ScrollHandle::new(),
             log,
             tab: initial_tab,
             about: draft.about.clone(),
@@ -1097,7 +1100,7 @@ fn render_fields_tab(
     validation: &Validation,
     height: Pixels,
     cx: &App,
-) -> Stateful<Div> {
+) -> Div {
     let disabled = state.draft.manual_xml;
     let notice = if state.is_xml_only() { library_words::XML_ONLY_NOTICE } else { words::XML_MANUAL_NOTICE };
     let manual_notice = disabled.then(|| {
@@ -1109,12 +1112,10 @@ fn render_fields_tab(
         ))
     });
 
-    v_flex()
+    let fields = v_flex()
         .id("filter-fields-scroll")
         .w_full()
         .h(height)
-        .overflow_y_scroll()
-        .pr_2()
         .gap_3()
         .children(manual_notice)
         .children(
@@ -1127,7 +1128,8 @@ fn render_fields_tab(
         .child(render_tasks_section(state, form, disabled, cx).flex_none())
         .child(render_keywords_section(state, form, disabled, cx).flex_none())
         .child(render_users_section(state, validation, disabled, cx).flex_none())
-        .child(render_computers_section(state, validation, disabled, cx).flex_none())
+        .child(render_computers_section(state, validation, disabled, cx).flex_none());
+    look::with_scrollbar(fields, &state.fields_scroll)
 }
 
 fn section_box(title: &'static str, content: impl IntoElement, cx: &App) -> Div {

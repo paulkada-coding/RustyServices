@@ -199,6 +199,11 @@ says so.
 | 244 | 2026-12-29 | Buttons and menu items do not end with "…" | Asked by the user, against the habit of Windows |
 | 245 | 2026-12-29 | The details of an event are under the list, with what is in them side by side (replaces 216) | Asked by the user |
 | 246 | 2026-12-29 | The search in the events leaves in the list only what has the text, as it is typed; next and previous move among what is left (changes 221 and 224) | Chosen by the user: it behaves as the search of the other tabs |
+| 247 | 2026-12-29 | In the details of an event the message is above the fields, which are side by side as many as fit. The panel opens higher, and those on the right of the lists wider | Asked by the user |
+| 248 | 2026-12-29 | While the chosen event is read, the one before stays on screen, for at most 0.6 s | Asked by the user: "Reading…" flashed at every step of a search |
+| 249 | 2026-12-29 | That a log is read whole to order it is said in the status bar, not above the list | Asked by the user: the list jumped down and up at every log |
+| 250 | 2026-12-29 | "Summary" is only a line of the tree of the logs; its button stays in the narrow column, where there is no tree | Asked by the user: the button did the same |
+| 251 | 2026-12-29 | The dialogs that scroll have a bar that is always seen, and the tree of the registry looks like that of the logs | Asked by the user |
 
 ## Open questions
 

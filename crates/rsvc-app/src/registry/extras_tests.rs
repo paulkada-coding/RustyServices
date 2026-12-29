@@ -774,7 +774,7 @@ fn rows_are_never_lower_than_the_line_at_every_size() {
         assert!(font.label_line_height() >= font.bytes_line_height(), "labels, {size:?}");
     }
     let default = FontChoice::default();
-    assert_eq!(default.tree_row_height(), px(26.));
+    assert_eq!(default.tree_row_height(), px(32.));
     assert_eq!(default.table_row_height(), px(28.));
     assert_eq!(default.bytes_row_height(), px(20.));
     assert_eq!(default.label_line_height(), px(21.));

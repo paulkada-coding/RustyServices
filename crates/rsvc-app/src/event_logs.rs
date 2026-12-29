@@ -82,10 +82,12 @@ struct LogFilter {
 }
 
 const TREE_WIDTH: Pixels = px(260.);
-const PANE_HEIGHT: Pixels = px(320.);
+const PANE_HEIGHT: Pixels = px(440.);
 const PANE_HEIGHTS: std::ops::Range<Pixels> = px(180.)..px(640.);
 /// Between what the list of the logs can be made: the events keep most of the narrowest window.
 const TREE_WIDTHS: std::ops::Range<Pixels> = px(200.)..px(420.);
+/// How long the event before stays on screen while the chosen one is read: longer, and "Reading…" is shown.
+const HOLD_DELAY: Duration = Duration::from_millis(600);
 /// Wait after selection stops moving before asking Windows for the full event.
 const EVENT_DELAY: Duration = Duration::from_millis(80);
 /// Wait after the last column change before saving the columns file.
@@ -193,6 +195,9 @@ pub struct EventLogs {
     event_tab: EventTab,
     lead: Option<EventLine>,
     lead_read: Option<(u64, EventRead)>,
+    /// `lead_read` is of the event chosen before, shown until that of this one arrives, so that nothing flashes.
+    holding: bool,
+    _holding: Task<()>,
     /// Generation in which `lead` was last requested, to re-request after F5.
     requested_lead: Option<(u64, u64)>,
     xml_lines: Rc<XmlLines>,
@@ -400,6 +405,8 @@ impl EventLogs {
             event_tab: EventTab::General,
             lead: None,
             lead_read: None,
+            holding: false,
+            _holding: Task::ready(()),
             requested_lead: None,
             xml_lines: Rc::default(),
             xml_scroll: UniformListScrollHandle::new(),
@@ -498,7 +505,10 @@ impl EventLogs {
 
     pub(crate) fn current_read(&self) -> Option<&EventRead> {
         let lead = self.lead.as_ref()?;
-        self.lead_read.as_ref().filter(|(number, _)| *number == lead.number).map(|(_, read)| read)
+        self.lead_read
+            .as_ref()
+            .filter(|(number, _)| self.holding || *number == lead.number)
+            .map(|(_, read)| read)
     }
 
     pub(crate) fn xml_lines(&self) -> Rc<XmlLines> {
@@ -1188,8 +1198,13 @@ impl EventLogs {
             self.pane_open = true;
         }
         if changed {
-            self.lead_read = None;
-            self.xml_lines = Rc::default();
+            if matches!(self.lead_read, Some((_, EventRead::Ready(_)))) {
+                self.hold(line.number, cx);
+            } else {
+                self.holding = false;
+                self.lead_read = None;
+                self.xml_lines = Rc::default();
+            }
             self.requested_lead = None;
             self.copy.forget();
             self.help_error = None;
@@ -1198,6 +1213,21 @@ impl EventLogs {
             self.schedule_event_read(line.number, cx);
         }
         cx.notify();
+    }
+
+    /// Keeps what is shown until `number` has been read, or for a moment only if that takes long.
+    fn hold(&mut self, number: u64, cx: &mut Context<Self>) {
+        self.holding = true;
+        self._holding = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HOLD_DELAY).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.holding && this.lead.as_ref().is_some_and(|lead| lead.number == number) {
+                    this.holding = false;
+                    this.xml_lines = Rc::default();
+                    cx.notify();
+                }
+            });
+        });
     }
 
     fn schedule_event_read(&mut self, number: u64, cx: &mut Context<Self>) {
@@ -1607,6 +1637,7 @@ impl EventLogs {
                 self.xml_scroll.scroll_to_item(0, ScrollStrategy::Top);
                 self.dialog_xml_scroll.scroll_to_item(0, ScrollStrategy::Top);
                 self.lead_read = Some((number, read));
+                self.holding = false;
                 cx.notify();
             }
             LogUpdate::Copied { opened, copy, events, is_end } => {
@@ -1813,6 +1844,10 @@ impl EventLogs {
             parts.push((words::status_unreadable(self.unreadable), false));
         }
         match &self.reading {
+            // In the status bar: above the list it would push it down and back at every log.
+            Reading::Going if self.needs_whole_log() => {
+                parts.push((words::reading_to_order(lines.len(), total), false));
+            }
             Reading::Going => parts.push((words::READING.into(), false)),
             Reading::UserPaused => parts.push((words::PAUSED.into(), false)),
             Reading::Failed(error) => parts.push((words::status_failed(&error.clone().into()), true)),
@@ -1898,18 +1933,6 @@ impl EventLogs {
                                 .cleanable(true)
                                 .prefix(Icon::new(IconName::Search).small().text_color(muted)),
                         ),
-                    )
-                    .child(
-                        Button::new("event-summary-open")
-                            .debug_selector(|| "event-summary-open".into())
-                            .outline()
-                            .icon(icons::SUMMARY)
-                            .accessibility_label(words::SUMMARY)
-                            .tooltip(words::SUMMARY)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.show_summary(cx);
-                                this.focus(window, cx);
-                            })),
                     )
                     .child(options)
                     .child(toggle),
@@ -2424,7 +2447,6 @@ impl EventLogs {
             || refused.is_some()
             || banners.direct_on.is_some()
             || banners.failed_halfway.is_some()
-            || banners.reading_to_order.is_some()
             || limit_bar.is_some()
             || banners.unreadable.is_some();
 
@@ -2452,14 +2474,6 @@ impl EventLogs {
             )
             .children(banners.failed_halfway.map(|message| {
                 div().px_3().pt_2().child(look::notice("log-failed-halfway", message, true, cx))
-            }))
-            .children(banners.reading_to_order.map(|message| {
-                div().px_3().pt_2().debug_selector(|| "reading-to-order".into()).child(look::notice(
-                    "reading-to-order",
-                    message,
-                    false,
-                    cx,
-                ))
             }))
             .children(
                 banners.unreadable.map(|message| {

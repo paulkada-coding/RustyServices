@@ -1415,8 +1415,8 @@ impl Render for MainWindow {
                 .child(resizable_panel().child(list))
                 .child(
                     resizable_panel()
-                        .size(px(300.))
-                        .size_range(px(260.)..px(520.))
+                        .size(px(380.))
+                        .size_range(px(300.)..px(640.))
                         .fixed()
                         .visible(details.is_some())
                         .children(details),

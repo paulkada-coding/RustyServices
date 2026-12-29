@@ -261,6 +261,7 @@ pub fn open(
             .child(look::dialog_body(
                 v_flex().gap_3().text_sm().child(tabs(properties, &shown)).child(page.min_h(px(258.))),
                 window,
+                cx,
             ))
             .footer(footer)
     });

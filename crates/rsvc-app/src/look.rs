@@ -11,6 +11,7 @@ use gpui_kit::component::{
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
     h_flex,
     label::Label,
+    scroll::{Scrollbar, ScrollbarMode},
     skeleton::Skeleton,
     theme::{ThemeColor, ThemeToken, ThemeTokens},
     v_flex,
@@ -226,8 +227,22 @@ pub fn dialog_room(window: &Window) -> Pixels {
 }
 
 /// What a dialog holds: it scrolls instead of making the dialog leave the window.
-pub fn dialog_body(content: impl IntoElement, window: &Window) -> Stateful<Div> {
-    div().id("dialog-body").w_full().max_h(dialog_room(window)).overflow_y_scroll().child(content)
+pub fn dialog_body(content: impl IntoElement, window: &mut Window, cx: &mut App) -> Div {
+    let room = dialog_room(window);
+    let scroll =
+        window.use_keyed_state("dialog-body-scroll", cx, |_, _| ScrollHandle::new()).read(cx).clone();
+    let area = div().id("dialog-body").w_full().max_h(room).child(content);
+    with_scrollbar(area, &scroll)
+}
+
+/// Makes `area` scroll, with a bar that stays in sight as long as there is more than what is seen.
+pub fn with_scrollbar(area: Stateful<Div>, scroll: &ScrollHandle) -> Div {
+    let bar = Scrollbar::vertical(scroll).mode(ScrollbarMode::Always).viewport_from_layout();
+    div()
+        .relative()
+        .w_full()
+        .child(area.overflow_y_scroll().track_scroll(scroll).pr_4())
+        .child(div().absolute().top_0().right_0().bottom_0().w(Scrollbar::width()).child(bar))
 }
 
 /// Lines that pulse where the content will be. A screen reader says that it is being read.

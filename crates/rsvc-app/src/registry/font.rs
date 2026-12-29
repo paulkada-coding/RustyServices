@@ -73,7 +73,8 @@ impl FontChoice {
 
     /// Row height for the virtualized tree: never lower than the line.
     pub fn tree_row_height(&self) -> Pixels {
-        px((f32::from(self.effective_size()) + 12.0).max(22.0)).max(self.line_height())
+        // At the usual size, as high as those of the tree of the logs.
+        px((f32::from(self.effective_size()) + 18.0).max(28.0)).max(self.line_height())
     }
 
     /// Row height for the values table: the line must fit between the cell's top padding and the row border,

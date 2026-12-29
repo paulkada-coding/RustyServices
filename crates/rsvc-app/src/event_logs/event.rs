@@ -367,6 +367,25 @@ fn render_body(data: &ViewData<'_>, cx: &App) -> AnyElement {
     }
 }
 
+/// The width of a name and its value among those side by side.
+const CELL: Pixels = px(300.);
+
+/// As `boxed`, with as many names and values to a line as the pane has room for.
+fn spread(title: &'static str, cells: impl Iterator<Item = Div>, cx: &App) -> Div {
+    let theme = cx.theme();
+    let cells = cells.map(|cell| cell.w(CELL).flex_none().px_2().py_1p5());
+    v_flex().w_full().flex_none().child(look::caption(title, cx).px_0().pt_0()).child(
+        h_flex()
+            .w_full()
+            .flex_wrap()
+            .items_start()
+            .border_1()
+            .border_color(theme.border)
+            .rounded(theme.radius)
+            .children(cells),
+    )
+}
+
 /// Names and values in a box with its title, as in the details of a service or of a task.
 fn boxed(title: &'static str, rows: impl Iterator<Item = Div>, cx: &App) -> Div {
     let border = cx.theme().border;
@@ -485,37 +504,17 @@ fn render_general(data: &ViewData<'_>, cx: &App) -> Stateful<Div> {
         .gap_2()
         .overflow_y_scroll()
         .child(
-            // Side by side; in a narrow pane, or in the dialog, one under the other.
-            div()
-                .flex()
+            v_flex()
                 .w_full()
                 .flex_none()
-                .gap_3()
-                .map(
-                    |columns| {
-                        if data.in_dialog { columns.flex_col() } else { columns.flex_wrap().items_start() }
-                    },
-                )
-                .child(
-                    v_flex()
-                        .map(
-                            |column| {
-                                if data.in_dialog { column.w_full() } else { column.flex_1().min_w(px(320.)) }
-                            },
-                        )
-                        .child(look::caption(words::BOX_MESSAGE, cx).px_0().pt_0())
-                        .child(top),
-                )
-                .child(
-                    div()
-                        .map(
-                            |column| {
-                                if data.in_dialog { column.w_full() } else { column.flex_1().min_w(px(320.)) }
-                            },
-                        )
-                        .child(boxed(words::BOX_EVENT, rows, cx)),
-                ),
+                .child(look::caption(words::BOX_MESSAGE, cx).px_0().pt_0())
+                .child(top),
         )
+        .child(if data.in_dialog {
+            boxed(words::BOX_EVENT, rows, cx)
+        } else {
+            spread(words::BOX_EVENT, rows, cx)
+        })
 }
 
 fn render_values(data: &ViewData<'_>, cx: &App) -> Stateful<Div> {
@@ -554,14 +553,13 @@ fn render_values(data: &ViewData<'_>, cx: &App) -> Stateful<Div> {
 
     let rows = values.into_iter().enumerate().map(|(ix, (name, value))| {
         h_flex()
-            .flex_1()
-            .min_w(px(320.))
+            .w_full()
             .items_start()
             .gap_3()
             .child(
                 Label::new(name)
                     .id(SharedString::from(format!("{prefix}-val-name-{ix}")))
-                    .w(px(130.))
+                    .w(px(110.))
                     .flex_none()
                     .text_xs()
                     .text_color(muted),
@@ -574,15 +572,6 @@ fn render_values(data: &ViewData<'_>, cx: &App) -> Stateful<Div> {
                         .text_sm(),
                 ),
             )
-    });
-
-    // Two to a line in the pane, where there is room for them.
-    let mut cells = rows.peekable();
-    let per_line = if data.in_dialog { 1 } else { 2 };
-    let lines = std::iter::from_fn(move || {
-        cells.peek()?;
-        let line: Vec<Div> = cells.by_ref().take(per_line).collect();
-        Some(h_flex().w_full().flex_wrap().items_start().gap_x_6().gap_y_1().children(line))
     });
 
     let binary = (!hex.is_empty()).then(|| {
@@ -616,12 +605,10 @@ fn render_values(data: &ViewData<'_>, cx: &App) -> Stateful<Div> {
             )
     });
 
-    body.child(div().debug_selector(move || format!("{prefix}-values")).w_full().flex_none().child(boxed(
-        words::BOX_VALUES,
-        lines,
-        cx,
-    )))
-    .children(binary)
+    let values =
+        if data.in_dialog { boxed(words::BOX_VALUES, rows, cx) } else { spread(words::BOX_VALUES, rows, cx) };
+    body.child(div().debug_selector(move || format!("{prefix}-values")).w_full().flex_none().child(values))
+        .children(binary)
 }
 
 fn render_xml(data: &ViewData<'_>, cx: &App) -> Div {

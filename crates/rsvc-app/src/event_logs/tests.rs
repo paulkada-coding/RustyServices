@@ -1044,7 +1044,7 @@ fn header_click_orders_after_reading_and_discards_stale_results(cx: &mut TestApp
 
     // Clicking Event ID header (column 3): ascending, waits for whole log while reading goes on.
     click("event-col-3", cx);
-    assert!(cx.debug_bounds("reading-to-order").is_some());
+    assert!(says_reading_to_order(&test, cx), "said in the status bar, which does not move the list");
     let shown_ids = |cx: &mut VisualTestContext| -> Vec<u32> {
         test.logs.read_with(cx, |logs, cx| {
             let d = logs.table_state().read(cx).delegate();
@@ -1062,7 +1062,7 @@ fn header_click_orders_after_reading_and_discards_stale_results(cx: &mut TestApp
         LogUpdate::Lines { opened, lines: vec![make(10, 500)], unreadable: 0, state: Reading::Paused },
         cx,
     );
-    assert!(cx.debug_bounds("reading-to-order").is_none());
+    assert!(!says_reading_to_order(&test, cx));
     assert!(cx.debug_bounds("read-more").is_some());
     assert_eq!(shown_ids(cx), [100, 500, 7034]);
 
@@ -1103,7 +1103,12 @@ fn header_click_orders_after_reading_and_discards_stale_results(cx: &mut TestApp
     click("event-col-1", cx);
     assert_eq!(col_sort(1, cx), Some(ColumnSort::Descending));
     test.send(LogUpdate::Lines { opened, lines: Vec::new(), unreadable: 0, state: Reading::Going }, cx);
-    assert!(cx.debug_bounds("reading-to-order").is_none());
+    assert!(!says_reading_to_order(&test, cx));
+}
+
+fn says_reading_to_order(test: &Test, cx: &mut VisualTestContext) -> bool {
+    let parts = test.logs.read_with(cx, |logs, cx| logs.status(cx));
+    parts.iter().any(|(text, _)| text.starts_with("Reading the whole log to order it"))
 }
 
 #[gpui_kit::test]

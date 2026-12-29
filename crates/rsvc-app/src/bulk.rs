@@ -244,7 +244,7 @@ fn confirm(
             .margin_top(look::DIALOG_TOP)
             .bg(cx.theme().popover)
             .on_ok(|_, _, _| false)
-            .child(look::dialog_body(content, window))
+            .child(look::dialog_body(content, window, cx))
             .footer(footer)
     });
 }
