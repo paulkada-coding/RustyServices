@@ -97,7 +97,8 @@ pub fn render_pane(logs: &EventLogs, line: &EventLine, cx: &Context<EventLogs>) 
     let (has_prev, has_next, selected_count) = logs.navigation_state(cx);
     let data = ViewData {
         prefix: "pane",
-        log: logs.current_log(),
+        // A view and a file are not a log: the event says its own.
+        log: logs.current_log().filter(|log| log.is_log()),
         line,
         read: logs.current_read(),
         xml_lines: logs.xml_lines(),
@@ -136,7 +137,7 @@ pub fn render_dialog(
     let (has_prev, has_next, selected_count) = state.navigation_state(cx);
     let data = ViewData {
         prefix: "dialog",
-        log: state.current_log(),
+        log: state.current_log().filter(|log| log.is_log()),
         line,
         read: state.current_read(),
         xml_lines: state.xml_lines(),

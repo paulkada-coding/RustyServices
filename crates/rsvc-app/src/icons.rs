@@ -128,6 +128,9 @@ pub const OPEN_OUTSIDE: IconName = IconName::ExternalLink;
 pub const PROPERTIES: IconName = IconName::SlidersHorizontal;
 pub const SAVE: IconName = IconName::Save;
 pub const SUMMARY: IconName = IconName::ChartColumn;
+pub const VIEW: IconName = IconName::List;
+pub const SAVED_LOG: IconName = IconName::FileText;
+pub const MORE: IconName = IconName::Ellipsis;
 pub const SETTINGS: IconName = IconName::Settings;
 pub const REGISTRY: IconName = IconName::Database;
 pub const REGISTRY_KEY: IconName = IconName::Folder;
@@ -292,6 +295,7 @@ mod tests {
             COMPUTER,
         ]);
         icons.extend(WINDOWS_LOGS.map(|(_, icon)| icon));
+        icons.extend([SUMMARY, VIEW, SAVED_LOG, MORE]);
         icons.extend([AUDIT_FAILURE, AUDIT_SUCCESS, COLUMNS, GROUP, PAUSE, PLAY]);
         icons.extend(AccountKind::ALL.map(account));
         icons.extend(RunAs::ALL.map(run_as));

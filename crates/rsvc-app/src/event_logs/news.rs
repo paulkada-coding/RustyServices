@@ -12,7 +12,7 @@ use gpui_kit::component::{
     live_region::LiveRegion,
 };
 use gpui_kit::*;
-use rsvc_engine::LogRequest;
+use rsvc_core::logs::Place;
 use rsvc_platform::console;
 
 impl EventLogs {
@@ -22,7 +22,7 @@ impl EventLogs {
             return;
         };
         self.open(log.clone(), true, cx);
-        (self.send)(LogRequest::Info(log));
+        self.refresh_info(&log);
         self.table.update(cx, |table, cx| table.scroll_to_row(0, cx));
         // The button goes away: the keyboard needs another place.
         self.focus_table(window, cx);
@@ -68,7 +68,9 @@ impl EventLogs {
 
     /// Above the list, which does not move: the events arrive while somebody reads it.
     pub(super) fn render_news(&self, cx: &mut Context<Self>) -> Option<Div> {
-        if self.new_events == 0 {
+        // A file does not change.
+        let is_file = self.open_log.as_ref().is_some_and(|log| matches!(log.place(), Place::File(_)));
+        if self.new_events == 0 || is_file {
             return None;
         }
         let theme = cx.theme();

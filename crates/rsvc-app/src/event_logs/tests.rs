@@ -2,7 +2,7 @@
 
 use crate::{
     event_logs::{EventLogs, event::EventTab, tree, words},
-    link::Link,
+    link::{Link, LogWorkLink},
     window::{self, MainWindow},
 };
 use gpui_kit::component::{
@@ -19,7 +19,7 @@ use rsvc_core::{
     source::{Problem, SourceError},
     time::LocalTime,
 };
-use rsvc_engine::{LogRequest, LogUpdate, Reading, Request};
+use rsvc_engine::{LogAnswer, LogJob, LogRequest, LogUpdate, Reading, Request};
 use rsvc_platform::{browser::Page, replacement::Replacement};
 use std::{
     cell::RefCell,
@@ -36,6 +36,9 @@ pub(super) struct Test {
     pub(super) engine_requests: Rc<RefCell<Vec<Request>>>,
     pub(super) opened_pages: mpsc::Receiver<Page>,
     pub(super) saved_columns: Arc<Mutex<Vec<String>>>,
+    /// What was asked about the views and the saved logs, and where to answer.
+    pub(super) jobs: Rc<RefCell<Vec<LogJob>>>,
+    pub(super) answers: async_channel::Sender<LogAnswer>,
 }
 
 pub(super) fn open(cx: &mut TestAppContext) -> (Test, &mut VisualTestContext) {
@@ -64,6 +67,12 @@ fn open_with_columns(
         let requests = log_requests.clone();
         Rc::new(move |request| requests.borrow_mut().push(request))
     };
+    let (answers, log_answers) = async_channel::unbounded();
+    let jobs = Rc::new(RefCell::new(Vec::new()));
+    let ask = {
+        let jobs = jobs.clone();
+        Rc::new(move |job| jobs.borrow_mut().push(job))
+    };
     let (page_tx, opened_pages) = mpsc::channel();
     let open_page = Arc::new(move |page: Page| {
         let _ = page_tx.send(page);
@@ -85,7 +94,7 @@ fn open_with_columns(
         snapshots,
         send,
         log_updates,
-        log_work: crate::link::LogWorkLink::none(),
+        log_work: LogWorkLink { answers: log_answers, ask },
         send_log,
         open_page,
         load_columns,
@@ -109,7 +118,18 @@ fn open_with_columns(
         logs.table_state().update(cx, |table, _| table.delegate_mut().set_sentence_delay(Duration::ZERO));
     });
     draw(cx);
-    (Test { window, logs, updates, log_requests, engine_requests, opened_pages, saved_columns }, cx)
+    let test = Test {
+        window,
+        logs,
+        updates,
+        log_requests,
+        engine_requests,
+        opened_pages,
+        saved_columns,
+        jobs,
+        answers,
+    };
+    (test, cx)
 }
 
 pub(super) fn draw(cx: &mut VisualTestContext) {

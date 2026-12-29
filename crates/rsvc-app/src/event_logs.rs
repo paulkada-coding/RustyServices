@@ -7,6 +7,10 @@ mod event;
 mod filter;
 mod filter_bar;
 mod find;
+mod library;
+mod library_dialogs;
+mod library_tree;
+mod library_words;
 mod log_properties;
 mod news;
 mod save;
@@ -21,6 +25,8 @@ mod about_tests;
 mod filter_tests;
 #[cfg(test)]
 mod find_tests;
+#[cfg(test)]
+mod library_tests;
 #[cfg(test)]
 mod tests;
 
@@ -49,10 +55,10 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use rsvc_core::{
     event_filter::{FilterLevel, Query, SourceDetails},
     event_find::Way,
-    event_library::Library,
+    event_library::{self, Folder, ItemId, Library, Shelf},
     event_view::{self, Arranged, EventColumn, EventSort},
-    log_event::EventRead,
-    logs::{self, EventLine, Log, LogInfo, LogKind, LogName, Node, WINDOWS_FOLDER},
+    log_event::{EventRead, Field},
+    logs::{self, EventLine, Log, LogInfo, LogKind, LogName, Node, Place, WINDOWS_FOLDER},
     model::Loadable,
     source::{Problem, SourceError},
     time::LocalTime,
@@ -61,6 +67,7 @@ use rsvc_engine::{LogAnswer, LogJob, LogRequest, LogUpdate, Reading};
 use rsvc_platform::browser::Page;
 use std::{
     collections::{HashMap, HashSet},
+    path::PathBuf,
     rc::Rc,
     sync::Arc,
     time::Duration,
@@ -219,6 +226,28 @@ pub struct EventLogs {
     /// The page "Summary" is in place of the events.
     is_summary: bool,
     saver: Entity<save::Saver>,
+    /// Where the views and the saved logs open and close their windows from, when nothing was clicked.
+    window: AnyWindowHandle,
+    /// The window of a view, of a saved log or of a folder.
+    editor: Option<Entity<library_dialogs::Editor>>,
+    /// The last number given to a job.
+    next_number: u64,
+    /// What to do when each change of the files is made.
+    changes: HashMap<u64, library::After>,
+    /// What to open when the library has been read again.
+    follow: Option<library::Follow>,
+    importing: Option<(u64, PathBuf)>,
+    exporting: Option<(u64, String)>,
+    /// The open view waits to be asked, and whether the chosen events are to be kept.
+    waiting: Option<bool>,
+    /// Why the open view cannot be asked.
+    cannot_open: Option<String>,
+    /// What happened to a view or to a file, and whether it went wrong.
+    notice: Option<(String, bool)>,
+    /// The computer of the events of the open file, when one has been read.
+    file_computer: Option<Arc<str>>,
+    /// The event asked only to know it.
+    computer_asked: Option<u64>,
     _receiver: Task<()>,
     _answers: Task<()>,
     _subscriptions: [Subscription; 6],
@@ -274,16 +303,12 @@ impl EventLogs {
                 }
             }),
             cx.observe(&tree, |this, tree, cx| {
-                let selected = tree
-                    .read(cx)
-                    .selected_entry()
-                    .filter(|entry| !entry.is_folder())
-                    .and_then(tree::log_of_entry);
-                if let Some(log) = selected
-                    && this.open_log.as_ref() != Some(&log)
-                {
-                    this.open(log, false, cx);
+                let is_folder = tree.read(cx).selected_entry().is_none_or(|entry| entry.is_folder());
+                if let Some(item) = this.chosen_item(cx).filter(|_| !is_folder) {
+                    this.activate(&item, cx);
                 }
+                // The menu of the list is about the chosen row.
+                cx.notify();
             }),
             cx.subscribe(&table, Self::on_table_event),
             cx.subscribe(&selection_events, |this, _, _: &SelectionChange, cx| {
@@ -330,6 +355,9 @@ impl EventLogs {
         let find = find::FindBar::new(window, cx);
         let mut expanded = HashSet::new();
         expanded.insert(WINDOWS_FOLDER.into());
+        for shelf in [Shelf::Views, Shelf::SavedLogs] {
+            expanded.insert(library_tree::folder_key(shelf, &Folder::default()));
+        }
 
         Self {
             tree_hidden: false,
@@ -395,6 +423,18 @@ impl EventLogs {
             summary,
             is_summary: false,
             saver,
+            window: window.window_handle(),
+            editor: None,
+            next_number: 0,
+            changes: HashMap::new(),
+            follow: None,
+            importing: None,
+            exporting: None,
+            waiting: None,
+            cannot_open: None,
+            notice: None,
+            file_computer: None,
+            computer_asked: None,
             _receiver: receiver,
             _answers: answers,
             _subscriptions: subscriptions,
@@ -862,12 +902,45 @@ impl EventLogs {
         let Some(log) = self.open_log.clone() else {
             return;
         };
+        let mode = filter::FilterMode::of(&log);
+        let name = self.place_name(&log);
+        let setup = filter::Setup {
+            title: match mode {
+                filter::FilterMode::Log => words::filter_dialog_title(&name),
+                _ => library_words::view_filter_title(&name),
+            },
+            mode,
+            draft: self.draft_now(&log),
+            base: self.base_draft(&log),
+            log: log.clone(),
+        };
+        self.show_filter(
+            setup,
+            move |this, draft, query, window, cx| {
+                this.apply_filter(log.clone(), draft, query, window, cx);
+            },
+            |this, window, cx| this.focus_table(window, cx),
+            window,
+            cx,
+        );
+    }
+
+    /// The Filter window, of a log or of a view.
+    fn show_filter(
+        &mut self,
+        setup: filter::Setup,
+        on_apply: impl Fn(&mut Self, filter::FilterDraft, Option<Query>, &mut Window, &mut Context<Self>)
+        + 'static,
+        on_close: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.publishers_requested || self.publishers.is_unreadable() {
             self.publishers_requested = true;
             self.publishers = Loadable::Pending;
             (self.send)(LogRequest::Publishers);
         }
-        let draft = self.filters.get(&log).map(|f| f.draft.clone()).unwrap_or_default();
+        let draft = &setup.draft;
         let initial_single = (draft.sources.len() == 1).then(|| Arc::<str>::from(draft.sources[0].as_str()));
         let initial_details = initial_single.as_ref().map(|src| {
             let state = self.request_source_details(src.clone());
@@ -875,15 +948,15 @@ impl EventLogs {
         });
         self.wanted_source = initial_single;
         let publishers = self.publishers.clone();
+        let available: Rc<[LogName]> = self.logs.iter().map(|log| log.name.clone()).collect();
         let view = cx.weak_entity();
         window.defer(cx, move |window, cx| {
             let single_view = view.clone();
             let apply_view = view.clone();
             let close_view = view.clone();
-            let log_for_apply = log.clone();
             let dialog = filter::open(
-                log,
-                draft,
+                setup,
+                available,
                 publishers,
                 initial_details,
                 move |source, cx| {
@@ -894,18 +967,14 @@ impl EventLogs {
                     });
                 },
                 move |draft, query, window, cx| {
-                    apply_view
-                        .update(cx, |this, cx| {
-                            this.apply_filter(log_for_apply.clone(), draft, query, window, cx);
-                        })
-                        .ok();
+                    apply_view.update(cx, |this, cx| on_apply(this, draft, query, window, cx)).ok();
                 },
                 move |window, cx| {
                     close_view
                         .update(cx, |this, cx| {
                             this.wanted_source = None;
                             this.filter_dialog = None;
-                            this.focus_table(window, cx);
+                            on_close(this, window, cx);
                         })
                         .ok();
                 },
@@ -947,8 +1016,11 @@ impl EventLogs {
         cx: &mut Context<Self>,
     ) {
         let same_log = self.open_log.as_ref() == Some(&log);
+        // A view as it is needs no filter; a filter of a view that asks nothing still says which logs.
+        let is_view = matches!(log.place(), Place::View(_));
+        let is_own_question = is_view && draft == self.base_draft(&log);
         match query {
-            Some(query) if !query.is_empty() => {
+            Some(query) if !is_own_question && (is_view || !query.is_empty()) => {
                 self.filters.insert(log.clone(), LogFilter { query: Arc::new(query), draft, refused: None });
                 Rc::make_mut(&mut self.filtered_logs).insert(log.clone());
             }
@@ -1228,17 +1300,39 @@ impl EventLogs {
     fn open(&mut self, log: LogName, keep_selection: bool, cx: &mut Context<Self>) {
         self.is_summary = false;
         self.refused.clear();
+        self.waiting = None;
+        self.cannot_open = None;
+        self.file_computer = None;
+        self.computer_asked = None;
         self.opened += 1;
         let opened = self.opened;
         let kind =
             self.infos.get(&log).and_then(Loadable::ready).map_or(LogKind::Operational, |info| info.kind);
         let more = self.needs_more(cx);
-        let query = self.filters.get(&log).filter(|f| f.refused.is_none()).map(|f| f.query.clone());
+        let mut query = self.filters.get(&log).filter(|f| f.refused.is_none()).map(|f| f.query.clone());
+        // A view is always asked with its question: without one Windows would not know what to read.
+        let mut not_yet = None;
+        if query.is_none()
+            && let Place::View(id) = log.place()
+        {
+            match self.view_query(id) {
+                Ok(question) => query = Some(question),
+                Err(why) => not_yet = Some(why),
+            }
+        }
         self.to_reveal.take_if(|revealed| *revealed != log);
         self.open_log = Some(log.clone());
         self.open_kind = kind;
         self.open_more = more;
         self.reading = Reading::Going;
+        match &not_yet {
+            Some(library::NotYet::Waiting) => self.waiting = Some(keep_selection),
+            Some(library::NotYet::Cannot(why)) => {
+                self.cannot_open = Some(why.clone());
+                self.reading = Reading::Ended;
+            }
+            None => {}
+        }
         self.pause_requested = false;
         self.unreadable = 0;
         self.view_gen += 1;
@@ -1268,9 +1362,16 @@ impl EventLogs {
             table::refresh(table, cx);
             cx.notify();
         });
-        (self.send)(LogRequest::Open { opened, log, kind, more, query });
+        let is_asked = not_yet.is_none();
+        if is_asked {
+            (self.send)(LogRequest::Open { opened, log: log.clone(), kind, more, query });
+            // Which kind of file it is, and how many events it holds.
+            if matches!(log.place(), Place::File(_)) {
+                self.refresh_info(&log);
+            }
+        }
         // By its number, without waiting for its line: that may be beyond the limit of what is read.
-        if let Some(lead) = self.lead.as_ref().filter(|_| self.pane_open) {
+        if let Some(lead) = self.lead.as_ref().filter(|_| self.pane_open && is_asked) {
             self.schedule_event_read(lead.number, cx);
         }
         cx.notify();
@@ -1279,12 +1380,13 @@ impl EventLogs {
     pub(crate) fn show_summary(&mut self, cx: &mut Context<Self>) {
         self.is_summary = true;
         self.summary.update(cx, |page, cx| page.on_show(cx));
+        self.rebuild_tree(cx);
         cx.notify();
     }
 
     fn on_summary(&mut self, event: &summary::SummaryEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            summary::SummaryEvent::Open(log) => self.open(log.clone(), false, cx),
+            summary::SummaryEvent::Open(log) => self.open_place(log.clone(), cx),
             summary::SummaryEvent::OpenKind { log, filter } => {
                 let draft = filter::FilterDraft {
                     levels: filter.levels.clone(),
@@ -1294,7 +1396,7 @@ impl EventLogs {
                 };
                 let query = Query::Fields((**filter).clone());
                 self.apply_filter(log.clone(), draft, Some(query), window, cx);
-                self.open(log.clone(), false, cx);
+                self.open_place(log.clone(), cx);
             }
         }
         self.rebuild_tree(cx);
@@ -1303,13 +1405,10 @@ impl EventLogs {
 
     fn on_answer(&mut self, answer: LogAnswer, cx: &mut Context<Self>) {
         match answer {
-            LogAnswer::Library(result) => {
-                self.library = Loadable::from(result);
-                let seen = self.library.ready().map(|library| library.seen.clone()).unwrap_or_default();
-                self.summary.update(cx, |page, cx| page.set_seen(&seen, cx));
-                self.rebuild_tree(cx);
-            }
-            LogAnswer::Changed { .. } | LogAnswer::ViewRead { .. } | LogAnswer::ViewWritten { .. } => {}
+            LogAnswer::Library(_)
+            | LogAnswer::Changed { .. }
+            | LogAnswer::ViewRead { .. }
+            | LogAnswer::ViewWritten { .. } => self.on_library_answer(answer, cx),
             LogAnswer::Saving { .. } | LogAnswer::SaveDone { .. } => {
                 self.saver.update(cx, |saver, cx| saver.apply(answer, cx));
             }
@@ -1326,9 +1425,9 @@ impl EventLogs {
         let chosen = table.selected_rows(cx).into_iter();
         let chosen = chosen.filter_map(|ix| table.delegate().event_at(ix).map(|line| line.number)).collect();
         let what = save::ToSave {
-            name: log.0.to_string(),
+            name: self.place_name(&log),
             kind: self.open_kind,
-            query: self.filters.get(&log).filter(|f| f.refused.is_none()).map(|f| f.query.clone()),
+            query: self.effective_query(&log),
             chosen,
             columns: table.delegate().columns().iter().map(|spec| spec.column).collect(),
             log,
@@ -1382,6 +1481,7 @@ impl EventLogs {
                         self.list_error = Some(error.into());
                     }
                 }
+                self.open_waiting(cx);
                 cx.notify();
             }
             LogUpdate::Infos(group) => {
@@ -1416,6 +1516,7 @@ impl EventLogs {
                         cx.notify();
                     });
                 }
+                self.open_waiting(cx);
                 if structure_changed {
                     self.rebuild_tree(cx);
                 }
@@ -1427,18 +1528,19 @@ impl EventLogs {
                 if opened != self.opened {
                     return;
                 }
+                // Only a filter can be taken away: the question of a view that is refused stays as it is.
                 if let Reading::Failed(SourceError::InvalidQuery(reason)) = &state
                     && let Some(log) = self.open_log.clone()
+                    && let Some(entry) = self.filters.get_mut(&log).filter(|filter| filter.refused.is_none())
                 {
-                    if let Some(entry) = self.filters.get_mut(&log) {
-                        entry.refused = Some(reason.clone());
-                    }
+                    entry.refused = Some(reason.clone());
                     Rc::make_mut(&mut self.filtered_logs).remove(&log);
                     self.open(log, false, cx);
                     cx.notify();
                     return;
                 }
                 self.unreadable += unreadable;
+                self.note_computer(lines.first());
                 if state == Reading::Going && self.pause_requested {
                     self.reading = Reading::UserPaused;
                 } else {
@@ -1481,6 +1583,14 @@ impl EventLogs {
                 });
             }
             LogUpdate::Event { opened, number, read } => {
+                if opened == self.opened
+                    && self.computer_asked == Some(number)
+                    && let EventRead::Ready(full) = &read
+                    && let Field::Value(computer) = &full.computer
+                {
+                    self.file_computer = Some(computer.as_str().into());
+                    cx.notify();
+                }
                 if opened != self.opened || self.lead.as_ref().map(|line| line.number) != Some(number) {
                     return;
                 }
@@ -1555,8 +1665,10 @@ impl EventLogs {
         let has_to_scroll = self.reveal(&all);
         let filtered = tree::filter_nodes(&all, &query);
         let expand_all = !query.trim().is_empty();
-        let items = tree::to_items(&filtered, &self.expanded, expand_all);
-        let selected = self.open_log.as_ref().map(tree::leaf_item_id);
+        let (mut items, saved) = library_tree::branches(self.library.ready(), &query, &self.expanded);
+        items.extend(tree::to_items(&filtered, &self.expanded, expand_all));
+        items.extend(saved);
+        let selected = self.shown_item_id(cx);
         self.tree.update(cx, |tree, cx| {
             tree.set_items(items, cx);
             if let Some(id) = selected
@@ -1571,6 +1683,24 @@ impl EventLogs {
         cx.notify();
     }
 
+    /// From which computer the events of a saved log are: that of the first one read.
+    fn note_computer(&mut self, first: Option<&EventLine>) {
+        let Some(line) = first else { return };
+        if self.file_computer.is_some() || self.computer_asked.is_some() {
+            return;
+        }
+        if !self.open_log.as_ref().is_some_and(|log| matches!(log.place(), Place::File(_))) {
+            return;
+        }
+        if let Some(computer) = line.more.as_ref().and_then(|more| more.computer.clone()) {
+            self.file_computer = Some(computer);
+        } else {
+            // The lines say it only with the extra columns.
+            self.computer_asked = Some(line.number);
+            (self.send)(LogRequest::Event { number: line.number });
+        }
+    }
+
     fn open_info(&self) -> Option<&LogInfo> {
         self.open_log.as_ref().and_then(|log| self.infos.get(log)?.ready())
     }
@@ -1579,8 +1709,17 @@ impl EventLogs {
         self.open_info().and_then(|info| info.events.ready().copied())
     }
 
+    /// Whether the open log is off or on: a view and a file are neither.
+    fn open_is_on(&self) -> Option<bool> {
+        self.open_log.as_ref().filter(|log| log.is_log())?;
+        self.open_info().map(|info| info.is_on)
+    }
+
     fn empty_state(&self) -> words::EmptyState {
-        let is_on = self.open_info().map(|info| info.is_on);
+        if let Some(why) = &self.cannot_open {
+            return words::EmptyState::Failed(why.clone());
+        }
+        let is_on = self.open_is_on();
         let state = words::empty_state(
             self.open_log.is_some(),
             &self.reading,
@@ -1588,10 +1727,28 @@ impl EventLogs {
             self.unreadable,
             self.is_filtered(),
         );
-        if state == words::EmptyState::NoMatchOff && self.is_history() {
-            words::EmptyState::NoHistory
-        } else {
-            state
+        let is_view = match self.open_log.as_ref().map(LogName::place) {
+            Some(Place::View(_)) => true,
+            Some(Place::File(_)) => false,
+            Some(Place::Log(_)) | None => {
+                return if state == words::EmptyState::NoMatchOff && self.is_history() {
+                    words::EmptyState::NoHistory
+                } else {
+                    state
+                };
+            }
+        };
+        let of =
+            |view: &str, file: &str| words::EmptyState::Failed((if is_view { view } else { file }).into());
+        match state {
+            words::EmptyState::EmptyOn => of(library_words::EMPTY_VIEW, library_words::EMPTY_FILE),
+            words::EmptyState::Denied => of(library_words::DENIED_VIEW, library_words::DENIED_FILE),
+            words::EmptyState::Failed(message) => words::EmptyState::Failed(match &self.reading {
+                Reading::Failed(error) if is_view => library_words::view_failed(&error.clone().into()),
+                Reading::Failed(error) => library_words::file_failed(&error.clone().into()),
+                _ => message,
+            }),
+            state => state,
         }
     }
 
@@ -1599,10 +1756,14 @@ impl EventLogs {
     pub fn status(&self, cx: &App) -> Vec<(String, bool)> {
         let mut parts = if self.is_summary { self.summary.read(cx).status() } else { self.events_status(cx) };
         parts.extend(self.saver.read(cx).status());
+        parts.extend(self.notice.clone());
         parts
     }
 
     fn events_status(&self, cx: &App) -> Vec<(String, bool)> {
+        if self.cannot_open.is_some() {
+            return Vec::new();
+        }
         let Some(open) = &self.open_log else {
             if let Some(problem) = &self.list_error {
                 return vec![(words::list_failed(problem), true)];
@@ -1651,8 +1812,8 @@ impl EventLogs {
             Reading::Failed(error) => parts.push((words::status_failed(&error.clone().into()), true)),
             Reading::Paused | Reading::Ended => {}
         }
-        for (log, problem) in &self.refused {
-            parts.push((format!("{log}: {problem}"), true));
+        if !self.refused.is_empty() {
+            parts.push((library_words::refused_short(self.refused.len()), true));
         }
         if let Some(problem) = &self.not_watched {
             parts.push((words::not_watched(problem), false));
@@ -1675,7 +1836,10 @@ impl EventLogs {
         let filtered = self.filtered_logs.clone();
         let query = self.filter.read(cx).value();
         let view = cx.weak_entity();
+        let marked = Rc::new(self.marked_rows());
         let has_tree_rows = self.tree.read(cx).entry(0).is_some();
+        let actions = self.render_library_actions(cx);
+        let notes = self.render_library_notes(cx);
 
         // The tree is always drawn, also without lines: it may have the keyboard, and the shortcuts go through it.
         let nothing = match &self.list_error {
@@ -1684,17 +1848,27 @@ impl EventLogs {
             }
             None if has_tree_rows => None,
             None if self.listing => Some(look::skeleton(16).into_any_element()),
-            None if !query.trim().is_empty() => Some(words::NO_MATCHING_LOGS.into_any_element()),
+            None if !query.trim().is_empty() => Some(words::NO_MATCHING_ITEMS.into_any_element()),
             None => None,
         };
         let nothing = nothing.map(|message| div().p_3().text_sm().text_color(muted).child(message));
         let tree_body = v_flex().flex_1().min_h_0().w_full().children(nothing).child(
             div().id("event-logs-tree").aria_label(words::LOGS_TREE).flex_1().min_h_0().w_full().child(
                 tree_view(&self.tree, move |ix, entry, _, _, cx| {
-                    tree::render_item(ix, entry, &infos, &filtered, cx)
+                    tree::render_item(ix, entry, &infos, &filtered, &marked, cx)
                 })
-                .context_menu(move |_, entry, menu, _, _| {
-                    log_properties::fill_menu(menu, tree::log_of_entry(entry), view.clone())
+                .context_menu(move |_, entry, menu, _, cx| {
+                    match library_tree::item_of(&entry.item().id) {
+                        Some(library_tree::Item::Log(log)) => {
+                            log_properties::fill_menu(menu, Some(log), view.clone())
+                        }
+                        Some(item) => {
+                            let Some(this) = view.upgrade() else { return menu };
+                            let (lines, note) = this.read(cx).menu_lines(&item);
+                            Self::fill_library_menu(menu, lines, note, &view)
+                        }
+                        None => menu,
+                    }
                 }),
             ),
         );
@@ -1731,7 +1905,9 @@ impl EventLogs {
                     .child(options)
                     .child(toggle),
             )
+            .child(actions)
             .child(tree_body)
+            .children(notes)
             .when(self.show_direct, |this| {
                 this.child(
                     div()
@@ -1747,6 +1923,94 @@ impl EventLogs {
                         ),
                 )
             })
+    }
+
+    /// The rows of views and saved logs that have a temporary filter.
+    fn marked_rows(&self) -> HashSet<SharedString> {
+        let mut marked = HashSet::new();
+        for log in self.filtered_logs.iter() {
+            match log.place() {
+                Place::Log(_) => {}
+                Place::View(event_library::PROBLEMS_VIEW) => {
+                    marked.insert(library_tree::problems_item_id());
+                }
+                Place::View(id) => {
+                    marked.insert(library_tree::view_item_id(&ItemId(id.into())));
+                }
+                Place::File(_) => {
+                    let saved = self.library.ready().map_or(&[][..], |library| &library.saved);
+                    let same = saved.iter().filter(|saved| saved.log_name() == *log);
+                    marked.extend(same.map(|saved| library_tree::saved_item_id(&saved.id)));
+                }
+            }
+        }
+        marked
+    }
+
+    /// Under the search: the buttons of the views and of the saved logs, which the menu of the rows repeats.
+    fn render_library_actions(&self, cx: &Context<Self>) -> Div {
+        use library::Action;
+        let view = cx.weak_entity();
+        let chosen = self.chosen_item(cx);
+        let (mut lines, note) = match &chosen {
+            Some(item) => self.menu_lines(item),
+            None => (Vec::new(), None),
+        };
+        let general = [
+            (library_words::NEW_VIEW, Action::NewView(Folder::default())),
+            (library_words::IMPORT_VIEW, Action::ImportView),
+            (library_words::OPEN_LOG_FILE, Action::OpenFile(Folder::default())),
+            (library_words::NEW_VIEW_FOLDER, Action::NewFolder(Shelf::Views, Folder::default())),
+            (library_words::NEW_SAVED_FOLDER, Action::NewFolder(Shelf::SavedLogs, Folder::default())),
+        ];
+        for (label, action) in general {
+            if !lines.iter().any(|line| line.action.as_ref() == Some(&action)) {
+                lines.push(library::MenuLine { label, action: Some(action) });
+            }
+        }
+        let more = Button::new("library-more")
+            .debug_selector(|| "library-more".into())
+            .ghost()
+            .small()
+            .icon(icons::MORE)
+            .accessibility_label(library_words::MORE)
+            .tooltip(library_words::MORE)
+            .dropdown_menu(move |menu, _, _| Self::fill_library_menu(menu, lines.clone(), note, &view));
+        h_flex()
+            .w_full()
+            .flex_none()
+            .px_2()
+            .py_1()
+            .gap_1()
+            .border_b_1()
+            .border_color(cx.theme().sidebar_border)
+            .child(
+                Button::new("library-new-view")
+                    .debug_selector(|| "library-new-view".into())
+                    .outline()
+                    .small()
+                    .icon(icons::VIEW)
+                    .label(library_words::NEW_VIEW)
+                    .accessibility_label(library_words::NEW_VIEW)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.run(Action::NewView(Folder::default()), window, cx);
+                    })),
+            )
+            .child(
+                Button::new("library-open-log")
+                    .debug_selector(|| "library-open-log".into())
+                    .outline()
+                    .small()
+                    .icon(icons::SAVED_LOG)
+                    .label(library_words::OPEN_LOG)
+                    .accessibility_label(library_words::OPEN_LOG_FILE)
+                    .tooltip(library_words::OPEN_LOG_FILE)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.run(Action::OpenFile(Folder::default()), window, cx);
+                    })),
+            )
+            .child(div().flex_1())
+            .child(more)
     }
 
     /// As the button that hides the services of Windows: pressed while the others are in the list too.
@@ -1796,8 +2060,8 @@ impl EventLogs {
                 .tooltip(name)
                 .selected(selected)
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.open_log.as_ref() != Some(&log) {
-                        this.open(log.clone(), false, cx);
+                    if this.is_summary || this.open_log.as_ref() != Some(&log) {
+                        this.open_place(log.clone(), cx);
                         this.rebuild_tree(cx);
                     }
                 }))
@@ -1815,6 +2079,35 @@ impl EventLogs {
                 this.rebuild_tree(cx);
                 this.toggle_tree(window, cx);
             }));
+        let summary = Button::new("column-summary")
+            .debug_selector(|| "column-summary".into())
+            .ghost()
+            .icon(Icon::new(icons::SUMMARY))
+            .accessibility_label(library_words::SUMMARY)
+            .tooltip(library_words::SUMMARY)
+            .selected(self.is_summary)
+            .on_click(cx.listener(|this, _, _, cx| this.show_summary(cx)));
+        // As for the others, their button brings the list back with them open.
+        let shelves = [
+            ("column-views", icons::VIEW, library_words::VIEWS, Shelf::Views),
+            ("column-saved", icons::SAVED_LOG, library_words::SAVED_LOGS, Shelf::SavedLogs),
+        ];
+        let shelves: Vec<_> = shelves
+            .into_iter()
+            .map(|(id, icon, name, shelf)| {
+                Button::new(id)
+                    .debug_selector(move || id.into())
+                    .ghost()
+                    .icon(Icon::new(icon))
+                    .accessibility_label(name)
+                    .tooltip(name)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.expanded.insert(library_tree::folder_key(shelf, &Folder::default()));
+                        this.rebuild_tree(cx);
+                        this.toggle_tree(window, cx);
+                    }))
+            })
+            .collect();
         let theme = cx.theme();
         v_flex()
             .h_full()
@@ -1828,6 +2121,8 @@ impl EventLogs {
             .border_color(theme.sidebar_border)
             .child(self.render_tree_toggle(cx))
             .child(div().w_6().h(px(1.)).my_1().bg(cx.theme().sidebar_border))
+            .child(summary)
+            .children(shelves)
             .children(logs)
             .child(others)
     }
@@ -1835,10 +2130,10 @@ impl EventLogs {
     /// As the filters of the lists: one icon for each level, more than one at a time.
     fn render_levels(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let log = self.open_log.as_ref()?;
-        let draft = self.filters.get(log).map(|filter| &filter.draft);
+        let draft = self.draft_now(log);
         // A query written by hand cannot be changed from here.
-        let by_hand = draft.is_some_and(|draft| draft.manual_xml);
-        let chosen = draft.map(|draft| draft.levels.clone()).unwrap_or_default();
+        let by_hand = draft.manual_xml;
+        let chosen = draft.levels;
         let buttons: Vec<_> = FilterLevel::ALL
             .into_iter()
             .enumerate()
@@ -1903,7 +2198,9 @@ impl EventLogs {
             });
 
         let filtered = self.is_filtered();
-        let filter_button = self.open_log.as_ref().map(|_| {
+        // Without its question there is nothing to filter, save or pause.
+        let asked = self.open_log.as_ref().filter(|_| self.waiting.is_none() && self.cannot_open.is_none());
+        let filter_button = asked.map(|_| {
             Button::new("event-filter")
                 .debug_selector(|| "event-filter".into())
                 .icon(icons::FILTER)
@@ -1913,7 +2210,7 @@ impl EventLogs {
                 .on_click(cx.listener(|this, _, window, cx| this.open_filter_dialog(window, cx)))
         });
 
-        let save_button = self.open_log.as_ref().map(|_| {
+        let save_button = asked.map(|_| {
             Button::new("events-save")
                 .debug_selector(|| "events-save".into())
                 .outline()
@@ -1923,7 +2220,7 @@ impl EventLogs {
                 .on_click(cx.listener(|this, _, window, cx| this.save_events(window, cx)))
         });
 
-        let pause_resume = self.open_log.as_ref().and_then(|_| match self.reading {
+        let pause_resume = asked.and_then(|_| match self.reading {
             Reading::Going => Some(
                 Button::new("pause-reading")
                     .debug_selector(|| "pause-reading".into())
@@ -1976,7 +2273,7 @@ impl EventLogs {
         let Some(log) = self.open_log.clone() else {
             return;
         };
-        let mut draft = self.filters.get(&log).map(|filter| filter.draft.clone()).unwrap_or_default();
+        let mut draft = self.draft_now(&log);
         if draft.manual_xml {
             return;
         }
@@ -1996,12 +2293,57 @@ impl EventLogs {
             }
             _ => None,
         };
-        Some(filter_bar::render_strip(&entry.query, entry.refused.as_deref(), details, cx.weak_entity(), cx))
+        let is_view = matches!(log.place(), Place::View(_));
+        let message = is_view.then(|| match &entry.refused {
+            Some(reason) => library_words::view_refused(reason),
+            None => {
+                let summary = words::filter_strip_summary(&entry.query, details);
+                let logs = entry.draft.logs.len();
+                if entry.draft.manual_xml || entry.draft.logs == self.base_draft(log).logs {
+                    summary
+                } else {
+                    format!("{summary} · {}", library_words::filtered_by_logs(logs))
+                }
+            }
+        });
+        let extra = if entry.refused.is_none() { self.render_save_view(log, cx) } else { Vec::new() };
+        Some(filter_bar::render_strip(
+            &entry.query,
+            entry.refused.as_deref(),
+            details,
+            message,
+            extra,
+            cx.weak_entity(),
+            cx,
+        ))
+    }
+
+    /// The buttons that keep the temporary filter of a view.
+    fn render_save_view(&self, log: &LogName, cx: &Context<Self>) -> Vec<Button> {
+        let own = self.view_of(log).is_some_and(|view| !view.folder.is_shared);
+        let save = own.then(|| {
+            Button::new("strip-save-view")
+                .debug_selector(|| "strip-save-view".into())
+                .outline()
+                .xsmall()
+                .label(library_words::SAVE_VIEW)
+                .accessibility_label(library_words::SAVE_VIEW)
+                .disabled(self.is_saving(log))
+                .on_click(cx.listener(|this, _, _, cx| this.save_view(cx)))
+        });
+        let save_as = Button::new("strip-save-as-view")
+            .debug_selector(|| "strip-save-as-view".into())
+            .outline()
+            .xsmall()
+            .label(library_words::SAVE_AS_VIEW)
+            .accessibility_label(library_words::SAVE_AS_VIEW)
+            .on_click(cx.listener(|this, _, window, cx| this.save_as_view(window, cx)));
+        save.into_iter().chain([save_as]).collect()
     }
 
     fn render_banners(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let lines_len = self.table.read(cx).delegate().lines().len();
-        let is_on = self.open_info().map(|info| info.is_on);
+        let is_on = self.open_is_on();
         let total = (!self.is_filtered()).then(|| self.open_total()).flatten();
         let banners = words::banners(
             lines_len,
@@ -2038,7 +2380,36 @@ impl EventLogs {
                         .on_click(cx.listener(|this, _, window, cx| this.resume(window, cx))),
                 )
         });
+        let saved_note = self.open_log.as_ref().and_then(|log| match log.place() {
+            Place::File(path) => Some(library_words::saved_log_note(path, self.file_computer.as_deref())),
+            Place::Log(_) | Place::View(_) => None,
+        });
+        let refused = (!self.refused.is_empty()).then(|| {
+            let lines = self.refused.iter().enumerate().map(|(ix, (log, problem))| {
+                let text = format!("{}: {problem}", self.place_name(log));
+                div().debug_selector(move || format!("refused-log-{ix}")).child(
+                    Label::new(text).id(("refused-log", ix)).text_xs().text_color(theme.muted_foreground),
+                )
+            });
+            v_flex()
+                .debug_selector(|| "refused-logs".into())
+                .px_3()
+                .pt_2()
+                .gap_1()
+                .child(look::notice("log-refused", library_words::refused(self.refused.len()), true, cx))
+                .child(
+                    v_flex()
+                        .id("refused-logs-list")
+                        .aria_label(library_words::REFUSED_A11Y)
+                        .max_h(px(72.))
+                        .overflow_y_scroll()
+                        .px_3()
+                        .children(lines),
+                )
+        });
         let has_any = banners.off_with_events.is_some()
+            || saved_note.is_some()
+            || refused.is_some()
             || banners.direct_on.is_some()
             || banners.failed_halfway.is_some()
             || banners.reading_to_order.is_some()
@@ -2048,6 +2419,15 @@ impl EventLogs {
         v_flex()
             .w_full()
             .when(has_any, |this| this.gap_1())
+            .children(saved_note.map(|message| {
+                div().px_3().pt_2().debug_selector(|| "saved-log-note".into()).child(look::notice(
+                    "saved-log-note",
+                    message,
+                    false,
+                    cx,
+                ))
+            }))
+            .children(refused)
             .children(
                 banners.off_with_events.map(|message| {
                     div().px_3().pt_2().child(look::notice("log-off-events", message, false, cx))

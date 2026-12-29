@@ -18,7 +18,7 @@ impl EventLogs {
         self.filters.insert(log.clone(), super::LogFilter { query: Arc::new(query), draft, refused: None });
         Rc::make_mut(&mut self.filtered_logs).insert(log.clone());
         // Before anything that looks at what is chosen in the tree, or that would open the log of before.
-        self.open(log.clone(), false, cx);
+        self.open_place(log.clone(), cx);
         self.to_reveal = Some(log);
         self.filter.update(cx, |filter, cx| filter.set_value("", window, cx));
         self.rebuild_tree(cx);

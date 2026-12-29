@@ -11,20 +11,23 @@ use gpui_kit::*;
 use rsvc_core::event_filter::{Query, SourceDetails};
 
 /// Renders the filter strip above the events list: either the active filter summary or the reason
-/// Windows refused the filter, always with "Edit" and "Clear filter" buttons.
+/// Windows refused the filter, always with "Edit" and "Clear filter" buttons. `message` takes the place of what
+/// the strip would say, and `extra` are the buttons of a view.
 pub fn render_strip(
     query: &Query,
     refused: Option<&str>,
     details: Option<&SourceDetails>,
+    message: Option<String>,
+    extra: Vec<Button>,
     view: WeakEntity<EventLogs>,
     cx: &App,
 ) -> Div {
     let theme = cx.theme();
     let is_refused = refused.is_some();
-    let message = match refused {
+    let message = message.unwrap_or_else(|| match refused {
         Some(reason) => words::filter_refused(reason),
         None => words::filter_strip_summary(query, details),
-    };
+    });
     let (icon, bg, border, fg) = if is_refused {
         let color = theme.warning;
         (
@@ -84,5 +87,6 @@ pub fn render_strip(
                 .child(Label::new(message).id("filter-strip-text").truncate().text_sm().text_color(fg)),
         )
         .child(edit)
+        .children(extra)
         .child(clear)
 }
