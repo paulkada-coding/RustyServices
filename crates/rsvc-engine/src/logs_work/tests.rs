@@ -388,6 +388,34 @@ fn a_job_that_panics_has_an_answer_and_the_next_one_works() {
 }
 
 #[test]
+fn an_answer_that_nobody_can_take_does_not_stop_the_line() {
+    let (publish, answers) = channel();
+    let factory: WorkFactory = {
+        let world = Bench::new().world.clone();
+        Arc::new(move || -> Box<dyn LogWork> { Box::new(Work(world.clone())) })
+    };
+    let is_first = AtomicBool::new(true);
+    let worker = LogWorker::start(factory, move |answer| {
+        if is_first.swap(false, Ordering::SeqCst) {
+            panic!("on purpose");
+        }
+        let _ = publish.send(answer);
+    });
+    worker.ask(LogJob::Sizes { sizes: 1, logs: Vec::new() });
+    worker.ask(LogJob::Library);
+    let first = answers.recv_timeout(PATIENCE).unwrap();
+    // One of the two was lost, and both lines still work.
+    worker.ask(LogJob::Library);
+    worker.ask(LogJob::Sizes { sizes: 2, logs: Vec::new() });
+    let mut all = vec![first];
+    while !(all.contains(&LogAnswer::Library(Ok(library(0))))
+        && all.contains(&LogAnswer::Sizes { sizes: 2, sizes_of: Vec::new(), is_end: true }))
+    {
+        all.push(answers.recv_timeout(PATIENCE).unwrap());
+    }
+}
+
+#[test]
 fn the_events_done_are_not_told_too_often() {
     for (interval, wanted) in [(NEVER, 1), (Duration::ZERO, 1000)] {
         let bench = Bench::with_interval(interval);

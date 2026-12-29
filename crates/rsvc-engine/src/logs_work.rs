@@ -217,7 +217,8 @@ impl Shared {
         let lines = self.lock();
         let is_wanted = !lines.is_closed && !stop.is_some_and(|stop| stop.load(Ordering::Relaxed));
         if is_wanted {
-            (self.publish)(answer);
+            // A line must not end because of who takes the answers: its thread would never be made again.
+            let _ = panic::catch_unwind(AssertUnwindSafe(|| (self.publish)(answer)));
         }
         is_wanted
     }
@@ -369,7 +370,9 @@ fn file_line(shared: &Shared) {
             FileJob::Library => LogAnswer::Library(worker.call(|work| work.library())),
             FileJob::Change { change, what } => {
                 let result = worker.call(|work| work.change(&what));
-                shared.publish(None, LogAnswer::Changed { change, result });
+                if !shared.publish(None, LogAnswer::Changed { change, result }) {
+                    continue;
+                }
                 LogAnswer::Library(worker.call(|work| work.library()))
             }
             FileJob::ReadView { read, file } => {

@@ -36,8 +36,10 @@ const EXTENSION: &str = "xml";
 const SEEN_FILE: &str = "event-places.txt";
 const MAX_SEEN: usize = 20;
 
-/// The question of a view of 1,200 logs takes less.
-const MAX_FILE_BYTES: u64 = 256 * 1024;
+/// The question of a view of every log of a PC, more than 1,000, takes about a quarter.
+const MAX_FILE_BYTES: u64 = 1024 * 1024;
+/// From one `<` to the next. The time to read the attributes of one element grows with the square of how many they are.
+const MAX_XML_PIECE: usize = 128 * 1024;
 const MAX_XML_NODES: u32 = 50_000;
 /// For one shelf: files and folders, folders inside folders, bytes.
 const MAX_ENTRIES: usize = 5_000;
@@ -321,6 +323,9 @@ fn without_declaration(text: &str) -> &str {
 
 /// It refuses the entities, so a small file cannot become a huge one.
 fn parse(text: &str) -> Result<Document<'_>, SourceError> {
+    if text.split('<').any(|piece| piece.len() > MAX_XML_PIECE) {
+        return Err(ours("A part of its XML is too long."));
+    }
     let options = ParsingOptions { nodes_limit: MAX_XML_NODES, ..Default::default() };
     Document::parse_with_options(text, options).map_err(|_| ours("It is not valid XML."))
 }
@@ -335,6 +340,11 @@ fn elements<'a, 'b: 'a>(node: Node<'a, 'b>) -> impl Iterator<Item = Node<'a, 'b>
 
 fn child<'a, 'b: 'a>(node: Node<'a, 'b>, name: &str) -> Option<Node<'a, 'b>> {
     node.children().find(|child| is(*child, name))
+}
+
+/// `None`: there is more than a text.
+fn only_content(node: Node) -> Option<String> {
+    elements(node).next().is_none().then(|| content(node))
 }
 
 fn content(node: Node) -> String {
@@ -471,7 +481,7 @@ fn fields_of(params: Option<Node>, list: Node) -> Option<Filter> {
     let mut levels = Vec::new();
     let mut tasks = Vec::new();
     for field in elements(simple) {
-        let value = content(field);
+        let value = only_content(field)?;
         let value = value.trim();
         if value.is_empty() {
             continue;
@@ -559,7 +569,7 @@ impl Question {
                     return None;
                 }
                 let path = part.attribute("Path").or(query.attribute("Path"))?;
-                set.insert((path.trim().to_lowercase(), Condition::parse(&content(part))?));
+                set.insert((path.trim().to_lowercase(), Condition::parse(&only_content(part)?)?));
             }
         }
         // What is taken away is taken away only from the same query.
@@ -1048,8 +1058,8 @@ fn label_edits(
             None => at_start = text,
         }
     }
-    // As it is read, so that the ends of the lines do not count.
-    if old.1 != clean_multiline(new.1, MAX_DESCRIPTION_CHARS) {
+    // Only other ends of the lines are not a change.
+    if old.1 != new.1.replace("\r\n", "\n").replace('\r', "\n") {
         let text = description_element(checked_description(new.1)?);
         match description {
             Some(node) => edits.push((node.range(), text)),
@@ -1092,10 +1102,12 @@ fn save_item(
         return Err(not_ours());
     }
     let old = read_text(&path)?;
-    let text = changed(&old, &stem(&path))?;
     if path.parent().is_some_and(|parent| is_same_path(parent, &place)) {
+        let text = changed(&old, &stem(&path))?;
         return if old == text { Ok(()) } else { replace(&path, &text) };
     }
+    // There the file has another name: an item that was called like its file gets a name of its own.
+    let text = changed(&old, "")?;
     ensure_folder(&place, folder)?;
     let copy = create(&place, shelf, &text)?;
     fs::remove_file(&path).map_err(|error| {
@@ -1162,7 +1174,7 @@ fn folder_place(shelves: &Shelves, shelf: Shelf, folder: &Folder) -> Result<Path
     Ok(names.iter().fold(root, |path, name| path.join(name)))
 }
 
-/// A link inside the shelf could lead anywhere.
+/// A link inside the shelf could lead anywhere, and a short name such as `APPLIC~1` hides which folder it is.
 fn check_links(root: &Path, names: &[&str]) -> Result<(), SourceError> {
     let mut place = root.to_owned();
     for name in std::iter::once(None).chain(names.iter().map(Some)) {
@@ -1171,12 +1183,27 @@ fn check_links(root: &Path, names: &[&str]) -> Result<(), SourceError> {
         }
         match fs::symlink_metadata(&place) {
             Ok(data) if data.file_type().is_symlink() => return Err(ours(NO_LINKS)),
+            Ok(_) if name.is_some_and(|name| name.contains('~')) && !is_listed(&place)? => {
+                return Err(ours("It is the short name of something else."));
+            }
             Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(io_error(error)),
         }
     }
     Ok(())
+}
+
+/// Whether this is the name that its folder shows.
+fn is_listed(place: &Path) -> Result<bool, SourceError> {
+    let (Some(parent), Some(name)) = (place.parent(), place.file_name()) else { return Ok(false) };
+    let name = name.to_string_lossy().to_lowercase();
+    for entry in fs::read_dir(parent).map_err(io_error)? {
+        if entry.map_err(io_error)?.file_name().to_string_lossy().to_lowercase() == name {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether Windows takes it for the name of one file or folder, exactly as it is written.
@@ -1221,6 +1248,7 @@ fn check_length(place: &Path) -> Result<(), SourceError> {
 }
 
 fn ensure_folder(place: &Path, folder: &Folder) -> Result<(), SourceError> {
+    check_length(place)?;
     if place.is_dir() {
         return Ok(());
     }
@@ -1230,7 +1258,6 @@ fn ensure_folder(place: &Path, folder: &Folder) -> Result<(), SourceError> {
     if folder.path.len() > MAX_DEPTH {
         return Err(ours("There are too many folders one inside the other."));
     }
-    check_length(place)?;
     fs::create_dir_all(place).map_err(io_error)
 }
 
@@ -1261,6 +1288,8 @@ fn rename_folder(shelves: &Shelves, shelf: Shelf, folder: &Folder, name: &str) -
     check_length(&new)?;
     check_folder(&place)?;
     check_free(parent, name, Some(old))?;
+    // Windows can put a folder in the place of an empty one, also found by its short name.
+    check_links(parent, &[name])?;
     fs::rename(&place, new).map_err(io_error)
 }
 
@@ -1339,31 +1368,48 @@ fn create(place: &Path, shelf: Shelf, text: &str) -> Result<PathBuf, SourceError
         Shelf::Views => "View",
         Shelf::SavedLogs => "Log",
     };
+    let part = write_part(&place.join(format!("{kind}.{EXTENSION}")), text)?;
+    let created = reserve(place, kind).and_then(|path| match fs::rename(&part, &path) {
+        Ok(()) => Ok(path),
+        Err(error) => {
+            let _ = fs::remove_file(&path);
+            Err(io_error(error))
+        }
+    });
+    if created.is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    created
+}
+
+/// Makes an empty file, so that nobody else takes the name before the content is there.
+fn reserve(place: &Path, kind: &str) -> Result<PathBuf, SourceError> {
     for number in 0..=MAX_NUMBER {
         let path = place.join(format!("{kind}_{number}.{EXTENSION}"));
-        // It takes the name, so that nobody else can. The content comes after, all at once.
         match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(file) => drop(file),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Ok(_) => return Ok(path),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(io_error(error)),
         }
-        return match replace(&path, text) {
-            Ok(()) => Ok(path),
-            Err(error) => {
-                let _ = fs::remove_file(&path);
-                Err(error)
-            }
-        };
     }
     Err(ours("There are too many files in this folder."))
 }
 
 /// Writes next to it and then changes the name, so that there is always a whole file.
 fn replace(path: &Path, text: &str) -> Result<(), SourceError> {
+    let part = write_part(path, text)?;
+    fs::rename(&part, path).map_err(|error| {
+        let _ = fs::remove_file(&part);
+        io_error(error)
+    })
+}
+
+/// A new file next to `path`, with almost the same name. Nobody takes it for a view, because of its extension.
+fn write_part(path: &Path, text: &str) -> Result<PathBuf, SourceError> {
     const MOST_TRIES: u32 = 1_000;
     for number in 0..MOST_TRIES {
         let mut part = path.as_os_str().to_owned();
-        part.push(if number == 0 { String::from(".part") } else { format!(".part.{number}") });
+        part.push(if number == 0 { String::from(".part") } else { format!(".part{number}") });
         let part = PathBuf::from(part);
         let mut file = match OpenOptions::new().write(true).create_new(true).open(&part) {
             Ok(file) => file,
@@ -1371,12 +1417,15 @@ fn replace(path: &Path, text: &str) -> Result<(), SourceError> {
             Err(error) => return Err(io_error(error)),
         };
         let written = file.write_all(text.as_bytes()).and_then(|()| file.sync_all());
-        // Windows does not rename an open file.
+        // Windows does not rename nor delete an open file.
         drop(file);
-        return written.and_then(|()| fs::rename(&part, path)).map_err(|error| {
-            let _ = fs::remove_file(&part);
-            io_error(error)
-        });
+        return match written {
+            Ok(()) => Ok(part),
+            Err(error) => {
+                let _ = fs::remove_file(&part);
+                Err(io_error(error))
+            }
+        };
     }
     Err(ours("There are too many files left by a saving that did not end."))
 }
@@ -1743,6 +1792,8 @@ mod tests {
             ("Select Path=\"System\"", "Select Path=\"Setup\""),
             ("</Select>", "</Select><Suppress Path=\"System\">*[System[EventID=1]]</Suppress>"),
             ("</Select>", "</Select><Other/>"),
+            ("</Select>", "<b>[x]</b></Select>"),
+            ("<Level>1,2,3</Level>", "<Level>1,2,3<b>5</b></Level>"),
             ("</Simple>", "</Simple><More>x</More>"),
             ("<RelativeTimeInfo>0", "<RelativeTimeInfo>1"),
             ("<RelativeTimeInfo>0", "<RelativeTimeInfo>x"),
@@ -1978,6 +2029,41 @@ mod tests {
     }
 
     #[test]
+    fn a_moved_view_does_not_lose_the_name_it_had_from_its_file() {
+        let pc = Pc::new();
+        let path = r"user\Views\Night checks.xml";
+        pc.write(path, EXAMPLE.replace("<Name>My view</Name>", ""));
+        let view = pc.read().views[0].draft.clone();
+        assert_eq!(view.name, "Night checks");
+        pc.change(save(Some(pc.id(path)), &["There"], view.clone())).unwrap();
+        assert!(!pc.has(path) && pc.has(r"user\Views\There\View_0.xml"));
+        assert_eq!(pc.read().views[0].draft, view);
+    }
+
+    #[test]
+    fn a_description_that_is_too_long_stays_if_it_is_not_changed() {
+        let text = EXAMPLE.replace("Words", &"w".repeat(MAX_DESCRIPTION_CHARS + 1));
+        let mut view = view_in(&text, "x").unwrap();
+        view.name = "Other".into();
+        assert_eq!(changed_view(&text, "x", &view), Ok(text.replace("My view", "Other")));
+        view.description.push('w');
+        assert!(changed_view(&text, "x", &view).is_err());
+    }
+
+    #[test]
+    fn a_view_of_every_log_can_be_kept() {
+        let names =
+            (0..1_500).map(|number| format!("Microsoft-Windows-Example-Of-A-Long-Name-{number}/Operational"));
+        let logs = names.map(|name| LogName(name.as_str().into())).collect();
+        let pc = Pc::new();
+        let view = draft("Everything", Filter { logs, ..errors() });
+        pc.change(save(None, &[], view.clone())).unwrap();
+        let library = pc.read();
+        assert!(library.unreadable.is_empty(), "{:?}", library.unreadable);
+        assert!(library.views[0].draft == view);
+    }
+
+    #[test]
     fn what_is_not_a_view_is_not_written() {
         let pc = Pc::new();
         let good = draft("x", errors());
@@ -2075,6 +2161,30 @@ mod tests {
         assert_eq!(fs::read_dir(pc.base.join("user")).unwrap().count(), 2);
         assert_eq!(fs::read_dir(views.join("In")).unwrap().count(), 2);
         assert_eq!(fs::read_to_string(outside).unwrap(), EXAMPLE);
+    }
+
+    #[test]
+    fn a_short_name_is_not_another_way_in() {
+        let pc = Pc::new();
+        // One that is really called so.
+        pc.change(LibraryChange::NewFolder(Shelf::Views, folder(&["a~1"]))).unwrap();
+        pc.change(save(None, &["a~1"], draft("x", errors()))).unwrap();
+        pc.change(LibraryChange::RemoveFolder(Shelf::Views, folder(&["a~1"]))).unwrap();
+        assert!(!pc.has(r"user\Views\a~1"));
+
+        let program = pc.write(r"user\Views\ApplicationViewsRootNode\b.xml", EXAMPLE);
+        // Not every disk has the short names.
+        if pc.has(r"user\Views\APPLIC~1") {
+            let id = pc.id(r"user\Views\APPLIC~1\b.xml");
+            assert!(pc.change(LibraryChange::Remove(id)).is_err());
+            let place = || folder(&["APPLIC~1"]);
+            assert!(pc.change(LibraryChange::RemoveFolder(Shelf::Views, place())).is_err());
+            assert!(pc.change(save(None, &["APPLIC~1"], draft("x", errors()))).is_err());
+            pc.change(LibraryChange::NewFolder(Shelf::Views, folder(&["Other"]))).unwrap();
+            let rename = LibraryChange::RenameFolder(Shelf::Views, folder(&["Other"]), "APPLIC~1".into());
+            assert!(pc.change(rename).is_err());
+        }
+        assert!(program.exists());
     }
 
     #[test]
