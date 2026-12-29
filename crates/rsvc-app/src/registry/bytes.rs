@@ -83,6 +83,7 @@ pub fn render_rows(
     let family = font.family.clone().unwrap_or_else(|| theme.mono_font_family.clone());
     let font_size = font.size.map(|s| px(f32::from(s)));
     let row_height = font.bytes_row_height();
+    let line_height = font.bytes_line_height();
     let list_key = font.effective_bytes_size() as usize;
 
     if count == 0 {
@@ -96,8 +97,11 @@ pub fn render_rows(
                     return None;
                 }
                 let line = format_row(&data, width, ix);
-                let mut label =
-                    Label::new(line).id(("reg-bytes-row", ix)).selectable(true).font_family(family.clone());
+                let mut label = Label::new(line)
+                    .id(("reg-bytes-row", ix))
+                    .selectable(true)
+                    .font_family(family.clone())
+                    .line_height(line_height);
                 label = match font_size {
                     Some(size) => label.text_size(size),
                     None => label.text_xs(),

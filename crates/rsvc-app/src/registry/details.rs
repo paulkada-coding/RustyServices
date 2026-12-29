@@ -424,7 +424,9 @@ pub fn render(
                     value_label = value_label.font_family(family.clone());
                 }
                 value_label = match font.size {
-                    Some(size) => value_label.text_size(px(f32::from(size))),
+                    Some(size) => {
+                        value_label.text_size(px(f32::from(size))).line_height(font.label_line_height())
+                    }
                     None => value_label.text_sm(),
                 };
             } else {
