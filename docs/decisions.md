@@ -206,6 +206,7 @@ says so.
 | 251 | 2026-12-29 | The dialogs that scroll have a bar that is always seen, and the tree of the registry looks like that of the logs | Asked by the user |
 | 252 | 2026-12-29 | The details of an event open with 60% of the height of the window, and can be given up to 80% | Asked by the user: higher, and not a fixed measure |
 | 253 | 2026-12-29 | The search of the registry is as those of the other pages: same box, and what to look at is chosen with buttons that stay down, not with boxes to tick | Asked by the user |
+| 254 | 2026-12-29 | The search box of the registry is always in the bar and searches as one types, with no button to find; what to look at is chosen with icons. Esc stops, then empties the box. Replaces 253 and the bar that opened | Asked by the user: two buttons named Find, a search unlike the others, words in place of icons |
 
 ## Open questions
 

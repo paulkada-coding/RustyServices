@@ -188,15 +188,13 @@ impl FindHarness {
 }
 
 #[gpui_kit::test]
-fn ctrl_f_and_button_open_find_bar_while_ctrl_l_stays_address(cx: &mut TestAppContext) {
+fn ctrl_f_focuses_the_search_box_while_ctrl_l_stays_address(cx: &mut TestAppContext) {
     let (mut h, cx) = FindHarness::open(Invented::example(), cx);
     h.show_registry(cx);
 
-    assert!(!h.reg.read_with(cx, |reg, _| reg.find.open));
     cx.simulate_keystrokes("ctrl-f");
     draw(cx);
     h.reg.read_with(cx, |reg, _| {
-        assert!(reg.find.open);
         assert!(reg.find.keys && reg.find.values && reg.find.data);
         assert!(!reg.find.whole && !reg.find.from_start);
     });
@@ -208,12 +206,6 @@ fn ctrl_f_and_button_open_find_bar_while_ctrl_l_stays_address(cx: &mut TestAppCo
     draw(cx);
     let addr_focused = cx.update(|window, cx| h.reg.read(cx).address.focus_handle(cx).is_focused(window));
     assert!(addr_focused);
-
-    // Clicking the Find toolbar button toggles the row closed and back open.
-    h.click("reg-find-btn", cx);
-    assert!(!h.reg.read_with(cx, |reg, _| reg.find.open));
-    h.click("reg-find-btn", cx);
-    assert!(h.reg.read_with(cx, |reg, _| reg.find.open));
 }
 
 #[gpui_kit::test]
@@ -339,16 +331,16 @@ fn escape_stops_running_search_then_closes_and_focuses_tree(cx: &mut TestAppCont
     let jobs = h.take_jobs();
     let Job::Find { id, .. } = jobs[0] else { panic!("expected Find") };
 
-    // First Escape stops the running search and keeps the row open.
+    // First Escape stops the running search and keeps what it found.
     cx.simulate_keystrokes("escape");
     draw(cx);
     assert_eq!(h.take_jobs(), vec![Job::Stop(id)]);
-    assert!(h.reg.read_with(cx, |reg, _| reg.find.open && !reg.find.running && reg.find.stopped));
+    assert!(h.reg.read_with(cx, |reg, _| !reg.find.running && reg.find.stopped));
 
-    // Second Escape closes the row and returns focus to the tree.
+    // Second Escape empties the box and returns focus to the tree.
     cx.simulate_keystrokes("escape");
     draw(cx);
-    assert!(!h.reg.read_with(cx, |reg, _| reg.find.open));
+    assert!(h.reg.read_with(cx, |reg, cx| reg.find.input.read(cx).value().is_empty() && !reg.find.ever_ran));
     let tree_focused = cx.update(|window, cx| h.reg.read(cx).tree_focus.is_focused(window));
     assert!(tree_focused);
 }
@@ -364,11 +356,9 @@ fn click_enter_and_f3_jump_to_key_and_select_value_keeping_list(cx: &mut TestApp
     let (mut h, cx) = FindHarness::open(source, cx);
     h.show_registry(cx);
 
-    // F3 without an active search opens the Find row.
+    // F3 without a search goes to the box.
     cx.simulate_keystrokes("f3");
     draw(cx);
-    assert!(h.reg.read_with(cx, |reg, _| reg.find.open));
-
     h.click("reg-find-from-start", cx);
     cx.update(|window, cx| {
         h.reg.update(cx, |reg, cx| reg.find.input.update(cx, |input, cx| input.focus(window, cx)));
@@ -491,9 +481,10 @@ fn summary_wording_and_stale_ids_and_tab_switch(cx: &mut TestAppContext) {
     let status = h.reg.read_with(cx, |reg, cx| reg.status(cx));
     assert!(status.iter().any(|(msg, trouble)| *trouble && msg.contains("There is no key")));
 
-    // Closing the row clears results.
-    h.click("reg-find-close", cx);
-    assert!(h.reg.read_with(cx, |reg, _| !reg.find.open && reg.find.results.is_empty()));
+    // Escape drops the results.
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert!(h.reg.read_with(cx, |reg, _| !reg.find.ever_ran && reg.find.results.is_empty()));
 }
 
 #[gpui_kit::test]
@@ -567,4 +558,19 @@ fn f3_scrolls_values_table_to_offscreen_match(cx: &mut TestAppContext) {
     });
     assert_eq!(selected_row, Some(31), "ZzzNeedle is row 31 after (Default) and Val00..Val29");
     assert!(visible_rows.contains(&31), "table must scroll row 31 into view, visible={visible_rows:?}");
+}
+
+#[gpui_kit::test]
+fn typing_searches_after_a_moment_without_enter(cx: &mut TestAppContext) {
+    let (mut h, cx) = FindHarness::open(Invented::example(), cx);
+    h.show_registry(cx);
+
+    cx.simulate_keystrokes("ctrl-f");
+    draw(cx);
+    cx.simulate_input("example");
+    assert!(h.take_jobs().is_empty(), "not at every letter");
+    cx.executor().advance_clock(crate::registry::find::TYPING_DELAY);
+    draw(cx);
+    let jobs = h.take_jobs();
+    assert!(matches!(jobs.as_slice(), [Job::Find { query, .. }] if query.text == "example"), "{jobs:?}");
 }

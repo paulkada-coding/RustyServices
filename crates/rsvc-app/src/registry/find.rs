@@ -1,9 +1,9 @@
-//! Find bar and virtualized search results state for the Registry tab.
+//! Search box and virtualized search results state for the Registry tab.
 
-use crate::{look, registry::words};
+use crate::{icons, look, registry::words};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _,
-    button::{Button, ButtonGroup, ButtonVariants as _},
+    button::{Button, ButtonGroup},
     h_flex,
     input::{Input, InputState},
     label::Label,
@@ -14,7 +14,7 @@ use rsvc_core::registry::{
     path::{KeyPath, Name, Root},
 };
 use rsvc_engine::registry_long::Job;
-use std::{collections::VecDeque, rc::Rc};
+use std::{collections::VecDeque, rc::Rc, time::Duration};
 
 /// Key context for the Find bar so `Enter`, `Escape`, and `Down` are handled here before `MainWindow`.
 pub const FIND_CONTEXT: &str = "RegistryFind";
@@ -34,18 +34,22 @@ pub enum FindBarAction {
     ToggleData(bool),
     ToggleWhole(bool),
     SetFromStart(bool),
-    StartOrStop,
+    Stop,
     Prev,
     Next,
-    Close,
 }
 
 pub type FindBarHandler = Rc<dyn Fn(FindBarAction, &mut Window, &mut App)>;
 pub type ResultClickHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-/// State of the Find bar and its running or completed search.
+/// How long after the last letter the search starts.
+pub const TYPING_DELAY: Duration = Duration::from_millis(400);
+
+/// State of the search box and its running or completed search.
 pub struct FindState {
-    pub open: bool,
+    /// Something was typed that is not being searched yet.
+    pub pending: bool,
+    pub typing: Task<()>,
     pub input: Entity<InputState>,
     pub keys: bool,
     pub values: bool,
@@ -74,7 +78,8 @@ impl FindState {
     pub fn new(window: &mut Window, cx: &mut App) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(words::FIND_PLACEHOLDER));
         Self {
-            open: false,
+            pending: false,
+            typing: Task::ready(()),
             input,
             keys: true,
             values: true,
@@ -100,9 +105,8 @@ impl FindState {
         }
     }
 
-    /// Opens the Find bar and focuses its text box with the current query selected.
-    pub fn open_and_focus(&mut self, window: &mut Window, cx: &mut App) {
-        self.open = true;
+    /// Focuses the search box with the current text selected.
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.input.update(cx, |input, cx| {
             input.focus(window, cx);
             input.select_all(window, cx);
@@ -111,17 +115,12 @@ impl FindState {
 
     /// Whether the results panel below the values/details panes should be shown.
     pub fn has_results_panel(&self) -> bool {
-        self.open && (self.running || self.ever_ran)
+        self.running || self.ever_ran
     }
 
     /// Total keys read across all roots of the current search.
     pub fn keys_read(&self) -> usize {
         self.base_keys_read.saturating_add(self.cur_keys_read)
-    }
-
-    /// Whether the current Find inputs form a runnable query.
-    pub fn can_start(&self, cx: &App) -> bool {
-        !self.input.read(cx).value().is_empty() && (self.keys || self.values || self.data)
     }
 
     /// Starts a new search from `selected_key` (or across all five roots when `from_start` is true).
@@ -132,6 +131,7 @@ impl FindState {
         if query.text.is_empty() || (!query.keys && !query.values && !query.data) {
             return None;
         }
+        self.pending = false;
         self.results.clear();
         self.selected = None;
         self.ever_ran = true;
@@ -172,10 +172,11 @@ impl FindState {
         id.map(Job::Stop)
     }
 
-    /// Closes the Find bar, stopping any active search and dropping all results.
+    /// Drops the search, stopping any active search and dropping all results.
     pub fn close(&mut self) -> Option<Job> {
         let job = self.stop();
-        self.open = false;
+        self.pending = false;
+        self.typing = Task::ready(());
         self.ever_ran = false;
         self.done = false;
         self.stopped = false;
@@ -322,120 +323,56 @@ impl FindState {
         }
     }
 
-    /// Renders the Find controls row placed directly beneath the address bar.
-    pub fn render_bar(&self, on_action: FindBarHandler, cx: &App) -> AnyElement {
+    /// Renders the search box and its buttons, part of the bar above the key.
+    pub fn render_search(&self, on_action: FindBarHandler, cx: &App) -> AnyElement {
         let theme = cx.theme();
-        let can_start = self.can_start(cx);
         let has_results = !self.results.is_empty();
 
-        // What to look at, as the filters of the other pages: buttons that stay down.
-        let mk_toggle =
-            |id: &'static str, label: &'static str, checked: bool, make: fn(bool) -> FindBarAction| {
-                let on_action = on_action.clone();
-                let button = Button::new(id)
-                    .debug_selector(move || id.into())
-                    .label(label)
-                    .accessibility_label(label)
-                    .selected(checked)
-                    .toggled(checked)
-                    .on_click(move |_, window, cx| on_action(make(!checked), window, cx));
-                if checked { look::evident(button, cx) } else { button }
-            };
-        let looked_at = ButtonGroup::new("reg-find-look")
-            .outline()
-            .child(mk_toggle("reg-find-keys", words::FIND_KEYS, self.keys, FindBarAction::ToggleKeys))
-            .child(mk_toggle("reg-find-values", words::FIND_VALUES, self.values, FindBarAction::ToggleValues))
-            .child(mk_toggle("reg-find-data", words::FIND_DATA, self.data, FindBarAction::ToggleData));
-        let whole = ButtonGroup::new("reg-find-match").outline().child(mk_toggle(
-            "reg-find-whole",
-            words::FIND_WHOLE,
-            self.whole,
-            FindBarAction::ToggleWhole,
-        ));
-
-        let scope = {
-            let to_key = on_action.clone();
-            let to_start = on_action.clone();
-            let from_key_btn = Button::new("reg-find-from-key")
-                .debug_selector(|| "reg-find-from-key".into())
-                .label(words::FIND_FROM_KEY)
-                .selected(!self.from_start)
-                .toggled(!self.from_start)
-                .on_click(move |_, window, cx| {
-                    to_key(FindBarAction::SetFromStart(false), window, cx);
-                });
-            let from_start_btn = Button::new("reg-find-from-start")
-                .debug_selector(|| "reg-find-from-start".into())
-                .label(words::FIND_FROM_START)
-                .selected(self.from_start)
-                .toggled(self.from_start)
-                .on_click(move |_, window, cx| {
-                    to_start(FindBarAction::SetFromStart(true), window, cx);
-                });
-            ButtonGroup::new("reg-find-scope")
-                .outline()
-                .child(if !self.from_start { look::evident(from_key_btn, cx) } else { from_key_btn })
-                .child(if self.from_start { look::evident(from_start_btn, cx) } else { from_start_btn })
-        };
-
-        let action_btn = {
+        let step = |id: &'static str, icon: IconName, hint: &'static str, action: FindBarAction| {
             let on_action = on_action.clone();
-            let btn = Button::new("reg-find-go").debug_selector(|| "reg-find-go".into());
-            let btn = if self.running {
-                btn.danger().icon(IconName::Square).label(words::FIND_STOP)
-            } else {
-                look::evident(btn, cx).icon(IconName::Search).label(words::FIND).disabled(!can_start)
-            };
-            btn.on_click(move |_, window, cx| on_action(FindBarAction::StartOrStop, window, cx))
-        };
-
-        let prev_btn = {
-            let on_action = on_action.clone();
-            Button::new("reg-find-prev")
-                .debug_selector(|| "reg-find-prev".into())
+            Button::new(id)
+                .debug_selector(move || id.into())
                 .outline()
-                .icon(IconName::ChevronUp)
-                .tooltip(words::FIND_PREV_HINT)
-                .accessibility_label(words::FIND_PREV_HINT)
+                .icon(icon)
+                .tooltip(hint)
+                .accessibility_label(hint)
                 .disabled(!has_results)
-                .on_click(move |_, window, cx| on_action(FindBarAction::Prev, window, cx))
+                .on_click(move |_, window, cx| on_action(action, window, cx))
         };
-
-        let next_btn = {
+        // As the filters of the other pages: an icon that stays down.
+        let toggle = |id: &'static str,
+                      icon: gpui_kit::assets::IconName,
+                      hint: &'static str,
+                      checked: bool,
+                      make: fn(bool) -> FindBarAction| {
             let on_action = on_action.clone();
-            Button::new("reg-find-next")
-                .debug_selector(|| "reg-find-next".into())
+            let icon = Icon::new(icon);
+            Button::new(id)
+                .debug_selector(move || id.into())
+                .icon(if checked { icon.text_color(theme.primary) } else { icon })
+                .tooltip(hint)
+                .accessibility_label(hint)
+                .selected(checked)
+                .toggled(checked)
+                .on_click(move |_, window, cx| on_action(make(!checked), window, cx))
+        };
+        let stop = self.running.then(|| {
+            let on_action = on_action.clone();
+            Button::new("reg-find-stop")
+                .debug_selector(|| "reg-find-stop".into())
                 .outline()
-                .icon(IconName::ChevronDown)
-                .tooltip(words::FIND_NEXT_HINT)
-                .accessibility_label(words::FIND_NEXT_HINT)
-                .disabled(!has_results)
-                .on_click(move |_, window, cx| on_action(FindBarAction::Next, window, cx))
-        };
-
-        let close_btn = {
-            let on_action = on_action.clone();
-            Button::new("reg-find-close")
-                .debug_selector(|| "reg-find-close".into())
-                .ghost()
-                .icon(IconName::Close)
-                .tooltip(words::FIND_CLOSE_HINT)
-                .accessibility_label(words::FIND_CLOSE_HINT)
-                .on_click(move |_, window, cx| on_action(FindBarAction::Close, window, cx))
-        };
+                .icon(IconName::Square)
+                .tooltip(words::FIND_STOP)
+                .accessibility_label(words::FIND_STOP)
+                .on_click(move |_, window, cx| on_action(FindBarAction::Stop, window, cx))
+        });
 
         h_flex()
             .id("reg-find-bar")
             .key_context(FIND_CONTEXT)
-            .w_full()
-            .px_3()
-            .py_1p5()
-            .gap_2()
+            .flex_none()
+            .gap_1()
             .items_center()
-            .flex_wrap()
-            .bg(theme.title_bar)
-            .border_b_1()
-            .border_color(theme.title_bar_border)
             .child(
                 div().w(look::SEARCH_WIDTH).min_w(px(120.)).child(
                     Input::new(&self.input)
@@ -444,14 +381,52 @@ impl FindState {
                         .prefix(Icon::new(IconName::Search).small().text_color(theme.muted_foreground)),
                 ),
             )
-            .child(looked_at)
-            .child(whole)
-            .child(scope)
-            .child(action_btn)
-            .child(prev_btn)
-            .child(next_btn)
-            .child(div().flex_1())
-            .child(close_btn)
+            .child(step("reg-find-prev", IconName::ChevronUp, words::FIND_PREV_HINT, FindBarAction::Prev))
+            .child(step("reg-find-next", IconName::ChevronDown, words::FIND_NEXT_HINT, FindBarAction::Next))
+            .children(stop)
+            .child(
+                ButtonGroup::new("reg-find-look")
+                    .outline()
+                    .child(toggle(
+                        "reg-find-keys",
+                        icons::REGISTRY_KEY,
+                        words::FIND_KEYS,
+                        self.keys,
+                        FindBarAction::ToggleKeys,
+                    ))
+                    .child(toggle(
+                        "reg-find-values",
+                        icons::VALUE_NAMES,
+                        words::FIND_VALUES,
+                        self.values,
+                        FindBarAction::ToggleValues,
+                    ))
+                    .child(toggle(
+                        "reg-find-data",
+                        icons::VALUE_DATA,
+                        words::FIND_DATA,
+                        self.data,
+                        FindBarAction::ToggleData,
+                    )),
+            )
+            .child(
+                ButtonGroup::new("reg-find-match")
+                    .outline()
+                    .child(toggle(
+                        "reg-find-whole",
+                        icons::WHOLE_TEXT,
+                        words::FIND_WHOLE,
+                        self.whole,
+                        FindBarAction::ToggleWhole,
+                    ))
+                    .child(toggle(
+                        "reg-find-from-start",
+                        icons::FROM_START,
+                        words::FIND_FROM_START,
+                        self.from_start,
+                        FindBarAction::SetFromStart,
+                    )),
+            )
             .into_any_element()
     }
 }

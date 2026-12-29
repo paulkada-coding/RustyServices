@@ -438,9 +438,9 @@ impl Registry {
         let subscriptions = [
             cx.subscribe_in(&address, window, Self::on_address_event),
             cx.subscribe(&values, Self::on_values_event),
-            cx.subscribe(&find.input, |_, _, event: &InputEvent, cx| {
+            cx.subscribe(&find.input, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
-                    cx.notify();
+                    this.on_find_typed(cx);
                 }
             }),
         ];
@@ -834,7 +834,7 @@ impl Registry {
         }
         self.address_focused = false;
         self.address_editing = false;
-        self.find.open_and_focus(window, cx);
+        self.find.focus(window, cx);
         cx.notify();
     }
 
@@ -1927,42 +1927,50 @@ impl Registry {
     }
 
     fn cycle_focus(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let on_tree = self.tree_focus.is_focused(window);
         let on_values = self.values.focus_handle(cx).is_focused(window);
         let on_address = self.address.focus_handle(cx).is_focused(window);
-        let on_find = self.find.open && self.find.input.focus_handle(cx).is_focused(window);
+        let on_find = self.find.input.focus_handle(cx).is_focused(window);
 
-        if self.find.open {
-            let current = if on_tree {
-                0
-            } else if on_values {
-                1
-            } else if on_address {
-                2
-            } else if on_find {
-                3
-            } else {
-                0
-            };
-            let target = if forward { (current + 1) % 4 } else { (current + 3) % 4 };
-            match target {
-                0 => self.focus(window, cx),
-                1 => self.values.update(cx, |table, cx| table.focus_handle(cx).focus(window, cx)),
-                2 => self.focus_address(window, cx),
-                _ => self.open_find(window, cx),
-            }
-            return;
-        }
-
-        let target = match (on_tree, on_values, on_address, forward) {
-            (true, _, _, true) | (_, _, true, false) => 1,
-            (_, true, _, true) | (true, _, _, false) => 2,
-            _ => 0,
+        let current = if on_values {
+            1
+        } else if on_address {
+            2
+        } else if on_find {
+            3
+        } else {
+            0
         };
+        let target = if forward { (current + 1) % 4 } else { (current + 3) % 4 };
         match target {
             0 => self.focus(window, cx),
             1 => self.values.update(cx, |table, cx| table.focus_handle(cx).focus(window, cx)),
-            _ => self.focus_address(window, cx),
+            2 => self.focus_address(window, cx),
+            _ => self.open_find(window, cx),
+        }
+    }
+
+    /// Searches what is in the box, a moment after the last letter.
+    fn on_find_typed(&mut self, cx: &mut Context<Self>) {
+        if let Some(job) = self.find.close() {
+            (self.ask_long)(job);
+        }
+        if !self.forbidden && !self.find.input.read(cx).value().is_empty() {
+            self.find.pending = true;
+            self.find.typing = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(find::TYPING_DELAY).await;
+                let _ = this.update(cx, |this, cx| this.start_find(cx));
+            });
+        }
+        cx.notify();
+    }
+
+    /// `Enter` in the box: searches at once, or goes to the next match of the search already made.
+    fn enter_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.pending || !(self.find.running || self.find.ever_ran) {
+            self.find.typing = Task::ready(());
+            self.start_find(cx);
+        } else {
+            self.step_find(true, window, cx);
         }
     }
 
@@ -1974,15 +1982,12 @@ impl Registry {
     }
 
     fn stop_or_close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.find.open {
-            return;
-        }
         if self.find.running {
             if let Some(job) = self.find.stop() {
                 (self.ask_long)(job);
             }
             cx.notify();
-        } else {
+        } else if self.find.pending || self.find.ever_ran || !self.find.input.read(cx).value().is_empty() {
             self.close_find(window, cx);
         }
     }
@@ -1991,6 +1996,7 @@ impl Registry {
         if let Some(job) = self.find.close() {
             (self.ask_long)(job);
         }
+        self.find.input.update(cx, |input, cx| input.set_value("", window, cx));
         self.focus(window, cx);
         cx.notify();
     }
@@ -2002,24 +2008,28 @@ impl Registry {
             FindBarAction::ToggleData(on) => self.find.data = on,
             FindBarAction::ToggleWhole(on) => self.find.whole = on,
             FindBarAction::SetFromStart(from_start) => self.find.from_start = from_start,
-            FindBarAction::StartOrStop => {
-                if self.find.running {
-                    if let Some(job) = self.find.stop() {
-                        (self.ask_long)(job);
-                    }
-                } else {
-                    self.start_find(cx);
+            FindBarAction::Stop => {
+                if let Some(job) = self.find.stop() {
+                    (self.ask_long)(job);
                 }
             }
             FindBarAction::Prev => self.step_find(false, window, cx),
             FindBarAction::Next => self.step_find(true, window, cx),
-            FindBarAction::Close => self.close_find(window, cx),
+        }
+        // What to look at has changed: the search in the box is made again.
+        let changed = !matches!(action, FindBarAction::Stop | FindBarAction::Prev | FindBarAction::Next);
+        if changed && !self.find.input.read(cx).value().is_empty() {
+            if let Some(job) = self.find.stop() {
+                (self.ask_long)(job);
+            }
+            self.find.typing = Task::ready(());
+            self.start_find(cx);
         }
         cx.notify();
     }
 
     fn step_find(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.find.open || (!self.find.running && !self.find.ever_ran) {
+        if !self.find.running && !self.find.ever_ran {
             self.open_find(window, cx);
             return;
         }
@@ -2301,8 +2311,13 @@ impl Registry {
         let theme = cx.theme();
         let view = cx.weak_entity();
         let selected = self.selected.clone();
+        let find_view = cx.weak_entity();
+        let on_find: find::FindBarHandler = Rc::new(move |action, window, cx| {
+            find_view.update(cx, |this, cx| this.handle_find_bar(action, window, cx)).ok();
+        });
 
         h_flex()
+            .flex_wrap()
             .w_full()
             .px_3()
             .py_2()
@@ -2334,26 +2349,11 @@ impl Registry {
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
+                    .min_w(px(220.))
                     .key_context(ADDRESS_CONTEXT)
                     .child(Input::new(&self.address).aria_label(words::ADDRESS)),
             )
-            .child(
-                Button::new("reg-find-btn")
-                    .debug_selector(|| "reg-find-btn".into())
-                    .ghost()
-                    .icon(IconName::Search)
-                    .label(words::FIND)
-                    .tooltip(words::FIND_HINT)
-                    .toggled(self.find.open)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if this.find.open {
-                            this.close_find(window, cx);
-                        } else {
-                            this.open_find(window, cx);
-                        }
-                    })),
-            )
+            .child(self.find.render_search(on_find, cx))
             .child(
                 Button::new("reg-copy-key")
                     .debug_selector(|| "reg-copy-key".into())
@@ -2856,16 +2856,6 @@ impl Render for Registry {
                 .into_any_element();
         }
 
-        let find_bar = self.find.open.then(|| {
-            let view = cx.weak_entity();
-            self.find.render_bar(
-                Rc::new(move |action, window, cx| {
-                    view.update(cx, |this, cx| this.handle_find_bar(action, window, cx)).ok();
-                }),
-                cx,
-            )
-        });
-
         v_flex()
             .size_full()
             .bg(theme.background)
@@ -2874,7 +2864,7 @@ impl Render for Registry {
             .on_action(cx.listener(|this, _: &GoToAddress, window, cx| this.submit_address(window, cx)))
             .on_action(cx.listener(|this, _: &CancelAddress, window, cx| this.cancel_address(window, cx)))
             .on_action(cx.listener(|this, _: &OpenFind, window, cx| this.open_find(window, cx)))
-            .on_action(cx.listener(|this, _: &StartFind, _, cx| this.start_find(cx)))
+            .on_action(cx.listener(|this, _: &StartFind, window, cx| this.enter_find(window, cx)))
             .on_action(cx.listener(|this, _: &StopOrCloseFind, window, cx| {
                 this.stop_or_close_find(window, cx);
             }))
@@ -2898,7 +2888,6 @@ impl Render for Registry {
                 cx.listener(|this, _, window, cx| this.go_forward(window, cx)),
             )
             .child(self.render_toolbar(cx))
-            .children(find_bar)
             .child(div().w_full().flex_1().min_h_0().child({
                 let tree_view = cx.weak_entity();
                 let tree_pane =

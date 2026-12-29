@@ -21,6 +21,10 @@ use std::borrow::Cow;
 icon_assets!(
     Extra,
     [
+        Tag,
+        Binary,
+        WholeWord,
+        ArrowUpToLine,
         Activity,
         AppWindow,
         ArrowLeft,
@@ -136,6 +140,10 @@ pub const MORE: IconName = IconName::Ellipsis;
 pub const SETTINGS: IconName = IconName::Settings;
 pub const REGISTRY: IconName = IconName::Database;
 pub const REGISTRY_KEY: IconName = IconName::Folder;
+pub const VALUE_NAMES: IconName = IconName::Tag;
+pub const VALUE_DATA: IconName = IconName::Binary;
+pub const WHOLE_TEXT: IconName = IconName::WholeWord;
+pub const FROM_START: IconName = IconName::ArrowUpToLine;
 pub const REGISTRY_KEY_OPEN: IconName = IconName::FolderOpen;
 
 /// The four squares of Windows 11, crossed out. No collection of icons has it.
@@ -278,6 +286,10 @@ mod tests {
             REGISTRY,
             REGISTRY_KEY,
             REGISTRY_KEY_OPEN,
+            VALUE_NAMES,
+            VALUE_DATA,
+            WHOLE_TEXT,
+            FROM_START,
         ];
         icons.extend(EntryKind::ALL.map(kind));
         icons.extend(Section::ALL.map(section));
