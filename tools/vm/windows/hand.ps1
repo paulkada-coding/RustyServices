@@ -583,7 +583,7 @@ try {
     Step '23 a task from the keyboard, and each thing has a name' {
         Test-Front
         Ask-Host 'keys ctrl 2'; Ask-Host 'keys ctrl n'
-        [void](Wait-Element '^New task$')
+        [void](Wait-Element '^Continue$')
         Start-Sleep 1
         Assert 'where the keys go' (Get-Focus).Name 'Name'
         Ask-Host 'write rsvc-test-keys'

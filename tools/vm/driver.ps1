@@ -182,7 +182,8 @@ function Set-Choice([string]$Menu, [string]$Choice) {
 # starts by itself.
 function Write-Task([string]$Name, [string]$Account, [string]$Arguments = '-n 1 127.0.0.1', [scriptblock]$Start = { Write-In 'Day' '2035-03-01' }) {
     Push-Button '^New task'
-    [void](Wait-Element '^New task$')
+    # Only the form has this button: its title is also the name of the button that opens it.
+    [void](Wait-Element '^Continue$')
     Start-Sleep -Milliseconds 700
     Write-In 'Name' $Name
     if ($Account) { Set-Choice 'Runs as' $Account }

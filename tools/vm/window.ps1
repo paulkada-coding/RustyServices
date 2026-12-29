@@ -34,7 +34,7 @@ function Get-History {
 }
 function Wait-Result([string]$Name, [string]$Result) { Wait-Element "$([regex]::Escape($Name)).*$Result" 90 }
 function Get-Account([string]$Name) { (Get-CimInstance Win32_Service -Filter "Name='$Name'").StartName }
-# From the properties of the selected service to the preview. $User is written after choosing "A user...".
+# From the properties of the selected service to the preview. $User is written after choosing "A user".
 function Choose-Account([string]$From, [string]$To, [string]$User) {
     Push-Button '^Properties'
     [void](Wait-Element '^Properties of ')

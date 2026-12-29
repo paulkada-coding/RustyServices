@@ -676,7 +676,7 @@ function Test-LogsWindow {
     Step 'event logs: a log of 20 MB is read, and the window answers' {
         Add-BigLog
         Open-Tab 'Event logs'
-        Write-In "Find a log$([char]0x2026)" $script:bigLog
+        Write-In 'Search logs' $script:bigLog
         $item = Wait-For 'the log is in the tree' { Find-All "^$script:bigLog\b" | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'TreeItem|ListItem' } | Select-Object -First 1 } 60
         Push-Mouse $item
         Test-Answering
@@ -694,8 +694,8 @@ function Test-LogsWindow {
     Step 'event logs: searched, and the window answers' {
         [void][Rsvc.Window]::SetForegroundWindow($script:window)
         [Windows.Forms.SendKeys]::SendWait('^f')
-        [void](Wait-Element '^Find in the events')
-        Write-In "Find in the events$([char]0x2026)" 'rsvcneedle'
+        [void](Wait-Element '^Search events$')
+        Write-In 'Search events' 'rsvcneedle'
         Send-Key 0x0D
         foreach ($i in 1..3) { Start-Sleep 1; Test-Answering }
         Wait-For 'one is found' { Find-All 'number \d+000 rsvcneedle' | Select-Object -First 1 } 300 | Out-Null
