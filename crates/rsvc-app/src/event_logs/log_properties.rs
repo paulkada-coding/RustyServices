@@ -14,7 +14,12 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::*;
-use rsvc_core::{log_properties::LogProperties, logs::LogName, model::Loadable, source::SourceError};
+use rsvc_core::{
+    log_properties::LogProperties,
+    logs::{LogName, Place},
+    model::Loadable,
+    source::SourceError,
+};
 use rsvc_engine::LogRequest;
 
 /// The log whose properties are shown, and what is known of them.
@@ -23,7 +28,8 @@ pub(super) type Shown = Option<(LogName, Loadable<LogProperties>)>;
 impl EventLogs {
     /// Alt+Enter, and the button.
     pub(super) fn show_open_log_properties(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(log) = self.open_log.clone() {
+        // A view has none: it is not a log.
+        if let Some(log) = self.open_log.clone().filter(|log| !matches!(log.place(), Place::View(_))) {
             self.show_properties(log, window, cx);
         }
     }
@@ -82,7 +88,7 @@ impl EventLogs {
     }
 
     pub(super) fn render_properties_button(&self, cx: &mut Context<Self>) -> Option<Button> {
-        self.open_log.as_ref()?;
+        self.open_log.as_ref().filter(|log| !matches!(log.place(), Place::View(_)))?;
         Some(
             Button::new("log-properties-open")
                 .debug_selector(|| "log-properties-open".into())
@@ -98,7 +104,7 @@ impl EventLogs {
 /// The menu of a log in the tree.
 pub(super) fn fill_menu(menu: PopupMenu, log: Option<LogName>, view: WeakEntity<EventLogs>) -> PopupMenu {
     // A menu without lines is not opened: a folder has none.
-    let Some(log) = log else { return menu };
+    let Some(log) = log.filter(|log| !matches!(log.place(), Place::View(_))) else { return menu };
     menu.item(PopupMenuItem::new(words::PROPERTIES).on_click(move |_, window, cx| {
         let log = log.clone();
         view.update(cx, |this, cx| this.show_properties(log, window, cx)).ok();

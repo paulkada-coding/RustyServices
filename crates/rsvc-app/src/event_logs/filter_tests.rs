@@ -224,7 +224,8 @@ fn apply_clear_edit_again_and_wrong_number_disables_apply(cx: &mut TestAppContex
         cx,
     );
     assert!(cx.debug_bounds("filter-strip").is_some());
-    assert!(cx.debug_bounds("log-filtered-1").is_some(), "tree leaf must show filter mark");
+    // Before the logs: "Summary", "Views" and "Problems of this PC".
+    assert!(cx.debug_bounds("log-filtered-4").is_some(), "tree leaf must show filter mark");
     let status = h.logs.read_with(cx, |logs, cx| logs.status(cx));
     assert_eq!(status[0].0, "2 events match since 2026-12-27");
 
@@ -247,7 +248,7 @@ fn apply_clear_edit_again_and_wrong_number_disables_apply(cx: &mut TestAppContex
     // Clear filter removes the strip, removes the tree mark, and reopens unfiltered.
     click("filter-strip-clear", cx);
     assert!(cx.debug_bounds("filter-strip").is_none());
-    assert!(cx.debug_bounds("log-filtered-1").is_none());
+    assert!(cx.debug_bounds("log-filtered-4").is_none());
     assert!(h.last_open_query().is_none());
 }
 

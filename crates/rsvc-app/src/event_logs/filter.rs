@@ -3,7 +3,7 @@
 
 use crate::icons;
 use crate::{
-    event_logs::words,
+    event_logs::{library_words, words},
     look,
     properties::{Choice, choice_menu, hint},
 };
@@ -27,7 +27,7 @@ use rsvc_core::{
         STANDARD_KEYWORDS_MASK, SourceDetails, TextError, XmlError,
     },
     log_event::{EventTime, indent_xml},
-    logs::LogName,
+    logs::{LogName, Place},
     model::Loadable,
     text::fold,
 };
@@ -97,6 +97,35 @@ enum XmlConfirm {
     BackToFields,
 }
 
+/// What the Filter dialog is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilterMode {
+    /// The filter of one log or file.
+    Log,
+    /// The temporary filter of a view, which chooses its logs too.
+    ViewFilter,
+    /// What a view asks, as it is saved.
+    ViewQuestion,
+}
+
+impl FilterMode {
+    /// The mode of the filter of an open place.
+    pub(crate) fn of(log: &LogName) -> Self {
+        if matches!(log.place(), Place::View(_)) { Self::ViewFilter } else { Self::Log }
+    }
+}
+
+/// What the dialog starts with.
+pub struct Setup {
+    /// The log that the question is checked against.
+    pub log: LogName,
+    pub title: String,
+    pub mode: FilterMode,
+    pub draft: FilterDraft,
+    /// What "Clear" goes back to for a view, and what says whether it can only be changed as XML.
+    pub base: FilterDraft,
+}
+
 /// Editable values of the Filter dialog, kept per log so "Edit" restores every field as it was left.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FilterDraft {
@@ -155,6 +184,8 @@ struct Validation {
     users: Option<TextError>,
     computers: Option<TextError>,
     xml: Option<XmlError>,
+    /// What only a view asks for.
+    view: Option<&'static str>,
 }
 
 impl Validation {
@@ -165,6 +196,19 @@ impl Validation {
             && self.users.is_none()
             && self.computers.is_none()
             && self.xml.is_none()
+            && self.view.is_none()
+    }
+
+    fn first_message(&self) -> Option<String> {
+        let text = |error: &dyn std::fmt::Display| error.to_string();
+        self.view
+            .map(str::to_owned)
+            .or_else(|| self.time.as_ref().map(|e| text(e)))
+            .or_else(|| self.sources.as_ref().map(|e| text(e)))
+            .or_else(|| self.event_ids.as_ref().map(|e| text(e)))
+            .or_else(|| self.users.as_ref().map(|e| text(e)))
+            .or_else(|| self.computers.as_ref().map(|e| text(e)))
+            .or_else(|| self.xml.as_ref().map(|e| text(e)))
     }
 }
 
@@ -179,14 +223,15 @@ impl FilterDraft {
 
     /// The query of these values, `None` if one of them is not valid.
     pub(crate) fn build(&self, log: &LogName) -> Option<Option<Query>> {
-        self.validate_and_build(log).1
+        let mode = FilterMode::of(log);
+        self.validate_and_build(log, mode).1
     }
 
     fn single_source(&self) -> Option<Arc<str>> {
         (self.sources.len() == 1).then(|| Arc::from(self.sources[0].as_str()))
     }
 
-    fn validate_and_build(&self, log: &LogName) -> (Validation, Option<Option<Query>>) {
+    fn validate_and_build(&self, log: &LogName, mode: FilterMode) -> (Validation, Option<Option<Query>>) {
         let mut errors = Validation::default();
         if self.manual_xml {
             if let Err(err) = rsvc_events::validate_query_xml(&self.xml_text, log) {
@@ -269,6 +314,12 @@ impl FilterDraft {
             }
         };
 
+        if mode != FilterMode::Log && self.logs.is_empty() {
+            errors.view = Some(library_words::VIEW_NEEDS_LOGS);
+        } else if mode == FilterMode::ViewQuestion && users.iter().any(|user| !event_filter::is_sid(user)) {
+            errors.view = Some(library_words::VIEW_NEEDS_SIDS);
+        }
+
         if !errors.is_ok() {
             return (errors, None);
         }
@@ -331,9 +382,68 @@ impl FilterDraft {
     }
 
     fn preview_xml(&self, log: &LogName) -> String {
+        // A view without logs asks nothing yet.
+        if FilterMode::of(log) != FilterMode::Log && self.logs.is_empty() {
+            return String::new();
+        }
         let utc = |local: EventTime| EventTime { time: clock::local_to_utc(local.time), ..local };
         let xml = self.preview_filter().to_xml_resolved(log, utc, |user| Ok(user.to_owned()));
         indent_xml(&xml.unwrap_or_default())
+    }
+
+    /// The fields that say what `filter` asks.
+    pub(crate) fn from_filter(filter: &Filter) -> Self {
+        let mut draft = Self {
+            logs: filter.logs.clone(),
+            about: filter.about.clone(),
+            levels: filter.levels.clone(),
+            sources: filter.sources.clone(),
+            event_ids: filter.event_ids.format(),
+            tasks: filter.tasks.clone(),
+            keywords: filter.keywords,
+            users: filter.users.join(", "),
+            computers: filter.computers.join(", "),
+            ..Default::default()
+        };
+        draft.logged_kind = match filter.logged {
+            Logged::Any => LoggedKind::Any,
+            Logged::LastHour => LoggedKind::LastHour,
+            Logged::Last12Hours => LoggedKind::Last12Hours,
+            Logged::Last24Hours => LoggedKind::Last24Hours,
+            Logged::Last7Days => LoggedKind::Last7Days,
+            Logged::Last30Days => LoggedKind::Last30Days,
+            Logged::Custom { from, to } => {
+                if let Some(from) = from {
+                    draft.has_from = true;
+                    draft.from_date = event_filter::format_date(from);
+                    draft.from_time = event_filter::format_clock(from);
+                }
+                if let Some(to) = to {
+                    draft.has_to = true;
+                    draft.to_date = event_filter::format_date(to);
+                    draft.to_time = event_filter::format_clock(to);
+                }
+                LoggedKind::Custom
+            }
+        };
+        draft
+    }
+
+    /// The XML of a view that asks this, and its fields if the XML was not written by hand. `log`: of a view.
+    pub(crate) fn view_question(&self, log: &LogName) -> Result<(String, Option<Filter>), String> {
+        let (errors, _) = self.validate_and_build(log, FilterMode::ViewQuestion);
+        if let Some(why) = errors.first_message() {
+            return Err(why);
+        }
+        if self.manual_xml {
+            return Ok((self.xml_text.clone(), None));
+        }
+        let filter = self.preview_filter();
+        let utc = |local: EventTime| EventTime { time: clock::local_to_utc(local.time), ..local };
+        let xml = filter.to_xml_resolved(log, utc, |user| {
+            event_filter::normalize_sid(user).ok_or_else(|| library_words::VIEW_NEEDS_SIDS.to_owned())
+        })?;
+        Ok((xml, Some(filter)))
     }
 }
 
@@ -361,20 +471,31 @@ pub struct FilterDialog {
     users: Entity<InputState>,
     computers: Entity<InputState>,
     xml: Entity<TextareaState>,
+    mode: FilterMode,
+    title: String,
+    base: FilterDraft,
+    /// Every log that a view can choose.
+    available: Rc<[LogName]>,
+    log_search: Entity<InputState>,
+    log_query: String,
+    /// Those that the search finds, the chosen ones first.
+    shown_logs: Rc<Vec<LogName>>,
+    log_scroll: UniformListScrollHandle,
     on_single_source: OnSingleSource,
-    _subscriptions: [Subscription; 9],
+    _subscriptions: [Subscription; 10],
 }
 
 impl FilterDialog {
     fn new(
-        log: LogName,
-        draft: FilterDraft,
+        setup: Setup,
+        available: Rc<[LogName]>,
         publishers: Loadable<Arc<[Arc<str>]>>,
         details: Option<(Arc<str>, Loadable<Arc<SourceDetails>>)>,
         on_single_source: OnSingleSource,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let Setup { log, title, mode, draft, base } = setup;
         let initial_tab = if draft.manual_xml { FilterTab::Xml } else { FilterTab::Filter };
         let initial_xml = if draft.manual_xml { draft.xml_text.clone() } else { draft.preview_xml(&log) };
 
@@ -409,8 +530,16 @@ impl FilterDialog {
                 .default_value(draft.computers.clone())
         });
         let xml = cx.new(|cx| TextareaState::new(window, cx).default_value(initial_xml));
+        let log_search = cx.new(|cx| InputState::new(window, cx).placeholder(library_words::FIND_LOGS));
 
         let subscriptions = [
+            cx.subscribe(&log_search, |this, state, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.log_query = state.read(cx).value().to_string();
+                    this.rebuild_shown_logs();
+                    cx.notify();
+                }
+            }),
             cx.subscribe(&from_date, |this, state, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.draft.from_date = state.read(cx).value().to_string();
@@ -488,11 +617,67 @@ impl FilterDialog {
             users,
             computers,
             xml,
+            mode,
+            title,
+            base,
+            available,
+            log_search,
+            log_query: String::new(),
+            shown_logs: Rc::default(),
+            log_scroll: UniformListScrollHandle::new(),
             on_single_source,
             _subscriptions: subscriptions,
         };
         dialog.rebuild_filtered_sources();
+        dialog.rebuild_shown_logs();
         dialog
+    }
+
+    /// A view written by hand, or with parts that the fields cannot say.
+    fn is_xml_only(&self) -> bool {
+        self.mode != FilterMode::Log && self.base.manual_xml
+    }
+
+    fn rebuild_shown_logs(&mut self) {
+        let words: Vec<String> = fold(&self.log_query).split_whitespace().map(Into::into).collect();
+        // The files that a view names are not among the logs of Windows.
+        let others = self.draft.logs.iter().filter(|log| !self.available.contains(log));
+        let mut shown: Vec<LogName> = self
+            .available
+            .iter()
+            .chain(others)
+            .filter(|log| {
+                let folded = fold(&log.0);
+                words.iter().all(|word| folded.contains(word))
+            })
+            .cloned()
+            .collect();
+        shown.sort_by_key(|log| !self.draft.logs.contains(log));
+        self.shown_logs = Rc::new(shown);
+    }
+
+    pub fn toggle_log(&mut self, log: &LogName, cx: &mut Context<Self>) {
+        if let Some(at) = self.draft.logs.iter().position(|chosen| chosen == log) {
+            self.draft.logs.remove(at);
+        } else {
+            self.draft.logs.push(log.clone());
+        }
+        cx.notify();
+    }
+
+    fn choose_shown_logs(&mut self, cx: &mut Context<Self>) {
+        let shown = self.shown_logs.clone();
+        for log in shown.iter() {
+            if !self.draft.logs.contains(log) {
+                self.draft.logs.push(log.clone());
+            }
+        }
+        cx.notify();
+    }
+
+    fn choose_no_log(&mut self, cx: &mut Context<Self>) {
+        self.draft.logs.clear();
+        cx.notify();
     }
 
     pub fn set_publishers(&mut self, publishers: Loadable<Arc<[Arc<str>]>>, cx: &mut Context<Self>) {
@@ -641,18 +826,30 @@ impl FilterDialog {
 
     pub fn clear_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let prev = self.draft.single_source();
-        self.draft = FilterDraft::default();
+        self.draft = match self.mode {
+            FilterMode::Log => FilterDraft::default(),
+            // What a view saves is emptied, but it keeps its logs.
+            FilterMode::ViewQuestion if !self.base.manual_xml => {
+                FilterDraft { logs: self.base.logs.clone(), ..Default::default() }
+            }
+            FilterMode::ViewQuestion | FilterMode::ViewFilter => self.base.clone(),
+        };
         self.confirm = None;
         self.source_query.clear();
-        self.from_date.update(cx, |s, cx| s.set_value("", window, cx));
-        self.from_time.update(cx, |s, cx| s.set_value("00:00:00", window, cx));
-        self.to_date.update(cx, |s, cx| s.set_value("", window, cx));
-        self.to_time.update(cx, |s, cx| s.set_value("23:59:59", window, cx));
+        let draft = self.draft.clone();
+        let or = |text: &str, otherwise: &str| {
+            if text.is_empty() { otherwise.to_owned() } else { text.to_owned() }
+        };
+        self.from_date.update(cx, |s, cx| s.set_value(draft.from_date.clone(), window, cx));
+        self.from_time.update(cx, |s, cx| s.set_value(or(&draft.from_time, "00:00:00"), window, cx));
+        self.to_date.update(cx, |s, cx| s.set_value(draft.to_date.clone(), window, cx));
+        self.to_time.update(cx, |s, cx| s.set_value(or(&draft.to_time, "23:59:59"), window, cx));
         self.source_search.update(cx, |s, cx| s.set_value("", window, cx));
-        self.event_ids.update(cx, |s, cx| s.set_value("", window, cx));
-        self.users.update(cx, |s, cx| s.set_value("", window, cx));
-        self.computers.update(cx, |s, cx| s.set_value("", window, cx));
-        let preview = self.draft.preview_xml(&self.log);
+        self.event_ids.update(cx, |s, cx| s.set_value(draft.event_ids.clone(), window, cx));
+        self.users.update(cx, |s, cx| s.set_value(draft.users.clone(), window, cx));
+        self.computers.update(cx, |s, cx| s.set_value(draft.computers.clone(), window, cx));
+        self.rebuild_shown_logs();
+        let preview = if draft.manual_xml { draft.xml_text.clone() } else { draft.preview_xml(&self.log) };
         self.xml.update(cx, |s, cx| s.set_value(preview, window, cx));
         self.rebuild_filtered_sources();
         self.sources_changed(prev, cx);
@@ -691,7 +888,7 @@ impl FilterDialog {
     }
 
     fn try_build(&self) -> Option<(FilterDraft, Option<Query>)> {
-        let (_, built) = self.draft.validate_and_build(&self.log);
+        let (_, built) = self.draft.validate_and_build(&self.log, self.mode);
         built.map(|query| (self.draft.clone(), query))
     }
 
@@ -737,11 +934,11 @@ impl FilterDialog {
     }
 }
 
-/// Opens the Filter dialog for `log`. Returns the dialog entity so `EventLogs` can push arriving lists to it.
+/// Opens the Filter dialog. Returns the dialog entity so `EventLogs` can push arriving lists to it.
 #[allow(clippy::too_many_arguments)]
 pub fn open(
-    log: LogName,
-    draft: FilterDraft,
+    setup: Setup,
+    available: Rc<[LogName]>,
     publishers: Loadable<Arc<[Arc<str>]>>,
     details: Option<(Arc<str>, Loadable<Arc<SourceDetails>>)>,
     on_single_source: impl Fn(Option<Arc<str>>, &mut App) + 'static,
@@ -751,7 +948,8 @@ pub fn open(
     cx: &mut App,
 ) -> Entity<FilterDialog> {
     let on_single_source: OnSingleSource = Rc::new(on_single_source);
-    let form = cx.new(|cx| FilterDialog::new(log, draft, publishers, details, on_single_source, window, cx));
+    let form =
+        cx.new(|cx| FilterDialog::new(setup, available, publishers, details, on_single_source, window, cx));
     let shown = form.clone();
     let on_apply = Rc::new(on_apply);
     let on_close = Rc::new(on_close);
@@ -761,9 +959,11 @@ pub fn open(
             sync_xml_preview(&shown, window, cx);
         }
         let state = shown.read(cx);
-        let (validation, built) = state.draft.validate_and_build(&state.log);
+        let (validation, built) = state.draft.validate_and_build(&state.log, state.mode);
         let can_apply = built.is_some();
-        let title = words::filter_dialog_title(&state.log);
+        let title = state.title.clone();
+        let confirm_words =
+            if state.mode == FilterMode::ViewQuestion { library_words::CHOOSE_EVENTS } else { words::APPLY };
 
         let viewport = window.viewport_size();
         let width = px(640.).min((viewport.width - px(48.)).max(px(480.)));
@@ -800,8 +1000,8 @@ pub fn open(
             .child(
                 div().debug_selector(|| "filter-apply".into()).child(
                     look::evident(Button::new("filter-apply"), cx)
-                        .label(words::APPLY)
-                        .accessibility_label(words::APPLY)
+                        .label(confirm_words)
+                        .accessibility_label(confirm_words)
                         .disabled(!can_apply)
                         .on_click(move |_, window, cx| {
                             if let Some((draft, query)) = apply_btn_form.read(cx).try_build() {
@@ -899,10 +1099,11 @@ fn render_fields_tab(
     cx: &App,
 ) -> Stateful<Div> {
     let disabled = state.draft.manual_xml;
+    let notice = if state.is_xml_only() { library_words::XML_ONLY_NOTICE } else { words::XML_MANUAL_NOTICE };
     let manual_notice = disabled.then(|| {
         div().flex_none().debug_selector(|| "filter-manual-notice".into()).child(look::notice(
             "filter-manual-notice",
-            words::XML_MANUAL_NOTICE,
+            notice,
             false,
             cx,
         ))
@@ -916,6 +1117,9 @@ fn render_fields_tab(
         .pr_2()
         .gap_3()
         .children(manual_notice)
+        .children(
+            render_logs_section(state, form, validation, disabled, cx).map(|section| section.flex_none()),
+        )
         .children(render_about_section(state, form, disabled, cx).map(|section| section.flex_none()))
         .child(render_logged_section(state, form, validation, disabled, cx).flex_none())
         .child(render_sources_section(state, form, validation, disabled, cx).flex_none())
@@ -976,6 +1180,151 @@ fn render_about_section(
         });
     let only = div().debug_selector(|| "filter-about".into()).child(only);
     Some(section_box(words::ABOUT, only, cx))
+}
+
+/// Only for a view: the logs it reads.
+fn render_logs_section(
+    state: &FilterDialog,
+    form: &Entity<FilterDialog>,
+    validation: &Validation,
+    disabled: bool,
+    cx: &App,
+) -> Option<Div> {
+    if state.mode == FilterMode::Log {
+        return None;
+    }
+    let theme = cx.theme();
+    let muted = theme.muted_foreground;
+
+    let search = div().w_full().debug_selector(|| "filter-log-search".into()).child(
+        Input::new(&state.log_search)
+            .small()
+            .cleanable(true)
+            .disabled(disabled)
+            .aria_label(library_words::FIND_LOGS)
+            .prefix(Icon::new(IconName::Search).small().text_color(muted)),
+    );
+
+    let all_form = form.clone();
+    let none_form = form.clone();
+    let count = h_flex()
+        .w_full()
+        .gap_2()
+        .items_center()
+        .child(
+            div().flex_1().min_w_0().debug_selector(|| "filter-logs-count".into()).child(
+                Label::new(library_words::logs_chosen(state.draft.logs.len()))
+                    .id("filter-logs-count")
+                    .text_xs()
+                    .text_color(muted),
+            ),
+        )
+        .child(
+            Button::new("filter-logs-all")
+                .debug_selector(|| "filter-logs-all".into())
+                .outline()
+                .xsmall()
+                .label(library_words::CHOOSE_SHOWN)
+                .accessibility_label(library_words::CHOOSE_SHOWN)
+                .disabled(disabled || state.shown_logs.is_empty())
+                .on_click(move |_, _, cx| {
+                    all_form.update(cx, |form, cx| form.choose_shown_logs(cx));
+                }),
+        )
+        .child(
+            Button::new("filter-logs-none")
+                .debug_selector(|| "filter-logs-none".into())
+                .outline()
+                .xsmall()
+                .label(library_words::CHOOSE_NONE)
+                .accessibility_label(library_words::CHOOSE_NONE)
+                .disabled(disabled || state.draft.logs.is_empty())
+                .on_click(move |_, _, cx| {
+                    none_form.update(cx, |form, cx| form.choose_no_log(cx));
+                }),
+        );
+
+    let list_area = if state.shown_logs.is_empty() {
+        Label::new(library_words::NO_LOG_MATCHES)
+            .id("filter-logs-empty")
+            .text_xs()
+            .text_color(muted)
+            .into_any_element()
+    } else {
+        let items = state.shown_logs.clone();
+        let chosen: Rc<Vec<LogName>> = Rc::new(state.draft.logs.clone());
+        let form = form.clone();
+        let scroll = state.log_scroll.clone();
+        let list = uniform_list("filter-logs-list", items.len(), move |range: Range<usize>, _, _| {
+            range
+                .map(|ix| {
+                    let log = items[ix].clone();
+                    let checked = chosen.contains(&log);
+                    let name = match log.place() {
+                        Place::File(path) => path.to_owned(),
+                        Place::Log(_) | Place::View(_) => log.0.to_string(),
+                    };
+                    let form = form.clone();
+                    h_flex()
+                        .id(("filter-log-row", ix))
+                        .h(px(26.))
+                        .w_full()
+                        .px_1p5()
+                        .items_center()
+                        .child(
+                            Checkbox::new(("filter-log-chk", ix))
+                                .small()
+                                .label(SharedString::from(name))
+                                .checked(checked)
+                                .disabled(disabled)
+                                .on_change(move |_, _, cx| {
+                                    form.update(cx, |form, cx| form.toggle_log(&log, cx));
+                                }),
+                        )
+                        .into_any_element()
+                })
+                .collect()
+        })
+        .size_full()
+        .track_scroll(&scroll);
+
+        div()
+            .id("filter-logs-box")
+            // The wheel over the list moves the list, not the dialog under it.
+            .on_scroll(|_, _, cx| cx.stop_propagation())
+            .relative()
+            .w_full()
+            .h(px(156.))
+            .rounded(theme.radius)
+            .bg(theme.background)
+            .border_1()
+            .border_color(theme.border)
+            .child(list)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .bottom_0()
+                    .w(Scrollbar::width())
+                    .child(Scrollbar::vertical(&scroll).viewport_from_layout()),
+            )
+            .into_any_element()
+    };
+
+    let err = validation.view.filter(|why| *why == library_words::VIEW_NEEDS_LOGS).map(|why| {
+        div().debug_selector(|| "filter-logs-error".into()).child(field_error(
+            "filter-logs-error",
+            why.to_owned(),
+            cx,
+        ))
+    });
+
+    Some(section_box(
+        library_words::LOGS,
+        v_flex().w_full().gap_1p5().child(search).child(count).child(list_area).children(err),
+        cx,
+    ))
 }
 
 fn render_logged_section(
@@ -1378,6 +1727,13 @@ fn render_users_section(state: &FilterDialog, validation: &Validation, disabled:
             cx,
         ))
     });
+    let sid = validation.view.filter(|why| *why == library_words::VIEW_NEEDS_SIDS).map(|why| {
+        div().debug_selector(|| "filter-users-sid".into()).child(field_error(
+            "filter-users-sid",
+            why.to_owned(),
+            cx,
+        ))
+    });
     section_box(
         words::USER,
         v_flex()
@@ -1389,7 +1745,8 @@ fn render_users_section(state: &FilterDialog, validation: &Validation, disabled:
                     .debug_selector(|| "filter-users".into())
                     .child(Input::new(&state.users).small().disabled(disabled).aria_label(words::USER)),
             )
-            .children(err),
+            .children(err)
+            .children(sid),
         cx,
     )
 }
@@ -1425,34 +1782,40 @@ fn render_xml_tab(
     cx: &App,
 ) -> Div {
     let manual = state.draft.manual_xml;
-    let action_btn = if manual {
+    let action_btn = if state.is_xml_only() {
+        None
+    } else if manual {
         let form = form.clone();
-        Button::new("xml-back-to-fields")
-            .debug_selector(|| "xml-back-to-fields".into())
-            .outline()
-            .small()
-            .label(words::BACK_TO_FIELDS)
-            .accessibility_label(words::BACK_TO_FIELDS)
-            .on_click(move |_, _, cx| {
-                form.update(cx, |form, cx| {
-                    form.confirm = Some(XmlConfirm::BackToFields);
-                    cx.notify();
-                });
-            })
+        Some(
+            Button::new("xml-back-to-fields")
+                .debug_selector(|| "xml-back-to-fields".into())
+                .outline()
+                .small()
+                .label(words::BACK_TO_FIELDS)
+                .accessibility_label(words::BACK_TO_FIELDS)
+                .on_click(move |_, _, cx| {
+                    form.update(cx, |form, cx| {
+                        form.confirm = Some(XmlConfirm::BackToFields);
+                        cx.notify();
+                    });
+                }),
+        )
     } else {
         let form = form.clone();
-        Button::new("xml-edit-by-hand")
-            .debug_selector(|| "xml-edit-by-hand".into())
-            .outline()
-            .small()
-            .label(words::EDIT_BY_HAND)
-            .accessibility_label(words::EDIT_BY_HAND)
-            .on_click(move |_, _, cx| {
-                form.update(cx, |form, cx| {
-                    form.confirm = Some(XmlConfirm::EditByHand);
-                    cx.notify();
-                });
-            })
+        Some(
+            Button::new("xml-edit-by-hand")
+                .debug_selector(|| "xml-edit-by-hand".into())
+                .outline()
+                .small()
+                .label(words::EDIT_BY_HAND)
+                .accessibility_label(words::EDIT_BY_HAND)
+                .on_click(move |_, _, cx| {
+                    form.update(cx, |form, cx| {
+                        form.confirm = Some(XmlConfirm::EditByHand);
+                        cx.notify();
+                    });
+                }),
+        )
     };
 
     let confirm_bar = state.confirm.map(|which| {
@@ -1499,6 +1862,15 @@ fn render_xml_tab(
                             }),
                     ),
             )
+    });
+
+    let xml_only = state.is_xml_only().then(|| {
+        div().flex_none().debug_selector(|| "filter-xml-only".into()).child(look::notice(
+            "filter-xml-only",
+            library_words::XML_ONLY_NOTICE,
+            false,
+            cx,
+        ))
     });
 
     let preview_filter = (!manual).then(|| state.draft.preview_filter());
@@ -1549,7 +1921,11 @@ fn render_xml_tab(
         .w_full()
         .h(height)
         .gap_2()
-        .child(h_flex().w_full().flex_none().justify_between().items_center().child(action_btn))
+        .children(
+            action_btn
+                .map(|button| h_flex().w_full().flex_none().justify_between().items_center().child(button)),
+        )
+        .children(xml_only)
         .children(confirm_bar)
         .children(user_note)
         .children(time_note)

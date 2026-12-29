@@ -1,7 +1,13 @@
 //! The tree of logs on the left side of the Event logs tab: filtering by name, building widget items, and
 //! drawing each folder and leaf with its count, off state or lock icon.
 
-use crate::{event_logs::words, icons};
+use crate::{
+    event_logs::{
+        library_tree::{self, Item},
+        words,
+    },
+    icons,
+};
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, h_flex,
     list::ListItem,
@@ -82,12 +88,13 @@ pub fn to_items(nodes: &[Node], expanded: &HashSet<String>, expand_all: bool) ->
 }
 
 /// Draws one row of the tree: folder arrow + icon, or log name with its filter mark, event count, "off" or
-/// lock icon.
+/// lock icon. A row that is not a log has its own icon, and its mark when its id is in `marked`.
 pub fn render_item(
     ix: usize,
     entry: &TreeEntry,
     infos: &Rc<HashMap<LogName, Loadable<LogInfo>>>,
     filtered: &Rc<HashSet<LogName>>,
+    marked: &Rc<HashSet<SharedString>>,
     cx: &App,
 ) -> ListItem {
     let theme = cx.theme();
@@ -105,6 +112,22 @@ pub fn render_item(
             .child(Icon::new(chevron).xsmall().flex_none().text_color(muted))
             .child(Icon::new(folder).xsmall().flex_none().text_color(muted))
             .child(div().flex_1().min_w_0().truncate().text_sm().child(entry.item().label.clone()))
+    } else if let Some(icon) = library_icon(&entry.item().id) {
+        let is_filtered = marked.contains(&entry.item().id);
+        leaf_a11y = Some(words::tree_leaf_a11y(&entry.item().label, None, is_filtered));
+        let filter_mark = is_filtered.then(|| {
+            div()
+                .debug_selector(move || format!("log-filtered-{ix}"))
+                .flex_none()
+                .child(Icon::new(icons::FILTER).xsmall().text_color(theme.primary))
+        });
+        h_flex()
+            .w_full()
+            .gap_1()
+            .items_center()
+            .child(Icon::new(icon).xsmall().flex_none().text_color(muted))
+            .child(div().flex_1().min_w_0().truncate().text_sm().child(entry.item().label.clone()))
+            .children(filter_mark)
     } else {
         let log = log_of_entry(entry);
         let info = log.as_ref().and_then(|log| infos.get(log));
@@ -150,6 +173,16 @@ pub fn render_item(
         .when_some(leaf_a11y, |item, label| item.aria_label(label))
         .h(px(32.))
         .child(div().w_full().pl(indent).pr_2().debug_selector(move || format!("log-tree-{ix}")).child(row))
+}
+
+/// The icon of "Summary", of a view or of a saved log.
+fn library_icon(id: &str) -> Option<IconName> {
+    match library_tree::item_of(id)? {
+        Item::Summary => Some(icons::SUMMARY),
+        Item::Problems | Item::View(_) => Some(icons::VIEW),
+        Item::Saved(_) => Some(icons::SAVED_LOG),
+        Item::Log(_) | Item::Folder(..) => None,
+    }
 }
 
 #[cfg(test)]

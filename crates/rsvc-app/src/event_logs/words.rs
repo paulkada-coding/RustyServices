@@ -6,7 +6,7 @@ use rsvc_core::{
     event_view::{EventColumn, EventSort},
     log_event::{EventTime, FIELD_ID, FIELD_LEVEL, FIELD_LOG, FIELD_RECORD_NUMBER, FIELD_SOURCE, FIELD_TIME},
     log_properties::{LogProperties, WhenFull},
-    logs::{EventLine, LogInfo, LogKind, LogName, Sentence},
+    logs::{EventLine, LogInfo, LogKind, LogName, Place, Sentence},
     model::Loadable,
     source::{Problem, SourceError},
     time::LocalTime,
@@ -46,7 +46,7 @@ pub const UNKNOWN: &str = "?";
 pub const DENIED_SHORT: &str = "Access denied";
 pub const READING: &str = "Reading…";
 pub const READING_LOGS: &str = "Reading the list of logs…";
-pub const NO_MATCHING_LOGS: &str = "No log matches the search.";
+pub const NO_MATCHING_ITEMS: &str = "Nothing in the list matches the search.";
 
 pub const SENTENCE_MISSING: &str =
     "No text for this event: its source is not installed, or does not have it.";
@@ -508,7 +508,11 @@ pub fn properties(log: &LogName, properties: &LogProperties) -> Vec<(&'static st
         LogKind::Debug => "Debug",
     };
     let kind = if properties.is_classic { format!("{kind}, classic") } else { kind.into() };
-    let mut about = vec![("Full name", log.0.to_string()), ("Kind", kind)];
+    let name = match log.place() {
+        Place::File(path) => path.to_owned(),
+        Place::Log(_) | Place::View(_) => log.0.to_string(),
+    };
+    let mut about = vec![("Full name", name), ("Kind", kind)];
     about.extend(properties.publisher.as_ref().map(|name| ("Belongs to", name.to_string())));
     let state = if properties.is_on { "On" } else { "Off" };
     let settings = vec![
@@ -531,15 +535,21 @@ pub fn properties(log: &LogName, properties: &LogProperties) -> Vec<(&'static st
         }
         unreadable => file.push(("Contents", crate::text::loadable(unreadable, |_| String::new()))),
     }
-    vec![("Log", about), ("Settings", settings), ("File", file)]
+    let mut boxes = vec![("Log", about)];
+    // A saved log has no settings: it is only a file.
+    if log.is_log() {
+        boxes.push(("Settings", settings));
+    }
+    boxes.push(("File", file));
+    boxes
 }
 
 pub fn only_about(about: &About) -> String {
     format!("Only the events about the {}", about.words())
 }
 
-pub fn filter_dialog_title(log: &LogName) -> String {
-    format!("Filter {}", log.0)
+pub fn filter_dialog_title(name: &str) -> String {
+    format!("Filter {name}")
 }
 
 pub fn filter_strip_summary(query: &Query, details: Option<&SourceDetails>) -> String {
