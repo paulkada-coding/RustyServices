@@ -42,3 +42,43 @@ Step '45 closed without confirming, nothing changed' {
     Assert 'the service' (Get-Service 'Spooler').Status 'Running'
     Push-Button '^Clear$'
 } 'reading'
+# The app follows the theme of Windows while it is open. In a virtual machine only: it is a setting of the user.
+Add-Type -Namespace Rsvc -Name Theme -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)]
+public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr first, string second, uint flags, uint wait, out IntPtr result);
+'@
+function Set-Theme([int]$Light) {
+    $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+    foreach ($name in 'AppsUseLightTheme', 'SystemUsesLightTheme') { Set-ItemProperty $key $name $Light -Type DWord }
+    $result = [IntPtr]::Zero
+    # To every window: WM_SETTINGCHANGE, without waiting for those that do not answer.
+    [void][Rsvc.Theme]::SendMessageTimeout([IntPtr]0xFFFF, 0x1A, [IntPtr]::Zero, 'ImmersiveColorSet', 2, 2000, [ref]$result)
+    Start-Sleep 3
+}
+Step '46 dark, a change is only previewed' {
+    Set-Theme 0
+    Select-Entry 'spool' 'Print Spooler'
+    [void](Wait-Element '^Show in Event logs$' 30)
+    Push-Button '^Stop$'
+    [void](Wait-Element '^Stop .*Print Spooler.*\?$')
+    Start-Sleep 1
+} 'reading'
+Step '46 dark, the event logs' {
+    Send-Key 0x1B
+    Wait-For 'the preview is closed' { -not (Find-All '^Stop .*Print Spooler.*\?$') } | Out-Null
+    Push-Button '^Clear$'
+    Open-Tab 'Event logs'
+    [void](Wait-Element '^Previous$' 20)
+    Start-Sleep 2
+} 'reading'
+Step '46 dark, the registry' {
+    Open-Tab 'Registry'
+    [void](Wait-Element '^CurrentVersion, Text' 30)
+    Start-Sleep 2
+} 'reading'
+Step '46 light again' {
+    Set-Theme 1
+    Open-Tab 'Services'
+    Start-Sleep 1
+    Assert 'the app' @(Get-Process 'rsvc-app')[0].Id $first
+} 'reading'
