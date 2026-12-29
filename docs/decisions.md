@@ -191,6 +191,7 @@ says so.
 | 236 | 2026-12-29 | The summary counts the events of every level in the administrative logs that are on, once and when asked, never on a timer | It reads many logs. Counting again by itself would cost without anybody looking |
 | 237 | 2026-12-29 | A file is saved in a folder next to its place, and put there only when whole. What is missing (events, refused logs, sentences) is told | A stopped saving must not spoil the file that was there, and an incomplete copy must not look complete |
 | 238 | 2026-12-29 | The CSV uses the comma, in every language | So does the Event Viewer: it is a text of its library, a comma in English and in Italian too |
+| 239 | 2026-12-29 | A filter that Windows would answer with nothing, for a text with both `&` and `'`, is asked without XML. Where that is not possible it is refused, in words | An empty list would say that there are no events, which is false |
 
 ## Open questions
 

@@ -1,7 +1,7 @@
 # Why it failed
 
 Design of milestone [M6](roadmap.md#m6-why-it-failed). The first part, read-only, is done and passes its [tests in a virtual
-machine](#tests). The second, the [tab](#the-tab), and the third, views, summary, saved logs and saving, are written. Their [tests](#tests) in a virtual machine are written too, but have not run yet: until now only the second part was compared with Windows, on one PC. All the rest is only designed. When a part is done, what it says moves to the document it belongs to, and
+machine](#tests). The second, the [tab](#the-tab), and the third, views, summary, saved logs and saving, are written. Their [tests](#tests) in a virtual machine ran once and do not pass yet: what they found is corrected, and they have to run again. All the rest is only designed. When a part is done, what it says moves to the document it belongs to, and
 here only a link remains.
 
 ## Why
@@ -568,7 +568,17 @@ and opened by the other; a log of 20 MB scrolled, ordered and searched while the
 **In the virtual machine**, changes: every line of their table and its undo, compared with `wevtutil gl`; the copy of a cleared log opens in the Event Viewer and has as many events
 as before; no copy possible, nothing cleared; a file moved, with the refusals of the path; `Security` read only after the button; requests that the app would not make, refused.
 
-The tests of the tab are in `tools/vm/logs.ps1` and `tools/vm/windows/hand-logs.ps1` ([steps 47 and 48](vm-tests.md#tests-by-hand)). They have not run yet.
+The tests of the tab are in `tools/vm/logs.ps1` and `tools/vm/windows/hand-logs.ps1` ([steps 47 and 48](vm-tests.md#tests-by-hand)). They [ran once](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/52541965778) on Windows Server 2025 and
+Windows 11 for ARM, and do not pass yet. Almost everything agreed with Windows: the content of the events, nearly every filter, views in both ways, saved logs in every format, broken files,
+and the Event Viewer opened a log saved by the app. They found two defects of the app, corrected and to be tried there again:
+
+- A filter about a service or a task with both `&` and `'` in its name found nothing. In a question in XML Windows does not find a text that has both,
+  however it is written, and does not say it. With `>` in place of `&` it does; `<` was not tried, and is taken as `&`. The app now gives the condition without XML. Where XML is needed, in a view or with events left out, it says
+  that Windows may not find that text, instead of showing an empty list.
+- The category and the operation could be those of another event. `EvtFormatMessage` repeats the first name that it gave with the same handle of a source, so the app now opens the source
+  again for each kind of event. On one PC all the 242 kinds of event in `System` then had the names that Windows gives. `Get-WinEvent` has the same defect: to compare, use a new session for each kind.
+
+The tests had four: they took the categories from one session of `Get-WinEvent`, the text file has the sentence as its last column, the large log could lose some of its events while it was written, and the Event Viewer sometimes refuses to be looked at.
 
 Those of the details are in `tools/vm/events.ps1`, except for: battery (no machine has one), a log that fills while the app is open, false events, Windows in another
 language, many events.
@@ -590,7 +600,7 @@ Learned from them, on Windows Server 2025 and Windows 11 for ARM:
 | Events forwarded by another PC may keep the number that they had there: are the numbers in `ForwardedEvents` unique, and does the sentence arrive? This PC has none | 2 |
 | Does Windows read a saved log inside the app or inside its own service? It changes who is at risk from a file made on purpose | 3 |
 | Does the console see at once a view added by others, and are the details marked with (?) in [its files](#the-files-of-the-event-viewer) right? | 3 |
-| Why does Windows refuse to add the sentences for another PC (error 267 of `EvtArchiveExportedLog`) on the PC where it was written, also with `wevtutil al`? The app saves the events and says it. To be tried as a normal user and as administrator | 3 |
+| Why does Windows refuse to add the sentences for another PC (error 267 of `EvtArchiveExportedLog`) on the PC where it was written, also with `wevtutil al`? The app saves the events and says it. On the machines of GitHub it does not happen. To be tried as a normal user and as administrator | 3 |
 | Does the console list the analytic and debug logs in its table of the sizes, when they are shown? | 3 |
 | Does a smaller size lose events at once, or only when the log is cleared? | 4 |
 | Can the copy be made while clearing an analytic or debug log? | 4 |

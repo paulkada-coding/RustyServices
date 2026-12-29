@@ -5,7 +5,8 @@ only when it passes here.
 
 **Status:** everything on this page passes, apart from what is [left out](#left-out): the automatic tests on Windows Server 2025, on
 Windows 11 for ARM, where the programs run emulated, and on Windows 11 for ordinary (x64) PCs; the tests by hand, done
-[without hands](#without-hands), on the last one. The tests of the tab "Event logs" [against Windows](events.md#tests) are written (`logs.ps1`, and 47 and 48), and have not run yet.
+[without hands](#without-hands), on the last one. The tests of the tab "Event logs" [against Windows](events.md#tests) (`logs.ps1`, and 47 and 48) ran once and
+do not pass yet: what they found is corrected, and they have to run again.
 
 Before a change reaches `main` it has to pass "Real changes" on GitHub and all the tests on Windows 11 in
 [Hyper-V](#on-another-pc-with-hyper-v), and "Installer" too if it touches the installation or the updates ([decision](decisions.md) 167). The workflow
@@ -32,6 +33,7 @@ Before a change reaches `main` it has to pass "Real changes" on GitHub and all t
 | 2026-12-28 | Hyper-V on another PC, Windows 11 Enterprise (x64) in three virtual machines | All the tests of this page, on the version 0.2.0 with the new look. The event logs and the registry are only opened and read (42 to 44): 85 steps and 4192 automatic checks, passed. Before, they found that a screen reader did not see the title of most dialogs |
 | 2026-12-29 | GitHub Actions, Windows Server 2025 and Windows 11 Enterprise for ARM | [Automatic tests](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/52515436608), with the name RustyWinAdmin: all passed on both |
 | 2026-12-29 | GitHub Actions, Windows 11 Enterprise (x64) in a virtual machine | [Only the part `reading`](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/52515745305), with the steps 45 and 46: all passed. The installation of Windows stopped once, and was started again |
+| 2026-12-29 | GitHub Actions, Windows Server 2025 and Windows 11 Enterprise for ARM | [Automatic tests](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/52541965778), with the tab "Event logs" for the first time: **not passed** on both. All those of before passed. Two defects of the app and four of the tests were found ([which](events.md#tests)) |
 | 2026-12-29 | GitHub Actions, Windows 11 Enterprise (x64) in a virtual machine | [All the parts](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/52527253944), with the name RustyWinAdmin: all passed |
 | 2026-12-29 | GitHub Actions, Windows 11 Enterprise (x64) in a virtual machine | [Only the part `reading`](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/52541339416), with the list sorted by memory (44 and 46): all passed |
 

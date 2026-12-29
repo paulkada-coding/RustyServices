@@ -306,6 +306,21 @@ fn format_message_id(publisher: EVT_HANDLE, message_id: u32) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
+/// A number of the part of an event that Windows writes, which comes before the values.
+fn number_in(xml: &str, name: &str) -> Option<u64> {
+    let system = xml.split_once("</System>")?.0;
+    let (_, rest) = system.split_once(&format!("<{name}"))?;
+    let (attributes, rest) = rest.split_once('>')?;
+    if attributes.ends_with('/') || !(attributes.is_empty() || attributes.starts_with(' ')) {
+        return None;
+    }
+    let number = rest.split_once('<')?.0.trim();
+    match number.strip_prefix("0x") {
+        Some(number) => u64::from_str_radix(number, 16).ok(),
+        None => number.parse().ok(),
+    }
+}
+
 fn read_publisher_tasks(publisher: EVT_HANDLE) -> Vec<RawTask> {
     let Some(array) = publisher_array(publisher, EvtPublisherMetadataTasks) else {
         return Vec::new();
@@ -611,20 +626,19 @@ fn channel_property(
     Ok(value)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum NameKey {
-    Task(Definition, Option<u32>),
-    Opcode(Definition, Option<u32>, Option<u32>),
-    Keywords(Definition, u64),
-}
+/// What decides the names of an event, besides its source. The same code of the same source can have a name in one event, and
+/// none in another.
+const NAMED_BY: [&str; 6] = ["EventID", "Version", "Level", "Task", "Opcode", "Keywords"];
 
-/// Where it is described ([`Channel::describer`]), source, event ID and version. Windows looks for the names there first: the
-/// same code of the same source can have a name in one event, and none in another.
-type Definition = (usize, String, u32, Option<u32>);
+/// By [`Channel::describer`], source and [`NAMED_BY`].
+type NameKey = (usize, String, [Option<u64>; NAMED_BY.len()]);
 
-enum CachedName {
-    Single(Option<String>),
-    Many(Vec<String>),
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Names {
+    level: Option<String>,
+    task: Option<String>,
+    opcode: Option<String>,
+    keywords: Vec<String>,
 }
 
 /// A log, or a saved one, where the events of what is open come from.
@@ -924,6 +938,11 @@ pub(crate) fn refused_logs(
     Ok(refused.into_iter().map(|(log, code)| (name(log), why(*code))).collect())
 }
 
+/// Whether the question already says in which logs to look: that in XML does, the condition alone does not.
+pub(crate) fn names_its_logs(query: Option<&str>) -> bool {
+    query.is_some_and(|query| query.trim_start().starts_with('<'))
+}
+
 /// What is asked to Windows, so that it can be asked again.
 struct Question {
     /// `None`: the XML names the logs.
@@ -1048,15 +1067,14 @@ pub struct Channel {
     extra_buffer: Vec<u64>,
     /// By [`Self::describer`], then by source.
     publishers: HashMap<usize, HashMap<String, Result<Owned<EVT_HANDLE>, Problem>>>,
-    names: HashMap<NameKey, CachedName>,
+    names: HashMap<NameKey, Names>,
     pending_error: Option<SourceError>,
 }
 
 impl Channel {
     /// One log.
     pub fn open(name: &str, kind: LogKind, more: bool, query: Option<&str>) -> Result<Self, SourceError> {
-        // The XML of a filter already names the log.
-        let path = query.is_none().then(|| HSTRING::from(name));
+        let path = (!names_its_logs(query)).then(|| HSTRING::from(name));
         let origins = vec![Origin { name: name.to_owned(), path: name.to_owned(), is_file: false }];
         Self::start(Opened::Log, origins, path, query, kind, more)
     }
@@ -1200,10 +1218,18 @@ impl Channel {
                     (self.extra_context.as_ref().map(|h| **h), line.more.as_deref_mut())
                 {
                     render_extra(extra_ctx, event, &mut self.extra_buffer, more);
-                    let definition = (self.describer(origin), line.source.clone(), line.id, more.version);
-                    more.task_name = self.cached_task_name(event, &definition, more.task);
-                    more.opcode_name = self.cached_opcode_name(event, &definition, more.task, more.opcode);
-                    more.keyword_names = self.cached_keyword_names(event, &definition, line.keywords);
+                    let numbers = [
+                        Some(line.id.into()),
+                        more.version.map(u64::from),
+                        Some(line.level.into()),
+                        more.task.map(u64::from),
+                        more.opcode.map(u64::from),
+                        Some(line.keywords),
+                    ];
+                    let names = self.names_of(event, &line.source, origin, numbers);
+                    more.task_name = names.task;
+                    more.opcode_name = names.opcode;
+                    more.keyword_names = names.keywords;
                 }
                 lines.push(line);
             }
@@ -1631,62 +1657,6 @@ impl Channel {
         }
     }
 
-    fn cached_task_name(
-        &mut self,
-        event: &Event,
-        definition: &Definition,
-        task: Option<u32>,
-    ) -> Option<String> {
-        let key = NameKey::Task(definition.clone(), task);
-        if let Some(CachedName::Single(name)) = self.names.get(&key) {
-            return name.clone();
-        }
-        let name = self.with_publisher(definition.0, &definition.1, |publisher| match publisher {
-            Ok(publisher) => format_name(publisher, event, EvtFormatMessageTask),
-            Err(_) => None,
-        });
-        if self.names.len() < MAX_NAMES {
-            self.names.insert(key, CachedName::Single(name.clone()));
-        }
-        name
-    }
-
-    fn cached_opcode_name(
-        &mut self,
-        event: &Event,
-        definition: &Definition,
-        task: Option<u32>,
-        opcode: Option<u32>,
-    ) -> Option<String> {
-        let key = NameKey::Opcode(definition.clone(), task, opcode);
-        if let Some(CachedName::Single(name)) = self.names.get(&key) {
-            return name.clone();
-        }
-        let name = self.with_publisher(definition.0, &definition.1, |publisher| match publisher {
-            Ok(publisher) => format_name(publisher, event, EvtFormatMessageOpcode),
-            Err(_) => None,
-        });
-        if self.names.len() < MAX_NAMES {
-            self.names.insert(key, CachedName::Single(name.clone()));
-        }
-        name
-    }
-
-    fn cached_keyword_names(&mut self, event: &Event, definition: &Definition, keywords: u64) -> Vec<String> {
-        let key = NameKey::Keywords(definition.clone(), keywords);
-        if let Some(CachedName::Many(names)) = self.names.get(&key) {
-            return names.clone();
-        }
-        let names = self.with_publisher(definition.0, &definition.1, |publisher| match publisher {
-            Ok(publisher) => format_keywords(publisher, event),
-            Err(_) => Vec::new(),
-        });
-        if self.names.len() < MAX_NAMES {
-            self.names.insert(key, CachedName::Many(names.clone()));
-        }
-        names
-    }
-
     fn format_sentence(&mut self, event: &Event, source: &str, origin: usize) -> RawSentence {
         self.with_publisher(self.describer(origin), source, |publisher| match publisher {
             Ok(publisher) => format_with(publisher, event),
@@ -1699,26 +1669,46 @@ impl Channel {
             Ok(xml) => xml,
             Err(error) => return RawEventRead::Failed(error.into()),
         };
-        self.with_publisher(self.describer(origin), source, |publisher| {
-            let (sentence, level_name, task_name, opcode_name, keyword_names) = match publisher {
-                Ok(publisher) => (
-                    format_with(publisher, event),
-                    format_name(publisher, event, EvtFormatMessageLevel),
-                    format_name(publisher, event, EvtFormatMessageTask),
-                    format_name(publisher, event, EvtFormatMessageOpcode),
-                    format_keywords(publisher, event),
-                ),
-                Err(problem) => (RawSentence::Missing(problem.clone()), None, None, None, Vec::new()),
-            };
-            RawEventRead::Ready(Box::new(RawEvent {
-                xml,
-                sentence,
-                level_name,
-                task_name,
-                opcode_name,
-                keyword_names,
-            }))
-        })
+        let sentence = self.format_sentence(event, source, origin);
+        let numbers = NAMED_BY.map(|name| number_in(&xml, name));
+        let Names { level, task, opcode, keywords } = self.names_of(event, source, origin, numbers);
+        RawEventRead::Ready(Box::new(RawEvent {
+            xml,
+            sentence,
+            level_name: level,
+            task_name: task,
+            opcode_name: opcode,
+            keyword_names: keywords,
+        }))
+    }
+
+    /// `numbers`: those of [`NAMED_BY`]. Windows repeats the first name of each kind that it gave with a handle also for the
+    /// events that have another, so each group of numbers needs a new handle.
+    fn names_of(
+        &mut self,
+        event: &Event,
+        source: &str,
+        origin: usize,
+        numbers: [Option<u64>; NAMED_BY.len()],
+    ) -> Names {
+        let describer = self.describer(origin);
+        let key = (describer, source.to_owned(), numbers);
+        if let Some(names) = self.names.get(&key) {
+            return names.clone();
+        }
+        let file = self.origins.get(describer).map(|origin| &*origin.path);
+        let opened = if source.is_empty() { None } else { open_publisher(source, file).ok() };
+        let names = opened.map(|publisher| Names {
+            level: format_name(*publisher, event, EvtFormatMessageLevel),
+            task: format_name(*publisher, event, EvtFormatMessageTask),
+            opcode: format_name(*publisher, event, EvtFormatMessageOpcode),
+            keywords: format_keywords(*publisher, event),
+        });
+        let names = names.unwrap_or_default();
+        if self.names.len() < MAX_NAMES {
+            self.names.insert(key, names.clone());
+        }
+        names
     }
 }
 
@@ -2167,6 +2157,46 @@ fn bookmark_xml(channel: &str, record: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With one handle for all the events Windows repeats the first name. The list that the source declares is another way to
+    /// know them.
+    #[test]
+    fn the_names_of_an_event_are_its_own() {
+        let mut channel = Channel::open("System", LogKind::Admin, true, None).unwrap();
+        let lines = channel.next(2_000).unwrap().lines;
+        let mut declared: HashMap<String, Vec<RawTask>> = HashMap::new();
+        for line in &lines {
+            let more = line.more.as_deref().unwrap();
+            let Some(task) = more.task else { continue };
+            let tasks = declared.entry(line.source.clone()).or_insert_with(|| {
+                publisher_details(&line.source).map(|details| details.tasks).unwrap_or_default()
+            });
+            let known = tasks.iter().find(|known| known.value == task);
+            if let (Some(known), Some(name)) = (known, &more.task_name) {
+                assert_eq!(*name, known.name, "{} {}", line.source, line.id);
+            }
+        }
+        let numbers: Vec<u64> = lines.iter().take(300).map(|line| line.number).collect();
+        for (number, read) in channel.events(&numbers).unwrap() {
+            let RawEventRead::Ready(event) = read else { continue };
+            let line = lines.iter().find(|line| line.number == number).unwrap();
+            let more = line.more.as_deref().unwrap();
+            let of_event = (&event.task_name, &event.opcode_name, &event.keyword_names);
+            let of_line = (&more.task_name, &more.opcode_name, &more.keyword_names);
+            assert_eq!(of_event, of_line, "{} {}", line.source, line.id);
+        }
+    }
+
+    #[test]
+    fn the_numbers_of_an_event_are_those_of_windows() {
+        let xml = "<Event><System><EventID Qualifiers='16384'>7036</EventID><EventRecordID>9</EventRecordID><Task>3</Task>\
+                   <Keywords>0x8080000000000000</Keywords></System><EventData><Data><Level>5</Level></Data></EventData></Event>";
+        assert_eq!(number_in(xml, "EventID"), Some(7036));
+        assert_eq!(number_in(xml, "Task"), Some(3));
+        assert_eq!(number_in(xml, "Keywords"), Some(0x8080_0000_0000_0000));
+        assert_eq!(number_in(xml, "Level"), None);
+        assert_eq!(number_in("<Event><System><Task/></System></Event>", "Task"), None);
+    }
 
     #[test]
     fn bookmark_escapes_channel_name() {

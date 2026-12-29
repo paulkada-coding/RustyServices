@@ -143,11 +143,25 @@ function Add-TestLog {
 # About 20 MB, the largest size of "System": 10000 events, one in a thousand with a word to be found.
 function Add-BigLog {
     Assert-Virtual
+    # Sometimes a new log loses some of so many events: then another one is made.
+    foreach ($time in 1..3) {
+        $found = Write-BigLog
+        if ($found -ge 10000) { return }
+        $size = (Get-WinEvent -ListLog $script:bigLog).MaximumSizeInBytes
+        Remove-EventLog -LogName $script:bigLog
+    }
+    throw "the events of the large log were not written: $found of 10000, in a log of at most $size bytes"
+}
+
+# Answers with how many events the log has.
+function Write-BigLog {
     $tag = [guid]::NewGuid().ToString('N').Substring(0, 4)
     $script:bigLog = "RsvcB$tag"
     New-EventLog -LogName $script:bigLog -Source "rsvc-big-$tag"
     Limit-EventLog -LogName $script:bigLog -MaximumSize 24576KB -OverflowAction OverwriteAsNeeded
     Start-Sleep 5
+    # Until Windows knows the new size, the oldest events are lost.
+    foreach ($attempt in 1..30) { if ((Get-WinEvent -ListLog $script:bigLog).MaximumSizeInBytes -ge 24576KB) { break }; Start-Sleep 1 }
     $writer = New-Object Diagnostics.EventLog $script:bigLog, '.', "rsvc-big-$tag"
     $filler = 'x' * 800
     foreach ($i in 1..10000) {
@@ -155,8 +169,16 @@ function Add-BigLog {
         $writer.WriteEntry("number $i$needle $filler", [Diagnostics.EventLogEntryType]::Information, 1000 + $i % 10)
     }
     $writer.Dispose()
-    foreach ($attempt in 1..60) { if ((Get-WinEvent -ListLog $script:bigLog).RecordCount -ge 10000) { return }; Start-Sleep 1 }
-    throw 'the events of the large log were not written'
+    $count = -1
+    foreach ($attempt in 1..60) {
+        $before = $count
+        $count = [long](Get-WinEvent -ListLog $script:bigLog).RecordCount
+        # Those that did not arrive in 10 s do not arrive any more.
+        if ($count -ge 10000) { break }
+        if ($count -ne $before) { $since = $attempt } elseif ($attempt - $since -ge 10) { break }
+        Start-Sleep 1
+    }
+    $count
 }
 
 # Everything that the tests of this file leave behind, also those of a run that stopped half-way.
@@ -211,6 +233,26 @@ function Test-Content([string]$Log) {
     Test-Columns $Log $written
 }
 
+# The category as Windows gives it. In one session Windows repeats the first name of a source for its other events too, so each
+# kind of event is asked in a new one.
+function Get-TaskName([string]$Log, $One) {
+    $kind = "$($One.ProviderName)|$($One.Id)|$($One.Version)|$($One.Level)|$($One.Task)|$($One.Opcode)"
+    if ($script:taskNames.ContainsKey($kind)) { return $script:taskNames[$kind] }
+    $session = New-Object Diagnostics.Eventing.Reader.EventLogSession
+    try {
+        $query = New-Object Diagnostics.Eventing.Reader.EventLogQuery $Log, 'LogName', "*[System[EventRecordID=$($One.RecordId)]]"
+        $query.Session = $session
+        $reader = New-Object Diagnostics.Eventing.Reader.EventLogReader $query
+        $again = $reader.ReadEvent()
+        if (-not $again) { throw "the event $($One.RecordId) of $Log is not there any more" }
+        $name = "$($again.TaskDisplayName)".Trim()
+        $reader.Dispose()
+    } finally { $session.Dispose() }
+    $script:taskNames[$kind] = $name
+    $name
+}
+$script:taskNames = @{}
+
 # The newest 400, every field. $Written: what Windows said, by record number.
 function Test-WholeEvents([string]$Log, [hashtable]$Written) {
     $said = Invoke-Probe '--logs', 'events', $Log 900
@@ -230,7 +272,8 @@ function Test-WholeEvents([string]$Log, [hashtable]$Written) {
         if (-not $one) { continue }
         $compared++
         $task = ''
-        if ($one.TaskDisplayName -and $one.TaskDisplayName.Trim() -ne 'none') { $task = $one.TaskDisplayName.Trim() }
+        $named = Get-TaskName $Log $one
+        if ($named -and $named -ne 'none') { $task = $named }
         elseif ($one.Task) { $task = "$($one.Task)" }
         $level = if ($one.LevelDisplayName) { $one.LevelDisplayName.Trim() } else { Get-LevelName $one }
         $expected = @{
@@ -477,7 +520,8 @@ function Test-Rows([string]$What, $Rows, $Written) {
 
 function Test-TextAndCsv($Written, [string[]]$Ask) {
     $columns = 'columns=level,time,source,id'
-    $titles = 'Level', 'Date and time', 'Source', 'Event ID'
+    # The sentence is always the last one.
+    $titles = 'Level', 'Date and time', 'Source', 'Event ID', 'Sentence'
     $target = "$logsWork\saved.txt"
     Save-Log 'txt' $target ($Ask + $columns)
     if (Test-Path $target) {
@@ -616,7 +660,9 @@ function Open-InViewer([string]$Arguments, [int]$Events, [string]$Picture) {
     try {
         $inside = [Windows.Automation.AutomationElement]::FromHandle($viewer.MainWindowHandle)
         Wait-For "the Event Viewer shows $Events events" {
-            foreach ($element in $inside.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)) {
+            # While it is filling its list the Event Viewer can refuse to be looked at.
+            try { $elements = $inside.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) } catch { return $false }
+            foreach ($element in $elements) {
                 try { if ($element.Current.Name -match "Number of events: $Events\b") { return $true } } catch [Windows.Automation.ElementNotAvailableException] { }
             }
         } 120 | Out-Null

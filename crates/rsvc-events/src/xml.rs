@@ -445,6 +445,34 @@ pub fn query_paths(text: &str) -> Vec<String> {
     paths
 }
 
+/// Windows finds nothing, and does not say it, when a question in XML looks for a text that has both `'` and `&`, however they
+/// are written. The same condition, given without XML, works. `>` is right; `<` was never tried, so it is taken as `&`.
+pub fn has_text_lost_in_xml(text: &str) -> bool {
+    let Ok(document) = Document::parse(text) else { return false };
+    let mut conditions = document.descendants().filter(|node| node.is_text()).filter_map(|node| node.text());
+    conditions.any(|condition| {
+        let mut rest = condition;
+        while let Some(at) = rest.find(['"', '\'']) {
+            let quote = &rest[at..=at];
+            let Some((literal, after)) = rest[at + 1..].split_once(quote) else { return false };
+            if literal.contains('\'') && literal.contains(['&', '<']) {
+                return true;
+            }
+            rest = after;
+        }
+        false
+    })
+}
+
+/// The condition of a question that has only one, to be given to Windows without XML. `None`: there is more than that.
+pub fn only_condition(text: &str) -> Option<String> {
+    let document = Document::parse(text).ok()?;
+    let query = document.root_element().children().filter(|node| node.is_element());
+    let mut parts = query.flat_map(|query| query.children()).filter(|node| node.is_element());
+    let select = parts.next().filter(|part| part.has_tag_name_like("Select"))?;
+    parts.next().is_none().then(|| select.text().unwrap_or("*").trim().to_owned())
+}
+
 /// The question without the names of the logs, for a file whose path is given apart: Windows does not understand a path
 /// with `&` or `'` written as XML wants it.
 pub fn without_paths(text: &str) -> String {

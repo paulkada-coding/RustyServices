@@ -2,7 +2,7 @@
 
 use crate::{
     error::{file_error, source_error},
-    event_lines::{Numbering, Origin, origin_of, query_answers, refused_logs, render_system},
+    event_lines::{Numbering, Origin, names_its_logs, origin_of, query_answers, refused_logs, render_system},
     event_log::{Event, PATIENCE},
 };
 use rsvc_core::source::SourceError;
@@ -58,8 +58,7 @@ impl Watch {
         query: Option<&str>,
         arrived: impl FnMut(Result<Vec<u64>, SourceError>) + Send + 'static,
     ) -> Result<Self, SourceError> {
-        // The XML of a filter already names the log.
-        let path = query.is_none().then_some(name);
+        let path = (!names_its_logs(query)).then_some(name);
         Self::subscribe(path, query.unwrap_or("*"), None, arrived)
     }
 

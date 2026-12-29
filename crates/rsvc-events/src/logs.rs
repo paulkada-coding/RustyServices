@@ -487,6 +487,15 @@ pub(crate) fn query_xml(log: &LogName, query: Option<&Query>) -> Result<Option<S
             xml.clone()
         }
     };
+    if xml::has_text_lost_in_xml(&xml) {
+        let alone = if is_view { None } else { xml::only_condition(&xml) };
+        return alone.map(Some).ok_or_else(|| {
+            SourceError::InvalidQuery(
+                "Windows may not find a text that has “'” together with “&” or “<”, except in one log and without events left out."
+                    .into(),
+            )
+        });
+    }
     Ok(Some(match log.place() {
         Place::Log(_) => xml,
         Place::File(_) => xml::without_paths(&xml),
@@ -762,6 +771,29 @@ mod tests {
             let query = Query::Fields(Filter { about: Some(about), ..Default::default() });
             logs.open_query(&log, LogKind::Operational, false, Some(&query)).unwrap();
             assert_eq!(logs.next(10).unwrap(), Block { is_end: true, ..Default::default() });
+        }
+    }
+
+    #[test]
+    fn a_name_that_windows_loses_in_xml_is_asked_without_it() {
+        let ask = |log: &LogName, about: &str, left_out: &str| {
+            let filter = Filter {
+                about: Some(About::Task(about.into())),
+                event_ids: rsvc_core::event_filter::EventIds::parse(left_out).unwrap(),
+                ..Default::default()
+            };
+            query_xml(log, Some(&Query::Fields(filter)))
+        };
+        let log = LogName("System".into());
+        let odd = r"\A & 'b'";
+        let plain =
+            "*[EventData[Data[@Name='TaskName']=\"\\A & 'b'\" or Data[@Name='TaskPath']=\"\\A & 'b'\"]]";
+        assert_eq!(ask(&log, odd, ""), Ok(Some(plain.into())));
+        assert_eq!(ask(&LogName::file(r"C:\a.evtx"), odd, ""), Ok(Some(plain.into())));
+        // Better than an empty list.
+        assert!(matches!(ask(&log, odd, "-3"), Err(SourceError::InvalidQuery(_))));
+        for usual in [r"\A & b", r"\A 'b'", r"\A > 'b'"] {
+            assert!(ask(&log, usual, "-3").unwrap().unwrap().starts_with("<QueryList>"), "{usual}");
         }
     }
 }

@@ -16,7 +16,7 @@ Part 3: [installer](docs/distribution.md) passes its test on GitHub, signature t
 of the Windows consoles) is written and passes its tests, in the workflows "Installer" and "Windows 11 in a virtual machine".
 M5 ([startup apps](docs/startup.md)) done: the tab, with turning on and off, passes its tests in both workflows.
 M6 ([why it failed](docs/events.md)): its first part, in the details, is done and passes its tests in both workflows. The second and the third part, the tab
-"Event logs", with views, summary, saved logs and saving, are written; their [own tests](docs/events.md#tests) in a virtual machine are written and have not run yet. The other parts, and M7 ([who uses the network](docs/network.md)), are only designed.
+"Event logs", with views, summary, saved logs and saving, are written; their [own tests](docs/events.md#tests) in a virtual machine ran once and have to run again after the corrections. The other parts, and M7 ([who uses the network](docs/network.md)), are only designed.
 M9 ([the registry](docs/registry.md)): parts 1 and 2 of 7, all the reading, are written and were looked at in the app; the three defects of 0.2.0 are
 corrected (large fonts still to be looked at), and the print is still to be tried with a printer. See
 [docs/roadmap.md](docs/roadmap.md). Existing crates: `rsvc-core`, `rsvc-services`, `rsvc-tasks`, `rsvc-startup`, `rsvc-events`, `rsvc-platform`, `rsvc-engine`,

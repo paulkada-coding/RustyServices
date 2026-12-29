@@ -1,6 +1,6 @@
 //! Has Windows write events in a new `.evtx` file. The logs are only read.
 
-use crate::error::source_error;
+use crate::{error::source_error, event_lines::names_its_logs};
 use rsvc_core::source::{Problem, SourceError};
 use std::path::Path;
 use windows::{
@@ -17,7 +17,7 @@ use windows::{
 /// Where the events are taken from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExportFrom<'a> {
-    /// One log. The question, if there is one, names it.
+    /// One log. The question, if it is in XML, names it.
     Log(&'a str),
     /// A saved log. The question must not name it, as in [`crate::event_lines::Channel::open_file`].
     File(&'a str),
@@ -31,8 +31,7 @@ pub enum ExportFrom<'a> {
 /// them. It cannot be stopped, and Windows says nothing until the end: who wants to stop has to ask for less at a time.
 pub fn export(from: ExportFrom, query: Option<&str>, target: &Path) -> Result<(), SourceError> {
     let (path, flags) = match from {
-        // The question already names the log.
-        ExportFrom::Log(name) => (query.is_none().then_some(name), EvtExportLogChannelPath.0),
+        ExportFrom::Log(name) => ((!names_its_logs(query)).then_some(name), EvtExportLogChannelPath.0),
         ExportFrom::File(path) => (Some(path), EvtExportLogFilePath.0),
         ExportFrom::View => (None, EvtExportLogChannelPath.0 | EvtExportLogTolerateQueryErrors.0),
         ExportFrom::Exactly => (None, EvtExportLogChannelPath.0),
