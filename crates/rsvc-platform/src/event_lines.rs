@@ -645,8 +645,15 @@ impl Origin {
         Self { name: name.to_owned(), path, is_file }
     }
 
+    /// Windows accepts both `/` and `\` in the path of a file.
     fn is_called(&self, name: &str) -> bool {
-        self.path.eq_ignore_ascii_case(name) || self.name.eq_ignore_ascii_case(name)
+        let is_same = |known: &str| {
+            known.len() == name.len()
+                && known.bytes().zip(name.bytes()).all(|(a, b)| {
+                    a.eq_ignore_ascii_case(&b) || matches!((a, b), (b'/', b'\\') | (b'\\', b'/'))
+                })
+        };
+        is_same(&self.path) || is_same(&self.name)
     }
 }
 
@@ -963,7 +970,8 @@ fn why_refused(error: Error, is_file: bool, is_xml: bool) -> SourceError {
     let mapped = source_error(error);
     let is_refusal =
         detail.is_some() || matches!(&mapped, SourceError::Failed(p) if is_query_error_code(p.code));
-    if is_xml && is_refusal && !matches!(mapped, SourceError::Denied | SourceError::NotFound) {
+    let is_missing = is_file && mapped == SourceError::NotFound;
+    if is_xml && is_refusal && !is_missing && mapped != SourceError::Denied {
         let reason = detail.unwrap_or_else(|| Problem::from(mapped).to_string());
         return SourceError::InvalidQuery(reason.into());
     }
@@ -2339,6 +2347,15 @@ mod tests {
         let wrong = [answer("System", 15001)];
         assert!(matches!(refused_logs(&wrong, &origins), Err(SourceError::InvalidQuery(_))));
         assert_eq!(refused_logs(&[], &origins), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn a_file_is_recognized_however_its_path_is_written() {
+        let origin = Origin::new("file://C:/Logs/a.evtx");
+        assert!(origin.is_called(r"c:\logs\A.evtx"));
+        assert!(origin.is_called(r"FILE://C:\Logs\a.evtx"));
+        assert!(!origin.is_called(r"C:\Logs\b.evtx"));
+        assert!(!origin.is_called(r"C:\Logs\a.evt"));
     }
 
     const TWO_LOGS: &str = "<QueryList><Query Id='0' Path='System'><Select Path='System'>*</Select>\

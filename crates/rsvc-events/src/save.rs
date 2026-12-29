@@ -59,9 +59,17 @@ pub(crate) fn save(request: &SaveRequest, progress: Progress) -> Result<Option<S
         SaveFormat::Xml | SaveFormat::Text | SaveFormat::Csv => write_text(request, &file, progress)?,
     };
     let Some((events, unreadable)) = saved else { return Ok(None) };
+    let wants_sentences = request.format == SaveFormat::Evtx && request.with_sentences;
+    // On some PCs Windows always refuses: the events are worth more than their sentences.
+    let without_sentences =
+        if wants_sentences { event_export::add_sentences(&file).err().map(Problem::from) } else { None };
+    if wants_sentences && progress(events.unwrap_or(0)).is_break() {
+        return Ok(None);
+    }
     let bytes = fs::metadata(&file).map_err(|error| file_error(&error))?.len();
-    work.put_in_place().map_err(|error| file_error(&error))?;
-    Ok(Some(Saved { events, unreadable, bytes }))
+    let has_sentences = wants_sentences && without_sentences.is_none();
+    work.put_in_place(has_sentences).map_err(|error| file_error(&error))?;
+    Ok(Some(Saved { events, unreadable, bytes, without_sentences }))
 }
 
 fn ours(message: &str) -> SourceError {
@@ -164,17 +172,6 @@ fn write_evtx(
     // Windows cannot be stopped while it writes, only before and after.
     if progress(result.0.unwrap_or(0)).is_break() {
         return Ok(None);
-    }
-    if request.with_sentences {
-        event_export::add_sentences(&file).map_err(|error| {
-            ours(&format!(
-                "Windows could not add the sentences of the events: {} The file can be saved without them.",
-                Problem::from(error),
-            ))
-        })?;
-        if progress(result.0.unwrap_or(0)).is_break() {
-            return Ok(None);
-        }
     }
     Ok(Some(result))
 }
@@ -351,20 +348,27 @@ impl Work {
     }
 
     /// Puts the file over the target, and its sentences next to it. If it fails, what was there before is still there.
-    fn put_in_place(self) -> io::Result<()> {
+    /// Without `has_sentences`, what Windows had begun to write of them goes away with the folder.
+    fn put_in_place(self, has_sentences: bool) -> io::Result<()> {
         let mut sentences = Vec::new();
+        let folder = self.target.with_file_name(SENTENCES_FOLDER);
         let written = self.folder.join(SENTENCES_FOLDER);
-        if written.is_dir() {
-            let folder = self.target.with_file_name(SENTENCES_FOLDER);
+        if has_sentences && written.is_dir() {
             for item in fs::read_dir(written)? {
                 let item = item?;
                 sentences.push((item.path(), folder.join(item.file_name())));
             }
-            if !folder.is_dir() {
-                fs::create_dir(&folder)?;
-            }
         }
-        replace(&sentences, &self.folder, || fs::rename(self.file(), &self.target))
+        let is_new = !sentences.is_empty() && !folder.is_dir();
+        if is_new {
+            fs::create_dir(&folder)?;
+        }
+        let result = replace(&sentences, &self.folder, || fs::rename(self.file(), &self.target));
+        if is_new && result.is_err() {
+            // It is empty again. If it stays, it does no harm.
+            let _ = fs::remove_dir(&folder);
+        }
+        result
     }
 }
 
@@ -511,11 +515,54 @@ mod tests {
         fs::create_dir(work.folder.join(SENTENCES_FOLDER)).unwrap();
         fs::write(work.folder.join(SENTENCES_FOLDER).join("a_1033.MTA"), "sentences").unwrap();
         assert_eq!(fs::read_to_string(&target).unwrap(), "before");
-        work.put_in_place().unwrap();
+        work.put_in_place(true).unwrap();
         assert_eq!(fs::read_to_string(&target).unwrap(), "after");
         assert_eq!(folder.names(), [SENTENCES_FOLDER, "a.txt"]);
         let sentences = folder.0.join(SENTENCES_FOLDER).join("a_1033.MTA");
         assert_eq!(fs::read_to_string(sentences).unwrap(), "sentences");
+    }
+
+    #[test]
+    fn half_made_sentences_are_not_left_behind() {
+        let folder = Folder::new();
+        let target = folder.0.join("a.txt");
+        let half_made = || {
+            let work = Work::new(&target).unwrap();
+            fs::create_dir(work.folder.join(SENTENCES_FOLDER)).unwrap();
+            fs::write(work.folder.join(SENTENCES_FOLDER).join("a_1033.MTA"), "half").unwrap();
+            work
+        };
+        let work = half_made();
+        fs::write(work.file(), "events").unwrap();
+        work.put_in_place(false).unwrap();
+        assert_eq!(folder.names(), ["a.txt"]);
+        // The sentences are good, but the file is not there: the folder made for them goes away.
+        assert!(half_made().put_in_place(true).is_err());
+        assert_eq!(folder.names(), ["a.txt"]);
+        assert_eq!(fs::read_to_string(&target).unwrap(), "events");
+    }
+
+    /// Whether Windows can add them depends on the PC.
+    #[test]
+    fn the_events_are_saved_even_if_windows_refuses_the_sentences() {
+        let folder = Folder::new();
+        let numbers = newest(3);
+        let count = numbers.len() as u64;
+        let request = SaveRequest {
+            with_sentences: true,
+            ..request(folder.0.join("a.evtx"), SaveFormat::Evtx, Some(numbers))
+        };
+        let saved = save(&request, &mut |_| ControlFlow::Continue(())).unwrap().unwrap();
+        assert_eq!((saved.events, saved.unreadable), (Some(count), 0));
+        let names = folder.names();
+        match saved.without_sentences {
+            None => assert_eq!(names, [SENTENCES_FOLDER, "a.evtx"]),
+            Some(_) => assert_eq!(names, ["a.evtx"]),
+        }
+        // They are not asked for the other formats.
+        let text = SaveRequest { format: SaveFormat::Xml, target: folder.0.join("a.xml"), ..request };
+        let saved = save(&text, &mut |_| ControlFlow::Continue(())).unwrap().unwrap();
+        assert_eq!(saved.without_sentences, None);
     }
 
     #[test]
@@ -535,7 +582,7 @@ mod tests {
         // Without the new file nothing is touched, and the folder goes away.
         let target = path("old");
         let work = Work::new(&target).unwrap();
-        assert!(work.put_in_place().is_err());
+        assert!(work.put_in_place(true).is_err());
         assert_eq!(fs::read_to_string(&target).unwrap(), "before");
         assert_eq!(folder.names(), ["aside", "old"]);
         assert!(Work::new(&path("aside")).is_err(), "it is a folder");

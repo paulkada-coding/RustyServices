@@ -414,7 +414,7 @@ fn check_paths(document: &Document, open_log: &LogName) -> Result<(), XmlError> 
             (Place::Log(open), _) if value.eq_ignore_ascii_case(open) => {}
             (Place::File(open), Place::File(path)) if same_path(open, path) => {}
             (Place::View(_), Place::File(path)) if is_on_this_pc(path) => {}
-            (Place::View(_), Place::File(_)) => return Err(XmlError::FilePath),
+            (Place::View(_), Place::File(_)) => return Err(XmlError::NetworkPath),
             (Place::View(_), Place::Log(name)) if !name.starts_with(['\\', '/']) => {}
             _ => return Err(XmlError::OtherLog(value.to_owned())),
         }
@@ -704,7 +704,7 @@ mod tests {
             r"file://%X%\a.evtx",
             r"file://C:a.evtx",
         ] {
-            assert_eq!(check(file), Err(XmlError::FilePath), "{file}");
+            assert_eq!(check(file), Err(XmlError::NetworkPath), "{file}");
         }
         for other in [r"\\server\share\a.evtx", "//server/a.evtx", "view:other"] {
             assert_eq!(check(other), Err(XmlError::OtherLog(other.into())), "{other}");
