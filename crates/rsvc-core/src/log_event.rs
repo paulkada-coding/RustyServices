@@ -494,7 +494,7 @@ pub fn copy_as_xml(events: &[FullEvent]) -> String {
 }
 
 /// One cell of a copied table: single line, no tabs, no hidden characters, and safe from spreadsheet formulas.
-fn table_cell(text: &str) -> String {
+pub(crate) fn table_cell(text: &str) -> String {
     let mut cleaned = String::with_capacity(text.len());
     for c in text.chars() {
         if matches!(c, '\r' | '\n' | '\t') {
