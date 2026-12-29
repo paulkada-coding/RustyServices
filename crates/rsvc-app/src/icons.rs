@@ -61,6 +61,7 @@ icon_assets!(
         Power,
         RotateCcwClock,
         Rows3,
+        Save,
         ServerCog,
         Shield,
         ShieldCheck,
@@ -296,7 +297,7 @@ mod tests {
             COMPUTER,
         ]);
         icons.extend(WINDOWS_LOGS.map(|(_, icon)| icon));
-        icons.extend([SUMMARY, VIEW, SAVED_LOG, MORE]);
+        icons.extend([SUMMARY, VIEW, SAVED_LOG, MORE, SAVE]);
         icons.extend([AUDIT_FAILURE, AUDIT_SUCCESS, COLUMNS, GROUP, PAUSE, PLAY]);
         icons.extend(AccountKind::ALL.map(account));
         icons.extend(RunAs::ALL.map(run_as));

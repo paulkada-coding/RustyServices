@@ -45,7 +45,7 @@ pub enum LogRequest {
         numbers: Vec<u64>,
     },
     CancelCopy,
-    /// Looks for a text in the events with these numbers, until the first that has it. Replaces the one before.
+    /// Looks for a text in the events with these numbers, and tells all that have it. Replaces the one before.
     Find {
         find: u64,
         wanted: Wanted,
@@ -89,7 +89,7 @@ pub enum LogUpdate {
     Find {
         opened: u64,
         find: u64,
-        /// How many events were looked at so far, with the one found.
+        /// How many events were looked at so far.
         looked: usize,
         /// How many of them could not be read.
         unreadable: usize,
@@ -134,10 +134,10 @@ pub enum Reading {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Finding {
-    Going,
-    Found(u64),
-    /// No event of those asked has the text.
-    Nowhere,
+    /// The events of the last group that have the text; more are to be looked at.
+    Going(Vec<u64>),
+    /// Those of the last group: all have been looked at.
+    Done(Vec<u64>),
     Failed(Problem),
 }
 
@@ -490,27 +490,30 @@ impl Schedule {
         let mut pending = self.pending_find.take()?;
         let count = self.copy_group.min(pending.remaining.len());
         let group: Vec<u64> = pending.remaining.drain(..count).collect();
-        let mut state = if pending.remaining.is_empty() { Finding::Nowhere } else { Finding::Going };
+        let mut found = Vec::new();
+        let mut failed = None;
         match source.texts(&group) {
             Ok(texts) => {
                 for (number, text) in group.into_iter().zip(texts) {
                     pending.looked += 1;
                     match text {
-                        Some(text) if pending.wanted.is_in(&text) => {
-                            state = Finding::Found(number);
-                            break;
-                        }
+                        Some(text) if pending.wanted.is_in(&text) => found.push(number),
                         Some(_) => {}
                         None => pending.unreadable += 1,
                     }
                 }
             }
-            Err(error) => state = Finding::Failed(error.into()),
+            Err(error) => failed = Some(Finding::Failed(error.into())),
         }
         let PendingFind { find, looked, unreadable, .. } = pending;
-        if state == Finding::Going {
-            self.pending_find = Some(pending);
-        }
+        let state = match failed {
+            Some(failed) => failed,
+            None if pending.remaining.is_empty() => Finding::Done(found),
+            None => {
+                self.pending_find = Some(pending);
+                Finding::Going(found)
+            }
+        };
         Some(LogUpdate::Find { opened, find, looked, unreadable, state })
     }
 
@@ -1427,7 +1430,7 @@ mod tests {
     }
 
     #[test]
-    fn finds_in_groups_says_how_far_it_is_and_stops_at_the_first() {
+    fn finds_in_groups_and_says_how_far_it_is() {
         let mut source = FakeLogs::new(&["System"], 200);
         source.texts = vec![(130, None), (80, Some("The disk is FULL.")), (70, Some("The disk is full."))];
         let mut schedule = Schedule::default();
@@ -1439,12 +1442,16 @@ mod tests {
         assert_eq!(&source.calls[..2], ["open:System", "next:200"]);
         assert_eq!(
             finds(&updates),
-            [(7, 50, 0, Finding::Going), (7, 100, 1, Finding::Going), (7, 121, 1, Finding::Found(80)),]
+            [
+                (7, 50, 0, Finding::Going(vec![])),
+                (7, 100, 1, Finding::Going(vec![])),
+                (7, 150, 1, Finding::Going(vec![80, 70])),
+                (7, 200, 1, Finding::Done(vec![])),
+            ]
         );
-        assert_eq!(source.calls.len(), 5, "nothing is asked after the one found");
 
         schedule.receive(find_request(8, "nowhere", vec![3, 2, 1]));
-        assert_eq!(finds(&drain(&mut schedule, &mut source)), [(8, 3, 0, Finding::Nowhere)]);
+        assert_eq!(finds(&drain(&mut schedule, &mut source)), [(8, 3, 0, Finding::Done(vec![]))]);
         source.fail_texts = true;
         schedule.receive(find_request(9, "nowhere", (1..=60).collect()));
         let failed = Finding::Failed(Problem { code: 1722, message: "Lost.".into() });
@@ -1458,13 +1465,13 @@ mod tests {
         schedule.receive(open_request(1, None));
         drain(&mut schedule, &mut source);
         schedule.receive(find_request(1, "nowhere", (1..=200).collect()));
-        assert_eq!(finds(&[schedule.step(&mut source).unwrap()]), [(1, 50, 0, Finding::Going)]);
+        assert_eq!(finds(&[schedule.step(&mut source).unwrap()]), [(1, 50, 0, Finding::Going(vec![]))]);
         schedule.receive(LogRequest::Sentences(vec![9]));
         assert!(matches!(schedule.step(&mut source), Some(LogUpdate::Sentences { .. })));
 
         // A new search takes the place of the old one, which says nothing more.
         schedule.receive(find_request(2, "nowhere", (1..=60).collect()));
-        assert_eq!(finds(&[schedule.step(&mut source).unwrap()]), [(2, 50, 0, Finding::Going)]);
+        assert_eq!(finds(&[schedule.step(&mut source).unwrap()]), [(2, 50, 0, Finding::Going(vec![]))]);
         schedule.receive(LogRequest::CancelFind);
         assert!(!schedule.has_work());
 

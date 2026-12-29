@@ -418,6 +418,25 @@ impl Arranged {
         }
         out
     }
+
+    /// The same order and groups with only the events that `has` accepts. A group left empty goes away.
+    pub fn keeping(&self, has: impl Fn(u32) -> bool) -> Self {
+        if self.headings.is_empty() {
+            let order = self.order.iter().copied().filter(|ix| has(*ix)).collect();
+            return Self { order, headings: Vec::new() };
+        }
+        let mut kept = Self::default();
+        for heading in &self.headings {
+            let start = kept.order.len() as u32;
+            let group = self.order.iter().skip(heading.start as usize).take(heading.count as usize);
+            kept.order.extend(group.copied().filter(|ix| has(*ix)));
+            let count = kept.order.len() as u32 - start;
+            if count > 0 {
+                kept.headings.push(GroupHeading { start, count, ..heading.clone() });
+            }
+        }
+        kept
+    }
 }
 
 /// Orders and groups `lines`, computing sort keys once per line.

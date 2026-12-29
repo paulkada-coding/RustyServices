@@ -22,7 +22,7 @@ pub const SECURITY: &str = concat!(
     "These events come from the Security log, that Windows shows only to administrators. ",
     "Every program of your user can read the file."
 );
-pub const CHOOSE: &str = "Choose file…";
+pub const CHOOSE: &str = "Choose file";
 pub const CANCEL: &str = "Cancel";
 pub const CLOSE: &str = "Close";
 pub const STOP: &str = "Stop";

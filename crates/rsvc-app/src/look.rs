@@ -289,15 +289,12 @@ pub fn caption(text: &'static str, cx: &App) -> Div {
     div().px_2().pt_2().pb_1().text_xs().text_color(cx.theme().muted_foreground).child(text)
 }
 
-/// The button that closes a dialog or a side panel: as large as the others, and red.
+/// The width of the search box of a tab, the same in all of them. A narrow window makes it shorter.
+pub const SEARCH_WIDTH: Pixels = px(320.);
+
+/// The button that closes a dialog or a side panel: as large as the others, and quiet.
 pub fn close_button(id: impl Into<ElementId>, cx: &App) -> Button {
-    let theme = cx.theme();
-    let (red, text) = (theme.danger, theme.foreground);
-    let style = ButtonCustomVariant::new(cx).color(red.opacity(0.5)).foreground(text);
-    Button::new(id)
-        .outline()
-        .custom(style.hover(red.opacity(0.25)).active(red.opacity(0.4)))
-        .icon(Icon::new(IconName::Close).text_color(red))
+    Button::new(id).ghost().icon(Icon::new(IconName::Close).text_color(cx.theme().muted_foreground))
 }
 
 /// The title of a dialog, with the button that closes it at its right. It is a label because the library names a dialog only after a
@@ -309,8 +306,8 @@ pub fn dialog_title(title: impl Into<SharedString>, cx: &App) -> Div {
 /// As `dialog_title`, for a title with more than a text. Its texts must be labels.
 pub fn dialog_heading(heading: impl IntoElement, cx: &App) -> Div {
     let theme = cx.theme();
-    let (red, radius) = (theme.danger, theme.radius);
-    let icon = Icon::new(IconName::Close).text_color(red);
+    let (hover, radius) = (theme.secondary_hover, theme.radius);
+    let icon = Icon::new(IconName::Close).text_color(theme.muted_foreground);
     let close = gpui_kit::base::DialogClose::new().trigger(move |button| {
         button
             .size_8()
@@ -319,9 +316,7 @@ pub fn dialog_heading(heading: impl IntoElement, cx: &App) -> Div {
             .items_center()
             .justify_center()
             .rounded(radius)
-            .border_1()
-            .border_color(red.opacity(0.5))
-            .hover(move |style| style.bg(red.opacity(0.25)))
+            .hover(move |style| style.bg(hover))
             .child(icon)
     });
     h_flex().w_full().gap_3().items_start().child(div().flex_1().min_w_0().child(heading)).child(close)

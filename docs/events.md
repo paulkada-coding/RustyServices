@@ -277,7 +277,7 @@ service or a task stays only there. The details keep what they have, plus "Show 
 | Saved logs | The files opened by the user | No |
 | Subscriptions | What is collected from other PCs, with the state of each | To change them |
 
-- **The list of events** has the columns of Windows, to choose, order and group. Under it, the chosen event: the sentence, every field, the values by name, the XML.
+- **The list of events** has the columns of Windows, to choose, order and group. Under it, in a panel whose height can be changed, the chosen event: the sentence, every field, the values by name, the XML.
 - **Columns, order, groups.** The columns beyond the usual ones are read only if one is shown, or orders or groups the list. While the log is being read the lines stay in their
   order of arrival, and are ordered at the end, or when the user pauses. The columns chosen are [remembered](decisions.md), the order and the groups are not.
 - **Filter**: time, level, source, number (also ranges and exclusions), task, keywords, user, computer; or the question written by hand, as XML. It can be [saved as a view](#views-summary-saved-logs).
@@ -287,11 +287,12 @@ service or a task stays only there. The details keep what they have, plus "Show 
   - A user written by name becomes a SID before Windows gets the question. In the XML only the SID works, and the app says so.
   - Each log keeps its filter until the app closes. It is always written above the list, and marked in the tree. If it cannot be used the whole log is shown, with the reason.
   - In a log the XML can only name that log. In a view it can name several, and files of this PC with their whole path.
-- **Find** looks for a text in the columns that are shown and in the whole sentences; in the values, for the events without a sentence. `Ctrl+F` opens it, `Enter` or `F3` goes
-  to the next, with `Shift` to the previous. Case, accents and spaces do not matter.
-  - It starts from the chosen event, follows the order of the list, also in the closed groups, and goes on from the other end, saying so.
-  - On a large log it takes seconds: it shows how far it is, and `Esc` or "Stop" stops it. While the log is being read it waits for the end.
-  - "Not found" says how many events were read, if they are not all, and how many could not be read.
+- **Search**, as it is typed, leaves in the list only the events that have the text in the columns that are shown or in the whole sentence; in the values, for the events
+  without a sentence. `Ctrl+F` goes to the box; `Enter` or `F3` goes to the next of those left, with `Shift` to the previous. Case, accents and spaces do not matter.
+  - The order and the groups stay; a group with no match is not shown.
+  - The sentences have to be asked to Windows: on a large log it takes seconds. Matches appear as they are found, with how far it is, and `Esc` or "Stop" stops it.
+    While the log is being read all the events are shown, and the search waits for the end.
+  - The end says how many match, how many events were read if they are not all, and how many could not be read. An empty box, or `Esc`, brings all back.
 - **New events** do not move the list under the pointer: a line says how many there are, and shows them when pressed, as Windows does. With a filter only those that match count.
   - It is Windows that says it: the app never asks at intervals. It can be a few seconds late. If Windows does not do it for a log, the status bar says so, and there is `F5`.
   - Analytic and debug logs cannot be followed in this way: Windows does not allow it.
@@ -531,7 +532,7 @@ pub trait EventSource {
 |---|---|---|
 | 0 (done) | Measurements, this design | The user agreed with the [choices](#choices) |
 | 1 (done) | What went wrong, in the details | On invented data every rule of this page has a test; in the virtual machine the app shows the same problems as the Event Viewer |
-| 2 (written) | The tab: every log, one event with everything, filter, find, copy, full history of a task | The same events, in number and content, as `Get-WinEvent`, for every log of the test PCs |
+| 2 (written) | The tab: every log, one event with everything, filter, search, copy, full history of a task | The same events, in number and content, as `Get-WinEvent`, for every log of the test PCs |
 | 3 (written) | Views, summary, saved logs, saving in the four formats | A view and a log saved here open in the Event Viewer, and the other way round |
 | 4 | Turn on and off, size, when it is full, file, clear; reading `Security` | The [tests](#tests) of the changes pass |
 | 5 | Start a task when an event happens | The same |

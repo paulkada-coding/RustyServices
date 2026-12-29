@@ -134,6 +134,8 @@ pub struct MainWindow {
     details_width: Entity<ResizableState>,
     table: Entity<TableState<EntryList>>,
     search: Entity<InputState>,
+    /// The tab whose hint the search box has.
+    search_hint_for: EntryKind,
     event_logs: Entity<EventLogs>,
     logs_shown: bool,
     registry: Entity<Registry>,
@@ -273,7 +275,8 @@ impl MainWindow {
         let table = cx.new(|cx| {
             TableState::new(list, window, cx).col_selectable(false).loop_selection(false).multiple(true)
         });
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(text::SEARCH));
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(text::search_hint(EntryKind::Service)));
         // From the start the arrows move in the list, and typing searches.
         table.focus_handle(cx).focus(window, cx);
 
@@ -322,6 +325,7 @@ impl MainWindow {
             history_filter: history::Filter::default(),
             table,
             search,
+            search_hint_for: EntryKind::Service,
             event_logs,
             logs_shown: false,
             registry,
@@ -1035,9 +1039,9 @@ impl MainWindow {
             .border_b_1()
             .border_color(cx.theme().title_bar_border)
             .child(
-                div().flex_1().max_w(px(520.)).child(
+                div().w(look::SEARCH_WIDTH).min_w(px(120.)).child(
                     Input::new(&self.search)
-                        .aria_label(text::SEARCH)
+                        .aria_label(text::search_hint(self.kind(cx)))
                         .cleanable(true)
                         .prefix(Icon::new(IconName::Search).small().text_color(cx.theme().muted_foreground)),
                 ),
@@ -1327,6 +1331,10 @@ impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if std::mem::take(&mut self.focus_table_next) && self.list_shown() {
             self.table.focus_handle(cx).focus(window, cx);
+        }
+        let kind = self.kind(cx);
+        if std::mem::replace(&mut self.search_hint_for, kind) != kind {
+            self.search.update(cx, |search, cx| search.set_placeholder(text::search_hint(kind), window, cx));
         }
         let narrow = window.viewport_size().width < rail::NARROW_BELOW;
         let list = DataTable::new(&self.table)

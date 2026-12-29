@@ -35,7 +35,7 @@ pub const GO_TO_32: &str = "Go to the 32-bit one";
 pub const GO_TO_64: &str = "Go to the 64-bit one";
 pub const OPEN_REGEDIT: &str = "Open Registry Editor";
 pub const NEW_WINDOW: &str = "New window";
-pub const FONT: &str = "Font…";
+pub const FONT: &str = "Font";
 pub const SHOW_IN_REGISTRY: &str = "Show in Registry";
 pub const WINDOW_TITLE: &str = "Registry — RustyWinAdmin";
 
@@ -110,8 +110,8 @@ pub const FIND_WHAT_KEY: &str = "Key";
 pub const FIND_WHAT_VALUE: &str = "Value name";
 pub const FIND_WHAT_DATA: &str = "Data";
 
-pub const EXPORT: &str = "Export…";
-pub const EXPORT_EVERYTHING: &str = "Everything…";
+pub const EXPORT: &str = "Export";
+pub const EXPORT_EVERYTHING: &str = "Everything";
 pub const EXPORT_REG5: &str = "Registration file (.reg)";
 pub const EXPORT_REG4: &str = "Registration file for Windows 9x and NT 4 (.reg)";
 pub const EXPORT_TXT: &str = "Text (.txt)";
@@ -128,7 +128,7 @@ pub const EXPORT_EVERYTHING_WARNING: &str = concat!(
     "Exports HKEY_LOCAL_MACHINE and HKEY_USERS into one file, as Registry Editor does. ",
     "This can take several minutes and hundreds of megabytes."
 );
-pub const EXPORT_CHOOSE_FILE: &str = "Choose file…";
+pub const EXPORT_CHOOSE_FILE: &str = "Choose file";
 pub const EXPORT_CANCEL: &str = "Cancel";
 pub const EXPORT_STOP: &str = "Stop";
 pub const EXPORT_SHOW_REPORT: &str = "Show details";
@@ -140,12 +140,12 @@ pub const EXPORT_LINKS_HEADING: &str = "Symbolic links not followed";
 pub const EXPORT_STOPPED: &str = "Export stopped.";
 pub const EXPORT_ALREADY_RUNNING: &str = "An export is already running.";
 
-pub const PRINT: &str = "Print…";
+pub const PRINT: &str = "Print";
 pub const PRINT_THIS_BRANCH: &str = "This branch";
-pub const PRINT_EVERYTHING: &str = "Everything…";
+pub const PRINT_EVERYTHING: &str = "Everything";
 pub const PRINT_PREVIEW_TITLE: &str = "Print registry key";
 pub const PRINT_EVERYTHING_TITLE: &str = "Print everything";
-pub const PRINT_CHOOSE_PRINTER: &str = "Choose printer…";
+pub const PRINT_CHOOSE_PRINTER: &str = "Choose printer";
 pub const PRINT_CLOSED_NOTICE: &str = "Closed keys are left out and counted.";
 pub const PRINT_EVERYTHING_WARNING: &str = concat!(
     "Prints HKEY_LOCAL_MACHINE and HKEY_USERS, as Registry Editor does. ",
@@ -171,7 +171,7 @@ pub const RES_COL_OPTION: &str = "Option";
 pub const FAVORITES: &str = "Favorites";
 pub const NO_FAVORITES: &str = "No favorites";
 
-pub const PERMISSIONS: &str = "Permissions…";
+pub const PERMISSIONS: &str = "Permissions";
 pub const PERM_TITLE: &str = "Permissions";
 pub const PERM_CLOSE: &str = "Close";
 pub const PERM_OWNER: &str = "Owner";

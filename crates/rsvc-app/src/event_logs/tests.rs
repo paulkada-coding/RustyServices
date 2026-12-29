@@ -115,6 +115,7 @@ fn open_with_columns(
     logs.update(cx, |logs, cx| {
         logs.set_event_delay(Duration::ZERO);
         logs.set_save_delay(Duration::ZERO);
+        logs.set_find_delay(Duration::ZERO);
         logs.table_state().update(cx, |table, _| table.delegate_mut().set_sentence_delay(Duration::ZERO));
     });
     draw(cx);

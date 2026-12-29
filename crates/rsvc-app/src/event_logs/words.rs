@@ -37,7 +37,7 @@ pub const RESUME: &str = "Resume";
 pub const PAUSED: &str = "Paused";
 pub const READING_PAUSED: &str = "Reading paused.";
 
-pub const FIND_LOG: &str = "Find a log…";
+pub const FIND_LOG: &str = "Search logs";
 pub const ANALYTIC_AND_DEBUG: &str = "Analytic and debug logs";
 pub const DIRECT_ORDER_NOTE: &str = "Analytic and debug logs are read from the oldest event.";
 pub const OFF: &str = "off";
@@ -166,21 +166,20 @@ pub const FILTERED_XML: &str = "Filtered by a query in XML";
 pub const NO_EVENT_MATCHES: &str = "No event matches the filter.";
 pub const FILTERED_A11Y: &str = "filtered";
 
-pub const FIND_TEXT: &str = "Find in the events…";
-pub const FIND_NEXT: &str = "Find next (F3)";
-pub const FIND_PREVIOUS: &str = "Find previous (Shift+F3)";
+pub const FIND_TEXT: &str = "Search events";
+pub const FIND_NEXT: &str = "Next match (F3)";
+pub const FIND_PREVIOUS: &str = "Previous match (Shift+F3)";
+pub const NO_MATCHING_EVENTS: &str = "No events match the search.";
 pub const STOP: &str = "Stop";
 pub const STOP_FINDING: &str = "Stop looking (Esc)";
 pub const FIND_WAITS: &str = "It starts when the log has been read…";
 pub const FINDING: &str = "Looking…";
 pub const FIND_STOPPED: &str = "Stopped.";
-pub const FROM_THE_TOP: &str = "Reached the end, went on from the top.";
-pub const FROM_THE_BOTTOM: &str = "Reached the top, went on from the end.";
 
 pub const PROPERTIES: &str = "Properties";
 pub const SUMMARY: &str = "Summary";
 pub const SAVE_EVENTS: &str = "Save events";
-pub const PROPERTIES_HINT: &str = "Properties of this log (Alt+Enter)";
+pub const PROPERTIES_HINT: &str = "Log properties: file, size and limits (Alt+Enter)";
 pub const PROPERTIES_ONLY_READ: &str =
     "Here they are only shown. Windows Event Viewer can change them, with administrator rights.";
 pub const NO_FILE: &str = "There is no file: Windows has not written in this log yet.";
@@ -447,16 +446,21 @@ pub fn finding(looked: usize, total: usize) -> String {
     format!("Looked in {} of {} events…", number(looked as u64), number(total as u64))
 }
 
-/// `read`: only when the log has other events, which were not read.
-pub fn found_nowhere(unreadable: usize, read: Option<usize>) -> String {
-    let mut text = match read {
-        Some(read) => format!("Not found in the {} events read so far.", number(read as u64)),
-        None => "Not found.".into(),
+/// How the search ended. `read`: how many events were looked at, when the log was not read whole.
+pub fn found_events(shown: usize, unreadable: usize, read: Option<usize>) -> String {
+    let events =
+        |n: usize| if n == 1 { "1 event".to_owned() } else { format!("{} events", number(n as u64)) };
+    let mut text = match shown {
+        0 => "Not found".to_owned(),
+        1 => "1 event matches".to_owned(),
+        n => format!("{} events match", number(n as u64)),
     };
-    if unreadable == 1 {
-        text.push_str(" 1 event could not be read.");
-    } else if unreadable > 1 {
-        text.push_str(&format!(" {} events could not be read.", number(unreadable as u64)));
+    if let Some(read) = read {
+        text.push_str(&format!(" in the {} read so far", events(read)));
+    }
+    text.push('.');
+    if unreadable > 0 {
+        text.push_str(&format!(" {} could not be read.", events(unreadable)));
     }
     text
 }

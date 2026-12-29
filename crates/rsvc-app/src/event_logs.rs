@@ -7,6 +7,7 @@ mod event;
 mod filter;
 mod filter_bar;
 mod find;
+use find::Way;
 mod library;
 mod library_dialogs;
 mod library_tree;
@@ -46,7 +47,7 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState},
     label::Label,
     menu::{ContextMenuExt as _, DropdownMenu as _},
-    resizable::{ResizableState, h_resizable, resizable_panel},
+    resizable::{ResizableState, h_resizable, resizable_panel, v_resizable},
     table::{DataTable, TableEvent, TableState},
     tree::{TreeEvent, TreeState, tree as tree_view},
     v_flex,
@@ -54,7 +55,6 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use rsvc_core::{
     event_filter::{FilterLevel, Query, SourceDetails},
-    event_find::Way,
     event_library::{self, Folder, ItemId, Library, Shelf},
     event_view::{self, Arranged, EventColumn, EventSort},
     log_event::{EventRead, Field},
@@ -82,8 +82,8 @@ struct LogFilter {
 }
 
 const TREE_WIDTH: Pixels = px(260.);
-const PANE_WIDTH: Pixels = px(380.);
-const PANE_WIDTHS: std::ops::Range<Pixels> = px(300.)..px(640.);
+const PANE_HEIGHT: Pixels = px(320.);
+const PANE_HEIGHTS: std::ops::Range<Pixels> = px(180.)..px(640.);
 /// Between what the list of the logs can be made: the events keep most of the narrowest window.
 const TREE_WIDTHS: std::ops::Range<Pixels> = px(200.)..px(420.);
 /// Wait after selection stops moving before asking Windows for the full event.
@@ -144,7 +144,7 @@ pub fn bind_keys(cx: &mut App) {
 pub struct EventLogs {
     tree_hidden: bool,
     /// The width of the details of an event, as the user left it.
-    pane_width: Entity<ResizableState>,
+    pane_height: Entity<ResizableState>,
     /// The width of the list of the logs, as the user left it.
     tree_width: Entity<ResizableState>,
     tree: Entity<TreeState>,
@@ -363,7 +363,7 @@ impl EventLogs {
 
         Self {
             tree_hidden: false,
-            pane_width: cx.new(|_| ResizableState::default()),
+            pane_height: cx.new(|_| ResizableState::default()),
             tree_width: cx.new(|_| ResizableState::default()),
             tree,
             filter,
@@ -778,6 +778,7 @@ impl EventLogs {
             self.arrange_view(cx);
         }
         self.focus_table(window, cx);
+        self.start_find(cx);
         cx.notify();
     }
 
@@ -839,7 +840,6 @@ impl EventLogs {
     }
 
     fn arrange_view(&mut self, cx: &mut Context<Self>) {
-        self.stop_find_in_old_order();
         self.view_gen += 1;
         let generation = self.view_gen;
         if self.sort.is_none() && self.group_by.is_none() {
@@ -855,7 +855,6 @@ impl EventLogs {
                 }
                 cx.notify();
             });
-            self.start_find(cx);
             return;
         }
         // While reading goes on, keep showing lines in arrival order without sorting on each block.
@@ -898,7 +897,6 @@ impl EventLogs {
             cx.notify();
         });
         self.reconcile_lead_after_load(cx);
-        self.start_find(cx);
         cx.notify();
     }
 
@@ -1346,7 +1344,7 @@ impl EventLogs {
         self.lead_read = None;
         self.xml_lines = Rc::default();
         self.copy.cancel();
-        // The reader forgets the search with the log it was about.
+        // The reader forgets the search with the log it was about. What is written is looked for in the new lines.
         self.stop_find(find::FindState::Idle);
         self.new_events = 0;
         self.not_watched = None;
@@ -1574,7 +1572,10 @@ impl EventLogs {
                     self.arrange_view(cx);
                 } else {
                     self.reconcile_lead_after_load(cx);
-                    self.start_find(cx);
+                }
+                // Stopped by the user: it stays so.
+                if self.find_state_allows_restart() {
+                    self.restart_find(cx);
                 }
                 cx.notify();
             }
@@ -2499,13 +2500,13 @@ impl Render for EventLogs {
             );
         let pane = self.lead.as_ref().filter(|_| self.pane_open);
         let pane = pane.map(|line| event::render_pane(self, line, cx));
-        let main = h_resizable("event-logs-split")
-            .with_state(&self.pane_width)
+        let main = v_resizable("event-logs-split")
+            .with_state(&self.pane_height)
             .child(resizable_panel().child(table))
             .child(
                 resizable_panel()
-                    .size(PANE_WIDTH)
-                    .size_range(PANE_WIDTHS)
+                    .size(PANE_HEIGHT)
+                    .size_range(PANE_HEIGHTS)
                     .fixed()
                     .visible(pane.is_some())
                     .children(pane),

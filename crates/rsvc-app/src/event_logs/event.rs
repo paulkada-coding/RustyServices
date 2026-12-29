@@ -91,7 +91,7 @@ struct ViewData<'a> {
     in_dialog: bool,
 }
 
-/// Draws the event pane below the list.
+/// Draws the event pane below the list: wide and low, so what is in it is side by side.
 pub fn render_pane(logs: &EventLogs, line: &EventLine, cx: &Context<EventLogs>) -> Stateful<Div> {
     let view = cx.weak_entity();
     let (has_prev, has_next, selected_count) = logs.navigation_state(cx);
@@ -115,7 +115,7 @@ pub fn render_pane(logs: &EventLogs, line: &EventLine, cx: &Context<EventLogs>) 
         .debug_selector(|| "event-detail-pane".into())
         .size_full()
         .bg(theme.background)
-        .border_l_1()
+        .border_t_1()
         .border_color(theme.border)
         .child(render_header(&data, view.clone(), cx))
         .child(render_tabs(&data, view, cx))
@@ -305,19 +305,16 @@ fn render_header(data: &ViewData<'_>, view: WeakEntity<EventLogs>, cx: &App) -> 
 
     // The buttons come first: they do not move when the next event has a longer name.
     let actions = h_flex()
-        .w_full()
+        .flex_none()
         .gap_0p5()
         .items_center()
         .child(div().ml(px(-8.)).child(prev))
         .child(next)
         .child(copy)
         .child(help)
-        .children(enlarge)
-        .child(div().flex_1())
-        .children(close);
-    let name = h_flex().w_full().gap_2().items_center().child(level_badge).child(
+        .children(enlarge);
+    let name = h_flex().min_w_0().gap_2().items_center().child(level_badge).child(
         div()
-            .flex_1()
             .min_w_0()
             .truncate()
             .text_sm()
@@ -325,7 +322,7 @@ fn render_header(data: &ViewData<'_>, view: WeakEntity<EventLogs>, cx: &App) -> 
             .child(SharedString::from(line.source.clone())),
     );
     let when = h_flex()
-        .w_full()
+        .flex_none()
         .gap_2()
         .items_center()
         .text_xs()
@@ -334,17 +331,13 @@ fn render_header(data: &ViewData<'_>, view: WeakEntity<EventLogs>, cx: &App) -> 
         .child(words::event_time(line))
         .children(chosen_badge);
 
-    v_flex()
-        .w_full()
-        .flex_none()
-        .px_3()
-        .py_2()
-        .gap_2()
-        .border_b_1()
-        .border_color(theme.border)
-        .child(actions)
-        .child(name)
-        .child(when)
+    let header = div().w_full().flex_none().px_3().py_2().border_b_1().border_color(theme.border);
+    if data.in_dialog {
+        return header.child(v_flex().w_full().gap_2().child(actions).child(name).child(when));
+    }
+    // One line in the pane, to leave the height to the event. The name and the number wrap under it if narrow.
+    let about = h_flex().flex_1().min_w_0().flex_wrap().gap_x_4().gap_y_1().child(name).child(when);
+    header.child(h_flex().w_full().gap_3().items_center().child(actions).child(about).children(close))
 }
 
 fn render_tabs(data: &ViewData<'_>, view: WeakEntity<EventLogs>, cx: &App) -> Div {
@@ -492,13 +485,37 @@ fn render_general(data: &ViewData<'_>, cx: &App) -> Stateful<Div> {
         .gap_2()
         .overflow_y_scroll()
         .child(
-            v_flex()
+            // Side by side; in a narrow pane, or in the dialog, one under the other.
+            div()
+                .flex()
                 .w_full()
                 .flex_none()
-                .child(look::caption(words::BOX_MESSAGE, cx).px_0().pt_0())
-                .child(top),
+                .gap_3()
+                .map(
+                    |columns| {
+                        if data.in_dialog { columns.flex_col() } else { columns.flex_wrap().items_start() }
+                    },
+                )
+                .child(
+                    v_flex()
+                        .map(
+                            |column| {
+                                if data.in_dialog { column.w_full() } else { column.flex_1().min_w(px(320.)) }
+                            },
+                        )
+                        .child(look::caption(words::BOX_MESSAGE, cx).px_0().pt_0())
+                        .child(top),
+                )
+                .child(
+                    div()
+                        .map(
+                            |column| {
+                                if data.in_dialog { column.w_full() } else { column.flex_1().min_w(px(320.)) }
+                            },
+                        )
+                        .child(boxed(words::BOX_EVENT, rows, cx)),
+                ),
         )
-        .child(boxed(words::BOX_EVENT, rows, cx))
 }
 
 fn render_values(data: &ViewData<'_>, cx: &App) -> Stateful<Div> {
@@ -537,7 +554,8 @@ fn render_values(data: &ViewData<'_>, cx: &App) -> Stateful<Div> {
 
     let rows = values.into_iter().enumerate().map(|(ix, (name, value))| {
         h_flex()
-            .w_full()
+            .flex_1()
+            .min_w(px(320.))
             .items_start()
             .gap_3()
             .child(
@@ -556,6 +574,15 @@ fn render_values(data: &ViewData<'_>, cx: &App) -> Stateful<Div> {
                         .text_sm(),
                 ),
             )
+    });
+
+    // Two to a line in the pane, where there is room for them.
+    let mut cells = rows.peekable();
+    let per_line = if data.in_dialog { 1 } else { 2 };
+    let lines = std::iter::from_fn(move || {
+        cells.peek()?;
+        let line: Vec<Div> = cells.by_ref().take(per_line).collect();
+        Some(h_flex().w_full().flex_wrap().items_start().gap_x_6().gap_y_1().children(line))
     });
 
     let binary = (!hex.is_empty()).then(|| {
@@ -591,7 +618,7 @@ fn render_values(data: &ViewData<'_>, cx: &App) -> Stateful<Div> {
 
     body.child(div().debug_selector(move || format!("{prefix}-values")).w_full().flex_none().child(boxed(
         words::BOX_VALUES,
-        rows,
+        lines,
         cx,
     )))
     .children(binary)

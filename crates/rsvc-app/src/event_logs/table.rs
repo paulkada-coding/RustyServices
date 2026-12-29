@@ -70,7 +70,11 @@ pub fn sync_widths(table: &mut TableState<EventTable>) {
 
 pub struct EventTable {
     lines: Arc<Vec<EventLine>>,
-    /// `None` when no order and no groups are active: rows are `lines` directly, without a view vector.
+    /// The order and the groups of all the lines. `None` when there are none: that of `lines`.
+    base: Option<Arranged>,
+    /// The events that have the text searched. `None`: nothing is searched, and all are shown.
+    found: Option<HashSet<u64>>,
+    /// What is shown of them: `None` when there is no order, group or search, and rows are `lines` directly.
     arranged: Option<Arranged>,
     rows: Vec<ViewRow>,
     /// Pre-built keys for headings so `row_key` is O(1) and allocation-free.
@@ -98,6 +102,8 @@ impl EventTable {
         let shown_columns = columns.iter().map(|spec| spec.column).collect();
         Self {
             lines: Arc::new(Vec::new()),
+            base: None,
+            found: None,
             arranged: None,
             rows: Vec::new(),
             heading_keys: Vec::new(),
@@ -204,6 +210,7 @@ impl EventTable {
 
     pub fn clear(&mut self, empty: EmptyState) {
         self.lines = Arc::new(Vec::new());
+        self.found = None;
         self.clear_view();
         self.sentences.clear();
         self.last_asked.clear();
@@ -212,11 +219,8 @@ impl EventTable {
     }
 
     pub fn clear_view(&mut self) {
-        self.arranged = None;
-        self.rows.clear();
-        self.heading_keys.clear();
-        self.heading_rows.clear();
-        self.last_asked.clear();
+        self.base = None;
+        self.show();
     }
 
     pub fn clear_closed_groups(&mut self) {
@@ -229,10 +233,46 @@ impl EventTable {
     }
 
     pub fn set_arranged(&mut self, arranged: Arranged) {
-        self.heading_keys =
-            arranged.headings.iter().map(|h| SharedString::from(format!("g:{}", h.key))).collect();
-        self.arranged = Some(arranged);
+        self.base = Some(arranged);
+        self.show();
+    }
+
+    /// Leaves only these events, `None` for all.
+    pub fn set_found(&mut self, found: Option<HashSet<u64>>) {
+        self.found = found;
+        self.show();
+    }
+
+    pub fn is_searched(&self) -> bool {
+        self.found.is_some()
+    }
+
+    /// Puts together the order, the groups and the search.
+    fn show(&mut self) {
+        self.arranged = match &self.found {
+            None => self.base.clone(),
+            Some(found) => {
+                let has =
+                    |ix: u32| self.lines.get(ix as usize).is_some_and(|line| found.contains(&line.number));
+                Some(match &self.base {
+                    Some(base) => base.keeping(has),
+                    None => Arranged {
+                        order: (0..self.lines.len() as u32).filter(|ix| has(*ix)).collect(),
+                        headings: Vec::new(),
+                    },
+                })
+            }
+        };
+        self.heading_keys = self
+            .arranged
+            .iter()
+            .flat_map(|arranged| &arranged.headings)
+            .map(|h| SharedString::from(format!("g:{}", h.key)))
+            .collect();
+        self.rows.clear();
+        self.heading_rows.clear();
         self.rebuild_rows();
+        self.last_asked.clear();
     }
 
     fn rebuild_rows(&mut self) {
@@ -294,26 +334,10 @@ impl EventTable {
         changed
     }
 
-    /// The order of every event, also of those in closed groups. `None`: that of the lines.
+    /// The order of every event, also of those in closed groups and of those the search leaves out. `None`: that
+    /// of the lines.
     pub fn order(&self) -> Option<Vec<u32>> {
-        self.arranged.as_ref().map(|arranged| arranged.order.clone())
-    }
-
-    pub fn is_arranged(&self) -> bool {
-        self.arranged.is_some()
-    }
-
-    /// The row of an event, after opening its group if it was closed.
-    pub fn reveal_event(&mut self, number: u64) -> Option<usize> {
-        if self.is_event_hidden(number) {
-            let arranged = self.arranged.as_ref()?;
-            let is_it = |ix: &u32| self.lines.get(*ix as usize).is_some_and(|line| line.number == number);
-            let at = arranged.order.iter().position(is_it)? as u32;
-            let group = arranged.headings.iter().find(|h| (h.start..h.start + h.count).contains(&at))?;
-            let key = group.key.clone();
-            self.set_group_open(&key, true);
-        }
-        self.row_of_event(number)
+        self.base.as_ref().map(|arranged| arranged.order.clone())
     }
 
     pub fn parent_heading_of(&self, row_ix: usize) -> Option<usize> {
@@ -338,8 +362,7 @@ impl EventTable {
 
     /// True if `number` exists in the log but is currently hidden inside a closed group.
     pub fn is_event_hidden(&self, number: u64) -> bool {
-        !self.closed_groups.is_empty()
-            && !self.headings().is_empty()
+        (self.found.is_some() || (!self.closed_groups.is_empty() && !self.headings().is_empty()))
             && self.row_of_event(number).is_none()
             && self.lines.iter().any(|line| line.number == number)
     }
@@ -641,6 +664,16 @@ impl TableDelegate for EventTable {
 
     fn render_empty(&mut self, _: &mut Window, cx: &mut Context<TableState<Self>>) -> impl IntoElement {
         let theme = cx.theme();
+        // There are events, but the search leaves none.
+        if self.found.is_some() && !self.lines.is_empty() {
+            return v_flex().size_full().items_center().justify_center().child(
+                div()
+                    .debug_selector(|| "events-empty".into())
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(words::NO_MATCHING_EVENTS),
+            );
+        }
         let (icon, color) = match &self.empty {
             EmptyState::Denied => (Some(Icon::new(crate::icons::LOCK)), theme.muted_foreground),
             EmptyState::Failed(_) => (Some(Icon::new(IconName::TriangleAlert)), theme.danger),

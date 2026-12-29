@@ -760,7 +760,7 @@ pub fn filters(name: &str) {
 /// Every event of a log that has a text, in its line or in its sentence, as "Find" of the tab sees them.
 pub fn find(name: &str, text: &str) {
     use rsvc_core::{
-        event_find::{self, Wanted, Way},
+        event_find::Wanted,
         event_view,
         logs::{LogKind, LogName, LogSource as _},
     };
@@ -785,9 +785,7 @@ pub fn find(name: &str, text: &str) {
         let numbers: Vec<u64> = group.iter().map(|line| line.number).collect();
         let texts = logs.texts(&numbers).unwrap_or_default();
         for (line, text) in group.iter().zip(texts) {
-            // As when the search starts from the event before this one.
-            let one = std::slice::from_ref(line);
-            if event_find::search(one, None, &columns, &wanted, None, Way::Next).otherwise.is_some() {
+            if wanted.is_in_line(line, &columns) {
                 in_line.push(line.number.to_string());
             }
             match text {

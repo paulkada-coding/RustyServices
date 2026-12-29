@@ -11,33 +11,33 @@ pub const PROBLEMS_ABOUT: &str =
     "Critical events, errors and warnings of every administrative log that is on.";
 
 pub const NEW_VIEW: &str = "New view";
-pub const IMPORT_VIEW: &str = "Import view…";
-pub const OPEN_LOG_FILE: &str = "Open log file…";
-pub const OPEN_LOG: &str = "Open log…";
+pub const IMPORT_VIEW: &str = "Import view";
+pub const OPEN_LOG_FILE: &str = "Open log file";
+pub const OPEN_LOG: &str = "Open log";
 pub const NEW_VIEW_FOLDER: &str = "New folder in Views";
 pub const NEW_SAVED_FOLDER: &str = "New folder in Saved logs";
-pub const NEW_FOLDER: &str = "New folder…";
+pub const NEW_FOLDER: &str = "New folder";
 pub const MORE: &str = "What can be done with the chosen item";
 pub const SHARED_NOTE: &str = "Shared by every user of this PC: here it can only be read.";
 pub const PROBLEMS_NOTE: &str = "Ready made: it cannot be changed, only copied.";
 
-pub const EDIT: &str = "Edit…";
-pub const COPY_VIEW: &str = "Copy…";
-pub const COPY_TO_MINE: &str = "Copy to my saved logs…";
-pub const EXPORT: &str = "Export…";
-pub const DELETE_VIEW: &str = "Delete…";
-pub const EDIT_LOG: &str = "Rename or move…";
-pub const REMOVE_LOG: &str = "Remove from the list…";
-pub const RENAME_FOLDER: &str = "Rename…";
-pub const REMOVE_FOLDER: &str = "Remove folder…";
+pub const EDIT: &str = "Edit";
+pub const COPY_VIEW: &str = "Copy";
+pub const COPY_TO_MINE: &str = "Copy to my saved logs";
+pub const EXPORT: &str = "Export";
+pub const DELETE_VIEW: &str = "Delete";
+pub const EDIT_LOG: &str = "Rename or move";
+pub const REMOVE_LOG: &str = "Remove from the list";
+pub const RENAME_FOLDER: &str = "Rename";
+pub const REMOVE_FOLDER: &str = "Remove folder";
 
 pub const NAME: &str = "Name";
 pub const DESCRIPTION: &str = "Description";
 pub const FOLDER: &str = "Folder";
 pub const EVENTS: &str = "Events";
 pub const FILE: &str = "File";
-pub const CHOOSE_EVENTS: &str = "Choose events…";
-pub const CHOOSE_FILE: &str = "Choose file…";
+pub const CHOOSE_EVENTS: &str = "Choose events";
+pub const CHOOSE_FILE: &str = "Choose file";
 pub const NO_EVENTS_CHOSEN: &str = "Not chosen yet.";
 pub const BY_HAND: &str = "Written as XML.";
 

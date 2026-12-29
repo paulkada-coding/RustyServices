@@ -21,16 +21,18 @@
   * shared with 3 other services
 ```
 
-This is the complete design. The buttons open a preview, but in the normal version nothing can be confirmed until the
-[tests in a virtual machine](vm-tests.md) pass.
+This is the complete design.
 
 - **Each kind of entry has its tab**, a line of the bar on the left, with its icon and name, without numbers. The line of the open tab has a small
   accent bar. "History" and "Settings" are at the bottom of the bar. In a window narrower than 900 px the bar has only the icons, 52 px
   instead of 192, and the names appear under the pointer. A screen reader always says them, as tabs, with the number of their entries. Services have the columns Memory and CPU, tasks have Last run and Next run, startup apps have For
   (you or everyone) and Made by. Each tab keeps its own selection, order and width of the columns until the app closes; search, filter and
   view are the same for all.
-- "[Event logs](events.md)" is a line of the bar too, without a number. It takes the whole room next to the bar, without the search and the filters of the lists. Its own bar looks like the toolbar: the five levels, filter, find, columns, group, properties, and at the end pause, refresh and the Event Viewer. More than one level can be chosen; none means all. They are part of the filter of the log. Each level has the same icon on its button and in the list. The list of the logs can be made wider or narrower, or narrowed to a column with one icon for each log of Windows and one for those of applications and services, until the app closes. The analytic and debug logs are turned on by the button next to the search of a log. The search in the events is always there, on the same line as the buttons; Esc stops it, then leaves the box. The details of an event are on the right, as those of the other tabs; their actions are icons at the top, so that they stay where they are from one event to the next. Every dialog and side panel is closed by the same red button. The history of changes can be narrowed to services, tasks or startup apps, and to today, 7 or 30 days. The details of an event are in boxes, as those of a service; a sentence that is on its way is a pulsing line.
+- "[Event logs](events.md)" is a line of the bar too, without a number. It takes the whole room next to the bar, without the search and the filters of the lists. Its own bar looks like the toolbar: the five levels, filter, find, columns, group, properties, and at the end pause, refresh and the Event Viewer. More than one level can be chosen; none means all. They are part of the filter of the log. Each level has the same icon on its button and in the list. The list of the logs can be made wider or narrower, or narrowed to a column with one icon for each log of Windows and one for those of applications and services, until the app closes. The analytic and debug logs are turned on by the button next to the search of a log. The search in the events is always there, on the same line as the buttons, as wide as those of the lists. It [leaves in the list](events.md#the-tab) what has the text; Esc stops it, then empties the box, then leaves it. The details of an event are under the list: a first line with the actions, which stay where they are from one event to the next, the level, the source, the number and the time; then the message and the fields side by side, and the values two to a line, one under the other in a narrow window. Their height can be changed. Every dialog and side panel is closed by the same quiet button. The history of changes can be narrowed to services, tasks or startup apps, and to today, 7 or 30 days. The details of an event are in boxes, as those of a service; a sentence that is on its way is a pulsing line.
 - "[Registry](registry.md#the-tab)" is the last line of the tabs in the bar, without a number. It too takes the whole room next to the bar.
+- The search box of each list says what that tab shows ("Search services", "Search scheduled tasks", "Search startup apps"); the words stay the same from one tab to the other. It is 320 px wide in every tab, the events too.
+- While the app does not yet know who made each entry, the groups, and the list without those of Windows, show pulsing lines instead of entries that would then move. If the check does not go on, or a list fails, what there is is shown.
+- Buttons and menu items do not end with "…".
 - During a search, if the open tab has no match, the list says how many are in another one. A screen reader also says, for each tab, how
   many match.
 - **Startup apps** can be turned on and off. The status bar of their tab also says how many scheduled tasks start at sign-in: they are in the
@@ -44,7 +46,7 @@ This is the complete design. The buttons open a preview, but in the normal versi
 - **Failed** is a stopped service that ended with an error, or a task whose last run did. The filter also finds those that are
   running again or disabled.
 - The details panel can be closed; the list then takes its space. Dragging its left edge makes it wider or narrower, until the app closes. Its texts can be selected and copied.
-- **"New task…"** is in the toolbar of the tasks. For a service there is nothing like it.
+- **"New task"** is in the toolbar of the tasks. For a service there is nothing like it.
 - **The actions of an entry** are icons at the top of the details: start, stop and restart for a service; run, stop,
   enable or disable, delete and edit for a task; turn on or off, and open the folder of the file, for a startup app. Each stays in its place, and is switched off while it is not possible. Then come the start type, with
   its present value, and the properties. The name of each appears under the pointer, and a screen reader says it.
@@ -154,7 +156,7 @@ In all of them:
 
 ## Properties of a service
 
-"Properties…" in the details, or `Alt+Enter`, opens what can be chosen about a service, in two pages. What was chosen in one is kept while the other is open.
+"Properties" in the details, or `Alt+Enter`, opens what can be chosen about a service, in two pages. What was chosen in one is kept while the other is open.
 
 **General**
 
@@ -169,13 +171,13 @@ In all of them:
 - **What Windows does**: the first time, the second and after that. Nothing, restart it or restart the PC, and after how
   long; when to count again from one; whether it counts also when the service stops by itself and reports an error.
 
-"Continue…" opens the preview of all the choices together. Closing the preview goes back to the choices. If the service already runs a
+"Continue" opens the preview of all the choices together. Closing the preview goes back to the choices. If the service already runs a
 command when it fails, that can be kept or removed, but the command itself is only shown ([why](security.md#commands)). While the name
-of the user is not complete, "Continue…" is off.
+of the user is not complete, "Continue" is off.
 
 ## New task and edit
 
-"New task…" (`Ctrl+N` in the tab of the tasks) and "Edit…" (the details, or `Alt+Enter`) open the same form. It has four pages, and what
+"New task" (`Ctrl+N` in the tab of the tasks) and "Edit" (the details, or `Alt+Enter`) open the same form. It has four pages, and what
 was chosen in one is kept while another is open. A click outside does not close it, because all that was written would be lost.
 
 | Page | What it has |
@@ -189,11 +191,11 @@ was chosen in one is kept while another is open. A click outside does not close 
   For all except the first, other lines say that the program must be in a protected folder and that a separate window will ask for a yes.
 - **The kinds of start that an account cannot have** are in the menu, switched off, with the reason under it.
 - A task without starts is allowed: it runs only when asked.
-- What is missing or wrong is said at the bottom, with the page where it is, and "Continue…" stays off. What is only still to be written
+- What is missing or wrong is said at the bottom, with the page where it is, and "Continue" stays off. What is only still to be written
   is not shown as an error.
 - Dates are written as `2026-12-31`, times as `09:00`. A start with a time zone or with seconds keeps them.
-- "Continue…" opens the preview. Closing the preview goes back to the form, with everything in its place. For an edit without
-  differences "Continue…" is off.
+- "Continue" opens the preview. Closing the preview goes back to the form, with everything in its place. For an edit without
+  differences "Continue" is off.
 - After the change the new task is selected.
 
 **Tasks that cannot be edited.** The icon stays in its place, switched off, and under the actions there is the reason: a task of Windows, a
@@ -245,7 +247,7 @@ back.
 | `Ctrl+N` | New task, in the tab of the tasks |
 | `Shift+F10` | Menu of the selected line |
 | `F5` | Refresh everything |
-| `Ctrl+4` | [Event logs](events.md). There `Ctrl+F` finds a text in the events, or a log if none is open; `F3` and `Shift+F3` go to the next and to the previous, and `Alt+Enter` shows the properties of the log |
+| `Ctrl+F`, `F3` in Event logs | There `Ctrl+F` searches the events, or the logs if none is open; `F3` and `Shift+F3` go to the next and to the previous match, and `Alt+Enter` shows the properties of the log |
 | `Ctrl+Z` | Undo the last change (with preview). In the search it undoes the typing |
 
 No shortcut stops or disables anything without a preview. `Del` does nothing: a task is deleted only from its icon or its menu, and then

@@ -1,7 +1,10 @@
-//! The search of a text among the events: its bar, and going to the event found. The lines are looked at here, on
-//! a background thread; the sentences by the reader of the logs.
+//! The search of a text among the events: as it is typed, only those that have it stay in the list. The lines are
+//! looked at here, on a background thread; the sentences by the reader of the logs.
 
-use crate::event_logs::{EventLogs, table, words};
+use crate::{
+    event_logs::{EventLogs, table, words},
+    look,
+};
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _,
     button::Button,
@@ -10,19 +13,27 @@ use gpui_kit::component::{
     live_region::LiveRegion,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use rsvc_core::{
-    event_find::{self, Search, Wanted, Way},
-    source::Problem,
-};
+use rsvc_core::{event_find::Wanted, source::Problem};
 use rsvc_engine::{Finding, LogRequest, Reading};
+use std::{collections::HashSet, time::Duration};
+
+/// Wait after typing stops before looking.
+const TYPING_DELAY: Duration = Duration::from_millis(250);
+
+/// Which of the events left in the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Way {
+    Next,
+    Previous,
+}
 
 /// What the bar says about the search.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) enum FindState {
     #[default]
     Idle,
-    /// Until the lines are all read and in their order.
-    Waiting(Wanted, Way),
+    /// Until typing stops and the lines are all read.
+    Waiting,
     /// Looking at the lines.
     Starting,
     /// Looking at the sentences.
@@ -30,10 +41,8 @@ pub(crate) enum FindState {
         looked: usize,
         total: usize,
     },
-    Found {
-        after_turn: Option<Way>,
-    },
-    Nowhere {
+    Done {
+        shown: usize,
         unreadable: usize,
         read: Option<usize>,
     },
@@ -43,19 +52,17 @@ pub(crate) enum FindState {
 
 impl FindState {
     pub fn is_running(&self) -> bool {
-        matches!(self, Self::Waiting(..) | Self::Starting | Self::Asking { .. })
+        matches!(self, Self::Waiting | Self::Starting | Self::Asking { .. })
     }
 
     /// What to say, and whether it is a problem.
     pub fn message(&self) -> Option<(String, bool)> {
         let text = match self {
-            Self::Idle | Self::Found { after_turn: None } => return None,
-            Self::Waiting(..) => words::FIND_WAITS.into(),
+            Self::Idle => return None,
+            Self::Waiting => words::FIND_WAITS.into(),
             Self::Starting => words::FINDING.into(),
             Self::Asking { looked, total } => words::finding(*looked, *total),
-            Self::Found { after_turn: Some(Way::Next) } => words::FROM_THE_TOP.into(),
-            Self::Found { after_turn: Some(Way::Previous) } => words::FROM_THE_BOTTOM.into(),
-            Self::Nowhere { unreadable, read } => words::found_nowhere(*unreadable, *read),
+            Self::Done { shown, unreadable, read } => words::found_events(*shown, *unreadable, *read),
             Self::Stopped => words::FIND_STOPPED.into(),
             Self::Failed(problem) => return Some((words::find_failed(problem), true)),
         };
@@ -68,9 +75,9 @@ pub(super) struct FindBar {
     /// Which search it is: the answers to the ones before are dropped.
     run: u64,
     state: FindState,
-    way: Way,
-    /// Without its numbers, which are with the reader.
-    search: Search,
+    /// The events that have the text, so far.
+    matched: HashSet<u64>,
+    delay: Duration,
     _starting: Task<()>,
     _typing: Subscription,
 }
@@ -80,16 +87,15 @@ impl FindBar {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(words::FIND_TEXT));
         let typing = cx.subscribe(&input, |this, _, event, cx| {
             if matches!(event, InputEvent::Change) {
-                this.stop_find(FindState::Idle);
-                cx.notify();
+                this.on_typed(cx);
             }
         });
         Self {
             input,
             run: 0,
             state: FindState::Idle,
-            way: Way::Next,
-            search: Search::default(),
+            matched: HashSet::new(),
+            delay: TYPING_DELAY,
             _starting: Task::ready(()),
             _typing: typing,
         }
@@ -100,6 +106,33 @@ impl EventLogs {
     #[cfg(test)]
     pub(crate) fn find_state(&self) -> &FindState {
         &self.find.state
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_find_delay(&mut self, delay: Duration) {
+        self.find.delay = delay;
+    }
+
+    fn wanted(&self, cx: &App) -> Option<Wanted> {
+        Wanted::new(&self.find.input.read(cx).value())
+    }
+
+    fn on_typed(&mut self, cx: &mut Context<Self>) {
+        self.stop_find(FindState::Idle);
+        if self.wanted(cx).is_none() {
+            self.show_found(None, cx);
+        } else {
+            // What was found stays in the list until the new text has been looked for.
+            self.find.state = FindState::Waiting;
+            let delay = self.find.delay;
+            self.find._starting = cx.spawn(async move |this, cx| {
+                if !delay.is_zero() {
+                    cx.background_executor().timer(delay).await;
+                }
+                this.update(cx, |this, cx| this.start_find(cx)).ok();
+            });
+        }
+        cx.notify();
     }
 
     /// The keyboard to the box, with what is written in it chosen, or to that of the logs if none is open.
@@ -117,19 +150,21 @@ impl EventLogs {
 
     /// F3 and Shift+F3 also when the keyboard is elsewhere.
     pub(crate) fn find_or_open(&mut self, way: Way, window: &mut Window, cx: &mut Context<Self>) {
-        if Wanted::new(&self.find.input.read(cx).value()).is_some() {
-            self.find(way, cx);
+        if self.wanted(cx).is_some() {
+            self.go_to_match(way, cx);
         } else {
             self.open_find(window, cx);
         }
     }
 
-    /// Esc: first it stops, then it leaves the box. False: there was nothing to stop or leave.
+    /// Esc: first it stops, then it empties the box, then it leaves it. False: there was nothing to do.
     pub(super) fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.find.state.is_running() {
             self.stop_find(FindState::Stopped);
+        } else if !self.find.input.read(cx).value().is_empty() {
+            self.find.input.update(cx, |input, cx| input.set_value("", window, cx));
+            self.on_typed(cx);
         } else if self.is_typing_to_find(window, cx) {
-            self.find.state = FindState::Idle;
             self.focus_table(window, cx);
         } else {
             return false;
@@ -141,7 +176,7 @@ impl EventLogs {
     /// Enter and Shift+Enter, in this box and in that of the logs.
     pub(super) fn on_enter(&mut self, way: Way, window: &Window, cx: &mut Context<Self>) {
         if self.is_typing_to_find(window, cx) {
-            self.find(way, cx);
+            self.go_to_match(way, cx);
         } else {
             cx.propagate();
         }
@@ -151,7 +186,38 @@ impl EventLogs {
         self.open_log.is_some() && self.find.input.focus_handle(cx).contains_focused(window, cx)
     }
 
-    /// Whatever is being looked for is abandoned.
+    /// The next or previous event of those left, starting again from the other end.
+    pub(crate) fn go_to_match(&mut self, way: Way, cx: &mut Context<Self>) {
+        if self.wanted(cx).is_none() {
+            return;
+        }
+        // Enter does not wait for the typing to be over, and looks again after a stop.
+        if matches!(self.find.state, FindState::Waiting | FindState::Stopped) {
+            self.restart_find(cx);
+            return;
+        }
+        let target = {
+            let table = self.table.read(cx);
+            let delegate = table.delegate();
+            let from = self.nav_anchor(table, cx);
+            match way {
+                Way::Next => from
+                    .and_then(|row| delegate.next_event_row(row))
+                    .or_else(|| (0..delegate.row_count()).find(|row| delegate.event_at(*row).is_some())),
+                Way::Previous => from
+                    .and_then(|row| delegate.prev_event_row(row))
+                    .or_else(|| (0..delegate.row_count()).rfind(|row| delegate.event_at(*row).is_some())),
+            }
+        };
+        if let Some(row) = target {
+            self.table.update(cx, |table, cx| {
+                table.set_selected_row(row, cx);
+                table.scroll_to_row(row, cx);
+            });
+        }
+    }
+
+    /// Whatever is being looked for is abandoned. What was found stays in the list.
     pub(super) fn stop_find(&mut self, state: FindState) {
         if matches!(self.find.state, FindState::Asking { .. }) {
             (self.send)(LogRequest::CancelFind);
@@ -161,66 +227,75 @@ impl EventLogs {
         self.find.state = state;
     }
 
-    /// The order of the list is about to change, and with it what comes next.
-    pub(super) fn stop_find_in_old_order(&mut self) {
-        if matches!(self.find.state, FindState::Starting | FindState::Asking { .. }) {
-            self.stop_find(FindState::Stopped);
+    pub(super) fn find_state_allows_restart(&self) -> bool {
+        self.find.state != FindState::Stopped
+    }
+
+    /// The list has changed: what is written is looked for again.
+    pub(super) fn restart_find(&mut self, cx: &mut Context<Self>) {
+        if self.wanted(cx).is_some() {
+            self.stop_find(FindState::Waiting);
+            self.start_find(cx);
+            cx.notify();
         }
     }
 
-    pub(crate) fn find(&mut self, way: Way, cx: &mut Context<Self>) {
-        let Some(wanted) = Wanted::new(&self.find.input.read(cx).value()) else {
-            return;
-        };
-        self.stop_find(FindState::Waiting(wanted, way));
-        self.start_find(cx);
-        cx.notify();
-    }
-
-    /// Starts the search that waits, if the list is ready. Called again when it may have become so.
+    /// Starts the search that waits, if the lines are all there. Called again when they may have become so.
     pub(super) fn start_find(&mut self, cx: &mut Context<Self>) {
-        let FindState::Waiting(wanted, way) = &self.find.state else {
+        if self.find.state != FindState::Waiting || self.reading == Reading::Going {
+            return;
+        }
+        let Some(wanted) = self.wanted(cx) else {
             return;
         };
         let list = self.table.read(cx).delegate();
-        let is_ordered = self.sort.is_some() || self.group_by.is_some();
-        if self.reading == Reading::Going || (is_ordered && !list.is_arranged()) {
-            return;
-        }
-        let (wanted, way) = (wanted.clone(), *way);
         let (lines, order, columns) = (list.shared_lines(), list.order(), list.columns().to_vec());
-        let from = self.lead.as_ref().map(|line| line.number);
-        self.find.way = way;
         self.find.state = FindState::Starting;
         let run = self.find.run;
         let looking = {
             let wanted = wanted.clone();
             cx.background_executor().spawn(async move {
-                event_find::search(&lines, order.as_deref(), &columns, &wanted, from, way)
+                let (mut matched, mut ask) = (HashSet::new(), Vec::new());
+                // In the order of the list, so that the first ones shown are the first looked at.
+                let count = order.as_ref().map_or(lines.len(), Vec::len);
+                let at = |place: usize| order.as_ref().map_or(place, |order| order[place] as usize);
+                for line in (0..count).filter_map(|place| lines.get(at(place))) {
+                    if wanted.is_in_line(line, &columns) {
+                        matched.insert(line.number);
+                    } else {
+                        ask.push(line.number);
+                    }
+                }
+                (matched, ask)
             })
         };
         self.find._starting = cx.spawn(async move |this, cx| {
-            let search = looking.await;
+            let (matched, ask) = looking.await;
             this.update(cx, |this, cx| {
                 if this.find.run == run {
-                    this.ask_sentences(wanted, search, cx);
+                    this.ask_sentences(wanted, matched, ask, cx);
                 }
             })
             .ok();
         });
     }
 
-    fn ask_sentences(&mut self, wanted: Wanted, mut search: Search, cx: &mut Context<Self>) {
-        let numbers = std::mem::take(&mut search.ask);
+    fn ask_sentences(
+        &mut self,
+        wanted: Wanted,
+        matched: HashSet<u64>,
+        numbers: Vec<u64>,
+        cx: &mut Context<Self>,
+    ) {
+        self.find.matched = matched;
         let total = numbers.len();
-        self.find.search = search;
         if total == 0 {
-            self.end_find(None, 0, 0, cx);
-            return;
+            self.end_find(0, cx);
+        } else {
+            self.find.state = FindState::Asking { looked: 0, total };
+            (self.send)(LogRequest::Find { find: self.find.run, wanted, numbers });
         }
-        self.find.state = FindState::Asking { looked: 0, total };
-        (self.send)(LogRequest::Find { find: self.find.run, wanted, numbers });
-        cx.notify();
+        self.show_found(Some(self.find.matched.clone()), cx);
     }
 
     pub(super) fn on_find(
@@ -237,37 +312,45 @@ impl EventLogs {
         if find != self.find.run {
             return;
         }
-        match state {
-            Finding::Going => self.find.state = FindState::Asking { looked, total },
-            Finding::Found(number) => self.end_find(Some(number), looked, unreadable, cx),
-            Finding::Nowhere => self.end_find(None, looked, unreadable, cx),
-            Finding::Failed(problem) => self.find.state = FindState::Failed(problem),
+        let (found, done) = match state {
+            Finding::Going(found) => (found, false),
+            Finding::Done(found) => (found, true),
+            Finding::Failed(problem) => {
+                self.find.state = FindState::Failed(problem);
+                cx.notify();
+                return;
+            }
+        };
+        let is_more = !found.is_empty();
+        self.find.matched.extend(found);
+        if done {
+            self.end_find(unreadable, cx);
+        } else {
+            self.find.state = FindState::Asking { looked, total };
+        }
+        if is_more {
+            self.show_found(Some(self.find.matched.clone()), cx);
         }
         cx.notify();
     }
 
-    /// `found`: in a sentence. Otherwise it can be in the line where the search stopped.
-    fn end_find(&mut self, found: Option<u64>, looked: usize, unreadable: usize, cx: &mut Context<Self>) {
-        let search = &self.find.search;
-        // The line comes after all the sentences looked at.
-        let place = if found.is_some() { looked } else { looked + 1 };
-        let Some(number) = found.or(search.otherwise) else {
-            let is_partial =
-                matches!(self.reading, Reading::Paused | Reading::UserPaused | Reading::Failed(_));
-            let read = is_partial.then(|| self.table.read(cx).delegate().lines().len());
-            self.find.state = FindState::Nowhere { unreadable, read };
-            cx.notify();
-            return;
-        };
-        self.find.state =
-            FindState::Found { after_turn: search.is_after_turn(place).then_some(self.find.way) };
+    fn end_find(&mut self, unreadable: usize, cx: &App) {
+        let is_partial = matches!(self.reading, Reading::Paused | Reading::UserPaused | Reading::Failed(_));
+        let read = is_partial.then(|| self.table.read(cx).delegate().lines().len());
+        self.find.state = FindState::Done { shown: self.find.matched.len(), unreadable, read };
+    }
+
+    fn show_found(&mut self, found: Option<HashSet<u64>>, cx: &mut Context<Self>) {
         self.table.update(cx, |table, cx| {
-            let Some(row) = table.delegate_mut().reveal_event(number) else {
+            if found.is_none() && !table.delegate().is_searched() {
                 return;
-            };
+            }
+            table.delegate_mut().set_found(found);
             table::refresh(table, cx);
-            table.set_selected_row(row, cx);
-            table.scroll_to_row(row, cx);
+            if !table.delegate().missing_visible().is_empty() {
+                table.delegate_mut().schedule_sentences(cx);
+            }
+            cx.notify();
         });
         cx.notify();
     }
@@ -284,7 +367,7 @@ impl EventLogs {
                 .icon(icon)
                 .accessibility_label(hint)
                 .tooltip(hint)
-                .on_click(cx.listener(move |this, _, _, cx| this.find(way, cx)))
+                .on_click(cx.listener(move |this, _, _, cx| this.go_to_match(way, cx)))
         };
         let previous = step("find-previous", IconName::ChevronUp, words::FIND_PREVIOUS, Way::Previous);
         let next = step("find-next", IconName::ChevronDown, words::FIND_NEXT, Way::Next);
@@ -308,7 +391,7 @@ impl EventLogs {
                 .gap_1()
                 .items_center()
                 .child(
-                    div().flex_1().min_w(px(90.)).max_w(px(260.)).child(
+                    div().w(look::SEARCH_WIDTH).min_w(px(120.)).child(
                         Input::new(&self.find.input)
                             .aria_label(words::FIND_TEXT)
                             .cleanable(true)

@@ -20,7 +20,18 @@ use rsvc_engine::updates::Trouble;
 use rsvc_platform::{console::Console, replacement::Replacement, update::installed_version};
 
 pub const APP_NAME: &str = "RustyWinAdmin";
-pub const SEARCH: &str = "Search services, tasks and startup apps...";
+pub const SEARCH_SERVICES: &str = "Search services";
+pub const SEARCH_TASKS: &str = "Search scheduled tasks";
+pub const SEARCH_STARTUP: &str = "Search startup apps";
+
+/// What the search box says in a tab: the same words are searched in all, but each says what it shows.
+pub fn search_hint(kind: EntryKind) -> &'static str {
+    match kind {
+        EntryKind::Service => SEARCH_SERVICES,
+        EntryKind::Task => SEARCH_TASKS,
+        EntryKind::Startup => SEARCH_STARTUP,
+    }
+}
 pub const REFRESH: &str = "Refresh everything (F5)";
 pub const HIDE_WINDOWS: &str = "Hide Windows";
 pub const HIDE_WINDOWS_HINT: &str =
@@ -90,11 +101,11 @@ pub const FIELD_RECOVERY: &str = "If it fails";
 pub const FIELD_DOES: &str = "What it does";
 
 pub const START_TYPE: &str = "Start type";
-pub const PROPERTIES: &str = "Properties…";
+pub const PROPERTIES: &str = "Properties";
 pub const PROPERTIES_HINT: &str = "Properties (Alt+Enter)";
-pub const NEW_TASK: &str = "New task…";
+pub const NEW_TASK: &str = "New task";
 pub const NEW_TASK_HINT: &str = "New task (Ctrl+N)";
-pub const EDIT: &str = "Edit…";
+pub const EDIT: &str = "Edit";
 pub const EDIT_HINT: &str = "Edit (Alt+Enter)";
 pub const COPY_SERVICE: &str = "Copy the name of the service";
 pub const COPY_TASK: &str = "Copy the path of the task";
@@ -102,7 +113,7 @@ pub const COPY_STARTUP: &str = "Copy the name of the startup app";
 pub const OPEN_FOLDER: &str = "Open the folder of the file";
 pub const EXPAND: &str = "Expand";
 pub const COLLAPSE: &str = "Collapse";
-pub const CONTINUE: &str = "Continue…";
+pub const CONTINUE: &str = "Continue";
 pub const GENERAL: &str = "General";
 pub const IF_IT_FAILS: &str = "If it fails";
 pub const FAILURES: [&str; 3] = ["The first time", "The second time", "After that"];
@@ -332,7 +343,7 @@ pub fn account_kind(kind: AccountKind) -> &'static str {
         AccountKind::LocalService => "Local Service (few rights)",
         AccountKind::NetworkService => "Network Service (few rights, uses the network)",
         AccountKind::Own => "Its own account, made by Windows",
-        AccountKind::User => "A user…",
+        AccountKind::User => "A user",
     }
 }
 

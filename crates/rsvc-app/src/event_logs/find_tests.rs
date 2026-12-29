@@ -7,7 +7,6 @@ use crate::event_logs::{
 };
 use gpui_kit::{TestAppContext, VisualTestContext};
 use rsvc_core::{
-    event_find::Way,
     event_view::{EventColumn, EventSort},
     logs::{EventLine, Level, LogKind},
     source::Problem,
@@ -50,121 +49,85 @@ impl Test {
 }
 
 #[gpui_kit::test]
-fn finds_in_the_sentences_and_goes_on_from_there(cx: &mut TestAppContext) {
+fn typing_leaves_in_the_list_only_what_has_the_text(cx: &mut TestAppContext) {
     let (test, cx) = open(cx);
     test.open_system(&[50, 40, 30, 20], cx);
     assert!(cx.debug_bounds("find-bar").is_some(), "always there while a log is open");
     test.type_to_find("disk", cx);
-    assert!(cx.debug_bounds("find-bar").is_some());
-    assert_eq!(test.asked(), None, "nothing is read while typing");
-
-    cx.simulate_keystrokes("enter");
-    draw(cx);
+    // No line has it: all the sentences are asked, and nothing is shown until one has it.
     let (find, numbers) = test.asked().unwrap();
     assert_eq!(numbers, [50, 40, 30, 20]);
-    assert_eq!(test.state(cx), FindState::Asking { looked: 0, total: 4 });
+    assert_eq!(test.rows_count(cx), 0);
     assert!(cx.debug_bounds("find-stop").is_some());
-    test.answer(find, 2, Finding::Going, cx);
+
+    test.answer(find, 2, Finding::Going(vec![40]), cx);
+    assert_eq!(test.rows_count(cx), 1);
     assert_eq!(test.state(cx).message().unwrap().0, "Looked in 2 of 4 events…");
-    test.answer(find, 3, Finding::Found(30), cx);
-    assert_eq!(test.chosen(cx), Some(30));
-    assert_eq!(test.state(cx), FindState::Found { after_turn: None });
-    assert!(test.logs.read_with(cx, |logs, _| logs.pane_open()));
+    test.answer(find, 4, Finding::Done(vec![20]), cx);
+    assert_eq!(test.rows_count(cx), 2);
+    assert_eq!(test.state(cx).message().unwrap().0, "2 events match.");
     assert!(cx.debug_bounds("find-stop").is_none());
 
-    // The keyboard is still in the box: Enter goes on, after the one found and then from the top.
-    cx.simulate_keystrokes("enter");
-    draw(cx);
-    let (again, numbers) = test.asked().unwrap();
-    assert_eq!(numbers, [20, 50, 40, 30]);
-    // The late answers of the search before do nothing.
-    test.answer(find, 1, Finding::Found(20), cx);
-    assert_eq!(test.chosen(cx), Some(30));
-    test.answer(again, 2, Finding::Found(50), cx);
-    assert_eq!(test.chosen(cx), Some(50));
-    assert_eq!(test.state(cx).message().unwrap().0, words::FROM_THE_TOP);
-
+    // Enter goes to the next of those left, and starts again from the top.
+    for expected in [40, 20, 40] {
+        cx.simulate_keystrokes("enter");
+        draw(cx);
+        assert_eq!(test.chosen(cx), Some(expected));
+    }
     cx.simulate_keystrokes("shift-enter");
     draw(cx);
-    let (back, numbers) = test.asked().unwrap();
-    assert_eq!(numbers, [20, 30, 40, 50]);
-    test.answer(back, 4, Finding::Nowhere, cx);
-    assert_eq!(test.chosen(cx), Some(50), "what was chosen stays");
-    assert_eq!(test.state(cx).message().unwrap().0, "Not found.");
+    assert_eq!(test.chosen(cx), Some(20));
+    assert!(test.logs.read_with(cx, |logs, _| logs.pane_open()));
+
+    // Emptying the box brings all back.
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert_eq!((test.rows_count(cx), test.state(cx)), (4, FindState::Idle));
 }
 
 #[gpui_kit::test]
-fn what_is_in_the_list_is_found_without_asking(cx: &mut TestAppContext) {
+fn what_is_in_the_lines_is_not_asked(cx: &mut TestAppContext) {
     let (test, cx) = open(cx);
     test.open_system(&[50, 40, 30], cx);
     test.type_to_find("service control", cx);
-    cx.simulate_keystrokes("enter");
-    draw(cx);
-    assert_eq!((test.asked(), test.chosen(cx)), (None, Some(50)));
-    // From the list, with the usual keys.
-    test.focus_table(cx);
-    cx.simulate_keystrokes("f3");
-    draw(cx);
-    assert_eq!(test.chosen(cx), Some(40));
-    cx.simulate_keystrokes("shift-f3");
-    draw(cx);
-    assert_eq!(test.chosen(cx), Some(50));
-    cx.simulate_keystrokes("shift-f3");
-    draw(cx);
-    assert_eq!(test.chosen(cx), Some(30));
-    assert_eq!(test.state(cx), FindState::Found { after_turn: Some(Way::Previous) });
+    assert_eq!((test.asked(), test.rows_count(cx)), (None, 3));
+    assert_eq!(test.state(cx).message().unwrap().0, "3 events match.");
 
-    // A line that has it stops the sentences to ask: those before it are enough.
     cx.simulate_keystrokes("ctrl-f");
     cx.simulate_input("12:38:40");
     draw(cx);
-    cx.simulate_keystrokes("enter");
-    draw(cx);
     let (find, numbers) = test.asked().unwrap();
-    assert_eq!(numbers, [50]);
-    test.answer(find, 1, Finding::Nowhere, cx);
-    assert_eq!(test.chosen(cx), Some(40));
-    assert_eq!(test.state(cx), FindState::Found { after_turn: Some(Way::Next) });
+    assert_eq!(numbers, [50, 30]);
+    assert_eq!(test.rows_count(cx), 1);
+    test.answer(find, 2, Finding::Done(vec![]), cx);
+    assert_eq!(test.state(cx).message().unwrap().0, "1 event matches.");
 }
 
 #[gpui_kit::test]
-fn escape_stops_then_closes_and_typing_abandons(cx: &mut TestAppContext) {
+fn escape_stops_and_late_answers_do_nothing(cx: &mut TestAppContext) {
     let (test, cx) = open(cx);
     test.open_system(&[50, 40], cx);
     test.type_to_find("disk", cx);
-    cx.simulate_keystrokes("enter");
-    draw(cx);
+    let (find, _) = test.asked().unwrap();
     cx.simulate_keystrokes("escape");
     draw(cx);
     assert_eq!(test.log_requests.borrow().last(), Some(&LogRequest::CancelFind));
     assert_eq!(test.state(cx), FindState::Stopped);
-    let (find, _) = test.asked().unwrap();
-    test.answer(find, 1, Finding::Found(50), cx);
-    assert_eq!(test.chosen(cx), None, "stopped is stopped");
+    test.answer(find, 1, Finding::Done(vec![50]), cx);
+    assert_eq!(test.rows_count(cx), 0, "stopped is stopped");
 
     cx.simulate_keystrokes("enter");
     draw(cx);
     click("find-stop", cx);
     assert_eq!(test.state(cx), FindState::Stopped);
-    cx.simulate_keystrokes("enter");
-    draw(cx);
-    cx.simulate_input("s");
-    draw(cx);
-    assert_eq!(test.state(cx), FindState::Idle);
-    assert_eq!(test.log_requests.borrow().last(), Some(&LogRequest::CancelFind));
 
-    cx.simulate_keystrokes("escape");
+    // Esc again empties the box, then leaves it.
+    cx.simulate_keystrokes("ctrl-f escape");
     draw(cx);
-    // The keyboard is back in the list.
-    cx.simulate_keystrokes("down");
+    assert_eq!((test.rows_count(cx), test.state(cx)), (2, FindState::Idle));
+    cx.simulate_keystrokes("escape down");
     draw(cx);
     assert_eq!(test.chosen(cx), Some(50));
-    // With the pane open too, Esc from the list closes the pane, then the bar.
-    cx.simulate_keystrokes("ctrl-f");
-    test.focus_table(cx);
-    cx.simulate_keystrokes("escape");
-    draw(cx);
-    assert!(!test.logs.read_with(cx, |logs, _| logs.pane_open()));
 }
 
 #[gpui_kit::test]
@@ -177,31 +140,26 @@ fn waits_for_the_log_and_says_when_it_was_not_read_whole(cx: &mut TestAppContext
     let lines = |numbers: &[u64]| numbers.iter().copied().map(event_line).collect::<Vec<_>>();
     test.send(LogUpdate::Lines { opened, lines: lines(&[50]), unreadable: 0, state: Reading::Going }, cx);
     test.type_to_find("disk", cx);
-    cx.simulate_keystrokes("enter");
-    draw(cx);
     assert_eq!(test.asked(), None);
+    assert_eq!(test.rows_count(cx), 1, "all is shown while the log is read");
     assert_eq!(test.state(cx).message().unwrap().0, words::FIND_WAITS);
     test.send(LogUpdate::Lines { opened, lines: lines(&[40]), unreadable: 0, state: Reading::Paused }, cx);
     let (find, numbers) = test.asked().unwrap();
     assert_eq!(numbers, [50, 40]);
-    test.answer(find, 2, Finding::Nowhere, cx);
+    test.answer(find, 2, Finding::Done(vec![]), cx);
     assert_eq!(test.state(cx).message().unwrap().0, "Not found in the 2 events read so far.");
 
-    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_input("lost");
     draw(cx);
     let (find, _) = test.asked().unwrap();
     let problem = Problem { code: 1722, message: "Lost.".into() };
     test.answer(find, 0, Finding::Failed(problem), cx);
     assert!(test.state(cx).message().unwrap().1, "a failure is not a text that is not there");
-
-    // Opening again forgets the search, as the reader does.
-    cx.simulate_keystrokes("enter f5");
-    draw(cx);
-    assert_eq!(test.state(cx), FindState::Idle);
 }
 
 #[gpui_kit::test]
-fn follows_the_order_and_opens_a_closed_group(cx: &mut TestAppContext) {
+fn keeps_the_order_and_the_groups(cx: &mut TestAppContext) {
     let (test, cx) = open(cx);
     let opened = test.open_system(&[], cx);
     let lines = vec![
@@ -210,30 +168,19 @@ fn follows_the_order_and_opens_a_closed_group(cx: &mut TestAppContext) {
         EventLine { level: Level::Error, ..event_line(30) },
     ];
     test.send(LogUpdate::Lines { opened, lines, unreadable: 0, state: Reading::Ended }, cx);
-    test.logs.update(cx, |logs, cx| {
-        logs.set_group_by(Some(EventColumn::Level), cx);
-    });
+    test.logs.update(cx, |logs, cx| logs.set_group_by(Some(EventColumn::Level), cx));
     draw(cx);
-    test.logs.update(cx, |logs, cx| logs.collapse_all_groups(cx));
-    draw(cx);
-    assert_eq!(test.rows_count(cx), 2);
     test.type_to_find("disk", cx);
-    cx.simulate_keystrokes("enter");
-    draw(cx);
     let (find, numbers) = test.asked().unwrap();
-    assert_eq!(numbers, [50, 30, 40], "also what is in the closed groups");
-    test.answer(find, 3, Finding::Found(40), cx);
-    assert_eq!(test.chosen(cx), Some(40));
-    assert_eq!(test.rows_count(cx), 3, "only its group is open");
+    assert_eq!(numbers, [50, 30, 40], "in the order of the list");
+    test.answer(find, 3, Finding::Done(vec![40]), cx);
+    assert_eq!(test.rows_count(cx), 2, "its heading and the event: the empty group goes away");
 
-    // Another order means another "next": what was going on stops.
-    cx.simulate_keystrokes("enter");
-    draw(cx);
+    // Another order keeps the search.
     let by_id = EventSort { column: EventColumn::Id, descending: false };
     test.logs.update(cx, |logs, cx| logs.set_sort(Some(by_id), cx));
     draw(cx);
-    assert_eq!(test.state(cx), FindState::Stopped);
-    assert!(test.log_requests.borrow().contains(&LogRequest::CancelFind));
+    assert_eq!(test.rows_count(cx), 2);
 }
 
 #[gpui_kit::test]
@@ -313,9 +260,9 @@ fn counts_in_words() {
     assert_eq!(words::new_events(1_200, false), "1,200 new events.");
     assert_eq!(words::new_events(1, true), "1 new event matches the filter.");
     assert_eq!(words::new_events(2, true), "2 new events match the filter.");
-    assert_eq!(words::found_nowhere(1, None), "Not found. 1 event could not be read.");
+    assert_eq!(words::found_events(0, 1, None), "Not found. 1 event could not be read.");
     assert_eq!(
-        words::found_nowhere(3, Some(100_000)),
+        words::found_events(0, 3, Some(100_000)),
         "Not found in the 100,000 events read so far. 3 events could not be read."
     );
 }
