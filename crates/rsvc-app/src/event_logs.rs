@@ -82,8 +82,10 @@ struct LogFilter {
 }
 
 const TREE_WIDTH: Pixels = px(260.);
-const PANE_HEIGHT: Pixels = px(440.);
-const PANE_HEIGHTS: std::ops::Range<Pixels> = px(180.)..px(640.);
+/// The pane opens with this share of the window, and can be given up to `PANE_MOST` of it.
+const PANE_SHARE: f32 = 0.6;
+const PANE_MOST: f32 = 0.8;
+const PANE_LEAST: Pixels = px(180.);
 /// Between what the list of the logs can be made: the events keep most of the narrowest window.
 const TREE_WIDTHS: std::ops::Range<Pixels> = px(200.)..px(420.);
 /// How long the event before stays on screen while the chosen one is read: longer, and "Reading…" is shown.
@@ -2495,7 +2497,7 @@ fn count_logs(nodes: &[Node]) -> usize {
 }
 
 impl Render for EventLogs {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.weak_entity();
         let saving = self.saver.read(cx).render_strip(&self.saver, cx);
         let visible = self.table.read(cx).delegate().columns().to_vec();
@@ -2514,13 +2516,14 @@ impl Render for EventLogs {
             );
         let pane = self.lead.as_ref().filter(|_| self.pane_open);
         let pane = pane.map(|line| event::render_pane(self, line, cx));
+        let height = window.viewport_size().height;
         let main = v_resizable("event-logs-split")
             .with_state(&self.pane_height)
             .child(resizable_panel().child(table))
             .child(
                 resizable_panel()
-                    .size(PANE_HEIGHT)
-                    .size_range(PANE_HEIGHTS)
+                    .size((height * PANE_SHARE).max(PANE_LEAST))
+                    .size_range(PANE_LEAST..(height * PANE_MOST).max(PANE_LEAST))
                     .fixed()
                     .visible(pane.is_some())
                     .children(pane),

@@ -91,7 +91,7 @@ pub const TEXT_TRUNCATED: &str = "Showing the first 10,000 characters; the rest 
 
 pub const FIND: &str = "Find";
 pub const FIND_HINT: &str = "Find (Ctrl+F)";
-pub const FIND_PLACEHOLDER: &str = "Find in keys, value names, and data…";
+pub const FIND_PLACEHOLDER: &str = "Search the registry";
 pub const FIND_STOP: &str = "Stop";
 pub const FIND_KEYS: &str = "Keys";
 pub const FIND_VALUES: &str = "Values";

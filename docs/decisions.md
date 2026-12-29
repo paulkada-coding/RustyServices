@@ -204,6 +204,8 @@ says so.
 | 249 | 2026-12-29 | That a log is read whole to order it is said in the status bar, not above the list | Asked by the user: the list jumped down and up at every log |
 | 250 | 2026-12-29 | "Summary" is only a line of the tree of the logs; its button stays in the narrow column, where there is no tree | Asked by the user: the button did the same |
 | 251 | 2026-12-29 | The dialogs that scroll have a bar that is always seen, and the tree of the registry looks like that of the logs | Asked by the user |
+| 252 | 2026-12-29 | The details of an event open with 60% of the height of the window, and can be given up to 80% | Asked by the user: higher, and not a fixed measure |
+| 253 | 2026-12-29 | The search of the registry is as those of the other pages: same box, and what to look at is chosen with buttons that stay down, not with boxes to tick | Asked by the user |
 
 ## Open questions
 

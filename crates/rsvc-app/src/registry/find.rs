@@ -4,7 +4,6 @@ use crate::{look, registry::words};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _,
     button::{Button, ButtonGroup, ButtonVariants as _},
-    checkbox::Checkbox,
     h_flex,
     input::{Input, InputState},
     label::Label,
@@ -329,14 +328,30 @@ impl FindState {
         let can_start = self.can_start(cx);
         let has_results = !self.results.is_empty();
 
+        // What to look at, as the filters of the other pages: buttons that stay down.
         let mk_toggle =
             |id: &'static str, label: &'static str, checked: bool, make: fn(bool) -> FindBarAction| {
                 let on_action = on_action.clone();
-                Checkbox::new(id)
+                let button = Button::new(id)
+                    .debug_selector(move || id.into())
                     .label(label)
-                    .checked(checked)
-                    .on_change(move |checked, window, cx| on_action(make(*checked), window, cx))
+                    .accessibility_label(label)
+                    .selected(checked)
+                    .toggled(checked)
+                    .on_click(move |_, window, cx| on_action(make(!checked), window, cx));
+                if checked { look::evident(button, cx) } else { button }
             };
+        let looked_at = ButtonGroup::new("reg-find-look")
+            .outline()
+            .child(mk_toggle("reg-find-keys", words::FIND_KEYS, self.keys, FindBarAction::ToggleKeys))
+            .child(mk_toggle("reg-find-values", words::FIND_VALUES, self.values, FindBarAction::ToggleValues))
+            .child(mk_toggle("reg-find-data", words::FIND_DATA, self.data, FindBarAction::ToggleData));
+        let whole = ButtonGroup::new("reg-find-match").outline().child(mk_toggle(
+            "reg-find-whole",
+            words::FIND_WHOLE,
+            self.whole,
+            FindBarAction::ToggleWhole,
+        ));
 
         let scope = {
             let to_key = on_action.clone();
@@ -358,7 +373,6 @@ impl FindState {
                     to_start(FindBarAction::SetFromStart(true), window, cx);
                 });
             ButtonGroup::new("reg-find-scope")
-                .xsmall()
                 .outline()
                 .child(if !self.from_start { look::evident(from_key_btn, cx) } else { from_key_btn })
                 .child(if self.from_start { look::evident(from_start_btn, cx) } else { from_start_btn })
@@ -366,7 +380,7 @@ impl FindState {
 
         let action_btn = {
             let on_action = on_action.clone();
-            let btn = Button::new("reg-find-go").debug_selector(|| "reg-find-go".into()).small();
+            let btn = Button::new("reg-find-go").debug_selector(|| "reg-find-go".into());
             let btn = if self.running {
                 btn.danger().icon(IconName::Square).label(words::FIND_STOP)
             } else {
@@ -379,8 +393,7 @@ impl FindState {
             let on_action = on_action.clone();
             Button::new("reg-find-prev")
                 .debug_selector(|| "reg-find-prev".into())
-                .ghost()
-                .xsmall()
+                .outline()
                 .icon(IconName::ChevronUp)
                 .tooltip(words::FIND_PREV_HINT)
                 .accessibility_label(words::FIND_PREV_HINT)
@@ -392,8 +405,7 @@ impl FindState {
             let on_action = on_action.clone();
             Button::new("reg-find-next")
                 .debug_selector(|| "reg-find-next".into())
-                .ghost()
-                .xsmall()
+                .outline()
                 .icon(IconName::ChevronDown)
                 .tooltip(words::FIND_NEXT_HINT)
                 .accessibility_label(words::FIND_NEXT_HINT)
@@ -406,7 +418,6 @@ impl FindState {
             Button::new("reg-find-close")
                 .debug_selector(|| "reg-find-close".into())
                 .ghost()
-                .xsmall()
                 .icon(IconName::Close)
                 .tooltip(words::FIND_CLOSE_HINT)
                 .accessibility_label(words::FIND_CLOSE_HINT)
@@ -426,17 +437,15 @@ impl FindState {
             .border_b_1()
             .border_color(theme.title_bar_border)
             .child(
-                div().w(px(240.)).flex_none().child(
+                div().w(look::SEARCH_WIDTH).min_w(px(120.)).child(
                     Input::new(&self.input)
-                        .small()
                         .aria_label(words::FIND)
-                        .prefix(Icon::new(IconName::Search).xsmall().text_color(theme.muted_foreground)),
+                        .cleanable(true)
+                        .prefix(Icon::new(IconName::Search).small().text_color(theme.muted_foreground)),
                 ),
             )
-            .child(mk_toggle("reg-find-keys", words::FIND_KEYS, self.keys, FindBarAction::ToggleKeys))
-            .child(mk_toggle("reg-find-values", words::FIND_VALUES, self.values, FindBarAction::ToggleValues))
-            .child(mk_toggle("reg-find-data", words::FIND_DATA, self.data, FindBarAction::ToggleData))
-            .child(mk_toggle("reg-find-whole", words::FIND_WHOLE, self.whole, FindBarAction::ToggleWhole))
+            .child(looked_at)
+            .child(whole)
             .child(scope)
             .child(action_btn)
             .child(prev_btn)
