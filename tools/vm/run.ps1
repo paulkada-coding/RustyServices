@@ -19,6 +19,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 
 . "$PSScriptRoot\startup.ps1"
 . "$PSScriptRoot\events.ps1"
+. "$PSScriptRoot\logs.ps1"
 $names = 'rsvc-test-user', 'rsvc-test-base', 'rsvc-test-slow', 'rsvc-test-fails'
 
 # Where every account can read it.
@@ -71,6 +72,7 @@ function Remove-Person {
 function Remove-TestEntries {
     Remove-TestTasks
     Remove-FailingEntries
+    Remove-LogEntries
     # Before the folder, where the packages are.
     Remove-StartupEntries
     Remove-UserFiles
@@ -229,6 +231,9 @@ try {
     Test-FailingTasks
     "`nTasks, as a user without administrator rights"
     Test-AsPerson
+    "`nThe tab of the event logs"
+    # While the history of the tasks is on, and has real runs.
+    Test-Logs
     Test-ClearedHistory
     & "$PSScriptRoot\rsvc-probe.exe" --vm-impostor "$PSScriptRoot\tests\rsvc-helper.exe"
     $failed += $LASTEXITCODE

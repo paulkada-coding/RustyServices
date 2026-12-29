@@ -390,6 +390,8 @@ try {
         $viewer = Wait-For 'it opens' { Get-Process 'mmc' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match 'Event Viewer' } } 60
         $viewer | Stop-Process -Force
     }
+    . "$PSScriptRoot\logs.ps1"
+    Test-LogsWindow
 } catch {
     $script:failed++; "FAILED  $_"
 } finally {
