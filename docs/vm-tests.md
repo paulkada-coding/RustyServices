@@ -150,6 +150,7 @@ services, tasks and startup apps with `run.ps1 -Prepare`; at the end remove them
 | 42 | In "Event logs" choose "System", then an event | The logs, the events and the details are read |
 | 43 | In "Registry" write the address of `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion` | Its values are listed, with "CurrentVersion" |
 | 44 | Open every other tab and the settings, and go back to "Services" | Each has its content, and the app did not close on the way |
+| 45 | In "Services" select "Print Spooler", press "Stop", and close the preview without confirming | The preview says what would happen. The service still runs |
 
 ### Without hands
 
@@ -157,7 +158,7 @@ Actions > Windows 11 in a virtual machine > Run workflow does them, and also: op
 consoles from `Win+R` and from the Start menu, and the automatic tests of the commands. The scripts are in `tools/vm/windows`.
 
 They are divided in parts: `services`, `unlocking`, `consoles`, `tasks`, `restart` (the tasks that run by themselves, also with the PC turned
-off), `startup` (the startup apps, also after the PC was turned off), `reading` (42 to 44), `commands` (the automatic tests) and `standard` (a user without administrator rights). The workflow does them on three machines at the same
+off), `startup` (the startup apps, also after the PC was turned off), `reading` (42 to 45), `commands` (the automatic tests) and `standard` (a user without administrator rights). The workflow does them on three machines at the same
 time, each with its Windows. While writing, the box "only" takes the names of the parts to be tried, separated by commas: it is not enough for `main`.
 
 
@@ -174,7 +175,7 @@ tests do, nor the task of 31, which is the same as 14. The end of the 5 minutes 
 
 An update from one version to the next is in `hand-update.ps1`, at the end of `standard` ([updates](updates.md#tests)).
 
-The tabs that only read (42 to 44) are in `hand-reading.ps1`. Whether they look right is for a person, in the pictures.
+The tabs that only read, and a preview that is not confirmed (42 to 45), are in `hand-reading.ps1`. The pictures of the [README](../README.md) are made here, on a Windows without anything personal. Whether they look right is for a person, in the pictures.
 
 The startup apps (33 to 41) are in `hand-startup.ps1`: what is changed before the PC is turned off is looked at after the next sign-in. For 36 it
 only takes two pictures, `startup-in-task-manager` and `startup-in-settings`, that a person has to compare. The entries are made by

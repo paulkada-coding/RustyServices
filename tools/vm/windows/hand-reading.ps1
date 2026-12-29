@@ -28,3 +28,17 @@ Step '44 back to the services, and it is still the same app' {
     [void](Wait-For 'the services are listed' { Find-Kind 'DataItem' | Select-Object -First 1 } 20)
     Assert 'the app' @(Get-Process 'rsvc-app')[0].Id $first
 } 'reading'
+# Also the picture of the README: a preview, never confirmed.
+Step '45 a change is only previewed' {
+    Select-Entry 'spool' 'Print Spooler'
+    [void](Wait-Element '^Show in Event logs$' 30)
+    Push-Button '^Stop$'
+    [void](Wait-Element '^Stop .*Print Spooler.*\?$')
+    Start-Sleep 1
+} 'reading'
+Step '45 closed without confirming, nothing changed' {
+    Send-Key 0x1B
+    Wait-For 'the preview is closed' { -not (Find-All '^Stop .*Print Spooler.*\?$') } | Out-Null
+    Assert 'the service' (Get-Service 'Spooler').Status 'Running'
+    Push-Button '^Clear$'
+} 'reading'
