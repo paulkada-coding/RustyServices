@@ -1,13 +1,13 @@
 //! The text of an event. It comes from other programs: what makes no sense is left out, never guessed.
 
-use roxmltree::{Document, Node};
+use roxmltree::{Attribute, Document, Node};
 use rsvc_core::{
     event_filter::{MAX_XML_QUERY_CHARS, XmlError},
     events::Event,
     log_event::{
         EventTime, EventValue, Field, FullEvent, MAX_VALUE_CHARS, clean_inline, clean_multiline, clean_xml,
     },
-    logs::{Level, LogName, Sentence},
+    logs::{Level, LogName, Place, Sentence},
     time::LocalTime,
 };
 
@@ -373,8 +373,8 @@ fn hex_bytes(text: &str) -> Option<Vec<u8>> {
 }
 
 /// Checks a hand-written XML filter query before sending it to Windows: length limit, no control characters
-/// other than tabs and line breaks, well-formed XML (no DTD), `QueryList` root, and every `Path` attribute
-/// matching `open_log` (ignoring case) with no `file://` paths.
+/// other than tabs and line breaks, well-formed XML (no DTD), `QueryList` root, and in every `Path` attribute only
+/// what `open_log` allows ([`check_paths`]).
 pub fn validate_query_xml(text: &str, open_log: &LogName) -> Result<(), XmlError> {
     if text.trim().is_empty() {
         return Err(XmlError::Empty);
@@ -390,20 +390,93 @@ pub fn validate_query_xml(text: &str, open_log: &LogName) -> Result<(), XmlError
     if !root.has_tag_name_like("QueryList") {
         return Err(XmlError::WrongRoot);
     }
-    for node in document.descendants().filter(|node| node.is_element()) {
-        for attr in node.attributes() {
-            if attr.name().eq_ignore_ascii_case("path") {
-                let value = attr.value().trim();
-                if value.get(..7).is_some_and(|start| start.eq_ignore_ascii_case("file://")) {
-                    return Err(XmlError::FilePath);
-                }
-                if !value.eq_ignore_ascii_case(&open_log.0) {
-                    return Err(XmlError::OtherLog(value.to_owned()));
-                }
-            }
+    check_paths(&document, open_log)
+}
+
+/// The same check of the paths, for a question written by the app itself, which can be longer.
+pub fn check_query_paths(text: &str, open_log: &LogName) -> Result<(), XmlError> {
+    check_paths(&Document::parse(text).map_err(|_| XmlError::Malformed)?, open_log)
+}
+
+fn path_attributes<'a, 'b>(document: &'a Document<'b>) -> impl Iterator<Item = Attribute<'a, 'b>> {
+    let elements = document.descendants().filter(|node| node.is_element());
+    elements.flat_map(|node| node.attributes()).filter(|attr| attr.name().eq_ignore_ascii_case("path"))
+}
+
+/// For a log only that log, for a file only that file, whatever their case. For a view every log, and the files of this PC: who
+/// opens one on another PC sends it the credentials of the user, and a view can be written by others.
+fn check_paths(document: &Document, open_log: &LogName) -> Result<(), XmlError> {
+    for attr in path_attributes(document) {
+        let value = attr.value().trim();
+        let named = LogName(value.into());
+        match (open_log.place(), named.place()) {
+            (Place::Log(_), Place::File(_)) => return Err(XmlError::FilePath),
+            (Place::Log(open), _) if value.eq_ignore_ascii_case(open) => {}
+            (Place::File(open), Place::File(path)) if same_path(open, path) => {}
+            (Place::View(_), Place::File(path)) if is_on_this_pc(path) => {}
+            (Place::View(_), Place::File(_)) => return Err(XmlError::NetworkPath),
+            (Place::View(_), Place::Log(name)) if !name.starts_with(['\\', '/']) => {}
+            _ => return Err(XmlError::OtherLog(value.to_owned())),
         }
     }
     Ok(())
+}
+
+fn same_path(a: &str, b: &str) -> bool {
+    a.replace('/', "\\").to_lowercase() == b.replace('/', "\\").to_lowercase()
+}
+
+/// Only `C:\…`. All the other forms can lead to another PC.
+fn is_on_this_pc(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    matches!(bytes, [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic())
+}
+
+/// The logs and the files that a question names, once each, in order. Empty if it is not XML.
+pub fn query_paths(text: &str) -> Vec<String> {
+    let mut paths: Vec<String> = Vec::new();
+    let Ok(document) = Document::parse(text) else { return paths };
+    for attr in path_attributes(&document) {
+        let path = attr.value().trim();
+        if !path.is_empty() && !paths.iter().any(|known| known.eq_ignore_ascii_case(path)) {
+            paths.push(path.to_owned());
+        }
+    }
+    paths
+}
+
+/// The question without the names of the logs, for a file whose path is given apart: Windows does not understand a path
+/// with `&` or `'` written as XML wants it.
+pub fn without_paths(text: &str) -> String {
+    let Ok(document) = Document::parse(text) else { return text.to_owned() };
+    let mut kept = String::with_capacity(text.len());
+    let mut from = 0;
+    for attr in path_attributes(&document) {
+        let range = attr.range();
+        kept.push_str(&text[from..range.start]);
+        from = range.end;
+    }
+    kept.push_str(&text[from..]);
+    kept
+}
+
+/// The question of a view with each `'` of the paths as it is, for the same reason. For `&` there is no way.
+pub fn with_plain_paths(text: &str) -> String {
+    let Ok(document) = Document::parse(text) else { return text.to_owned() };
+    let mut plain = String::with_capacity(text.len());
+    let mut from = 0;
+    for attr in path_attributes(&document) {
+        let range = attr.range_value();
+        // Inside single quotes it would end the path.
+        if !text[..range.start].ends_with('"') {
+            continue;
+        }
+        plain.push_str(&text[from..range.start]);
+        plain.push_str(&text[range.clone()].replace("&apos;", "'").replace("&#39;", "'"));
+        from = range.end;
+    }
+    plain.push_str(&text[from..]);
+    plain
 }
 
 #[cfg(test)]
@@ -605,5 +678,80 @@ mod tests {
 
         let too_long = format!("<QueryList><!-- {} --></QueryList>", "a".repeat(MAX_XML_QUERY_CHARS));
         assert_eq!(validate_query_xml(&too_long, &sys), Err(XmlError::TooLong));
+    }
+
+    fn question(paths: &[&str]) -> String {
+        let selects: String =
+            paths.iter().map(|path| format!("<Select Path=\"{path}\">*[System[Level=2]]</Select>")).collect();
+        format!("<QueryList><Query Id=\"0\" Path=\"{}\">{selects}</Query></QueryList>", paths[0])
+    }
+
+    #[test]
+    fn a_view_names_every_log_and_the_files_of_this_pc() {
+        let view = LogName::view("mine");
+        let check = |path: &str| validate_query_xml(&question(&["System", path]), &view);
+        for good in ["Security", "A-B/Operational", r"file://C:\a b\c.evtx", "FILE://d:/x.etl"] {
+            assert_eq!(check(good), Ok(()), "{good}");
+        }
+        for file in [
+            r"file://\\server\share\a.evtx",
+            "file:////server/share/a.evtx",
+            "file://server/share/a.evtx",
+            r"file://\\?\UNC\server\share\a.evtx",
+            r"file://\\.\pipe\a",
+            r"file://&#92;&#92;server\a.evtx",
+            r" file://\\server\a.evtx",
+            r"file://%X%\a.evtx",
+            r"file://C:a.evtx",
+        ] {
+            assert_eq!(check(file), Err(XmlError::NetworkPath), "{file}");
+        }
+        for other in [r"\\server\share\a.evtx", "//server/a.evtx", "view:other"] {
+            assert_eq!(check(other), Err(XmlError::OtherLog(other.into())), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_file_names_only_itself_also_on_the_network() {
+        for path in [r"C:\Logs\a.evtx", r"\\server\share\a.evtx"] {
+            let file = LogName::file(path);
+            assert_eq!(validate_query_xml(&question(&[&*file.0]), &file), Ok(()));
+            let same = format!("FILE://{}", path.replace('\\', "/").to_uppercase());
+            assert_eq!(validate_query_xml(&question(&[&same]), &file), Ok(()));
+            for other in [r"file://\\server\share\b.evtx", r"file://C:\b.evtx", "System"] {
+                let refused = validate_query_xml(&question(&[&*file.0, other]), &file);
+                assert_eq!(refused, Err(XmlError::OtherLog(other.into())));
+            }
+        }
+    }
+
+    #[test]
+    fn a_question_of_the_app_can_be_longer() {
+        let long = question(&vec!["System"; 2_000]);
+        assert!(long.len() > MAX_XML_QUERY_CHARS);
+        assert_eq!(check_query_paths(&long, &LogName::view("mine")), Ok(()));
+        assert!(check_query_paths(&long, &LogName("Setup".into())).is_err());
+    }
+
+    #[test]
+    fn paths_of_a_question() {
+        let text = question(&["System", "Application", "SYSTEM", r"file://C:\a &amp; b.evtx", "Application"]);
+        assert_eq!(query_paths(&text), ["System", "Application", r"file://C:\a & b.evtx"]);
+        assert!(query_paths("<QueryList><Query Id='0'/></QueryList>").is_empty());
+        assert!(query_paths("not a question").is_empty());
+
+        let bare = without_paths(&text);
+        assert!(!bare.contains("Path") && !bare.contains("evtx"), "{bare}");
+        let document = Document::parse(&bare).unwrap();
+        assert_eq!(document.descendants().filter(|node| node.has_tag_name("Select")).count(), 5);
+        assert!(bare.contains("<Query Id=\"0\" >"), "{bare}");
+    }
+
+    #[test]
+    fn only_the_paths_have_plain_apostrophes() {
+        let text = r#"<QueryList><Query Path="file://C:\Bob&apos;s.evtx"><Select Path='file://C:\Bob&apos;s.evtx'>*[System[Computer=&apos;a&apos;]]</Select></Query></QueryList>"#;
+        let plain = with_plain_paths(text);
+        assert_eq!(plain, text.replacen("&apos;", "'", 1));
+        assert!(Document::parse(&plain).is_ok());
     }
 }

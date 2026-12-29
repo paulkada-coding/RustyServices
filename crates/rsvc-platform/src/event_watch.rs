@@ -2,7 +2,7 @@
 
 use crate::{
     error::{file_error, source_error},
-    event_lines::render_system,
+    event_lines::{Numbering, Origin, origin_of, query_answers, refused_logs, render_system},
     event_log::{Event, PATIENCE},
 };
 use rsvc_core::source::SourceError;
@@ -13,7 +13,7 @@ use windows::{
         System::{
             EventLog::{
                 EVT_HANDLE, EvtCreateRenderContext, EvtNext, EvtRenderContextSystem, EvtSubscribe,
-                EvtSubscribeToFutureEvents,
+                EvtSubscribeToFutureEvents, EvtSubscribeTolerateQueryErrors,
             },
             Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects, WaitForSingleObject},
         },
@@ -56,27 +56,54 @@ impl Watch {
     pub fn start(
         name: &str,
         query: Option<&str>,
+        arrived: impl FnMut(Result<Vec<u64>, SourceError>) + Send + 'static,
+    ) -> Result<Self, SourceError> {
+        // The XML of a filter already names the log.
+        let path = query.is_none().then_some(name);
+        Self::subscribe(path, query.unwrap_or("*"), None, arrived)
+    }
+
+    /// The same for several logs, with `names` and `query` as in [`crate::event_lines::Channel::open_view`], and the same numbers.
+    /// A log that refuses, or a saved one, where nothing new can arrive, does not stop the others. An error if all refuse.
+    pub fn start_view(
+        names: &[String],
+        query: &str,
+        arrived: impl FnMut(Result<Vec<u64>, SourceError>) + Send + 'static,
+    ) -> Result<Self, SourceError> {
+        let origins: Vec<Origin> = names.iter().map(|name| Origin::new(name)).collect();
+        Self::subscribe(None, query, Some(origins), arrived)
+    }
+
+    /// `origins`: those of a view.
+    fn subscribe(
+        path: Option<&str>,
+        query: &str,
+        origins: Option<Vec<Origin>>,
         mut arrived: impl FnMut(Result<Vec<u64>, SourceError>) + Send + 'static,
     ) -> Result<Self, SourceError> {
         // On from the start: Windows turns it on again only after a read that found nothing more.
         let signal = Signal::new(true)?;
         let stop = Arc::new(Signal::new(false)?);
-        let name = HSTRING::from(name);
-        let text = HSTRING::from(query.unwrap_or("*"));
-        // The XML of a filter already names the log.
-        let path = if query.is_some() { PCWSTR::null() } else { PCWSTR(name.as_ptr()) };
+        let path = path.map(HSTRING::from);
+        let text = HSTRING::from(query);
+        let tolerate = if origins.is_some() { EvtSubscribeTolerateQueryErrors.0 } else { 0 };
+        let name = path.as_ref().map_or(PCWSTR::null(), |path| PCWSTR(path.as_ptr()));
         // SAFETY: the texts live until the end of the calls, and the signal longer than the subscription: see
         // `Subscription`. Each handle is closed once.
         let news = unsafe {
-            let flags = EvtSubscribeToFutureEvents.0;
-            let news = EvtSubscribe(None, Some(*signal.0), path, &text, None, None, None, flags);
+            let flags = EvtSubscribeToFutureEvents.0 | tolerate;
+            let news = EvtSubscribe(None, Some(*signal.0), name, &text, None, None, None, flags);
             Owned::new(news.map_err(source_error)?)
         };
+        if let Some(origins) = &origins {
+            refused_logs(&query_answers(*news)?, origins)?;
+        }
         // SAFETY: `None` with `EvtRenderContextSystem` requests all system properties.
         let context = unsafe {
             Owned::new(EvtCreateRenderContext(None, EvtRenderContextSystem.0).map_err(source_error)?)
         };
-        let subscription = Subscription { news, context, signal };
+        let numbering = origins.map(|origins| (Numbering::of_many(origins.len()), origins));
+        let mut subscription = Subscription { news, context, signal, numbering };
         let until = stop.clone();
         let thread = std::thread::Builder::new()
             .name("event-watch".into())
@@ -105,12 +132,14 @@ struct Subscription {
     news: Owned<EVT_HANDLE>,
     context: Owned<EVT_HANDLE>,
     signal: Signal,
+    /// For a view.
+    numbering: Option<(Numbering, Vec<Origin>)>,
 }
 
 impl Subscription {
     /// Until `stop`. Between a signal and the next it does nothing.
     fn follow(
-        &self,
+        &mut self,
         stop: &Signal,
         arrived: &mut impl FnMut(Result<Vec<u64>, SourceError>),
     ) -> Result<(), SourceError> {
@@ -140,7 +169,7 @@ impl Subscription {
     }
 
     /// The numbers of some new events. None: there are no more for now.
-    fn next(&self, buffer: &mut Vec<u64>) -> Result<Vec<u64>, SourceError> {
+    fn next(&mut self, buffer: &mut Vec<u64>) -> Result<Vec<u64>, SourceError> {
         let mut handles = [0isize; TOGETHER];
         let mut returned = 0;
         // SAFETY: the subscription is live, and the length of the array is passed with it.
@@ -152,13 +181,17 @@ impl Subscription {
             .collect();
         match next {
             Err(error) if error.code() != ERROR_NO_MORE_ITEMS.to_hresult() => Err(source_error(error)),
-            _ => Ok(events
-                .iter()
-                .map(|event| {
-                    render_system(*self.context, event, buffer, false)
-                        .map_or(UNKNOWN_NUMBER, |line| line.number)
-                })
-                .collect()),
+            _ => {
+                Ok(events.iter().map(|event| self.number(event, buffer).unwrap_or(UNKNOWN_NUMBER)).collect())
+            }
+        }
+    }
+
+    fn number(&mut self, event: &Event, buffer: &mut Vec<u64>) -> Option<u64> {
+        let record = render_system(*self.context, event, buffer, false)?.number;
+        match &mut self.numbering {
+            None => Some(record),
+            Some((numbering, origins)) => numbering.number(origin_of(event, origins)?, false, record),
         }
     }
 }
@@ -184,6 +217,22 @@ mod tests {
             drop(watch);
         }
         assert!(start.elapsed() < Duration::from_secs(20));
+    }
+
+    #[test]
+    fn a_view_is_watched_even_if_one_of_its_logs_refuses() {
+        let query = |names: [&str; 2]| {
+            let selects = names.map(|name| format!("<Select Path='{name}'>*</Select>")).concat();
+            format!("<QueryList><Query Id='0' Path='{}'>{selects}</Query></QueryList>", names[0])
+        };
+        let start = |names: [&str; 2]| {
+            Watch::start_view(&names.map(String::from), &query(names), |arrived| {
+                assert!(arrived.is_ok(), "{arrived:?}")
+            })
+        };
+        assert!(start(["System", "Application"]).is_ok());
+        assert!(start(["System", "No-Such-Log-Of-RustyWinAdmin"]).is_ok());
+        assert!(start(["No-Such-Log-Of-RustyWinAdmin", "Nor-This-One"]).is_err());
     }
 
     #[test]

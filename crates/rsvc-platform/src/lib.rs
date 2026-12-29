@@ -9,6 +9,7 @@ pub mod clock;
 pub mod console;
 pub mod download;
 pub mod error;
+pub mod event_export;
 pub mod event_lines;
 pub mod event_log;
 pub mod event_watch;
