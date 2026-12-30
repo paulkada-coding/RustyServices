@@ -532,8 +532,8 @@ pub trait EventSource {
 |---|---|---|
 | 0 (done) | Measurements, this design | The user agreed with the [choices](#choices) |
 | 1 (done) | What went wrong, in the details | On invented data every rule of this page has a test; in the virtual machine the app shows the same problems as the Event Viewer |
-| 2 (written) | The tab: every log, one event with everything, filter, search, copy, full history of a task | The same events, in number and content, as `Get-WinEvent`, for every log of the test PCs |
-| 3 (written) | Views, summary, saved logs, saving in the four formats | A view and a log saved here open in the Event Viewer, and the other way round |
+| 2 (done) | The tab: every log, one event with everything, filter, search, copy, full history of a task | The same events, in number and content, as `Get-WinEvent`, for every log of the test PCs |
+| 3 (done) | Views, summary, saved logs, saving in the four formats | A view and a log saved here open in the Event Viewer, and the other way round |
 | 4 | Turn on and off, size, when it is full, file, clear; reading `Security` | The [tests](#tests) of the changes pass |
 | 5 | Start a task when an event happens | The same |
 | 6 | Subscriptions | The same, with two virtual machines |
