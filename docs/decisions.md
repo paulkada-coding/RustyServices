@@ -228,6 +228,7 @@ says so.
 | 273 | 2026-12-30 | A service with a text for each language but not the English one keeps the one it has, and the status bar says how many they are | A name that is not in English must not seem a mistake |
 | 274 | 2026-12-30 | The app can open in place of the Event Viewer too, with a switch of its own | Asked by the user, for every page that is missing. The startup apps have no console: Windows shows them in Settings and in Task Manager |
 | 275 | 2026-12-30 | The command of Windows for the consoles is recognized with quotes too | On the PC of the user, Windows 11 build 26300, it has them: the switches were off, as if another program had changed it |
+| 276 | 2026-12-30 | The next version is 0.3.0, the first called RustyWinAdmin. Its notes say what is not tried yet (print, large fonts in the registry), and that it has to be installed by hand over the old ones | Asked by the user |
 
 ## Open questions
 

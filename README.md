@@ -15,8 +15,9 @@ The app never runs as administrator: a separate small program does, only for the
 </picture>
 
 > **Status: early development.** Services, scheduled tasks and startup apps can be read and changed ([tests](docs/vm-tests.md)). The event
-> logs and the registry can only be read, for now. The last version is 0.2.0, still with the old name, RustyServices:
-> [download](https://github.com/paulkada-coding/RustyWinAdmin/releases/latest).
+> logs and the registry can only be read, for now. The last version is 0.3.0:
+> [download](https://github.com/paulkada-coding/RustyWinAdmin/releases/latest). Who has RustyServices, its old name, has to
+> [install it by hand](docs/distribution.md#from-rustyservices).
 
 ## What it does
 
@@ -39,7 +40,7 @@ Before a change, what it would do:
   <img src="docs/images/preview-light.png" alt="The preview before stopping the service Print Spooler: it says that the service will be back after a restart, offers to set it to manual, and says that Windows will ask for permission">
 </picture>
 
-The event logs, with the details of an event on the right:
+The event logs, with the details of an event under the list:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/event-logs-dark.png">

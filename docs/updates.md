@@ -1,6 +1,6 @@
 # Updates
 
-**Status:** written, and its [tests](#tests) pass, also in a virtual machine. The first release was 0.1.1, the last is 0.2.0.
+**Status:** written, and its [tests](#tests) pass, also in a virtual machine. The first release was 0.1.1, the last is 0.3.0.
 
 **The change of name stops the updates once.** The versions up to 0.2.0, called RustyServices, accept only a release signed with that name, and only
 in their folder. So the first version called RustyWinAdmin has to be [installed by hand](distribution.md#from-rustyservices); from then on the updates work as before.

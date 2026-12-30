@@ -6150,7 +6150,7 @@ dependencies = [
 
 [[package]]
 name = "rsvc-app"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-channel",
  "gpui-kit",
@@ -6166,7 +6166,7 @@ dependencies = [
 
 [[package]]
 name = "rsvc-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -6175,14 +6175,14 @@ dependencies = [
 
 [[package]]
 name = "rsvc-engine"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rsvc-core",
 ]
 
 [[package]]
 name = "rsvc-events"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "roxmltree",
  "rsvc-core",
@@ -6191,7 +6191,7 @@ dependencies = [
 
 [[package]]
 name = "rsvc-helper"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rsvc-core",
  "rsvc-platform",
@@ -6203,7 +6203,7 @@ dependencies = [
 
 [[package]]
 name = "rsvc-launcher"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rsvc-platform",
  "winresource",
@@ -6211,7 +6211,7 @@ dependencies = [
 
 [[package]]
 name = "rsvc-platform"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rsvc-core",
  "windows 0.101.0",
@@ -6220,7 +6220,7 @@ dependencies = [
 
 [[package]]
 name = "rsvc-probe"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rsvc-core",
  "rsvc-engine",
@@ -6235,7 +6235,7 @@ dependencies = [
 
 [[package]]
 name = "rsvc-services"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rsvc-core",
  "rsvc-platform",
@@ -6245,7 +6245,7 @@ dependencies = [
 
 [[package]]
 name = "rsvc-startup"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "roxmltree",
  "rsvc-core",
@@ -6255,7 +6255,7 @@ dependencies = [
 
 [[package]]
 name = "rsvc-tasks"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "roxmltree",
  "rsvc-core",

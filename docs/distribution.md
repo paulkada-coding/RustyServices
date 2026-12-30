@@ -1,7 +1,7 @@
 # Distribution
 
 **Status:** the installer passes its [test](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/51608269990) on Windows Server 2025 (2026-12-24, 7.6 MB). It has
-not been tried by hand with its pages; silently it installs on Windows 11 too. The first release was 0.1.1 and the last is 0.2.0, both without a certificate.
+not been tried by hand with its pages; silently it installs on Windows 11 too. The first release was 0.1.1 and the last is 0.3.0, all without a certificate.
 How a version is published, and how the app updates itself, is in [Updates](updates.md).
 
 ## Installer
