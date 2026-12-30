@@ -11,6 +11,7 @@ mod xml;
 pub use xml::validate_query_xml;
 
 use rsvc_core::{
+    event_about::About,
     events::{
         self, Event, LogState, Records, ServiceInLogs, crash_window, knows_service_event, knows_task_event,
         needs_crashes,
@@ -58,7 +59,10 @@ impl EventSource for WindowsEvents {
         }
         let folder = std::env::var("SystemRoot").unwrap_or_default();
         let (groups, other_copies) = events::of_service(service, &folder, &found.events, &crashes, &message);
-        Ok(Records { groups, crashes_unknown, other_copies, ..found.records(Log::System)? })
+        let about =
+            About::Service { name: service.name.0.clone(), display_name: service.display_name.clone() };
+        let no_events = groups.is_empty() && has_no_events(Log::System, &about);
+        Ok(Records { groups, crashes_unknown, other_copies, no_events, ..found.records(Log::System)? })
     }
 
     fn task(&mut self, path: &TaskPath) -> Result<Records, SourceError> {
@@ -66,8 +70,16 @@ impl EventSource for WindowsEvents {
             (!knows_task_event(event)).then_some(Writer::TaskScheduler)
         })?;
         let groups = events::of_task(&path.0, &found.events, &message);
-        Ok(Records { groups, ..found.records(Log::Tasks)? })
+        let no_events = groups.is_empty() && has_no_events(Log::Tasks, &About::Task(path.0.clone()));
+        Ok(Records { groups, no_events, ..found.records(Log::Tasks)? })
     }
+}
+
+/// Only if it is certain: if it cannot be known, there could be some. It takes about 0.1 s.
+fn has_no_events(log: Log, about: &About) -> bool {
+    let Ok(question) = about.question() else { return false };
+    let mut found = false;
+    read(log, &question, Order::NewestFirst, 1, &mut |_| found = true).is_ok() && !found
 }
 
 /// What was read from a log.
@@ -205,6 +217,7 @@ mod tests {
         let records = WindowsEvents.service(&service).unwrap();
         assert_eq!((records.count(), &records.log), (0, &LogState::On));
         assert!(records.since.is_some(), "the log of the system is never empty");
+        assert!(records.no_events);
         let records = WindowsEvents.task(&TaskPath(r"\rsvc-there-is-no-such-task".into())).unwrap();
         assert_eq!(records.count(), 0);
     }

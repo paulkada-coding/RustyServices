@@ -116,7 +116,8 @@ error, a run over its limit, a second start and a stop asked by the user; the ot
 - At most five kinds, the most recent first, then "And 3 other kinds of problem". "Show when" lists the last 20 times.
 - The code of a task that failed is explained by the same rules as its last result: a small number was chosen by the program.
 - **"Since" is always there.** It is the date of the oldest event still in the log: before it nobody knows.
-- The lens is always there: it shows these events in the tab "Event logs".
+- The lens is always there: it shows in the tab "Event logs" every event about the entry, also those that are not problems. It is off only if the log was asked and has none.
+- While it is being read nothing is written: a word at each entry would flicker. The place stays.
 - An event that Windows marks as a problem is shown even if the service then went on: here `WSLService` did not answer in time 14 times and works.
   "Problems", not "failures", because of this. The state of the entry, its symbol and the filter "Failed" do not change.
 

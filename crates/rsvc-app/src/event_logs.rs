@@ -14,6 +14,7 @@ mod library_tree;
 mod library_words;
 mod log_properties;
 mod news;
+mod refused;
 mod save;
 mod summary;
 mod table;
@@ -35,7 +36,7 @@ use crate::{
     icons,
     link::{LoadColumns, LogWorkLink, OpenPage, SaveColumns},
     look,
-    sized_panel::{SizedPanel, Usual},
+    sized_panel::{Edge, SizedPanel, Usual},
 };
 use async_channel::Receiver;
 use copy::{CopyFormat, CopyState, StartCopy};
@@ -48,7 +49,7 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState},
     label::Label,
     menu::{ContextMenuExt as _, DropdownMenu as _},
-    resizable::{ResizableState, h_resizable, resizable_panel, v_resizable},
+    resizable::{h_resizable, resizable_panel, v_resizable},
     table::{DataTable, TableEvent, TableState},
     tree::{TreeEvent, TreeState, tree as tree_view},
     v_flex,
@@ -82,10 +83,13 @@ struct LogFilter {
     refused: Option<Arc<str>>,
 }
 
-const TREE_WIDTH: Pixels = px(260.);
+/// 260 pixels, whatever the window: from 200 to 420.
+const TREE_WIDTH: Usual = Usual { share: 0.26, opens_from: px(260.), least: px(200.), most: 0.42 };
+const TREE_ROOM: Pixels = px(1000.);
+/// Of the narrow column that takes its place: a button and what is around it.
+const COLUMN_WIDTH: Pixels = px(45.);
 const PANE_HEIGHT: Usual = Usual { share: 0.6, opens_from: px(180.), least: px(180.), most: 0.8 };
 /// Between what the list of the logs can be made: the events keep most of the narrowest window.
-const TREE_WIDTHS: std::ops::Range<Pixels> = px(200.)..px(420.);
 /// How long the event before stays on screen while the chosen one is read: longer, and "Reading…" is shown.
 const HOLD_DELAY: Duration = Duration::from_millis(600);
 /// Wait after selection stops moving before asking Windows for the full event.
@@ -148,7 +152,7 @@ pub struct EventLogs {
     /// The width of the details of an event, as the user left it.
     pane_height: SizedPanel,
     /// The width of the list of the logs, as the user left it.
-    tree_width: Entity<ResizableState>,
+    tree_width: SizedPanel,
     tree: Entity<TreeState>,
     filter: Entity<InputState>,
     table: Entity<TableState<EventTable>>,
@@ -368,8 +372,8 @@ impl EventLogs {
 
         Self {
             tree_hidden: false,
-            pane_height: SizedPanel::new(PANE_HEIGHT, cx),
-            tree_width: cx.new(|_| ResizableState::default()),
+            pane_height: SizedPanel::new(Edge::Bottom, PANE_HEIGHT, cx),
+            tree_width: SizedPanel::new(Edge::Left, TREE_WIDTH, cx),
             tree,
             filter,
             table,
@@ -2311,6 +2315,7 @@ impl EventLogs {
                 None => div().flex_1(),
             })
             .children(pause_resume)
+            .children(self.render_refused(cx))
             .children(self.render_refresh(cx))
     }
 
@@ -2430,32 +2435,8 @@ impl EventLogs {
             Place::File(path) => Some(library_words::saved_log_note(path, self.file_computer.as_deref())),
             Place::Log(_) | Place::View(_) => None,
         });
-        let refused = (!self.refused.is_empty()).then(|| {
-            let lines = self.refused.iter().enumerate().map(|(ix, (log, problem))| {
-                let text = format!("{}: {problem}", self.place_name(log));
-                div().debug_selector(move || format!("refused-log-{ix}")).child(
-                    Label::new(text).id(("refused-log", ix)).text_xs().text_color(theme.muted_foreground),
-                )
-            });
-            v_flex()
-                .debug_selector(|| "refused-logs".into())
-                .px_3()
-                .pt_2()
-                .gap_1()
-                .child(look::notice("log-refused", library_words::refused(self.refused.len()), true, cx))
-                .child(
-                    v_flex()
-                        .id("refused-logs-list")
-                        .aria_label(library_words::REFUSED_A11Y)
-                        .max_h(px(72.))
-                        .overflow_y_scroll()
-                        .px_3()
-                        .children(lines),
-                )
-        });
         let has_any = banners.off_with_events.is_some()
             || saved_note.is_some()
-            || refused.is_some()
             || banners.direct_on.is_some()
             || banners.failed_halfway.is_some()
             || limit_bar.is_some()
@@ -2472,7 +2453,6 @@ impl EventLogs {
                     cx,
                 ))
             }))
-            .children(refused)
             .children(
                 banners.off_with_events.map(|message| {
                     div().px_3().pt_2().child(look::notice("log-off-events", message, false, cx))
@@ -2523,13 +2503,21 @@ impl Render for EventLogs {
                     .stripe(true)
                     .accessibility_label(words::EVENTS_TABLE),
             );
-        let pane = self.lead.as_ref().filter(|_| self.pane_open);
-        let pane = pane.map(|line| event::render_pane(self, line, cx));
-        self.pane_height.place(self.pane_open && self.lead.is_some(), window.viewport_size().height, cx);
+        let (is_open, height) = (self.pane_open && self.lead.is_some(), window.viewport_size().height);
+        self.pane_height.place(is_open, self.lead.is_none(), height, window, cx);
+        self.tree_width.place(!self.tree_hidden, false, TREE_ROOM, window, cx);
+        let pane = self.lead.as_ref().filter(|_| self.pane_height.is_seen());
+        let pane = pane.map(|line| event::render_pane(self, line, cx).into_any_element());
+        let tree = self.tree_width.is_seen().then(|| self.render_tree_pane(cx).into_any_element());
+        // One takes the place of the other.
+        let column = Some(self.tree_width.hidden()).filter(|hidden| *hidden > 0.).map(|hidden| {
+            let column = div().h_full().w(COLUMN_WIDTH).child(self.render_tree_column(cx));
+            div().h_full().flex_none().w(COLUMN_WIDTH * hidden).overflow_hidden().child(column)
+        });
         let main = v_resizable("event-logs-split")
             .with_state(self.pane_height.state())
             .child(resizable_panel().child(table))
-            .child(self.pane_height.panel().children(pane));
+            .child(self.pane_height.panel(pane));
         h_flex()
             .size_full()
             .items_stretch()
@@ -2553,20 +2541,13 @@ impl Render for EventLogs {
             .on_action(cx.listener(|this, _: &ToggleGroup, _, cx| this.on_toggle_group(cx)))
             .on_action(cx.listener(|this, _: &ExpandGroup, _, cx| this.on_expand_group(cx)))
             .on_action(cx.listener(|this, _: &CollapseGroup, _, cx| this.on_collapse_group(cx)))
-            .children(self.tree_hidden.then(|| self.render_tree_column(cx)))
+            .children(column)
             .child(
                 div().flex_1().min_w_0().h_full().child(
                     h_resizable("event-logs-columns")
                         // Kept here, so that the width stays while another tab is shown.
-                        .with_state(&self.tree_width)
-                        .child(
-                            resizable_panel()
-                                .size(TREE_WIDTH)
-                                .size_range(TREE_WIDTHS)
-                                .fixed()
-                                .visible(!self.tree_hidden)
-                                .child(self.render_tree_pane(cx)),
-                        )
+                        .with_state(self.tree_width.state())
+                        .child(self.tree_width.panel(tree))
                         .child(resizable_panel().child(
                             v_flex().size_full().min_w_0().children(saving).child(
                                 div().flex_1().min_h_0().w_full().child(if self.is_summary {

@@ -3,7 +3,7 @@
 
 use crate::text;
 use gpui_kit::component::{
-    ActiveTheme as _, IconName, Sizable as _,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     label::Label,
@@ -32,6 +32,7 @@ const SHOW_TIMES: &str = "Show when";
 const HIDE_TIMES: &str = "Hide when";
 const SHOW_LOGS: &str = "Show in Event logs";
 const SHOW_SERVICE_HINT: &str = "every event of the service manager about this service";
+const NO_EVENTS_HINT: &str = "Windows recorded nothing about it";
 const SHOW_TASK_HINT: &str = "the history of this task, every step of every run";
 
 /// The others are only counted.
@@ -72,10 +73,19 @@ pub fn about(snapshot: &Snapshot, entry: &EntryId) -> Option<About> {
     }
 }
 
+/// Whether there is something to show in the event logs. `None`: it is being read.
+pub fn has_events(snapshot: &Snapshot, entry: &EntryId) -> Option<bool> {
+    let recorded = snapshot.recorded.as_ref().filter(|recorded| recorded.entry == *entry)?;
+    match &recorded.records {
+        Loadable::Pending => None,
+        records => Some(records.ready().is_none_or(|records| !records.no_events)),
+    }
+}
+
 /// Everything that is written, before it is drawn.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Section {
-    /// How many problems and since when, or why it is not known.
+    /// How many problems and since when, or why it is not known. Empty while it is being read.
     summary: String,
     problems: Vec<Kind>,
     /// What limits the answer.
@@ -111,7 +121,8 @@ impl Section {
         };
         let last_run = last_run.and_then(|task| task.status.ready()?.last_run);
         Some(match records {
-            Loadable::Pending => Self { summary: text::READING.into(), ..Default::default() },
+            // It takes a moment at each entry: a word that comes and goes would only disturb.
+            Loadable::Pending => Self::default(),
             Loadable::Ready(records) => Self::ready(records, entry, last_run),
             unreadable => {
                 let why = text::loadable(unreadable, |_| String::new());
@@ -224,7 +235,7 @@ pub fn around(fields: Fields, snapshot: &Snapshot, entry: &EntryId) -> (Fields, 
     fields.into_iter().partition(|(name, _)| is_above(name))
 }
 
-/// `toggle` shows or hides the times of a kind of problem; `show_logs` opens the tab with these events. The title and its button
+/// `toggle` shows or hides the times of a kind of problem; `show_logs` opens the tab with these events, if it `has_events`. The title and its button
 /// stay in sight while the rest scrolls.
 pub fn render(
     section: Section,
@@ -232,6 +243,7 @@ pub fn render(
     toggle: impl Fn(Open, &mut Window, &mut App) + Clone + 'static,
     show_logs: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     is_task: bool,
+    has_events: bool,
     cx: &App,
 ) -> AnyElement {
     let muted = cx.theme().muted_foreground;
@@ -267,12 +279,16 @@ pub fn render(
     let notes = section.notes.into_iter().enumerate().map(|(ix, note)| {
         Label::new(note).id(("record-note", ix)).selectable(true).text_xs().text_color(muted)
     });
-    let hint = if is_task { SHOW_TASK_HINT } else { SHOW_SERVICE_HINT };
+    let hint = match (has_events, is_task) {
+        (false, _) => NO_EVENTS_HINT,
+        (true, true) => SHOW_TASK_HINT,
+        (true, false) => SHOW_SERVICE_HINT,
+    };
     let show = Button::new("show-in-event-logs")
         .debug_selector(|| "show-in-event-logs".into())
         .ghost()
-        .small()
-        .icon(IconName::Search)
+        .icon(Icon::new(IconName::Search))
+        .disabled(!has_events)
         .accessibility_label(SHOW_LOGS)
         .tooltip(format!("{SHOW_LOGS}: {hint}"))
         .on_click(show_logs);
@@ -289,7 +305,11 @@ pub fn render(
                 .items_start()
                 .gap_2()
                 .overflow_y_scroll()
-                .child(label("summary", 0, section.summary))
+                .child(match section.summary.is_empty() {
+                    // The place stays.
+                    true => div().text_sm().child("\u{a0}").into_any_element(),
+                    false => label("summary", 0, section.summary).into_any_element(),
+                })
                 .children(problems)
                 .children(notes),
         )
@@ -335,7 +355,7 @@ mod tests {
 
     #[test]
     fn what_is_not_known_is_never_no_problem() {
-        assert_eq!(of(Loadable::Pending), "Reading…");
+        assert_eq!(of(Loadable::Pending), "");
         assert_eq!(of(Loadable::Denied), "Not known: Access denied");
         let broken = Problem { code: 1722, message: "No answer.".into() };
         assert!(of(Loadable::Failed(broken.clone())).starts_with("Not known: "));
@@ -361,7 +381,7 @@ mod tests {
         let other = EntryId::Service(ServiceName("B".into()));
         let records = Loadable::Ready(Arc::new(Records::default()));
         let snapshot = Snapshot { recorded: Some(Recorded { entry: other, records }), ..Default::default() };
-        assert_eq!(Section::new(&snapshot, &entry()).unwrap().summary, "Reading…");
+        assert_eq!(Section::new(&snapshot, &entry()).unwrap().summary, "");
         let startup = EntryId::Startup(StartupId { place: StartupPlace::UserRun, name: "a".into() });
         assert_eq!(Section::new(&snapshot, &startup), None);
     }

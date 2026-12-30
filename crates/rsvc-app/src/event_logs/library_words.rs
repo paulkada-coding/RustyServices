@@ -78,7 +78,6 @@ pub const XML_ONLY_NOTICE: &str = concat!(
     "it can be changed only as XML.",
 );
 pub const WRONG_FILE: &str = "Only .evtx, .evt and .etl files can be opened.";
-pub const REFUSED_A11Y: &str = "Logs of this view that could not be read";
 
 pub const LOGS: &str = "Logs";
 pub const FIND_LOGS: &str = "Find a log to add…";

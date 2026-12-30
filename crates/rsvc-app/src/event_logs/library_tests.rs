@@ -279,7 +279,9 @@ fn the_logs_that_a_view_cannot_read_are_named(cx: &mut TestAppContext) {
     let opened = test.opened_id(cx);
     let problem = Problem { code: 5, message: "Access denied.".into() };
     test.send(LogUpdate::Refused { opened, logs: vec![(log_name("Security"), problem)] }, cx);
-    assert!(cx.debug_bounds("refused-logs").is_some());
+    assert!(cx.debug_bounds("refused-log-0").is_none(), "only in the dialog");
+    click("refused-logs", cx);
+    draw(cx);
     assert!(cx.debug_bounds("refused-log-0").is_some());
     let status = test.logs.read_with(cx, |logs, cx| logs.status(cx));
     assert!(status.contains(&(library_words::refused_short(1), true)), "{status:?}");

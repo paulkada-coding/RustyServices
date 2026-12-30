@@ -222,6 +222,8 @@ pub struct Records {
     pub crashes_unknown: Option<Problem>,
     /// Some events are about the copies of this service for the same or other users, at another sign-in.
     pub other_copies: bool,
+    /// The log was asked, and no event is about this entry, not even one that is not a problem.
+    pub no_events: bool,
 }
 
 impl Records {

@@ -53,6 +53,15 @@ impl About {
         })
     }
 
+    /// The question that finds these events in their log, by itself.
+    pub fn question(&self) -> Result<String, String> {
+        let condition = self.condition()?;
+        Ok(match self.source() {
+            Some(source) => format!("*[System[Provider[@Name='{source}']] and {condition}]"),
+            None => format!("*[{condition}]"),
+        })
+    }
+
     /// "task \Example\Backup".
     pub fn words(&self) -> String {
         match self {

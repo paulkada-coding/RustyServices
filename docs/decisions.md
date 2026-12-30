@@ -213,6 +213,12 @@ says so.
 | 258 | 2026-12-30 | In the details of an event the standard fields (time, level, number, log, computer and the like) are in a column on the right; the message, and what who wrote the event decides, on the left with all the room. A field or a value to a line, never side by side (replaces the fields of 247) | Asked by the user: with many columns long texts went to a new line |
 | 259 | 2026-12-30 | New events turn the refresh button yellow, with their number next to it. The line above the list is no longer there (replaces the line of 145) | Asked by the user |
 | 260 | 2026-12-30 | New view, import view, open log file and new folder are icons, without words | Asked by the user |
+| 261 | 2026-12-30 | While what Windows recorded about an entry is being read nothing is written, and the place stays. The magnifier is as large as the other buttons, and is off when no event at all is about the entry, not only when there is no problem | Asked by the user: "Reading" at each entry flickered. The log is asked once more, 0.1 s, only if there is no problem |
+| 262 | 2026-12-30 | "Show in Registry" is an icon next to the actions. For a startup app it is always there, and off if the app is a file in a folder or belongs to a package. Tasks do not have it | Asked by the user |
+| 263 | 2026-12-30 | The list of the logs and the details slide in and out, in 0.18 s. Not if Windows is asked to show no animations | Asked by the user |
+| 264 | 2026-12-30 | The logs that a view could not read are a yellow button in the bar with their number; which and why are in a dialog | Asked by the user, in place of the lines above the events |
+| 265 | 2026-12-30 | In the registry the commands are in the first line and the address in the second. Favorites, export, print, permissions, new window and Registry Editor are buttons; the menu keeps only going to the other half and the font. The path is not repeated above the values | Asked by the user |
+| 266 | 2026-12-30 | The width of the tree of the registry does not change with the window | A small window changed the width that is remembered |
 
 ## Open questions
 

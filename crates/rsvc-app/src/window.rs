@@ -26,7 +26,7 @@ use crate::{
     properties::{self, Properties},
     records,
     registry::{self, Registry},
-    sized_panel::{SizedPanel, Usual},
+    sized_panel::{Edge, SizedPanel, Usual},
     status_bar,
     table::{self, EntryList},
     text,
@@ -138,6 +138,8 @@ pub struct MainWindow {
     pub(crate) history_filter: history::Filter,
     /// The width of the details, as the user left it.
     details_width: SizedPanel,
+    /// Of the selected entry in the event logs. While it is being read, as for the entry before.
+    has_events: bool,
     table: Entity<TableState<EntryList>>,
     search: Entity<InputState>,
     /// The tab whose hint the search box has.
@@ -327,7 +329,8 @@ impl MainWindow {
             }
         });
         let mut this = Self {
-            details_width: SizedPanel::new(DETAILS_WIDTH, cx),
+            details_width: SizedPanel::new(Edge::Right, DETAILS_WIDTH, cx),
+            has_events: true,
             history_filter: history::Filter::default(),
             table,
             search,
@@ -477,7 +480,9 @@ impl MainWindow {
     }
 
     fn details(&self, cx: &App) -> Option<Details> {
-        let selected = self.selected.as_ref().filter(|_| self.details_open)?;
+        // Also while they close.
+        let selected =
+            self.selected.as_ref().filter(|_| self.details_open || self.details_width.is_seen())?;
         Details::new(&self.snapshot, selected, self.table.read(cx).delegate().find(selected))
     }
 
@@ -925,6 +930,23 @@ impl MainWindow {
             let (label, icon) = (text::OPEN_FOLDER, icons::FOLDER);
             icon_button(label, icon, label.into(), Action::OpenFolder).disabled(!possible)
         });
+        // Windows keeps no task there that can be shown.
+        let in_registry = (entry.kind() != EntryKind::Task).then(|| {
+            let target = rsvc_core::registry::target::of_entry(entry);
+            let name = registry::words::SHOW_IN_REGISTRY;
+            Button::new("show-in-registry")
+                .debug_selector(|| "show-in-registry".into())
+                .ghost()
+                .icon(Icon::new(icons::REGISTRY))
+                .accessibility_label(name)
+                .tooltip(if target.is_some() { name } else { registry::words::NOT_IN_REGISTRY })
+                .disabled(target.is_none())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(target) = target.clone() {
+                        this.show_in_registry(target, window, cx);
+                    }
+                }))
+        });
         let line = || div().w(px(1.)).h_4().mx_1().flex_none().bg(cx.theme().border);
         let reasons = offers.refused.iter().enumerate().map(|(ix, refusal)| {
             Label::new(refusal.to_string())
@@ -932,7 +954,7 @@ impl MainWindow {
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
         });
-        let more = present.is_some() || properties.is_some() || folder.is_some();
+        let more = present.is_some() || properties.is_some() || folder.is_some() || in_registry.is_some();
         v_flex()
             .px_4()
             .pb_3()
@@ -946,7 +968,8 @@ impl MainWindow {
                     .children(more.then(line))
                     .children(present)
                     .children(properties)
-                    .children(folder),
+                    .children(folder)
+                    .children(in_registry),
             )
             .children(reasons)
     }
@@ -1180,18 +1203,6 @@ impl MainWindow {
             Some(entry) => records::around(details.fields, &self.snapshot, entry),
             None => (Vec::new(), details.fields),
         };
-        let show_in_reg =
-            self.selected.as_ref().and_then(rsvc_core::registry::target::of_entry).map(|target| {
-                Button::new("show-in-registry")
-                    .debug_selector(|| "show-in-registry".into())
-                    .ghost()
-                    .small()
-                    .icon(Icon::new(icons::REGISTRY))
-                    .label(registry::words::SHOW_IN_REGISTRY)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.show_in_registry(target.clone(), window, cx);
-                    }))
-            });
         // The description says what it is: before everything else, without a box.
         let (description, below): (Vec<_>, Vec<_>) =
             below.into_iter().partition(|(name, _)| *name == text::FIELD_DESCRIPTION);
@@ -1251,10 +1262,6 @@ impl MainWindow {
                     .children(boxes),
             )
             .children(records)
-            .children(
-                show_in_reg
-                    .map(|button| h_flex().p_2().border_t_1().border_color(cx.theme().border).child(button)),
-            )
     }
 
     fn render_records(&self, section: records::Section, cx: &mut Context<Self>) -> AnyElement {
@@ -1269,7 +1276,7 @@ impl MainWindow {
         let show_logs =
             cx.listener(|this, _: &ClickEvent, window, cx| this.show_events_of_selected(window, cx));
         let is_task = matches!(self.selected, Some(EntryId::Task(_)));
-        records::render(section, self.open_record.as_ref(), toggle, show_logs, is_task, cx)
+        records::render(section, self.open_record.as_ref(), toggle, show_logs, is_task, self.has_events, cx)
     }
 
     /// What the status bar says, and whether it is about something that went wrong.
@@ -1349,7 +1356,10 @@ impl Render for MainWindow {
             .bordered(false)
             .stripe(true)
             .accessibility_label(text::kind(self.kind(cx)));
+        let known = self.selected.as_ref().and_then(|entry| records::has_events(&self.snapshot, entry));
+        self.has_events = known.unwrap_or(self.has_events);
         let several = self.selected_tasks(cx);
+        let are_open = self.details_open || !several.is_empty();
         let details = if several.is_empty() {
             let height = window.viewport_size().height;
             self.details(cx).map(|details| self.render_details(details, height, cx).into_any_element())
@@ -1419,11 +1429,14 @@ impl Render for MainWindow {
                     this.change_list(cx, |list, _| list.set_pointed(*hovered));
                 }))
                 .child(list);
-            self.details_width.place(details.is_some(), window.viewport_size().width, cx);
+            // Without an entry there is nothing to see go.
+            let is_open = are_open && details.is_some();
+            self.details_width.place(is_open, details.is_none(), window.viewport_size().width, window, cx);
+            let details = details.filter(|_| self.details_width.is_seen());
             let split = h_resizable("list-split")
                 .with_state(self.details_width.state())
                 .child(resizable_panel().child(list))
-                .child(self.details_width.panel().children(details));
+                .child(self.details_width.panel(details));
             v_flex()
                 .flex_1()
                 .min_w_0()

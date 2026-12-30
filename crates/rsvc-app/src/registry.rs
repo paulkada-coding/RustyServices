@@ -43,7 +43,7 @@ use crate::{
         tree::{KeyAction, KeyHandler},
         values::{ValueRow, ValueTable},
     },
-    sized_panel::{SizedPanel, Usual},
+    sized_panel::{Edge, SizedPanel, Usual},
 };
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _,
@@ -485,8 +485,8 @@ impl Registry {
             loading_value: None,
             value_error: None,
             pending_copy: None,
-            details_height: SizedPanel::new(DETAILS_HEIGHT, cx),
-            results_height: SizedPanel::new(RESULTS_HEIGHT, cx),
+            details_height: SizedPanel::new(Edge::Bottom, DETAILS_HEIGHT, cx),
+            results_height: SizedPanel::new(Edge::Bottom, RESULTS_HEIGHT, cx),
             binary_width: Width::One,
             binary_scroll: UniformListScrollHandle::new(),
             show_as_bytes: false,
@@ -2315,227 +2315,198 @@ impl Registry {
         self.selected.clone()
     }
 
+    /// Everything that can be done. Where the key is, under it, has a line of its own.
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let view = cx.weak_entity();
-        let selected = self.selected.clone();
         let find_view = cx.weak_entity();
         let on_find: find::FindBarHandler = Rc::new(move |action, window, cx| {
             find_view.update(cx, |this, cx| this.handle_find_bar(action, window, cx)).ok();
         });
+        let button = |id: &'static str, icon: Icon, name: &'static str, hint: &'static str| {
+            Button::new(id)
+                .debug_selector(move || id.into())
+                .ghost()
+                .icon(icon)
+                .tooltip(hint)
+                .accessibility_label(name)
+        };
+        let plain = |id, icon, name| button(id, Icon::new(icon), name, name);
 
         h_flex()
             .flex_wrap()
             .w_full()
             .px_3()
-            .py_2()
+            .py_3()
             .gap_2()
+            .items_center()
+            .bg(theme.title_bar)
+            .child(self.find.render_search(on_find, cx))
+            .child(div().flex_1())
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_1()
+                    .child(plain("reg-copy-key", icons::COPY, words::COPY_KEY_NAME).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(this.selected.text()));
+                        },
+                    )))
+                    .child(
+                        self.with_favorites(plain("reg-favorites", icons::FAVORITES, words::FAVORITES), cx),
+                    )
+                    .child(self.with_export(plain("reg-export", icons::EXPORT, words::EXPORT), cx))
+                    .child(self.with_print(plain("reg-print", icons::PRINT, words::PRINT), cx))
+                    .child(plain("reg-permissions", icons::PERMISSIONS, words::PERMISSIONS).on_click(
+                        cx.listener(|this, _, window, cx| {
+                            this.open_permissions(this.selected.clone(), window, cx);
+                        }),
+                    ))
+                    .child(
+                        plain("reg-new-window", icons::NEW_WINDOW, words::NEW_WINDOW)
+                            .disabled(self.open_new_window.is_none())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if let Some(open) = this.open_new_window.clone() {
+                                    open(this.selected.clone(), this.font.clone(), window, cx);
+                                }
+                            })),
+                    )
+                    .child(self.with_more(plain("reg-more", icons::MORE, words::MORE), cx))
+                    .child(div().w(px(1.)).h_4().mx_1().flex_none().bg(theme.border))
+                    .child(
+                        plain("reg-refresh", gpui_kit::assets::IconName::RefreshCw, words::REFRESH)
+                            .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+                    )
+                    .child(plain("reg-regedit", icons::OPEN_OUTSIDE, words::OPEN_REGEDIT).on_click(
+                        cx.listener(|this, _, window, cx| {
+                            if let Some(open) = this.open_editor.clone() {
+                                open(window, cx);
+                            }
+                        }),
+                    )),
+            )
+    }
+
+    /// Back, forward, and the path of the key in the rest of the line.
+    fn render_address(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let step = |id: &'static str, icon, name: &'static str, hint: &'static str, can: bool| {
+            Button::new(id)
+                .debug_selector(move || id.into())
+                .ghost()
+                .icon(Icon::new(icon))
+                .tooltip(hint)
+                .accessibility_label(name)
+                .disabled(!can)
+        };
+        h_flex()
+            .w_full()
+            .flex_none()
+            .px_3()
+            .pb_2()
+            .gap_1()
             .items_center()
             .bg(theme.title_bar)
             .border_b_1()
             .border_color(theme.title_bar_border)
             .child(
-                Button::new("reg-back")
-                    .debug_selector(|| "reg-back".into())
-                    .ghost()
-                    .icon(Icon::new(icons::BACK))
-                    .tooltip(words::BACK_HINT)
-                    .accessibility_label(words::BACK)
-                    .disabled(!self.can_go_back())
+                step("reg-back", icons::BACK, words::BACK, words::BACK_HINT, self.can_go_back())
                     .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx))),
             )
             .child(
-                Button::new("reg-forward")
-                    .debug_selector(|| "reg-forward".into())
-                    .ghost()
-                    .icon(Icon::new(icons::FORWARD))
-                    .tooltip(words::FORWARD_HINT)
-                    .accessibility_label(words::FORWARD)
-                    .disabled(!self.can_go_forward())
-                    .on_click(cx.listener(|this, _, window, cx| this.go_forward(window, cx))),
+                step(
+                    "reg-forward",
+                    icons::FORWARD,
+                    words::FORWARD,
+                    words::FORWARD_HINT,
+                    self.can_go_forward(),
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.go_forward(window, cx))),
             )
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(220.))
+                    .min_w_0()
                     .key_context(ADDRESS_CONTEXT)
                     .child(Input::new(&self.address).aria_label(words::ADDRESS)),
             )
-            .child(self.find.render_search(on_find, cx))
-            .child(
-                Button::new("reg-copy-key")
-                    .debug_selector(|| "reg-copy-key".into())
-                    .ghost()
-                    .icon(Icon::new(icons::COPY))
-                    .tooltip(words::COPY_KEY_NAME)
-                    .accessibility_label(words::COPY_KEY_NAME)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(this.selected.text()));
-                    })),
-            )
-            .child(
-                Button::new("reg-refresh")
-                    .debug_selector(|| "reg-refresh".into())
-                    .ghost()
-                    .icon(IconName::RefreshCw)
-                    .tooltip(words::REFRESH)
-                    .accessibility_label(words::REFRESH)
-                    .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
-            )
-            .child(
-                Button::new("reg-more")
-                    .debug_selector(|| "reg-more".into())
-                    .ghost()
-                    .icon(IconName::Ellipsis)
-                    .tooltip(words::MORE)
-                    .accessibility_label(words::MORE)
-                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
-                        let counterpart = words::go_to_counterpart(&selected);
-                        let other_view = words::go_to_other_view(&selected);
-                        let menu = match counterpart {
-                            Some((label, target)) => {
-                                let view = view.clone();
-                                menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                                    view.update(cx, |this, cx| {
-                                        this.start_jump(target.clone(), true, window, cx);
-                                    })
-                                    .ok();
-                                }))
-                            }
-                            None => menu.item(PopupMenuItem::new(words::GO_TO_HKLM).disabled(true)),
-                        };
-                        let menu = match other_view {
-                            Some((label, target)) => {
-                                let view = view.clone();
-                                menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                                    view.update(cx, |this, cx| {
-                                        this.start_jump(target.clone(), true, window, cx);
-                                    })
-                                    .ok();
-                                }))
-                            }
-                            None => menu.item(PopupMenuItem::new(words::GO_TO_32).disabled(true)),
-                        };
+    }
 
-                        let fav_view = view.clone();
-                        let menu =
-                            menu.separator().submenu(words::FAVORITES, window, cx, move |sub, _, cx| {
-                                let sub_weak = cx.entity().downgrade();
-                                let state = fav_view
-                                    .update(cx, |this, cx| {
-                                        this.favorites_menu = Some(sub_weak);
-                                        this.ensure_favorites_requested(cx);
-                                        this.favorites.clone()
-                                    })
-                                    .unwrap_or(FavoritesState::Missing);
-                                populate_favorites_menu(sub, &state, fav_view.clone())
-                            });
+    fn with_favorites(&self, button: Button, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.weak_entity();
+        button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+            let this_menu = cx.entity().downgrade();
+            let state = view
+                .update(cx, |this, cx| {
+                    this.favorites_menu = Some(this_menu);
+                    this.ensure_favorites_requested(cx);
+                    this.favorites.clone()
+                })
+                .unwrap_or(FavoritesState::Missing);
+            populate_favorites_menu(menu, &state, view.clone())
+        })
+    }
 
-                        let export_key = selected.clone();
-                        let export_view = view.clone();
-                        let menu = menu.submenu(words::EXPORT, window, cx, move |sub, window, cx| {
-                            let sub = export::FORMATS.into_iter().fold(sub, |sub, format| {
-                                let key = export_key.clone();
-                                let view = export_view.clone();
-                                sub.item(PopupMenuItem::new(words::export_format(format)).on_click(
-                                    move |_, window, cx| {
-                                        view.update(cx, |this, cx| {
-                                            this.begin_export(vec![key.clone()], format, window, cx);
-                                        })
-                                        .ok();
-                                    },
-                                ))
-                            });
-                            let all_view = export_view.clone();
-                            sub.separator().submenu(words::EXPORT_EVERYTHING, window, cx, move |all, _, _| {
-                                export::FORMATS.into_iter().fold(all, |all, format| {
-                                    let view = all_view.clone();
-                                    all.item(PopupMenuItem::new(words::export_format(format)).on_click(
-                                        move |_, window, cx| {
-                                            view.update(cx, |this, cx| {
-                                                this.begin_export_everything(format, window, cx);
-                                            })
-                                            .ok();
-                                        },
-                                    ))
-                                })
-                            })
-                        });
+    fn with_export(&self, button: Button, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let (view, key) = (cx.weak_entity(), self.selected.clone());
+        button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
+            let menu = export::FORMATS.into_iter().fold(menu, |menu, format| {
+                let (view, key) = (view.clone(), key.clone());
+                menu.item(PopupMenuItem::new(words::export_format(format)).on_click(move |_, window, cx| {
+                    view.update(cx, |this, cx| this.begin_export(vec![key.clone()], format, window, cx)).ok();
+                }))
+            });
+            let view = view.clone();
+            menu.separator().submenu(words::EXPORT_EVERYTHING, window, cx, move |all, _, _| {
+                export::FORMATS.into_iter().fold(all, |all, format| {
+                    let view = view.clone();
+                    all.item(PopupMenuItem::new(words::export_format(format)).on_click(
+                        move |_, window, cx| {
+                            view.update(cx, |this, cx| this.begin_export_everything(format, window, cx)).ok();
+                        },
+                    ))
+                })
+            })
+        })
+    }
 
-                        let print_key = selected.clone();
-                        let print_view = view.clone();
-                        let menu = menu.submenu(words::PRINT, window, cx, move |sub, _, _| {
-                            let branch_key = print_key.clone();
-                            let branch_view = print_view.clone();
-                            let all_view = print_view.clone();
-                            sub.item(PopupMenuItem::new(words::PRINT_THIS_BRANCH).on_click(
-                                move |_, window, cx| {
-                                    branch_view
-                                        .update(cx, |this, cx| {
-                                            this.begin_print(vec![branch_key.clone()], window, cx);
-                                        })
-                                        .ok();
-                                },
-                            ))
-                            .separator()
-                            .item(
-                                PopupMenuItem::new(words::PRINT_EVERYTHING).on_click(move |_, window, cx| {
-                                    all_view
-                                        .update(cx, |this, cx| this.begin_print_everything(window, cx))
-                                        .ok();
-                                }),
-                            )
-                        });
+    fn with_print(&self, button: Button, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let (view, key) = (cx.weak_entity(), self.selected.clone());
+        button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            let (branch, all, key) = (view.clone(), view.clone(), key.clone());
+            menu.item(PopupMenuItem::new(words::PRINT_THIS_BRANCH).on_click(move |_, window, cx| {
+                branch.update(cx, |this, cx| this.begin_print(vec![key.clone()], window, cx)).ok();
+            }))
+            .separator()
+            .item(PopupMenuItem::new(words::PRINT_EVERYTHING).on_click(
+                move |_, window, cx| {
+                    all.update(cx, |this, cx| this.begin_print_everything(window, cx)).ok();
+                },
+            ))
+        })
+    }
 
-                        let perm_key = selected.clone();
-                        let perm_view = view.clone();
-                        let menu = menu.item(PopupMenuItem::new(words::PERMISSIONS).on_click(
-                            move |_, window, cx| {
-                                perm_view
-                                    .update(cx, |this, cx| {
-                                        this.open_permissions(perm_key.clone(), window, cx);
-                                    })
-                                    .ok();
-                            },
-                        ));
-
-                        let font_view = view.clone();
-                        let menu = menu.separator().item(PopupMenuItem::new(words::FONT).on_click(
-                            move |_, window, cx| {
-                                font_view.update(cx, |this, cx| this.open_font_dialog(window, cx)).ok();
-                            },
-                        ));
-
-                        let new_win_key = selected.clone();
-                        let new_win_view = view.clone();
-                        let has_new_window =
-                            view.upgrade().is_some_and(|this| this.read(cx).open_new_window.is_some());
-                        let menu = menu.item(
-                            PopupMenuItem::new(words::NEW_WINDOW).disabled(!has_new_window).on_click(
-                                move |_, window, cx| {
-                                    let action = new_win_view.upgrade().and_then(|this| {
-                                        let reg = this.read(cx);
-                                        Some((reg.open_new_window.clone()?, reg.font.clone()))
-                                    });
-                                    if let Some((open, font)) = action {
-                                        open(new_win_key.clone(), font, window, cx);
-                                    }
-                                },
-                            ),
-                        );
-
-                        let open = view.upgrade().and_then(|this| this.read(cx).open_editor.clone());
-                        menu.separator().item(
-                            PopupMenuItem::new(words::OPEN_REGEDIT)
-                                .icon(Icon::new(icons::OPEN_OUTSIDE))
-                                .on_click(move |_, window, cx| {
-                                    if let Some(open) = &open {
-                                        open(window, cx);
-                                    }
-                                }),
-                        )
-                    }),
-            )
+    /// What is seldom needed.
+    fn with_more(&self, button: Button, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let (view, selected) = (cx.weak_entity(), self.selected.clone());
+        button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            let places = [
+                (words::go_to_counterpart(&selected), words::GO_TO_HKLM),
+                (words::go_to_other_view(&selected), words::GO_TO_32),
+            ];
+            let menu = places.into_iter().fold(menu, |menu, (place, otherwise)| match place {
+                Some((label, target)) => {
+                    let view = view.clone();
+                    menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                        view.update(cx, |this, cx| this.start_jump(target.clone(), true, window, cx)).ok();
+                    }))
+                }
+                None => menu.item(PopupMenuItem::new(otherwise).disabled(true)),
+            });
+            let view = view.clone();
+            menu.separator().item(PopupMenuItem::new(words::FONT).on_click(move |_, window, cx| {
+                view.update(cx, |this, cx| this.open_font_dialog(window, cx)).ok();
+            }))
+        })
     }
 
     fn open_font_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2687,16 +2658,10 @@ impl Registry {
     }
 
     fn render_right(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let (title, model, reading_banner) = if self.loading_content {
-            let heading = words::reading_key(&self.loading_target());
-            (heading.clone(), self.last_details.as_deref(), Some(heading))
+        let (model, reading_banner) = if self.loading_content {
+            (self.last_details.as_deref(), Some(words::reading_key(&self.loading_target())))
         } else {
-            (words::visible_path(&self.selected), self.details.as_deref(), None)
-        };
-        let (background, border, title_color) = {
-            let theme = cx.theme();
-            let title_color = if self.loading_content { theme.muted_foreground } else { theme.foreground };
-            (theme.background, theme.border, title_color)
+            (self.details.as_deref(), None)
         };
 
         let table = DataTable::new(&self.values)
@@ -2741,31 +2706,22 @@ impl Registry {
         let values_and_details = v_resizable("registry-v-split")
             .with_state(self.details_height.state())
             .child(resizable_panel().child(table_box))
-            .child(self.details_height.panel().child(details::render(model, reading_banner, bytes_view, cx)));
+            .child(
+                self.details_height
+                    .panel(Some(details::render(model, reading_banner, bytes_view, cx).into_any_element())),
+            );
 
         let body = if self.find.has_results_panel() {
             v_resizable("registry-find-split")
                 .with_state(self.results_height.state())
                 .child(resizable_panel().child(values_and_details))
-                .child(self.results_height.panel().child(self.render_find_results(cx)))
+                .child(self.results_height.panel(Some(self.render_find_results(cx).into_any_element())))
                 .into_any_element()
         } else {
             values_and_details.into_any_element()
         };
 
-        v_flex()
-            .size_full()
-            .bg(background)
-            .child(
-                h_flex().w_full().px_3().py_1p5().border_b_1().border_color(border).child(
-                    Label::new(title)
-                        .id("reg-key-title")
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(title_color),
-                ),
-            )
-            .child(div().flex_1().min_h_0().w_full().child(body))
+        div().size_full().bg(cx.theme().background).child(body)
     }
 }
 
@@ -2838,8 +2794,9 @@ fn build_value_menu(view: WeakEntity<Registry>, row: &ValueRow, menu: PopupMenu)
 impl Render for Registry {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let height = window.viewport_size().height;
-        self.details_height.place(true, height, cx);
-        self.results_height.place(self.find.has_results_panel(), height, cx);
+        self.details_height.place(true, true, height, window, cx);
+        // What was found is not there any more when it closes.
+        self.results_height.place(self.find.has_results_panel(), true, height, window, cx);
         let theme = cx.theme();
         if self.forbidden {
             return v_flex()
@@ -2891,6 +2848,7 @@ impl Render for Registry {
                 cx.listener(|this, _, window, cx| this.go_forward(window, cx)),
             )
             .child(self.render_toolbar(cx))
+            .child(self.render_address(cx))
             .child(div().w_full().flex_1().min_h_0().child({
                 let tree_view = cx.weak_entity();
                 let tree_pane =
@@ -2906,6 +2864,8 @@ impl Render for Registry {
                         resizable_panel()
                             .size(px(self.tree_width))
                             .size_range(px(remembered::MIN_TREE_WIDTH)..px(remembered::MAX_TREE_WIDTH))
+                            // Otherwise a smaller window would change the width that is remembered.
+                            .fixed()
                             .child(tree_pane),
                     )
                     .child(resizable_panel().child(self.render_right(cx)))

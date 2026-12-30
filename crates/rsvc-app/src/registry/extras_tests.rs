@@ -245,7 +245,13 @@ fn remembered_loads_lazily_restores_state_flushes_on_leave_and_warns_once_on_wri
 
     assert_eq!(h.reg.read_with(cx, |r, _| r.selected.clone()), target);
     assert!(!h.reg.read_with(cx, |r, _| r.can_go_back()), "only the last key is restored, not Back history");
-    assert_eq!(h.reg.read_with(cx, |r, _| r.current_tree_width()), 340.0);
+    let before = cx.update(|window, _| window.viewport_size());
+    for width in [px(900.), before.width] {
+        cx.simulate_resize(gpui_kit::size(width, before.height));
+        draw(cx);
+        draw(cx);
+        assert_eq!(h.reg.read_with(cx, |r, _| r.current_tree_width()), 340.0, "in a window of {width:?}");
+    }
     assert_eq!(
         h.reg.read_with(cx, |r, _| r.current_font().clone()),
         FontChoice { family: Some(SharedString::from("Consolas")), size: Some(16) }
@@ -492,13 +498,14 @@ fn show_in_registry_works_for_services_and_registry_startup_but_not_tasks_folder
     h.select_entry(&EntryId::Task(task_path), cx);
     assert!(cx.debug_bounds("show-in-registry").is_none());
 
-    // Startup folder & packaged app -> no button.
+    // Startup folder & packaged app -> the button is there, and does nothing.
     cx.simulate_keystrokes("ctrl-3");
     draw(cx);
-    h.select_entry(&EntryId::Startup(startup_folder.id.clone()), cx);
-    assert!(cx.debug_bounds("show-in-registry").is_none());
-    h.select_entry(&EntryId::Startup(startup_pkg.id.clone()), cx);
-    assert!(cx.debug_bounds("show-in-registry").is_none());
+    for not_there in [&startup_folder, &startup_pkg] {
+        h.select_entry(&EntryId::Startup(not_there.id.clone()), cx);
+        h.click("show-in-registry", cx);
+        assert!(!h.window.read_with(cx, |w, _| w.registry_shown()));
+    }
 
     // 32-bit registry startup app -> button jumps to WOW6432Node\...\Run and selects its value.
     h.select_entry(&EntryId::Startup(startup_reg32.id.clone()), cx);

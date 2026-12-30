@@ -34,6 +34,8 @@ pub const GO_TO_HKCU: &str = "Go to HKEY_CURRENT_USER";
 pub const GO_TO_32: &str = "Go to the 32-bit one";
 pub const GO_TO_64: &str = "Go to the 64-bit one";
 pub const OPEN_REGEDIT: &str = "Open Registry Editor";
+/// In place of "Show in Registry", for a startup app that is a file in a folder or belongs to a package.
+pub const NOT_IN_REGISTRY: &str = "Not in the registry";
 pub const NEW_WINDOW: &str = "New window";
 pub const FONT: &str = "Font";
 pub const SHOW_IN_REGISTRY: &str = "Show in Registry";
