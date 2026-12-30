@@ -174,14 +174,20 @@ mod tests {
         assert_eq!(texts.text("@rsvc-none.dll,-1".into()), InEnglish::Missing);
     }
 
-    /// On a Windows without English there may be none.
+    /// On a Windows without English there may be none, and on some PCs a program has written a text of its own.
     #[test]
     fn the_real_ones() {
         let english = Texts::default().of(&ServiceName("Spooler".into()));
-        assert_ne!(english.name, InEnglish::OnlyOne);
-        if let InEnglish::Found(name) = &english.name {
-            assert_eq!(&**name, "Print Spooler");
-            assert!(matches!(english.description, InEnglish::Found(_)));
+        let key = LOCAL_MACHINE.open(r"SYSTEM\CurrentControlSet\Services\Spooler").unwrap();
+        for (value, text, start) in [
+            ("DisplayName", english.name, "Print Spooler"),
+            ("Description", english.description, "This service spools print jobs"),
+        ] {
+            let has_languages = key.get_string(value).unwrap().starts_with('@');
+            assert_eq!(text != InEnglish::OnlyOne, has_languages, "{value}");
+            if let InEnglish::Found(text) = text {
+                assert!(text.starts_with(start), "{value}: {text}");
+            }
         }
     }
 }
