@@ -676,19 +676,22 @@ function Test-LogsWindow {
     Step 'event logs: a log of 20 MB is read, and the window answers' {
         Add-BigLog
         Open-Tab 'Event logs'
+        # The list of the logs was read when the tab was first opened, before this log was there.
+        Send-Key 0x74 # F5
         Write-In 'Search logs' $script:bigLog
-        $item = Wait-For 'the log is in the tree' { Find-All "^$script:bigLog\b" | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'TreeItem|ListItem' } | Select-Object -First 1 } 60
-        Push-Mouse $item
+        Push-Mouse (Wait-Element "^$script:bigLog(,|$)" 60)
         Test-Answering
-        Wait-For 'its events are listed' { Find-All '^Information\b.*,' | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'DataItem' } | Select-Object -First 1 } 120 | Out-Null
+        # Its own: until it is read there can be those of the log that was open before.
+        Wait-For 'its events are listed' { Find-All '^Information\b.*, rsvc-big-' | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'DataItem' } | Select-Object -First 1 } 120 | Out-Null
         Test-Answering
     }
     Step 'event logs: ordered by number, and the window answers' {
-        Push-Mouse (Wait-For 'the title of the column' { Find-All '^Event ID' | Where-Object { $_.Current.ControlType.ProgrammaticName -notmatch 'DataItem|Edit' } | Select-Object -First 1 })
+        Push-Mouse (Wait-For 'the title of the column' { Find-All '^Event ID$' | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'DataItem' } | Select-Object -First 1 })
         Test-Answering
         Wait-For 'the lowest number is first' {
-            $first = Find-All '^Information\b.*,' | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'DataItem' } | Select-Object -First 1
-            $first -and $first.Current.Name -match '\b1000\b'
+            # Two of them: the newest event also has the lowest number, and is first even before they are ordered.
+            $first = @(Find-All '^Information\b.*, rsvc-big-' | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'DataItem' } | Select-Object -First 2)
+            $first.Count -eq 2 -and -not ($first | Where-Object { $_.Current.Name -notmatch ', 1000,' })
         } 180 | Out-Null
     }
     Step 'event logs: searched, and the window answers' {
