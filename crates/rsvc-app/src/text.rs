@@ -46,8 +46,10 @@ pub const OPEN_TASKS: &str = "Open Windows Task Scheduler";
 pub const OPEN_STARTUP: &str = "Open Startup apps in Windows Settings";
 pub const REPLACE_SERVICES: &str = "Open in place of Windows Services";
 pub const REPLACE_TASKS: &str = "Open in place of Windows Task Scheduler";
+pub const REPLACE_EVENTS: &str = "Open in place of Windows Event Viewer";
 pub const SERVICES_OPENS: &str = "services.msc opens this app";
 pub const TASKS_OPENS: &str = "taskschd.msc opens this app";
+pub const EVENTS_OPENS: &str = "eventvwr.msc opens this app";
 pub const SETTINGS: &str = "Settings";
 pub const WINDOWS_TOOLS: &str = "Windows tools";
 pub const UPDATES: &str = "Updates";
@@ -753,6 +755,7 @@ pub fn replace_console(console: Console, state: Option<Replacement>, can_change:
     let name = match console {
         Console::Services => REPLACE_SERVICES,
         Console::TaskScheduler => REPLACE_TASKS,
+        Console::EventViewer => REPLACE_EVENTS,
     };
     let reason = match state {
         Some(Replacement::On(now)) if now.has(console) => return name.into(),

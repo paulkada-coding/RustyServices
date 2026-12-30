@@ -226,6 +226,8 @@ says so.
 | 271 | 2026-12-30 | While what Windows recorded about an entry is being read, lines that pulse are in its place (replaces 261 for this) | Asked by the user: with an empty place one does not see that something is coming |
 | 272 | 2026-12-30 | A button of the services shows their names and descriptions in English. The search finds both names; it is remembered; nothing changes in Windows | Asked by the user: on a Windows in another language some services are in that language and others in English. Windows keeps the texts of every installed language |
 | 273 | 2026-12-30 | A service with a text for each language but not the English one keeps the one it has, and the status bar says how many they are | A name that is not in English must not seem a mistake |
+| 274 | 2026-12-30 | The app can open in place of the Event Viewer too, with a switch of its own | Asked by the user, for every page that is missing. The startup apps have no console: Windows shows them in Settings and in Task Manager |
+| 275 | 2026-12-30 | The command of Windows for the consoles is recognized with quotes too | On the PC of the user, Windows 11 build 26300, it has them: the switches were off, as if another program had changed it |
 
 ## Open questions
 

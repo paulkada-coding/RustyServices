@@ -21,11 +21,12 @@ impl MainWindow {
     }
 
     fn console_rows(&self, view: &WeakEntity<Self>, cx: &App) -> Vec<Div> {
-        [Console::Services, Console::TaskScheduler]
+        Console::ALL
             .map(|console| {
                 let (id, name, opens) = match console {
                     Console::Services => ("replace-services", text::REPLACE_SERVICES, text::SERVICES_OPENS),
                     Console::TaskScheduler => ("replace-tasks", text::REPLACE_TASKS, text::TASKS_OPENS),
+                    Console::EventViewer => ("replace-events", text::REPLACE_EVENTS, text::EVENTS_OPENS),
                 };
                 let wanted = self.can_replace(console);
                 let is_on = matches!(self.replacement, Some(Replacement::On(now)) if now.has(console));

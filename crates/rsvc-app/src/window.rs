@@ -531,6 +531,7 @@ impl MainWindow {
             Show::Window => {}
             Show::Services => self.open_kind(EntryKind::Service, window, cx),
             Show::Tasks => self.open_kind(EntryKind::Task, window, cx),
+            Show::EventLogs => self.show_event_logs(window, cx),
         }
     }
 
@@ -1072,7 +1073,7 @@ impl MainWindow {
         cx.notify();
     }
 
-    /// What choosing one in the menu asks: the other stays as it is. Turning one off is always possible.
+    /// What choosing one in the menu asks: the others stay as they are. Turning one off is always possible.
     fn can_replace(&self, console: Console) -> Option<Consoles> {
         let now = match self.replacement? {
             Replacement::On(now) => now,
@@ -2029,6 +2030,8 @@ mod tests {
         assert_eq!(kind_after(Show::Tasks), EntryKind::Task);
         assert_eq!(kind_after(Show::Window), EntryKind::Task, "it stays as it was");
         assert_eq!(kind_after(Show::Services), EntryKind::Service);
+        let _ = kind_after(Show::EventLogs);
+        assert!(test.view.read_with(cx, |view, _| view.logs_shown));
     }
 
     #[gpui_kit::test]
@@ -2362,21 +2365,23 @@ mod tests {
         assert!(test.view.read_with(cx, |view, _| view.properties.is_some()));
     }
 
-    const SERVICES_ONLY: Consoles = Consoles { services: true, tasks: false };
-    const TASKS_ONLY: Consoles = Consoles { services: false, tasks: true };
-    const BOTH: Consoles = Consoles { services: true, tasks: true };
+    const SERVICES_ONLY: Consoles = Consoles { services: true, ..Consoles::NONE };
+    const TASKS_ONLY: Consoles = Consoles { tasks: true, ..Consoles::NONE };
+    const EVENTS_ONLY: Consoles = Consoles { events: true, ..Consoles::NONE };
+    const BOTH: Consoles = Consoles { services: true, tasks: true, events: false };
 
     fn asked_to_replace(test: &Test) -> Vec<Consoles> {
         test.replace.lock().unwrap().0.clone()
     }
 
-    /// Only while both switches can be used, and with the settings open.
+    /// Only while every switch can be used, and with the settings open.
     fn choose_replace(test: &Test, console: Console, cx: &mut VisualTestContext) {
         let is_possible = |console| test.view.read_with(cx, |view, _| view.can_replace(console).is_some());
-        assert!(is_possible(Console::Services) && is_possible(Console::TaskScheduler));
+        assert!(Console::ALL.into_iter().all(is_possible));
         let selector = match console {
             Console::Services => "replace-services",
             Console::TaskScheduler => "replace-tasks",
+            Console::EventViewer => "replace-events",
         };
         click(selector.into(), cx);
     }
@@ -2395,13 +2400,15 @@ mod tests {
             (Console::Services, SERVICES_ONLY),
             (Console::TaskScheduler, BOTH),
             (Console::Services, TASKS_ONLY),
-            (Console::TaskScheduler, Consoles::NONE),
+            (Console::EventViewer, TASKS_ONLY.with(Console::EventViewer, true)),
+            (Console::TaskScheduler, EVENTS_ONLY),
+            (Console::EventViewer, Consoles::NONE),
         ];
         for (console, wanted) in steps {
             let after = if wanted == Consoles::NONE { Replacement::Off } else { Replacement::On(wanted) };
             test.replace.lock().unwrap().1 = Ok(after);
             choose_replace(&test, console, cx);
-            assert_eq!(asked_to_replace(&test).last(), Some(&wanted), "the other stays as it was");
+            assert_eq!(asked_to_replace(&test).last(), Some(&wanted), "the others stay as they were");
             assert_eq!(state(cx), Some(after));
         }
         assert_eq!(asked_to_replace(&test).len(), steps.len());
@@ -2419,15 +2426,18 @@ mod tests {
         let mut can_replace = |can_change, state| {
             test.view.update(cx, |view, _| {
                 (view.can_change, view.replacement) = (can_change, state);
-                [Console::Services, Console::TaskScheduler].map(|console| view.can_replace(console))
+                Console::ALL.map(|console| view.can_replace(console))
             })
         };
-        assert_eq!(can_replace(true, Some(Replacement::Off)), [Some(SERVICES_ONLY), Some(TASKS_ONLY)]);
-        assert_eq!(can_replace(false, Some(Replacement::Off)), [None; 2], "it only shows previews");
+        assert_eq!(
+            can_replace(true, Some(Replacement::Off)),
+            [Some(SERVICES_ONLY), Some(TASKS_ONLY), Some(EVENTS_ONLY)]
+        );
+        assert_eq!(can_replace(false, Some(Replacement::Off)), [None; 3], "it only shows previews");
         for state in [Some(Replacement::Other), Some(Replacement::NotInstalled), None] {
-            assert_eq!(can_replace(true, state), [None; 2], "{state:?}");
+            assert_eq!(can_replace(true, state), [None; 3], "{state:?}");
         }
-        let restored = [Some(Consoles::NONE), None];
+        let restored = [Some(Consoles::NONE), None, None];
         assert_eq!(can_replace(false, Some(Replacement::On(SERVICES_ONLY))), restored, "always possible");
     }
 

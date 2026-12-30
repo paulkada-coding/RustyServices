@@ -20,20 +20,23 @@ use windows::{
     core::{HSTRING, PCWSTR, w},
 };
 
-const EVENT_VIEWER: &str = "eventvwr.msc";
 const REGISTRY_EDITOR: &str = "regedit.exe";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Console {
     Services,
     TaskScheduler,
+    EventViewer,
 }
 
 impl Console {
+    pub const ALL: [Self; 3] = [Self::Services, Self::TaskScheduler, Self::EventViewer];
+
     fn file(self) -> &'static str {
         match self {
             Self::Services => "services.msc",
             Self::TaskScheduler => "taskschd.msc",
+            Self::EventViewer => "eventvwr.msc",
         }
     }
 }
@@ -51,9 +54,7 @@ fn replaceable_in(system: &Path, arguments: &[OsString]) -> Option<Console> {
     if options.iter().any(|option| !option.eq_ignore_ascii_case("/s")) {
         return None;
     }
-    [Console::Services, Console::TaskScheduler]
-        .into_iter()
-        .find(|console| file.eq_ignore_ascii_case(system.join(console.file())))
+    Console::ALL.into_iter().find(|console| file.eq_ignore_ascii_case(system.join(console.file())))
 }
 
 /// Windows asks for administrator rights first if the user has them. Refusing is not an error.
@@ -84,12 +85,6 @@ fn after_word(line: &OsStr) -> OsString {
     let rest = &line[end.unwrap_or(line.len())..];
     let start = rest.iter().position(|letter| !is_space(letter)).unwrap_or(rest.len());
     OsString::from_wide(&rest[start..])
-}
-
-/// Opens the Event Viewer. The same as [`open`]: this app never takes its place.
-pub fn open_event_viewer() -> Result<(), Problem> {
-    let file = system_directory()?.join(EVENT_VIEWER);
-    start_mmc(&HSTRING::from(format!("\"{}\"", file.display())))
 }
 
 /// Opens Registry Editor from the Windows folder. As for [`open`], never from the UI thread.
@@ -148,14 +143,14 @@ mod tests {
     #[test]
     fn the_consoles_exist() {
         let system = system_directory().unwrap();
-        for file in ["mmc.exe", Console::Services.file(), Console::TaskScheduler.file(), EVENT_VIEWER] {
+        for file in Console::ALL.map(Console::file).into_iter().chain(["mmc.exe"]) {
             assert!(system.join(file).is_file(), "{file}");
         }
         assert!(windows_directory().unwrap().join(REGISTRY_EDITOR).is_file(), "{REGISTRY_EDITOR}");
     }
 
     #[test]
-    fn only_the_two_consoles_of_this_pc_are_replaced() {
+    fn only_the_consoles_of_this_pc_are_replaced() {
         let console = |arguments: &[&str]| {
             let arguments: Vec<_> = arguments.iter().map(OsString::from).collect();
             replaceable_in(Path::new(r"C:\Windows\system32"), &arguments)
@@ -164,10 +159,13 @@ mod tests {
         assert_eq!(console(&[services]), Some(Console::Services));
         assert_eq!(console(&[tasks]), Some(Console::TaskScheduler));
         assert_eq!(console(&[tasks, "/s"]), Some(Console::TaskScheduler), "as the Start menu does");
+        let events = r"C:\Windows\system32\eventvwr.msc";
+        assert_eq!(console(&[events, "/s"]), Some(Console::EventViewer));
         for other in [
             &[][..],
             &["services.msc"],
-            &[r"C:\Windows\system32\eventvwr.msc", "/s"],
+            &[r"C:\Windows\system32\compmgmt.msc", "/s"],
+            &[events, "/c:System"],
             &[r"C:\Users\Ann\services.msc"],
             &[r"C:\Windows\SysWOW64\services.msc"],
             &[services, "/computer=SERVER"],

@@ -144,7 +144,7 @@ Check "  the other $($others.Count) consoles open as before" (-not $missing -and
 Get-Process 'mmc' -ErrorAction SilentlyContinue | Stop-Process -Force
 
 # One without the other.
-foreach ($only in @{ Choice = 'services'; File = 'services.msc'; Other = 'taskschd.msc' }, @{ Choice = 'tasks'; File = 'taskschd.msc'; Other = 'services.msc' }) {
+foreach ($only in @{ Choice = 'services'; File = 'services.msc'; Other = 'taskschd.msc' }, @{ Choice = 'tasks'; File = 'taskschd.msc'; Other = 'services.msc' }, @{ Choice = 'events'; File = 'eventvwr.msc'; Other = 'services.msc' }) {
     $code = Invoke-Helper "--consoles=$($only.Choice)"
     $opened = Get-Opened "$system\$($only.File)"
     $other = Get-Opened "$system\$($only.Other)"

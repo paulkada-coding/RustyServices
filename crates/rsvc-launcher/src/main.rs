@@ -1,5 +1,5 @@
-//! What Windows starts to open any `.msc` file while the app replaces a console. It opens the app for the services and the
-//! scheduled tasks, if the user chose so; everything else goes to `mmc.exe`, and so does everything if something here does not work.
+//! What Windows starts to open any `.msc` file while the app replaces a console. It opens the app for those
+//! that the user chose; everything else goes to `mmc.exe`, and so does everything if something here does not work.
 
 #![windows_subsystem = "windows"]
 
@@ -42,6 +42,7 @@ fn open_app(console: Console) -> io::Result<bool> {
     let show = match console {
         Console::Services => Show::Services,
         Console::TaskScheduler => Show::Tasks,
+        Console::EventViewer => Show::EventLogs,
     };
     command.args(show.argument());
     let_others_come_forward();

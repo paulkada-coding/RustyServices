@@ -31,10 +31,11 @@ pub enum Show {
     Window,
     Services,
     Tasks,
+    EventLogs,
 }
 
 impl Show {
-    const ALL: [Self; 3] = [Self::Window, Self::Services, Self::Tasks];
+    const ALL: [Self; 4] = [Self::Window, Self::Services, Self::Tasks, Self::EventLogs];
 
     /// `None`: nothing to add.
     pub fn argument(self) -> Option<&'static str> {
@@ -42,6 +43,7 @@ impl Show {
             Self::Window => None,
             Self::Services => Some("--services"),
             Self::Tasks => Some("--tasks"),
+            Self::EventLogs => Some("--event-logs"),
         }
     }
 
@@ -56,7 +58,7 @@ pub struct Instance(Arc<Events>);
 
 struct Events {
     /// In the order of `Show::ALL`.
-    requests: [OwnedHandle; 3],
+    requests: [OwnedHandle; 4],
     shown: OwnedHandle,
 }
 
@@ -75,7 +77,8 @@ fn name_of(program: &Path) -> String {
 
 fn start_as(name: &str, show: Show, patience: Duration) -> io::Result<Option<Instance>> {
     let (window, is_first) = event(name, "window")?;
-    let requests = [window, event(name, "services")?.0, event(name, "tasks")?.0];
+    let requests =
+        [window, event(name, "services")?.0, event(name, "tasks")?.0, event(name, "event-logs")?.0];
     let events = Events { requests, shown: event(name, "shown")?.0 };
     if !is_first {
         let_others_come_forward();
@@ -163,7 +166,7 @@ mod tests {
             sender.send(show).unwrap();
             answering.shown();
         });
-        for show in [Show::Tasks, Show::Window, Show::Services, Show::Services] {
+        for show in [Show::Tasks, Show::Window, Show::EventLogs, Show::Services, Show::Services] {
             assert!(start_as(&name, show, PATIENCE).unwrap().is_none());
             assert_eq!(received.recv_timeout(PATIENCE).unwrap(), show);
         }

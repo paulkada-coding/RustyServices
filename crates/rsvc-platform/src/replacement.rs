@@ -1,7 +1,7 @@
 //! Opening this app where Windows would open its consoles.
 //!
 //! Windows opens every `.msc` file with the command of one registry key. While the replacement is on, that command is
-//! `rsvc-launcher`, which opens the app for the services and the scheduled tasks and gives everything else to `mmc.exe`.
+//! `rsvc-launcher`, which opens the app for the consoles that the user chose and gives everything else to `mmc.exe`.
 //! See `docs/security.md`.
 
 use crate::{
@@ -35,30 +35,42 @@ pub const LAUNCHER_FILE: &str = "rsvc-launcher.exe";
 pub struct Consoles {
     pub services: bool,
     pub tasks: bool,
+    pub events: bool,
 }
 
 impl Consoles {
-    pub const NONE: Self = Self { services: false, tasks: false };
-    const ALL: [(Self, &str); 4] = [
-        (Self::NONE, "--consoles=none"),
-        (Self { services: true, tasks: false }, "--consoles=services"),
-        (Self { services: false, tasks: true }, "--consoles=tasks"),
-        (Self { services: true, tasks: true }, "--consoles=both"),
+    pub const NONE: Self = Self { services: false, tasks: false, events: false };
+    /// The first four are those of the versions that had only two consoles: Windows may still have them.
+    const ALL: [&str; 8] = [
+        "--consoles=none",
+        "--consoles=services",
+        "--consoles=tasks",
+        "--consoles=both",
+        "--consoles=events",
+        "--consoles=services,events",
+        "--consoles=tasks,events",
+        "--consoles=all",
     ];
 
     /// What the helper is started with, instead of the name of a pipe, and the launcher before the file to open.
     pub fn argument(self) -> &'static str {
-        Self::ALL[usize::from(self.services) + 2 * usize::from(self.tasks)].1
+        Self::ALL
+            [Console::ALL.iter().enumerate().map(|(ix, it)| usize::from(self.has(*it)) << ix).sum::<usize>()]
     }
 
     pub fn from_argument(argument: &OsStr) -> Option<Self> {
-        Self::ALL.into_iter().find(|(_, text)| argument == *text).map(|(consoles, _)| consoles)
+        let number = Self::ALL.iter().position(|text| argument == *text)?;
+        let add = |consoles: Self, (ix, console): (usize, &Console)| {
+            consoles.with(*console, number & (1 << ix) != 0)
+        };
+        Some(Console::ALL.iter().enumerate().fold(Self::NONE, add))
     }
 
     pub fn has(self, console: Console) -> bool {
         match console {
             Console::Services => self.services,
             Console::TaskScheduler => self.tasks,
+            Console::EventViewer => self.events,
         }
     }
 
@@ -67,20 +79,23 @@ impl Consoles {
         match console {
             Console::Services => self.services = replaced,
             Console::TaskScheduler => self.tasks = replaced,
+            Console::EventViewer => self.events = replaced,
         }
         self
     }
 
     fn is_within(self, other: Self) -> bool {
-        self.services <= other.services && self.tasks <= other.tasks
+        Console::ALL.into_iter().all(|console| self.has(console) <= other.has(console))
     }
 }
 
 /// For the whole PC. Never the one of the user: any program can write there, and malware has used it to get
 /// administrator rights.
 const KEY: &str = r"SOFTWARE\Classes\MSCFile\shell\open\command";
-/// The same in every Windows. The replacement starts only from this, so going back needs nothing to be remembered.
+/// The replacement starts only from this, so going back needs nothing to be remembered.
 const WINDOWS_COMMAND: &str = r#"%SystemRoot%\system32\mmc.exe "%1" %*"#;
+/// Some versions of Windows 11 write it so. It is the same command.
+const WINDOWS_COMMAND_QUOTED: &str = r#""%SystemRoot%\system32\mmc.exe" "%1" %*"#;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Replacement {
@@ -159,7 +174,8 @@ fn open(write: bool) -> Result<Key, Error> {
 
 fn read_from(key: &Key) -> Result<Replacement, Error> {
     let command = key.get_string("")?;
-    Ok(if command.eq_ignore_ascii_case(WINDOWS_COMMAND) {
+    let is_windows = |theirs: &str| command.eq_ignore_ascii_case(theirs);
+    Ok(if [WINDOWS_COMMAND, WINDOWS_COMMAND_QUOTED].into_iter().any(is_windows) {
         Replacement::Off
     } else if let Some(at) = command.to_ascii_lowercase().find(LAUNCHER_FILE) {
         // Wherever it is: it must always be possible to turn it off. The same if somebody has changed what follows.
@@ -238,9 +254,11 @@ mod tests {
         }
     }
 
-    const SERVICES: Consoles = Consoles { services: true, tasks: false };
-    const TASKS: Consoles = Consoles { services: false, tasks: true };
-    const BOTH: Consoles = Consoles { services: true, tasks: true };
+    const SERVICES: Consoles = Consoles { services: true, ..Consoles::NONE };
+    const TASKS: Consoles = Consoles { tasks: true, ..Consoles::NONE };
+    const EVENTS: Consoles = Consoles { events: true, ..Consoles::NONE };
+    const BOTH: Consoles = Consoles { events: false, ..EVERY };
+    const EVERY: Consoles = Consoles { services: true, tasks: true, events: true };
 
     fn ours(consoles: Consoles) -> String {
         command(Path::new(r"C:\Program Files\RustyWinAdmin\rsvc-launcher.exe"), consoles)
@@ -254,16 +272,22 @@ mod tests {
     fn the_command_says_which_consoles_and_keeps_what_follows() {
         let expected = r#""C:\Program Files\RustyWinAdmin\rsvc-launcher.exe" --consoles=services "%1" %*"#;
         assert_eq!(ours(SERVICES), expected);
-        for consoles in [Consoles::NONE, SERVICES, TASKS, BOTH] {
+        let two = [SERVICES, TASKS].map(|one| one.with(Console::EventViewer, true));
+        for consoles in [Consoles::NONE, SERVICES, TASKS, BOTH, EVENTS, two[0], two[1], EVERY] {
             assert_eq!(Consoles::from_argument(consoles.argument().as_ref()), Some(consoles));
-            for console in [Console::Services, Console::TaskScheduler] {
+            for console in Console::ALL {
                 assert!(consoles.with(console, true).has(console));
                 assert!(!consoles.with(console, false).has(console));
             }
         }
         assert_eq!(SERVICES.with(Console::TaskScheduler, true), BOTH);
         assert_eq!(BOTH.with(Console::Services, false), TASKS);
-        assert_eq!(Consoles::from_argument("--consoles=all".as_ref()), None);
+        // Written by the versions before the Event Viewer.
+        let old = [("services", SERVICES), ("tasks", TASKS), ("both", BOTH), ("all", EVERY)];
+        for (name, consoles) in old {
+            assert_eq!(consoles.argument(), format!("--consoles={name}"));
+        }
+        assert_eq!(Consoles::from_argument("--consoles=some".as_ref()), None);
     }
 
     #[test]
@@ -274,7 +298,7 @@ mod tests {
         key.set_expand_string("", WINDOWS_COMMAND).unwrap();
         let before = key.get_value("").unwrap();
         assert_eq!(read_from(key).unwrap(), Replacement::Off);
-        for wanted in [SERVICES, SERVICES, BOTH, TASKS] {
+        for wanted in [SERVICES, SERVICES, BOTH, TASKS, EVERY] {
             assert!(write(key, wanted, true));
             assert_eq!(read_from(key).unwrap(), Replacement::On(wanted));
             assert_eq!(key.get_string("").unwrap(), ours(wanted));
@@ -284,6 +308,17 @@ mod tests {
             assert!(write(key, Consoles::NONE, true));
             assert_eq!(key.get_value("").unwrap(), before);
         }
+    }
+
+    #[test]
+    #[cfg_attr(not(on_github), ignore = "it writes in the registry")]
+    fn the_command_of_windows_can_have_quotes() {
+        let scratch = Scratch::new("quotes");
+        let key = &scratch.1;
+        key.set_expand_string("", WINDOWS_COMMAND_QUOTED).unwrap();
+        assert_eq!(read_from(key).unwrap(), Replacement::Off);
+        assert!(write(key, SERVICES, true) && write(key, Consoles::NONE, true));
+        assert_eq!(key.get_string("").unwrap(), WINDOWS_COMMAND);
     }
 
     #[test]

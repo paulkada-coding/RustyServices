@@ -68,8 +68,8 @@ This is the complete design.
 - **The Windows tool** of the open tab is opened by the last icon of the toolbar, after "Refresh": Services, Task Scheduler or Startup apps
   in Settings.
 - **"Settings"** opens a dialog with one box for each subject, so that later ones have their place. "Windows tools" has the switches "Open in
-  place of Windows Services" and "Open in place of Windows Task Scheduler": they show how things are, ask for permission, and when one cannot
-  be used it says why under its name. While they are on, `services.msc` opens the app on the services and `taskschd.msc` on the tasks; the
+  place of" Windows Services, Windows Task Scheduler and Windows Event Viewer: they show how things are, ask for permission, and when one cannot
+  be used it says why under its name. While they are on, `services.msc` opens the app on the services, `taskschd.msc` on the tasks and `eventvwr.msc` on the logs; the
   icon of the toolbar still opens those of Windows. "Updates" has "Check for updates automatically", the version of the app and "Check for
   updates now", with the answer under the version.
 - **There is one window.** Opening the app again brings it to the front, on the tab that was asked for. If it does not answer within 5

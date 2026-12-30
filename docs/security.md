@@ -245,14 +245,14 @@ to `rsvc-launcher`, which opens the app or passes the request on. It passes its
 
 - Opt-in, for the whole PC (`HKLM`). **Never through `HKCU`**: a normal program can write there,
   and malware has used exactly that association to gain administrator rights.
-- `rsvc-helper` does it, started through the permission prompt with `--consoles=services`, `tasks`, `both` or
+- `rsvc-helper` does it, started through the permission prompt with `--consoles=` and the names of the chosen ones, or
   `none`, and nothing else. Any
   program could ask for the same, but it could only get this choice, after a yes of the user.
 - Only the installed copy, in `Program Files`, can turn it on. Windows starts the launcher also for programs with full rights: it
   must not be a file that a normal program can replace.
-- It starts only from the command that every Windows has, and going back writes that one. If there is another command, somebody chose
+- It starts only from the command of Windows, with or without quotes around `mmc.exe` (some versions of Windows 11 have them), and going back writes the one without. If there is another command, somebody chose
   it: it is left alone. So there is no saved value that could be lost or changed.
-- The two consoles are chosen separately. The choice is in the command itself, before the file, so only an administrator can change it.
+- Services, Task Scheduler and Event Viewer are chosen separately. The choice is in the command itself, before the file, so only an administrator can change it.
 - The launcher reacts only to the full path in `System32` of a chosen one, alone or with `/s`. Everything else,
   such as the services of another computer, goes to the real `mmc.exe`, by full path, with the arguments unchanged.
 - Who already has administrator rights given by the prompt gets the Windows console: the app never runs elevated.
@@ -264,5 +264,5 @@ to `rsvc-launcher`, which opens the app or passes the request on. It passes its
 - No system file is modified, and `mmc.exe` is not redirected with "Image File Execution Options", as HyperTask does with
   `taskmgr.exe`: that program is only the Task Manager, while `mmc.exe` opens every console.
 
-Not covered: programs that start `mmc.exe services.msc` directly, "Run as administrator" on the file, and Services inside Computer
+Not covered: `eventvwr.exe`, which `Win+R` prefers when one types only `eventvwr`, and which for an administrator starts with full rights; programs that start `mmc.exe services.msc` directly, "Run as administrator" on the file, and Services inside Computer
 Management.

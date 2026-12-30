@@ -36,7 +36,7 @@ impl EventLogs {
         let (sender, result) = async_channel::bounded(1);
         // It can wait for the user to answer the permission prompt, so it gets a thread of its own.
         std::thread::spawn(move || {
-            let _ = sender.send_blocking(console::open_event_viewer());
+            let _ = sender.send_blocking(console::open(console::Console::EventViewer));
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Err(problem)) = result.recv().await {
