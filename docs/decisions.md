@@ -219,6 +219,10 @@ says so.
 | 264 | 2026-12-30 | The logs that a view could not read are a yellow button in the bar with their number; which and why are in a dialog | Asked by the user, in place of the lines above the events |
 | 265 | 2026-12-30 | In the registry the commands are in the first line and the address in the second. Favorites, export, print, permissions, new window and Registry Editor are buttons; the menu keeps only going to the other half and the font. The path is not repeated above the values | Asked by the user |
 | 266 | 2026-12-30 | The width of the tree of the registry does not change with the window | A small window changed the width that is remembered |
+| 267 | 2026-12-30 | Every action on the views and the saved logs is a button above their list, like those of the bar; the menu with three dots is gone. Those about the chosen item are always there, off when it cannot do them (replaces 260) | Asked by the user |
+| 268 | 2026-12-30 | "Recorded by Windows" is as high for every entry: the summary in one line, and a button that opens all the rest in a third of the window, for every entry until it is closed (completes 255) | Asked by the user: it changed height at each entry |
+| 269 | 2026-12-30 | The details of an entry open from 400 px, not 380 (257) | With "Show in Registry" the longest line of buttons did not fit |
+| 270 | 2026-12-30 | In the bar of the registry only copy, export, permissions, refresh and Registry Editor are buttons. Favorites, new window, print and font go back in the menu with three dots (changes 265) | Confirmed by the user: they are seldom needed, and not clear as icons. They stay because `regedit` has them (92) |
 
 ## Open questions
 

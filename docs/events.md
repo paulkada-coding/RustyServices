@@ -110,8 +110,8 @@ error, a run over its limit, a second start and a stop asked by the user; the ot
 │ 2 times, the last 2026-12-22 23:02     │
 ```
 
-- It is always in sight at the bottom of the details of services and tasks, while the rest scrolls; when it is long it scrolls too, and takes at most about a
-  third of the window. Startup apps do not have it: Windows does not record them.
+- It is always in sight at the bottom of the details of services and tasks, while the rest scrolls. It shows the summary, in one line; a button opens all the rest, in a third
+  of the window, where it scrolls. It is as high for every entry, so nothing moves from one to the other. Startup apps do not have it: Windows does not record them.
 - Only for a task that failed while the history is off, "Last result" goes above it, because it is all that is known about why.
 - At most five kinds, the most recent first, then "And 3 other kinds of problem". "Show when" lists the last 20 times.
 - The code of a task that failed is explained by the same rules as its last result: a small number was chosen by the program.

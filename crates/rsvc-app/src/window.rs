@@ -98,10 +98,10 @@ actions!(
 );
 
 /// To be called after `gpui_kit::init`: the last binding wins, and some keys already mean something to the widgets.
-/// As wide as the window allows: 380 px in one of usual size.
-const DETAILS_WIDTH: Usual = Usual { share: 0.25, opens_from: px(380.), least: px(300.), most: 0.5 };
-/// Of the height of the window, for what Windows recorded.
-const RECORDS_MOST: f32 = 0.35;
+/// As wide as the window allows: in one of usual size, what the longest line of buttons needs.
+const DETAILS_WIDTH: Usual = Usual { share: 0.25, opens_from: px(400.), least: px(300.), most: 0.5 };
+/// Of the height of the window, for all that Windows recorded.
+const RECORDS_OPEN: f32 = 0.35;
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -140,6 +140,10 @@ pub struct MainWindow {
     details_width: SizedPanel,
     /// Of the selected entry in the event logs. While it is being read, as for the entry before.
     has_events: bool,
+    /// As above: whether something was recorded besides the summary.
+    has_more: bool,
+    /// Whether all that was recorded is shown, for every entry, or only the summary.
+    records_open: bool,
     table: Entity<TableState<EntryList>>,
     search: Entity<InputState>,
     /// The tab whose hint the search box has.
@@ -331,6 +335,8 @@ impl MainWindow {
         let mut this = Self {
             details_width: SizedPanel::new(Edge::Right, DETAILS_WIDTH, cx),
             has_events: true,
+            has_more: false,
+            records_open: false,
             history_filter: history::Filter::default(),
             table,
             search,
@@ -963,6 +969,7 @@ impl MainWindow {
                 h_flex()
                     // The icons, and not their invisible edges, are in line with the texts.
                     .ml(px(-8.))
+                    .flex_wrap()
                     .gap_0p5()
                     .children(main)
                     .children(more.then(line))
@@ -1214,11 +1221,12 @@ impl MainWindow {
         let boxes =
             panel::boxes(kind, below).into_iter().map(|(title, fields)| panel::titled(title, fields, cx));
         let boxes = above.into_iter().chain(boxes);
-        // Always in sight under the rest, which scrolls. It scrolls too when it is long.
+        // Always in sight under the rest, which scrolls, and as high for every entry.
         let records = records.map(|records| {
             let (line, ground) = (cx.theme().border, cx.theme().title_bar);
             let place = v_flex().debug_selector(|| "records".into()).flex_none().w_full().px_4().py_3();
-            place.max_h(height * RECORDS_MOST).border_t_1().border_color(line).bg(ground).child(records)
+            let place = place.when(self.records_open, |place| place.h(height * RECORDS_OPEN));
+            place.border_t_1().border_color(line).bg(ground).child(records)
         });
         v_flex()
             .size_full()
@@ -1276,7 +1284,17 @@ impl MainWindow {
         let show_logs =
             cx.listener(|this, _: &ClickEvent, window, cx| this.show_events_of_selected(window, cx));
         let is_task = matches!(self.selected, Some(EntryId::Task(_)));
-        records::render(section, self.open_record.as_ref(), toggle, show_logs, is_task, self.has_events, cx)
+        let turn = cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.records_open = !this.records_open;
+            cx.notify();
+        });
+        let shown = records::Shown {
+            is_task,
+            has_events: self.has_events,
+            has_more: self.has_more,
+            is_open: self.records_open,
+        };
+        records::render(section, self.open_record.as_ref(), toggle, show_logs, turn, shown, cx)
     }
 
     /// What the status bar says, and whether it is about something that went wrong.
@@ -1358,6 +1376,8 @@ impl Render for MainWindow {
             .accessibility_label(text::kind(self.kind(cx)));
         let known = self.selected.as_ref().and_then(|entry| records::has_events(&self.snapshot, entry));
         self.has_events = known.unwrap_or(self.has_events);
+        let more = self.selected.as_ref().and_then(|entry| records::has_more(&self.snapshot, entry));
+        self.has_more = more.unwrap_or(self.has_more);
         let several = self.selected_tasks(cx);
         let are_open = self.details_open || !several.is_empty();
         let details = if several.is_empty() {
@@ -3077,6 +3097,12 @@ mod tests {
             Some(Recorded { entry: entry.clone(), records: Loadable::Ready(Arc::new(records)) });
         test.snapshots.try_send(snapshot).unwrap();
         draw(cx);
+        assert!(cx.debug_bounds("record-times-0").is_none(), "only the summary");
+        let height = |cx: &mut VisualTestContext| cx.debug_bounds("records").unwrap().size.height;
+        let closed = height(cx);
+        click("records-turn".into(), cx);
+        let all = height(cx);
+        assert!(all > closed);
         assert!(cx.debug_bounds("record-times-1").is_none(), "of what happened once there is no list");
         let is_open =
             |cx: &mut VisualTestContext| test.view.read_with(cx, |view, _| view.open_record.is_some());
@@ -3088,6 +3114,11 @@ mod tests {
         let other = EntryId::Service(test.demo.snapshot().services[1].status.name.clone());
         test.select(&other, cx);
         assert!(cx.debug_bounds("record-times-0").is_none());
+        assert_eq!(height(cx), all, "nothing moves from one entry to the other");
+        click("records-turn".into(), cx);
+        assert_eq!(height(cx), closed);
+        test.select(&entry, cx);
+        assert_eq!(height(cx), closed);
     }
 
     #[gpui_kit::test]

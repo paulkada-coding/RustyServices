@@ -358,6 +358,7 @@ try {
         Confirm-Preview '^Start .*fails to start.*\?$' 'Start'
         [void](Wait-Element '^Recorded by Windows$')
         [void](Wait-Element '^1 problem since ')
+        Push-Button '^Show all that was recorded$'
         [void](Wait-Element '^(Did not start|Stopped with an error)')
     }
     # What comes first in the details: the last result, or what was recorded.
@@ -382,7 +383,11 @@ try {
             # In the first box, above what was recorded: with the history off it is all that is known.
             $first = Get-FirstWhy
             if ($first -ne 'Last result') { throw "first there is '$first'" }
-            if ($isOn) { [void](Wait-Element '^Ended with an error') }
+            if ($isOn) {
+                # It stays open from one entry to the other, if the step before got that far.
+                if (-not (Find-All '^Show only the summary$')) { Push-Button '^Show all that was recorded$' }
+                [void](Wait-Element '^Ended with an error')
+            }
         }
     }
     Step 'open the Event Viewer from the event logs' {

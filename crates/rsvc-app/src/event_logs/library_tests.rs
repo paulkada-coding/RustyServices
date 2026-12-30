@@ -332,3 +332,28 @@ fn a_view_is_exported_to_the_chosen_file(cx: &mut TestAppContext) {
     let status = test.logs.read_with(cx, |logs, cx| logs.status(cx));
     assert!(status.contains(&(library_words::exported("disk.xml"), false)), "{status:?}");
 }
+
+#[gpui_kit::test]
+fn every_action_of_the_chosen_item_is_a_button(cx: &mut TestAppContext) {
+    let (test, cx) = shown(cx);
+    choose(&test, view_row("disk"), cx);
+    let every = [
+        "library-new-view",
+        "library-import-view",
+        "library-new-folder",
+        "library-open-log",
+        "library-new-log-folder",
+        "library-edit",
+        "library-copy",
+        "library-export",
+        "library-remove",
+    ];
+    for id in every {
+        assert!(cx.debug_bounds(id).is_some(), "{id}");
+    }
+    click("library-remove", cx);
+    draw(cx);
+    click("library-confirm", cx);
+    let (_, what) = file_changes(&test).pop().unwrap();
+    assert_eq!(what, LibraryChange::Remove(ItemId("disk".into())));
+}

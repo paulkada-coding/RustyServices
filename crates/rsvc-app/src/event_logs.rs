@@ -1986,78 +1986,102 @@ impl EventLogs {
     /// Under the search: the buttons of the views and of the saved logs, which the menu of the rows repeats.
     fn render_library_actions(&self, cx: &Context<Self>) -> Div {
         use library::Action;
-        let view = cx.weak_entity();
-        let chosen = self.chosen_item(cx);
-        let (mut lines, note) = match &chosen {
-            Some(item) => self.menu_lines(item),
-            None => (Vec::new(), None),
+        let (lines, note) = self.chosen_item(cx).map_or_else(Default::default, |item| self.menu_lines(&item));
+        // What the menu of the chosen item offers. `None`: nothing of this kind.
+        let offered = |is_it: fn(&Action) -> bool| {
+            let mut lines = lines.iter().filter_map(|line| Some((line.label, line.action.clone()?)));
+            lines.find(|(_, action)| is_it(action))
         };
-        let general = [
-            (library_words::NEW_VIEW, Action::NewView(Folder::default())),
-            (library_words::IMPORT_VIEW, Action::ImportView),
-            (library_words::OPEN_LOG_FILE, Action::OpenFile(Folder::default())),
-            (library_words::NEW_VIEW_FOLDER, Action::NewFolder(Shelf::Views, Folder::default())),
-            (library_words::NEW_SAVED_FOLDER, Action::NewFolder(Shelf::SavedLogs, Folder::default())),
-        ];
-        for (label, action) in general {
-            if !lines.iter().any(|line| line.action.as_ref() == Some(&action)) {
-                lines.push(library::MenuLine { label, action: Some(action) });
-            }
-        }
-        let more = Button::new("library-more")
-            .debug_selector(|| "library-more".into())
-            .ghost()
-            .small()
-            .icon(icons::MORE)
-            .accessibility_label(library_words::MORE)
-            .tooltip(library_words::MORE)
-            .dropdown_menu(move |menu, _, _| Self::fill_library_menu(menu, lines.clone(), note, &view));
-        // Only icons: the name is in the hint, and in the menu.
-        let buttons = [
-            (
+        let button = |id: &'static str, icon, name: &'static str, action: Option<Action>| {
+            let hint = match note.filter(|_| action.is_none()) {
+                Some(note) => format!("{name}. {note}"),
+                None => name.to_owned(),
+            };
+            Button::new(id)
+                .debug_selector(move || id.into())
+                .icon(Icon::new(icon))
+                .accessibility_label(name)
+                .tooltip(hint)
+                .disabled(action.is_none())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(action) = action.clone() {
+                        this.run(action, window, cx);
+                    }
+                }))
+        };
+        // In the chosen folder, if one is and can be changed.
+        let new = |id, icon, name, is_it: fn(&Action) -> bool, otherwise: Action| {
+            let action = offered(is_it).map_or(otherwise, |(_, action)| action);
+            button(id, icon, name, Some(action))
+        };
+        // Always there, so that nothing moves: off when the chosen item cannot do it.
+        let change = |id, icon, name, is_it: fn(&Action) -> bool| match offered(is_it) {
+            Some((label, action)) => button(id, icon, label, Some(action)),
+            None => button(id, icon, name, None),
+        };
+        let add = ButtonGroup::new("library-add")
+            .flex_none()
+            .outline()
+            .child(new(
                 "library-new-view",
                 icons::NEW_VIEW,
                 library_words::NEW_VIEW,
+                |action| matches!(action, Action::NewView(_)),
                 Action::NewView(Folder::default()),
-            ),
-            ("library-import-view", icons::IMPORT_VIEW, library_words::IMPORT_VIEW, Action::ImportView),
-            (
-                "library-open-log",
-                icons::OPEN_LOG_FILE,
-                library_words::OPEN_LOG_FILE,
-                Action::OpenFile(Folder::default()),
-            ),
-            (
+            ))
+            .child(button(
+                "library-import-view",
+                icons::IMPORT_VIEW,
+                library_words::IMPORT_VIEW,
+                Some(Action::ImportView),
+            ))
+            .child(new(
                 "library-new-folder",
                 icons::NEW_FOLDER,
                 library_words::NEW_VIEW_FOLDER,
+                |action| matches!(action, Action::NewFolder(Shelf::Views, _)),
                 Action::NewFolder(Shelf::Views, Folder::default()),
-            ),
-        ];
-        let buttons: Vec<_> = buttons
-            .into_iter()
-            .map(|(id, icon, name, action)| {
-                Button::new(id)
-                    .debug_selector(move || id.into())
-                    .ghost()
-                    .small()
-                    .icon(icon)
-                    .accessibility_label(name)
-                    .tooltip(name)
-                    .on_click(cx.listener(move |this, _, window, cx| this.run(action.clone(), window, cx)))
-            })
-            .collect();
+            ))
+            .child(new(
+                "library-open-log",
+                icons::OPEN_LOG_FILE,
+                library_words::OPEN_LOG_FILE,
+                |action| matches!(action, Action::OpenFile(_)),
+                Action::OpenFile(Folder::default()),
+            ))
+            .child(new(
+                "library-new-log-folder",
+                icons::NEW_LOG_FOLDER,
+                library_words::NEW_SAVED_FOLDER,
+                |action| matches!(action, Action::NewFolder(Shelf::SavedLogs, _)),
+                Action::NewFolder(Shelf::SavedLogs, Folder::default()),
+            ));
+        let chosen = ButtonGroup::new("library-chosen")
+            .flex_none()
+            .outline()
+            .child(change("library-edit", icons::EDIT, library_words::EDIT, |action| {
+                matches!(action, Action::Edit(_) | Action::RenameFolder(..))
+            }))
+            .child(change("library-copy", icons::COPY, library_words::COPY_VIEW, |action| {
+                matches!(action, Action::Copy(_))
+            }))
+            .child(change("library-export", icons::EXPORT, library_words::EXPORT, |action| {
+                matches!(action, Action::Export(_))
+            }))
+            .child(change("library-remove", icons::DELETE, library_words::DELETE, |action| {
+                matches!(action, Action::Remove(_) | Action::RemoveFolder(..))
+            }));
         h_flex()
             .w_full()
             .flex_none()
+            .flex_wrap()
             .px_2()
-            .py_1()
-            .gap_1()
+            .py_2()
+            .gap_2()
             .border_b_1()
             .border_color(cx.theme().sidebar_border)
-            .children(buttons)
-            .child(div().flex_1())
-            .child(more)
+            .child(add)
+            .child(chosen)
     }
 
     /// As the button that hides the services of Windows: pressed while the others are in the list too.

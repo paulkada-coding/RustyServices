@@ -23,10 +23,8 @@ icon_assets!(
     [
         FileInput,
         FileOutput,
-        Printer,
-        SquarePlus,
-        Star,
         FolderPlus,
+        FolderArchive,
         Import,
         ListPlus,
         Tag,
@@ -147,11 +145,9 @@ pub const NEW_VIEW: IconName = IconName::ListPlus;
 pub const IMPORT_VIEW: IconName = IconName::Import;
 pub const OPEN_LOG_FILE: IconName = IconName::FileInput;
 pub const NEW_FOLDER: IconName = IconName::FolderPlus;
-pub const FAVORITES: IconName = IconName::Star;
+pub const NEW_LOG_FOLDER: IconName = IconName::FolderArchive;
 pub const EXPORT: IconName = IconName::FileOutput;
-pub const PRINT: IconName = IconName::Printer;
 pub const PERMISSIONS: IconName = IconName::Shield;
-pub const NEW_WINDOW: IconName = IconName::SquarePlus;
 pub const SAVED_LOG: IconName = IconName::FileText;
 pub const MORE: IconName = IconName::Ellipsis;
 pub const SETTINGS: IconName = IconName::Settings;
@@ -326,8 +322,8 @@ mod tests {
             COMPUTER,
         ]);
         icons.extend(WINDOWS_LOGS.map(|(_, icon)| icon));
-        icons.extend([FAVORITES, EXPORT, PRINT, PERMISSIONS, NEW_WINDOW]);
-        icons.extend([NEW_VIEW, IMPORT_VIEW, OPEN_LOG_FILE, NEW_FOLDER]);
+        icons.extend([EXPORT, PERMISSIONS]);
+        icons.extend([NEW_VIEW, IMPORT_VIEW, OPEN_LOG_FILE, NEW_FOLDER, NEW_LOG_FOLDER]);
         icons.extend([SUMMARY, VIEW, SAVED_LOG, MORE, SAVE]);
         icons.extend([AUDIT_FAILURE, AUDIT_SUCCESS, COLUMNS, GROUP, PAUSE, PLAY]);
         icons.extend(AccountKind::ALL.map(account));

@@ -22,6 +22,8 @@ use std::sync::Arc;
 
 const TITLE: &str = "Recorded by Windows";
 const TURNED_OFF: &str = "Not known: Windows is not keeping the history of the tasks. It can be turned on in Windows Task Scheduler, with “Enable All Tasks History”.";
+/// How a summary begins that says why there is no answer.
+const NOT_KNOWN: &str = "Not known";
 const EMPTY: &str = "Not known: the log is empty.";
 const ACCORDING_TO: &str =
     "Why the program crashed is according to the Application log, where every program can write.";
@@ -32,6 +34,8 @@ const SHOW_TIMES: &str = "Show when";
 const HIDE_TIMES: &str = "Hide when";
 const SHOW_LOGS: &str = "Show in Event logs";
 const SHOW_SERVICE_HINT: &str = "every event of the service manager about this service";
+const SHOW_ALL: &str = "Show all that was recorded";
+const SHOW_LESS: &str = "Show only the summary";
 const NO_EVENTS_HINT: &str = "Windows recorded nothing about it";
 const SHOW_TASK_HINT: &str = "the history of this task, every step of every run";
 
@@ -80,6 +84,14 @@ pub fn has_events(snapshot: &Snapshot, entry: &EntryId) -> Option<bool> {
         Loadable::Pending => None,
         records => Some(records.ready().is_none_or(|records| !records.no_events)),
     }
+}
+
+/// Whether there is more than what the summary says. `None`: it is being read.
+pub fn has_more(snapshot: &Snapshot, entry: &EntryId) -> Option<bool> {
+    let section = Section::new(snapshot, entry).filter(|section| !section.summary.is_empty())?;
+    // A reason can be longer than the line.
+    let is_reason = section.summary.starts_with(NOT_KNOWN);
+    Some(is_reason || !section.problems.is_empty() || !section.notes.is_empty())
 }
 
 /// Everything that is written, before it is drawn.
@@ -235,17 +247,28 @@ pub fn around(fields: Fields, snapshot: &Snapshot, entry: &EntryId) -> (Fields, 
     fields.into_iter().partition(|(name, _)| is_above(name))
 }
 
-/// `toggle` shows or hides the times of a kind of problem; `show_logs` opens the tab with these events, if it `has_events`. The title and its button
+/// What the user can do with the section, and how it is.
+pub struct Shown {
+    pub is_task: bool,
+    pub has_events: bool,
+    pub has_more: bool,
+    /// Only the summary, in a line, or everything.
+    pub is_open: bool,
+}
+
+/// It is as high for every entry, so that nothing moves from one to the other: a line, or all the room that it is given.
+/// `toggle` shows or hides the times of a kind of problem; `show_logs` opens the tab with these events, if there are any. The title and its button
 /// stay in sight while the rest scrolls.
 pub fn render(
     section: Section,
     open: Option<&Open>,
     toggle: impl Fn(Open, &mut Window, &mut App) + Clone + 'static,
     show_logs: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    is_task: bool,
-    has_events: bool,
+    turn: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    shown: Shown,
     cx: &App,
 ) -> AnyElement {
+    let Shown { is_task, has_events, has_more, is_open: is_all } = shown;
     let muted = cx.theme().muted_foreground;
     // Labels made in a loop need an id each, or a screen reader finds only the first one.
     let label = |name: &str, ix: usize, value: String| {
@@ -293,23 +316,45 @@ pub fn render(
         .tooltip(format!("{SHOW_LOGS}: {hint}"))
         .on_click(show_logs);
     let title = Label::new(TITLE).id("record-title").text_xs().text_color(muted);
+    let (icon, name) =
+        if is_all { (IconName::ChevronDown, SHOW_LESS) } else { (IconName::ChevronUp, SHOW_ALL) };
+    let turn = Button::new("records-turn")
+        .debug_selector(|| "records-turn".into())
+        .ghost()
+        .icon(Icon::new(icon))
+        .disabled(!has_more && !is_all)
+        .accessibility_label(name)
+        .tooltip(name)
+        .on_click(turn);
+    let head = h_flex().w_full().flex_none().child(title).child(div().flex_1()).child(turn).child(show);
+    let summary = match section.summary.is_empty() {
+        // The place stays.
+        true => div().text_sm().child("\u{a0}").into_any_element(),
+        false if is_all => label("summary", 0, section.summary).into_any_element(),
+        false => label("summary", 0, section.summary).w_full().truncate().into_any_element(),
+    };
+    if !is_all {
+        // Of its own height, whatever is in it.
+        return v_flex()
+            .w_full()
+            .child(head)
+            .child(h_flex().w_full().h_6().child(summary))
+            .into_any_element();
+    }
     v_flex()
-        .w_full()
+        .size_full()
         .min_h_0()
-        .child(h_flex().w_full().flex_none().justify_between().child(title).child(show))
+        .child(head)
         .child(
             v_flex()
                 .id("records-scroll")
                 .w_full()
+                .flex_1()
                 .min_h_0()
                 .items_start()
                 .gap_2()
                 .overflow_y_scroll()
-                .child(match section.summary.is_empty() {
-                    // The place stays.
-                    true => div().text_sm().child("\u{a0}").into_any_element(),
-                    false => label("summary", 0, section.summary).into_any_element(),
-                })
+                .child(summary)
                 .children(problems)
                 .children(notes),
         )

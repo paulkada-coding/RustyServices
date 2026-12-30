@@ -16,7 +16,6 @@ pub const OPEN_LOG_FILE: &str = "Open log file";
 pub const NEW_VIEW_FOLDER: &str = "New folder in Views";
 pub const NEW_SAVED_FOLDER: &str = "New folder in Saved logs";
 pub const NEW_FOLDER: &str = "New folder";
-pub const MORE: &str = "What can be done with the chosen item";
 pub const SHARED_NOTE: &str = "Shared by every user of this PC: here it can only be read.";
 pub const PROBLEMS_NOTE: &str = "Ready made: it cannot be changed, only copied.";
 

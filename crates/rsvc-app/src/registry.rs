@@ -2351,25 +2351,12 @@ impl Registry {
                             cx.write_to_clipboard(ClipboardItem::new_string(this.selected.text()));
                         },
                     )))
-                    .child(
-                        self.with_favorites(plain("reg-favorites", icons::FAVORITES, words::FAVORITES), cx),
-                    )
                     .child(self.with_export(plain("reg-export", icons::EXPORT, words::EXPORT), cx))
-                    .child(self.with_print(plain("reg-print", icons::PRINT, words::PRINT), cx))
                     .child(plain("reg-permissions", icons::PERMISSIONS, words::PERMISSIONS).on_click(
                         cx.listener(|this, _, window, cx| {
                             this.open_permissions(this.selected.clone(), window, cx);
                         }),
                     ))
-                    .child(
-                        plain("reg-new-window", icons::NEW_WINDOW, words::NEW_WINDOW)
-                            .disabled(self.open_new_window.is_none())
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                if let Some(open) = this.open_new_window.clone() {
-                                    open(this.selected.clone(), this.font.clone(), window, cx);
-                                }
-                            })),
-                    )
                     .child(self.with_more(plain("reg-more", icons::MORE, words::MORE), cx))
                     .child(div().w(px(1.)).h_4().mx_1().flex_none().bg(theme.border))
                     .child(
@@ -2431,21 +2418,6 @@ impl Registry {
             )
     }
 
-    fn with_favorites(&self, button: Button, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let view = cx.weak_entity();
-        button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
-            let this_menu = cx.entity().downgrade();
-            let state = view
-                .update(cx, |this, cx| {
-                    this.favorites_menu = Some(this_menu);
-                    this.ensure_favorites_requested(cx);
-                    this.favorites.clone()
-                })
-                .unwrap_or(FavoritesState::Missing);
-            populate_favorites_menu(menu, &state, view.clone())
-        })
-    }
-
     fn with_export(&self, button: Button, cx: &Context<Self>) -> impl IntoElement + use<> {
         let (view, key) = (cx.weak_entity(), self.selected.clone());
         button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
@@ -2469,26 +2441,10 @@ impl Registry {
         })
     }
 
-    fn with_print(&self, button: Button, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let (view, key) = (cx.weak_entity(), self.selected.clone());
-        button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-            let (branch, all, key) = (view.clone(), view.clone(), key.clone());
-            menu.item(PopupMenuItem::new(words::PRINT_THIS_BRANCH).on_click(move |_, window, cx| {
-                branch.update(cx, |this, cx| this.begin_print(vec![key.clone()], window, cx)).ok();
-            }))
-            .separator()
-            .item(PopupMenuItem::new(words::PRINT_EVERYTHING).on_click(
-                move |_, window, cx| {
-                    all.update(cx, |this, cx| this.begin_print_everything(window, cx)).ok();
-                },
-            ))
-        })
-    }
-
-    /// What is seldom needed.
+    /// What is seldom needed. Everything that `regedit` has is here or in the bar.
     fn with_more(&self, button: Button, cx: &Context<Self>) -> impl IntoElement + use<> {
         let (view, selected) = (cx.weak_entity(), self.selected.clone());
-        button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+        button.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
             let places = [
                 (words::go_to_counterpart(&selected), words::GO_TO_HKLM),
                 (words::go_to_other_view(&selected), words::GO_TO_32),
@@ -2502,9 +2458,51 @@ impl Registry {
                 }
                 None => menu.item(PopupMenuItem::new(otherwise).disabled(true)),
             });
-            let view = view.clone();
-            menu.separator().item(PopupMenuItem::new(words::FONT).on_click(move |_, window, cx| {
-                view.update(cx, |this, cx| this.open_font_dialog(window, cx)).ok();
+
+            let favorites = view.clone();
+            let menu = menu.submenu(words::FAVORITES, window, cx, move |menu, _, cx| {
+                let this_menu = cx.entity().downgrade();
+                let state = favorites
+                    .update(cx, |this, cx| {
+                        this.favorites_menu = Some(this_menu);
+                        this.ensure_favorites_requested(cx);
+                        this.favorites.clone()
+                    })
+                    .unwrap_or(FavoritesState::Missing);
+                populate_favorites_menu(menu, &state, favorites.clone())
+            });
+
+            let (new_window, key) = (view.clone(), selected.clone());
+            let can_open = view.upgrade().is_some_and(|this| this.read(cx).open_new_window.is_some());
+            let item = PopupMenuItem::new(words::NEW_WINDOW).disabled(!can_open);
+            let menu = menu.separator().item(item.on_click(move |_, window, cx| {
+                // Outside of the update: the new window reads this one.
+                let how = new_window.upgrade().and_then(|this| {
+                    let this = this.read(cx);
+                    Some((this.open_new_window.clone()?, this.font.clone()))
+                });
+                if let Some((open, font)) = how {
+                    open(key.clone(), font, window, cx);
+                }
+            }));
+
+            let (print, key) = (view.clone(), selected.clone());
+            let menu = menu.submenu(words::PRINT, window, cx, move |menu, _, _| {
+                let (branch, all, key) = (print.clone(), print.clone(), key.clone());
+                menu.item(PopupMenuItem::new(words::PRINT_THIS_BRANCH).on_click(move |_, window, cx| {
+                    branch.update(cx, |this, cx| this.begin_print(vec![key.clone()], window, cx)).ok();
+                }))
+                .separator()
+                .item(PopupMenuItem::new(words::PRINT_EVERYTHING).on_click(
+                    move |_, window, cx| {
+                        all.update(cx, |this, cx| this.begin_print_everything(window, cx)).ok();
+                    },
+                ))
+            });
+
+            let font = view.clone();
+            menu.item(PopupMenuItem::new(words::FONT).on_click(move |_, window, cx| {
+                font.update(cx, |this, cx| this.open_font_dialog(window, cx)).ok();
             }))
         })
     }

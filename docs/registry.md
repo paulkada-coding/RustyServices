@@ -46,7 +46,7 @@ A sixth tab, **Registry** (`Ctrl+6`), after "Network and firewall". Until that o
 - "Hide Windows" and the filters of the lists do not act here.
 - The kinds have words, with the name that Windows uses (`REG_DWORD`) in the details and under the pointer.
 - In the details of a service, "Show in Registry", an icon next to the actions, opens its key; the same for a startup app, where it is off if the app is not in the registry.
-- "Open Registry Editor" is the last button of the first line, as for the other tools. The `⋯` menu has what is seldom needed: going to the other half, and the font. Windows then asks for permission, if the user is an administrator.
+- "Open Registry Editor" is the last button of the first line, as for the other tools. The `⋯` menu has what is seldom needed: going to the other half, favorites, new window, print and font. Windows then asks for permission, if the user is an administrator.
 
 | Case | What it says |
 |---|---|
@@ -362,8 +362,8 @@ What the user sees of it:
 
 | What | How |
 |---|---|
-| Export, print | In `⋯` and in the menu of a key; `Ctrl+P` prints. First a preview, then the window of Windows. Progress, Stop and the report are in the status bar. Keys that are closed are counted and listed |
-| Permissions | "Permissions…", in the same two menus. Nothing can be changed. An entry of a kind that the app does not know is counted, not hidden |
+| Export, print | Export in the bar, print in `⋯`, both in the menu of a key too; `Ctrl+P` prints. First a preview, then the window of Windows. Progress, Stop and the report are in the status bar. Keys that are closed are counted and listed |
+| Permissions | "Permissions", in the bar and in the menu of a key. Nothing can be changed. An entry of a kind that the app does not know is counted, not hidden |
 | Second window | "New window": only this tab, at the same key, with its own readers. It closes with the main window |
 | What is remembered | `%LOCALAPPDATA%\RustyWinAdmin\registry.json`: the last key, the columns that the user has moved, the width of the tree, the font. Read when the tab is opened; written one second after a change and at the end. Only the main window writes it. If the key is not there any more, the nearest one above |
 | From the other tabs | "Show in Registry" in the details of a service, and of a startup app that is in the registry |
