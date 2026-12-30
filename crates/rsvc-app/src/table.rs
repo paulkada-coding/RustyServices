@@ -43,6 +43,9 @@ const TABS: [[(SortKey, &str, f32); COLUMNS]; EntryKind::COUNT] = [
     ],
 ];
 
+/// The column of the names gets narrower down to this, to leave the others in sight.
+const NAME_LEAST: Pixels = px(200.);
+
 /// How much further in the lines are for each level; also the room of the arrow that opens and closes.
 const LEVEL: f32 = 20.;
 
@@ -54,13 +57,17 @@ const CELL_MARGIN: Pixels = px(8.);
 pub fn refresh(table: &mut TableState<EntryList>, cx: &mut Context<TableState<EntryList>>) {
     // Until the next line but one the widget has the columns of the tab it was showing.
     let shown = table.delegate().shown_tab;
-    for column in 0..COLUMNS {
-        if let Some(width) = table.col_width(column) {
-            table.delegate_mut().widths[shown][column] = width;
-        }
+    let mut now = table.delegate().given;
+    for (column, width) in now.iter_mut().enumerate() {
+        *width = table.col_width(column).unwrap_or(*width);
     }
     let list = table.delegate_mut();
+    if now != list.given {
+        list.widths[shown] = now;
+        list.by_user[shown] = true;
+    }
     list.shown_tab = list.tab();
+    list.given = list.fitted(list.shown_tab);
     table.refresh(cx);
 }
 
@@ -85,8 +92,14 @@ pub struct EntryList {
     /// Names, or who made each entry, are still on their way: entries would move between the sections.
     settling: bool,
     visible: Range<usize>,
-    /// As the user has made them.
+    /// As they are with enough room, or as the user has made them.
     widths: [[Pixels; COLUMNS]; EntryKind::COUNT],
+    /// The user has changed the widths of the tab: from then on they are left alone.
+    by_user: [bool; EntryKind::COUNT],
+    /// What the widget was given, to know what the user has changed.
+    given: [Pixels; COLUMNS],
+    /// The width of the part of the list that can be seen. `None`: not drawn yet.
+    room: Option<Pixels>,
     /// The tab whose columns the widget has.
     shown_tab: usize,
     send: Rc<dyn Fn(Request)>,
@@ -113,10 +126,29 @@ impl EntryList {
             settling: true,
             visible: 0..0,
             widths: TABS.map(|columns| columns.map(|(_, _, width)| px(width))),
+            by_user: [false; EntryKind::COUNT],
+            given: TABS[0].map(|(_, _, width)| px(width)),
+            room: None,
             shown_tab: 0,
             send,
             menu: None,
         }
+    }
+
+    /// Whether the widths change with it: then the table has to be refreshed.
+    pub fn set_room(&mut self, room: Pixels) -> bool {
+        self.room = Some(room);
+        self.fitted(self.shown_tab) != self.given
+    }
+
+    /// The names give up their room, so that the details do not cover the last columns.
+    fn fitted(&self, tab: usize) -> [Pixels; COLUMNS] {
+        let mut widths = self.widths[tab];
+        if let Some(room) = self.room.filter(|_| !self.by_user[tab]) {
+            let others = widths[1..].iter().fold(px(0.), |sum, width| sum + *width);
+            widths[0] = widths[0].min((room - others).max(NAME_LEAST));
+        }
+        widths
     }
 
     pub fn update(&mut self, snapshot: &Snapshot) {
@@ -361,7 +393,7 @@ impl TableDelegate for EntryList {
         let (key, name, _) = TABS[self.tab()][ix];
         // Never so narrow that it cannot be found again.
         let column =
-            Column::new(name, name).min_width(px(50.)).width(self.widths[self.tab()][ix]).movable(false);
+            Column::new(name, name).min_width(px(50.)).width(self.fitted(self.tab())[ix]).movable(false);
         // The widget asks again at every refresh: without the real order it would forget it.
         let column = match self.sort() {
             Sort { key: current, .. } if current != key => column.sortable(),

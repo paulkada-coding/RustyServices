@@ -45,7 +45,7 @@ This is the complete design.
   with an enabled trigger or run during maintenance.
 - **Failed** is a stopped service that ended with an error, or a task whose last run did. The filter also finds those that are
   running again or disabled.
-- The details panel can be closed; the list then takes its space. It opens with a quarter of the width of the window, from 400 px. Dragging its left edge makes it wider or narrower, until the app closes; the share stays when the window changes. It slides in and out, as the details of an event and the list of the logs do, unless Windows is asked to show no animations. Its texts can be selected and copied.
+- The details panel can be closed; the list then takes its space. It opens with a quarter of the width of the window, from 400 px. Dragging its left edge makes it wider or narrower, until the app closes; the share stays when the window changes. The column of the names gives up its room, down to 200 px, so that the details do not cover the other columns, until the user changes the width of one. It slides in and out, as the details of an event and the list of the logs do, unless Windows is asked to show no animations. Its texts can be selected and copied.
 - **"New task"** is in the toolbar of the tasks. For a service there is nothing like it.
 - **The actions of an entry** are icons at the top of the details: start, stop and restart for a service; run, stop,
   enable or disable, delete and edit for a task; turn on or off, and open the folder of the file, for a startup app. Each stays in its place, and is switched off while it is not possible. Then come the start type, with
@@ -150,7 +150,7 @@ In all of them:
   name, path and description.
 - **Services in English** is a button of the services only, for a Windows in another language: names and descriptions become the English ones, everywhere
   in the window, and the choice is remembered. The search always finds both names. It is off when there is nothing else to show. A text that its maker wrote
-  only once stays as it is; the status bar says how many services should have an English text that is not on this PC. What Windows records keeps its own language.
+  only once stays as it is, except for the copies that Windows makes for each user: they take the name of the service they are a copy of. The status bar says how many services should have an English text that is not on this PC. What Windows records keeps its own language.
 - **Hide Windows** is the button with four squares, the last one replaced by a cross: its name appears under the pointer, and a screen reader says it. It is
   off at first start, so the first view is complete. The status bar says how many entries
   are hidden, and the button stays colored. It hides only what is

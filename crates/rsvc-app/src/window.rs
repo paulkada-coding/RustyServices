@@ -1504,6 +1504,14 @@ impl Render for MainWindow {
             let is_open = are_open && details.is_some();
             self.details_width.place(is_open, details.is_none(), window.viewport_size().width, window, cx);
             let details = details.filter(|_| self.details_width.is_seen());
+            let bar = if narrow { rail::ICONS_ONLY } else { rail::WIDE };
+            let taken = if is_open { self.details_width.size(cx) } else { px(0.) };
+            let room = window.viewport_size().width - bar - taken;
+            self.table.update(cx, |table, cx| {
+                if table.delegate_mut().set_room(room) {
+                    table::refresh(table, cx);
+                }
+            });
             let split = h_resizable("list-split")
                 .with_state(self.details_width.state())
                 .child(resizable_panel().child(list))
@@ -2984,6 +2992,34 @@ mod tests {
         cx.simulate_keystrokes("ctrl-1");
         draw(cx);
         assert_eq!(width(&test, cx), before + 80.);
+    }
+
+    /// The size of the window in the first picture of the README.
+    #[gpui_kit::test]
+    fn the_details_do_not_cover_the_memory_and_the_cpu(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        let name =
+            |cx: &mut VisualTestContext| test.table.read_with(cx, |table, _| table.col_width(0).unwrap());
+        let last = |cx: &mut VisualTestContext| {
+            let title = cx.debug_bounds("title-4").expect("it is on the screen");
+            title.right()
+        };
+        cx.simulate_resize(gpui_kit::size(px(1280.), px(748.)));
+        draw(cx);
+        select_running(&test, cx);
+        draw(cx);
+        assert_eq!(name(cx), px(238.), "1280, without the bar, the details and the other columns");
+        assert!(last(cx) <= px(880.), "{:?}", last(cx));
+
+        // Also when there is less room than the names need: they are never too narrow to be read.
+        cx.simulate_resize(gpui_kit::size(px(1000.), px(748.)));
+        draw(cx);
+        assert_eq!(name(cx), px(200.));
+
+        // With enough room, all as it was.
+        cx.simulate_resize(gpui_kit::size(px(1900.), px(748.)));
+        draw(cx);
+        assert_eq!(name(cx), px(340.));
     }
 
     #[gpui_kit::test]

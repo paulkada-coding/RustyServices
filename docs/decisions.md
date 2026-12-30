@@ -229,6 +229,8 @@ says so.
 | 274 | 2026-12-30 | The app can open in place of the Event Viewer too, with a switch of its own | Asked by the user, for every page that is missing. The startup apps have no console: Windows shows them in Settings and in Task Manager |
 | 275 | 2026-12-30 | The command of Windows for the consoles is recognized with quotes too | On the PC of the user, Windows 11 build 26300, it has them: the switches were off, as if another program had changed it |
 | 276 | 2026-12-30 | The next version is 0.3.0, the first called RustyWinAdmin. Its notes say what is not tried yet (print, large fonts in the registry), and that it has to be installed by hand over the old ones | Asked by the user |
+| 277 | 2026-12-30 | With the details open the column of the names gets narrower, down to 200 px, so that the others stay in sight. Not any more in a tab whose columns the user has changed | At 1280 px the details, 400 px wide (269), covered the memory and the CPU. Corrected before 0.3.0, as asked by the user |
+| 278 | 2026-12-30 | In English, the copy of a service made for a user has the name of the service it is a copy of, and its own ending | Windows writes the name of a copy in one language only. Corrected before 0.3.0, as asked by the user |
 
 ## Open questions
 

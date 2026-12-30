@@ -135,6 +135,14 @@ impl SizedPanel {
         self.seen > 0.
     }
 
+    /// The room that it takes when it is all open, also while it slides.
+    pub fn size(&self, cx: &App) -> Pixels {
+        let Some((_, placed)) = self.placed else { return px(0.) };
+        let ix = usize::from(self.edge != Edge::Left);
+        let dragged = self.state.read(cx).sizes().get(ix).copied().filter(|_| self.slide.moving.is_none());
+        dragged.filter(|size| *size > px(0.)).unwrap_or(placed)
+    }
+
     /// How much of it is not seen, from 0 to 1: for what takes its place.
     pub fn hidden(&self) -> f32 {
         1. - self.seen
