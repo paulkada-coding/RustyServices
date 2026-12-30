@@ -16,7 +16,8 @@ Step '43 the registry is listed, and a key is read' {
     [void](Wait-For 'the parts of the registry are listed' { Find-Kind 'TreeItem' 'HKEY_LOCAL_MACHINE' } 60)
     Write-In 'Address' 'HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
     Send-Key 0x0D
-    [void](Wait-Element '^CurrentVersion, Text' 30)
+    # One of the first: only the lines above the details are in the window.
+    [void](Wait-Element '^CurrentBuild, Text' 30)
     Start-Sleep 2
 } 'reading'
 Step '44 the startup apps' { Open-Tab 'Startup apps'; Start-Sleep 2 } 'reading'
@@ -89,7 +90,7 @@ Step '46 dark, the event logs' {
 } 'reading'
 Step '46 dark, the registry' {
     Open-Tab 'Registry'
-    [void](Wait-Element '^CurrentVersion, Text' 30)
+    [void](Wait-Element '^CurrentBuild, Text' 30)
     Start-Sleep 2
 } 'reading'
 Step '46 light again' {
