@@ -43,6 +43,7 @@ use crate::{
         tree::{KeyAction, KeyHandler},
         values::{ValueRow, ValueTable},
     },
+    sized_panel::{SizedPanel, Usual},
 };
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, ElementExt as _, Icon, IconName, Sizable as _,
@@ -88,6 +89,9 @@ const IN_TREE: &str = "RegistryTree";
 const IN_VALUES: &str = "Registry > DataTable";
 const ADDRESS_CONTEXT: &str = "RegistryAddress";
 const IN_ADDRESS: &str = "RegistryAddress > Input";
+
+const DETAILS_HEIGHT: Usual = Usual { share: 0.35, opens_from: px(240.), least: px(120.), most: 0.7 };
+const RESULTS_HEIGHT: Usual = Usual { share: 0.25, opens_from: px(210.), least: px(120.), most: 0.6 };
 
 const MAX_HISTORY: usize = 50;
 const STALE_AFTER: Duration = Duration::from_secs(60);
@@ -363,6 +367,8 @@ pub struct Registry {
     remembered_write_error_shown: bool,
     font: FontChoice,
     tree_width: f32,
+    details_height: SizedPanel,
+    results_height: SizedPanel,
     layout_generation: usize,
     tree: Tree,
     tree_scroll: UniformListScrollHandle,
@@ -479,6 +485,8 @@ impl Registry {
             loading_value: None,
             value_error: None,
             pending_copy: None,
+            details_height: SizedPanel::new(DETAILS_HEIGHT, cx),
+            results_height: SizedPanel::new(RESULTS_HEIGHT, cx),
             binary_width: Width::One,
             binary_scroll: UniformListScrollHandle::new(),
             show_as_bytes: false,
@@ -2731,23 +2739,15 @@ impl Registry {
         };
 
         let values_and_details = v_resizable("registry-v-split")
+            .with_state(self.details_height.state())
             .child(resizable_panel().child(table_box))
-            .child(resizable_panel().size(px(240.)).size_range(px(120.)..px(520.)).child(details::render(
-                model,
-                reading_banner,
-                bytes_view,
-                cx,
-            )));
+            .child(self.details_height.panel().child(details::render(model, reading_banner, bytes_view, cx)));
 
         let body = if self.find.has_results_panel() {
             v_resizable("registry-find-split")
+                .with_state(self.results_height.state())
                 .child(resizable_panel().child(values_and_details))
-                .child(
-                    resizable_panel()
-                        .size(px(210.))
-                        .size_range(px(120.)..px(420.))
-                        .child(self.render_find_results(cx)),
-                )
+                .child(self.results_height.panel().child(self.render_find_results(cx)))
                 .into_any_element()
         } else {
             values_and_details.into_any_element()
@@ -2836,7 +2836,10 @@ fn build_value_menu(view: WeakEntity<Registry>, row: &ValueRow, menu: PopupMenu)
 }
 
 impl Render for Registry {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let height = window.viewport_size().height;
+        self.details_height.place(true, height, cx);
+        self.results_height.place(self.find.has_results_panel(), height, cx);
         let theme = cx.theme();
         if self.forbidden {
             return v_flex()

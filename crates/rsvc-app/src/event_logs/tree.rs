@@ -6,7 +6,7 @@ use crate::{
         library_tree::{self, Item},
         words,
     },
-    icons,
+    icons, look,
 };
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, h_flex,
@@ -92,6 +92,7 @@ pub fn to_items(nodes: &[Node], expanded: &HashSet<String>, expand_all: bool) ->
 pub fn render_item(
     ix: usize,
     entry: &TreeEntry,
+    is_selected: bool,
     infos: &Rc<HashMap<LogName, Loadable<LogInfo>>>,
     filtered: &Rc<HashSet<LogName>>,
     marked: &Rc<HashSet<SharedString>>,
@@ -172,6 +173,7 @@ pub fn render_item(
     ListItem::new(ix)
         .when_some(leaf_a11y, |item, label| item.aria_label(label))
         .h(px(32.))
+        .when(is_selected, |item| item.suffix(|_, cx| look::mark(cx)))
         .child(div().w_full().pl(indent).pr_2().debug_selector(move || format!("log-tree-{ix}")).child(row))
 }
 

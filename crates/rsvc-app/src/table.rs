@@ -455,9 +455,14 @@ impl TableDelegate for EntryList {
     ) -> Stateful<Div> {
         let shown = self.outline.lines.get(line).filter(|shown| shown.entry.is_none());
         let branch = shown.and_then(|shown| shown.branch.clone());
-        div().id(("row", line)).debug_selector(|| format!("line-{line}")).when_some(branch, |row, branch| {
-            row.on_click(cx.listener(move |table, _, _, cx| toggle(table, &branch, cx)))
-        })
+        div()
+            .id(("row", line))
+            .debug_selector(|| format!("line-{line}"))
+            .relative()
+            .child(look::row_mark(line, cx))
+            .when_some(branch, |row, branch| {
+                row.on_click(cx.listener(move |table, _, _, cx| toggle(table, &branch, cx)))
+            })
     }
 
     fn context_menu(

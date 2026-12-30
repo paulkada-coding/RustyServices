@@ -213,7 +213,7 @@ fn new_events_are_told_and_shown_only_when_asked(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("new-events").is_some());
     assert_eq!((test.rows_count(cx), row(cx)), (3, before), "the list stays as it is");
 
-    click("show-new-events", cx);
+    click("logs-refresh", cx);
     let again = test.opened_id(cx);
     assert_ne!(again, opened);
     assert!(cx.debug_bounds("new-events").is_none());
@@ -221,10 +221,7 @@ fn new_events_are_told_and_shown_only_when_asked(cx: &mut TestAppContext) {
     {
         let requests = test.log_requests.borrow();
         assert!(requests.iter().any(is_open));
-        assert!(
-            requests.iter().any(|request| matches!(request, LogRequest::Info(log) if &*log.0 == "System"))
-        );
-        assert_eq!(requests.iter().filter(|request| **request == LogRequest::List).count(), 1);
+        assert_eq!(requests.iter().filter(|request| **request == LogRequest::List).count(), 2);
     }
     let lines = [52, 51, 50, 40, 30].into_iter().map(event_line).collect();
     test.send(LogUpdate::Lines { opened: again, lines, unreadable: 0, state: Reading::Ended }, cx);
@@ -234,11 +231,11 @@ fn new_events_are_told_and_shown_only_when_asked(cx: &mut TestAppContext) {
     draw(cx);
     assert_eq!(test.chosen(cx), Some(50));
 
-    // The button of the bar reads everything again, as F5.
+    // It is the same button also when nothing is new, and does the same as F5.
     test.send(LogUpdate::NewEvents { opened: again, count: 1 }, cx);
     click("logs-refresh", cx);
     assert!(cx.debug_bounds("new-events").is_none());
-    assert_eq!(test.log_requests.borrow().iter().filter(|request| **request == LogRequest::List).count(), 2);
+    assert_eq!(test.log_requests.borrow().iter().filter(|request| **request == LogRequest::List).count(), 3);
     assert!(cx.debug_bounds("open-event-viewer").is_some());
 }
 

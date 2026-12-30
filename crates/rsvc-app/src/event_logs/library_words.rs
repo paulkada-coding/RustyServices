@@ -13,7 +13,6 @@ pub const PROBLEMS_ABOUT: &str =
 pub const NEW_VIEW: &str = "New view";
 pub const IMPORT_VIEW: &str = "Import view";
 pub const OPEN_LOG_FILE: &str = "Open log file";
-pub const OPEN_LOG: &str = "Open log";
 pub const NEW_VIEW_FOLDER: &str = "New folder in Views";
 pub const NEW_SAVED_FOLDER: &str = "New folder in Saved logs";
 pub const NEW_FOLDER: &str = "New folder";

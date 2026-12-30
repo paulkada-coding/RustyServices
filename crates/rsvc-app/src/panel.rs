@@ -121,11 +121,6 @@ pub fn titled(title: &'static str, fields: Vec<Field>, cx: &App) -> Div {
     v_flex().w_full().child(look::caption(title, cx).px_0().pt_0()).child(frame(cx).children(lines))
 }
 
-/// A box around what draws its own title.
-pub fn framed(content: AnyElement, cx: &App) -> Div {
-    frame(cx).w_full().p_2().child(content)
-}
-
 /// The kind of an entry and, evident, its state: a symbol and a word, never a colour alone. `summary` is
 /// "Service, running".
 pub fn badge(summary: String, cx: &App) -> Div {

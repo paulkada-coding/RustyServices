@@ -564,7 +564,11 @@ impl TableDelegate for EventTable {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> Stateful<Div> {
-        let row = div().id(("event-row", row_ix)).debug_selector(move || format!("event-row-{row_ix}"));
+        let row = div()
+            .id(("event-row", row_ix))
+            .debug_selector(move || format!("event-row-{row_ix}"))
+            .relative()
+            .child(look::row_mark(row_ix, cx));
         let Some(heading) = self.heading_at(row_ix) else {
             return row;
         };
@@ -586,7 +590,7 @@ impl TableDelegate for EventTable {
                     .child(SharedString::from(heading.label.clone())),
             )
             .child(div().flex_none().ml_1().text_color(muted).child(words::number(u64::from(heading.count))));
-        row.relative().child(title).on_click(cx.listener(move |table, _, _, cx| {
+        row.child(title).on_click(cx.listener(move |table, _, _, cx| {
             if table.delegate_mut().toggle_group(&key) {
                 refresh(table, cx);
                 if !table.delegate().missing_visible().is_empty() {

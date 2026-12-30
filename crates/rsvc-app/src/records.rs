@@ -1,10 +1,11 @@
 //! What Windows recorded about the selected entry, in its details. The words are here and not in `text.rs`, because no other
 //! part of the window uses them.
 
-use crate::{icons, text};
+use crate::text;
 use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
+    h_flex,
     label::Label,
     v_flex,
 };
@@ -29,10 +30,9 @@ const OTHER_COPIES: &str =
     "Windows makes this service again at each sign-in: some of these can be about another user.";
 const SHOW_TIMES: &str = "Show when";
 const HIDE_TIMES: &str = "Hide when";
-const OPEN_VIEWER: &str = "Open Event Viewer";
 const SHOW_LOGS: &str = "Show in Event logs";
-const SHOW_SERVICE_HINT: &str = "Every event of the service manager about this service";
-const SHOW_TASK_HINT: &str = "The history of this task: every step of every run";
+const SHOW_SERVICE_HINT: &str = "every event of the service manager about this service";
+const SHOW_TASK_HINT: &str = "the history of this task, every step of every run";
 
 /// The others are only counted.
 const MOST_GROUPS: usize = 5;
@@ -224,14 +224,14 @@ pub fn around(fields: Fields, snapshot: &Snapshot, entry: &EntryId) -> (Fields, 
     fields.into_iter().partition(|(name, _)| is_above(name))
 }
 
-/// `toggle` shows or hides the times of a kind of problem; `show_logs` opens the tab with these events, `open_viewer` opens the Windows tool.
+/// `toggle` shows or hides the times of a kind of problem; `show_logs` opens the tab with these events. The title and its button
+/// stay in sight while the rest scrolls.
 pub fn render(
     section: Section,
     open: Option<&Open>,
     toggle: impl Fn(Open, &mut Window, &mut App) + Clone + 'static,
     show_logs: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     is_task: bool,
-    open_viewer: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> AnyElement {
     let muted = cx.theme().muted_foreground;
@@ -267,33 +267,31 @@ pub fn render(
     let notes = section.notes.into_iter().enumerate().map(|(ix, note)| {
         Label::new(note).id(("record-note", ix)).selectable(true).text_xs().text_color(muted)
     });
+    let hint = if is_task { SHOW_TASK_HINT } else { SHOW_SERVICE_HINT };
+    let show = Button::new("show-in-event-logs")
+        .debug_selector(|| "show-in-event-logs".into())
+        .ghost()
+        .small()
+        .icon(IconName::Search)
+        .accessibility_label(SHOW_LOGS)
+        .tooltip(format!("{SHOW_LOGS}: {hint}"))
+        .on_click(show_logs);
+    let title = Label::new(TITLE).id("record-title").text_xs().text_color(muted);
     v_flex()
-        .items_start()
-        .gap_2()
-        .child(v_flex().child(Label::new(TITLE).id("record-title").text_xs().text_color(muted)).child(label(
-            "summary",
-            0,
-            section.summary,
-        )))
-        .children(problems)
-        .children(notes)
+        .w_full()
+        .min_h_0()
+        .child(h_flex().w_full().flex_none().justify_between().child(title).child(show))
         .child(
-            Button::new("show-in-event-logs")
-                .debug_selector(|| "show-in-event-logs".into())
-                .ghost()
-                .xsmall()
-                .icon(icons::EVENT_LOGS)
-                .label(SHOW_LOGS)
-                .tooltip(if is_task { SHOW_TASK_HINT } else { SHOW_SERVICE_HINT })
-                .on_click(show_logs),
-        )
-        .child(
-            Button::new("open-event-viewer")
-                .ghost()
-                .xsmall()
-                .icon(IconName::ExternalLink)
-                .label(OPEN_VIEWER)
-                .on_click(open_viewer),
+            v_flex()
+                .id("records-scroll")
+                .w_full()
+                .min_h_0()
+                .items_start()
+                .gap_2()
+                .overflow_y_scroll()
+                .child(label("summary", 0, section.summary))
+                .children(problems)
+                .children(notes),
         )
         .into_any_element()
 }

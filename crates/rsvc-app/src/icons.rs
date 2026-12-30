@@ -21,6 +21,10 @@ use std::borrow::Cow;
 icon_assets!(
     Extra,
     [
+        FileInput,
+        FolderPlus,
+        Import,
+        ListPlus,
         Tag,
         Binary,
         WholeWord,
@@ -135,6 +139,10 @@ pub const PROPERTIES: IconName = IconName::SlidersHorizontal;
 pub const SAVE: IconName = IconName::Save;
 pub const SUMMARY: IconName = IconName::ChartColumn;
 pub const VIEW: IconName = IconName::List;
+pub const NEW_VIEW: IconName = IconName::ListPlus;
+pub const IMPORT_VIEW: IconName = IconName::Import;
+pub const OPEN_LOG_FILE: IconName = IconName::FileInput;
+pub const NEW_FOLDER: IconName = IconName::FolderPlus;
 pub const SAVED_LOG: IconName = IconName::FileText;
 pub const MORE: IconName = IconName::Ellipsis;
 pub const SETTINGS: IconName = IconName::Settings;
@@ -309,6 +317,7 @@ mod tests {
             COMPUTER,
         ]);
         icons.extend(WINDOWS_LOGS.map(|(_, icon)| icon));
+        icons.extend([NEW_VIEW, IMPORT_VIEW, OPEN_LOG_FILE, NEW_FOLDER]);
         icons.extend([SUMMARY, VIEW, SAVED_LOG, MORE, SAVE]);
         icons.extend([AUDIT_FAILURE, AUDIT_SUCCESS, COLUMNS, GROUP, PAUSE, PLAY]);
         icons.extend(AccountKind::ALL.map(account));

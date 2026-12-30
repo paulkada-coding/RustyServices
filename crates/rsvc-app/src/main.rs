@@ -14,6 +14,7 @@ mod preview;
 mod properties;
 mod records;
 mod registry;
+mod sized_panel;
 mod status_bar;
 mod table;
 mod text;

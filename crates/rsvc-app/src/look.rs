@@ -13,7 +13,8 @@ use gpui_kit::component::{
     label::Label,
     scroll::{Scrollbar, ScrollbarMode},
     skeleton::Skeleton,
-    theme::{ThemeColor, ThemeToken, ThemeTokens},
+    table::{TableDelegate, TableState},
+    theme::ThemeColor,
     v_flex,
 };
 use gpui_kit::*;
@@ -190,15 +191,6 @@ impl Palette {
         (colors.scrollbar, colors.scrollbar_thumb, colors.scrollbar_thumb_hover) =
             (clear, self.text.opacity(0.3), self.text.opacity(0.5));
     }
-
-    /// The accent bar of the selected row is a part of its background, because the table has no other place for it. It
-    /// is a share of the width of the row: 3 px in a window of normal size.
-    fn mark_row(&self, tokens: &mut ThemeTokens) {
-        const SHARE: f32 = 0.0035;
-        let (bar, row) =
-            (linear_color_stop(self.accent, SHARE), linear_color_stop(self.selection, SHARE + 0.0001));
-        tokens.table_active = ThemeToken::new(self.selection, linear_gradient(90., bar, row));
-    }
 }
 
 /// Takes the light or dark theme of Windows. To be called at the start and whenever it changes.
@@ -212,7 +204,6 @@ fn load(mode: ThemeMode, cx: &mut App) {
     Theme::update(cx, |theme| {
         let palette = if mode.is_dark() { Palette::dark() } else { Palette::light() };
         palette.paint(&mut theme.colors);
-        palette.mark_row(&mut theme.tokens);
         (theme.radius, theme.radius_lg) = (px(6.), px(8.));
         theme.shadow = false;
     });
@@ -294,9 +285,30 @@ pub fn logo() -> Img {
     img(LOGO.clone()).size_4().flex_none()
 }
 
-/// The bar on the left of the selected line of the side column.
+/// The bar on the left of the selected line of the side column, of a tree or of a list.
 pub fn mark(cx: &App) -> Div {
     div().absolute().left_0().top(px(7.)).bottom(px(7.)).w(MARK).rounded_full().bg(cx.theme().primary)
+}
+
+/// The same bar for a row of a table, which must be `relative`. The table is busy while its rows are made: whether this one is
+/// selected is asked only when it is painted.
+pub fn row_mark<D: TableDelegate>(row: usize, cx: &Context<TableState<D>>) -> impl IntoElement + use<D> {
+    let table = cx.weak_entity();
+    let color = cx.theme().primary;
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, cx| {
+            let is_selected = table.read_with(cx, |table, cx| table.is_row_selected(row, cx));
+            if is_selected.unwrap_or(false) {
+                window.paint_quad(fill(bounds, color).corner_radii(MARK / 2.));
+            }
+        },
+    )
+    .absolute()
+    .left_0()
+    .top(px(7.))
+    .bottom(px(7.))
+    .w(MARK)
 }
 
 /// A title above a group of lines. A screen reader does not need it: each line says what it is.
@@ -342,6 +354,13 @@ pub fn evident(button: Button, cx: &App) -> Button {
     let (accent, text) = (cx.theme().primary, cx.theme().foreground);
     let style = ButtonCustomVariant::new(cx).color(accent).foreground(text);
     button.outline().custom(style.hover(accent.opacity(0.3)).active(accent.opacity(0.4)))
+}
+
+/// As `evident`, in yellow: there is something new behind it.
+pub fn calling(button: Button, cx: &App) -> Button {
+    let (color, text) = (cx.theme().warning, cx.theme().foreground);
+    let style = ButtonCustomVariant::new(cx).color(color).foreground(text);
+    button.outline().custom(style.hover(color.opacity(0.3)).active(color.opacity(0.4)))
 }
 
 /// Something to know, in a box: calm, or evident if it is a warning.
@@ -445,8 +464,10 @@ mod tests {
             // The evident buttons, at rest, under the pointer and pressed.
             for surface in [palette.frame, palette.raised] {
                 for alpha in [0.2, 0.3, 0.4] {
-                    let ground = over(palette.accent.opacity(alpha), surface);
-                    assert!(contrast(palette.text, ground) >= NORMAL_TEXT);
+                    for color in [palette.accent, palette.warning] {
+                        let ground = over(color.opacity(alpha), surface);
+                        assert!(contrast(palette.text, ground) >= NORMAL_TEXT);
+                    }
                 }
             }
         }
@@ -475,9 +496,7 @@ mod tests {
                 // The widgets paint with the tokens, which have to follow.
                 assert_eq!(theme.tokens.button_primary.color, palette.accent);
                 assert_eq!(theme.tokens.table_even.color, palette.stripe);
-                let row = theme.tokens.table_active;
-                assert_eq!(row.color, palette.selection);
-                assert_ne!(row.background, palette.selection.into(), "the accent bar is a part of it");
+                assert_eq!(theme.tokens.table_active.color, palette.selection);
             });
         }
         assert_eq!(ThemeMode::from(WindowAppearance::Dark), ThemeMode::Dark);

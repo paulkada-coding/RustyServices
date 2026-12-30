@@ -86,7 +86,10 @@ pub const HIDE_DIRECT: &str = "Hide the analytic and debug logs";
 pub const APP_LOGS: &str = "Applications and services";
 pub const HIDE_TREE: &str = "Hide the list of the logs";
 pub const SHOW_TREE: &str = "Show the list of the logs";
-pub const BOX_EVENT: &str = "Event";
+/// What who wrote the event decides, and what changes in length.
+pub const BOX_ABOUT: &str = "About this event";
+/// What every event has.
+pub const BOX_STANDARD: &str = "Standard fields";
 pub const BOX_MESSAGE: &str = "Message";
 pub const BOX_VALUES: &str = "Values";
 pub const TAB_GENERAL: &str = "General";
@@ -188,7 +191,6 @@ pub const ABOUT: &str = "About";
 
 pub const REFRESH: &str = "Refresh (F5)";
 pub const OPEN_EVENT_VIEWER: &str = "Open Windows Event Viewer";
-pub const SHOW_NEW: &str = "Show";
 
 /// What is shown when there are no event lines in the table.
 #[derive(Clone, Debug, PartialEq, Eq)]

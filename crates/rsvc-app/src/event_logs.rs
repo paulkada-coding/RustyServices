@@ -35,6 +35,7 @@ use crate::{
     icons,
     link::{LoadColumns, LogWorkLink, OpenPage, SaveColumns},
     look,
+    sized_panel::{SizedPanel, Usual},
 };
 use async_channel::Receiver;
 use copy::{CopyFormat, CopyState, StartCopy};
@@ -82,10 +83,7 @@ struct LogFilter {
 }
 
 const TREE_WIDTH: Pixels = px(260.);
-/// The pane opens with this share of the window, and can be given up to `PANE_MOST` of it.
-const PANE_SHARE: f32 = 0.6;
-const PANE_MOST: f32 = 0.8;
-const PANE_LEAST: Pixels = px(180.);
+const PANE_HEIGHT: Usual = Usual { share: 0.6, opens_from: px(180.), least: px(180.), most: 0.8 };
 /// Between what the list of the logs can be made: the events keep most of the narrowest window.
 const TREE_WIDTHS: std::ops::Range<Pixels> = px(200.)..px(420.);
 /// How long the event before stays on screen while the chosen one is read: longer, and "Reading…" is shown.
@@ -148,7 +146,7 @@ pub fn bind_keys(cx: &mut App) {
 pub struct EventLogs {
     tree_hidden: bool,
     /// The width of the details of an event, as the user left it.
-    pane_height: Entity<ResizableState>,
+    pane_height: SizedPanel,
     /// The width of the list of the logs, as the user left it.
     tree_width: Entity<ResizableState>,
     tree: Entity<TreeState>,
@@ -370,7 +368,7 @@ impl EventLogs {
 
         Self {
             tree_hidden: false,
-            pane_height: cx.new(|_| ResizableState::default()),
+            pane_height: SizedPanel::new(PANE_HEIGHT, cx),
             tree_width: cx.new(|_| ResizableState::default()),
             tree,
             filter,
@@ -1897,8 +1895,8 @@ impl EventLogs {
         let nothing = nothing.map(|message| div().p_3().text_sm().text_color(muted).child(message));
         let tree_body = v_flex().flex_1().min_h_0().w_full().children(nothing).child(
             div().id("event-logs-tree").aria_label(words::LOGS_TREE).flex_1().min_h_0().w_full().child(
-                tree_view(&self.tree, move |ix, entry, _, _, cx| {
-                    tree::render_item(ix, entry, &infos, &filtered, &marked, cx)
+                tree_view(&self.tree, move |ix, entry, is_selected, _, cx| {
+                    tree::render_item(ix, entry, is_selected, &infos, &filtered, &marked, cx)
                 })
                 .context_menu(move |_, entry, menu, _, cx| {
                     match library_tree::item_of(&entry.item().id) {
@@ -2010,6 +2008,41 @@ impl EventLogs {
             .accessibility_label(library_words::MORE)
             .tooltip(library_words::MORE)
             .dropdown_menu(move |menu, _, _| Self::fill_library_menu(menu, lines.clone(), note, &view));
+        // Only icons: the name is in the hint, and in the menu.
+        let buttons = [
+            (
+                "library-new-view",
+                icons::NEW_VIEW,
+                library_words::NEW_VIEW,
+                Action::NewView(Folder::default()),
+            ),
+            ("library-import-view", icons::IMPORT_VIEW, library_words::IMPORT_VIEW, Action::ImportView),
+            (
+                "library-open-log",
+                icons::OPEN_LOG_FILE,
+                library_words::OPEN_LOG_FILE,
+                Action::OpenFile(Folder::default()),
+            ),
+            (
+                "library-new-folder",
+                icons::NEW_FOLDER,
+                library_words::NEW_VIEW_FOLDER,
+                Action::NewFolder(Shelf::Views, Folder::default()),
+            ),
+        ];
+        let buttons: Vec<_> = buttons
+            .into_iter()
+            .map(|(id, icon, name, action)| {
+                Button::new(id)
+                    .debug_selector(move || id.into())
+                    .ghost()
+                    .small()
+                    .icon(icon)
+                    .accessibility_label(name)
+                    .tooltip(name)
+                    .on_click(cx.listener(move |this, _, window, cx| this.run(action.clone(), window, cx)))
+            })
+            .collect();
         h_flex()
             .w_full()
             .flex_none()
@@ -2018,31 +2051,7 @@ impl EventLogs {
             .gap_1()
             .border_b_1()
             .border_color(cx.theme().sidebar_border)
-            .child(
-                Button::new("library-new-view")
-                    .debug_selector(|| "library-new-view".into())
-                    .outline()
-                    .small()
-                    .icon(icons::VIEW)
-                    .label(library_words::NEW_VIEW)
-                    .accessibility_label(library_words::NEW_VIEW)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.run(Action::NewView(Folder::default()), window, cx);
-                    })),
-            )
-            .child(
-                Button::new("library-open-log")
-                    .debug_selector(|| "library-open-log".into())
-                    .outline()
-                    .small()
-                    .icon(icons::SAVED_LOG)
-                    .label(library_words::OPEN_LOG)
-                    .accessibility_label(library_words::OPEN_LOG_FILE)
-                    .tooltip(library_words::OPEN_LOG_FILE)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.run(Action::OpenFile(Folder::default()), window, cx);
-                    })),
-            )
+            .children(buttons)
             .child(div().flex_1())
             .child(more)
     }
@@ -2516,18 +2525,11 @@ impl Render for EventLogs {
             );
         let pane = self.lead.as_ref().filter(|_| self.pane_open);
         let pane = pane.map(|line| event::render_pane(self, line, cx));
-        let height = window.viewport_size().height;
+        self.pane_height.place(self.pane_open && self.lead.is_some(), window.viewport_size().height, cx);
         let main = v_resizable("event-logs-split")
-            .with_state(&self.pane_height)
+            .with_state(self.pane_height.state())
             .child(resizable_panel().child(table))
-            .child(
-                resizable_panel()
-                    .size((height * PANE_SHARE).max(PANE_LEAST))
-                    .size_range(PANE_LEAST..(height * PANE_MOST).max(PANE_LEAST))
-                    .fixed()
-                    .visible(pane.is_some())
-                    .children(pane),
-            );
+            .child(self.pane_height.panel().children(pane));
         h_flex()
             .size_full()
             .items_stretch()
@@ -2575,7 +2577,6 @@ impl Render for EventLogs {
                                         .min_w_0()
                                         .child(self.render_list_bar(cx))
                                         .children(self.render_filter_strip(cx))
-                                        .children(self.render_news(cx))
                                         .child(self.render_banners(cx))
                                         .child(div().flex_1().min_h_0().w_full().child(main))
                                         .into_any_element()

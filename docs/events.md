@@ -97,7 +97,7 @@ error, a run over its limit, a second start and a stop asked by the user; the ot
 ## What the details say
 
 ```text
-│ RECORDED BY WINDOWS                    │
+│ Recorded by Windows           [lens]   │
 │ 10 problems since 2026-05-26           │
 │                                        │
 │ Stopped by itself, unexpectedly        │
@@ -108,16 +108,15 @@ error, a run over its limit, a second start and a stop asked by the user; the ot
 │                                        │
 │ Did not answer Windows within 30 s     │
 │ 2 times, the last 2026-12-22 23:02     │
-│                                        │
-│ [Open Event Viewer]                    │
 ```
 
-- It is the first thing under the actions, for services and tasks. Startup apps do not have it: Windows does not record them.
+- It is always in sight at the bottom of the details of services and tasks, while the rest scrolls; when it is long it scrolls too, and takes at most about a
+  third of the window. Startup apps do not have it: Windows does not record them.
 - Only for a task that failed while the history is off, "Last result" goes above it, because it is all that is known about why.
 - At most five kinds, the most recent first, then "And 3 other kinds of problem". "Show when" lists the last 20 times.
 - The code of a task that failed is explained by the same rules as its last result: a small number was chosen by the program.
 - **"Since" is always there.** It is the date of the oldest event still in the log: before it nobody knows.
-- "Open Event Viewer" is always there. If the user is an administrator, Windows asks for permission.
+- The lens is always there: it shows these events in the tab "Event logs".
 - An event that Windows marks as a problem is shown even if the service then went on: here `WSLService` did not answer in time 14 times and works.
   "Problems", not "failures", because of this. The state of the entry, its symbol and the filter "Failed" do not change.
 
@@ -293,10 +292,10 @@ service or a task stays only there. The details keep what they have, plus "Show 
   - The sentences have to be asked to Windows: on a large log it takes seconds. Matches appear as they are found, with how far it is, and `Esc` or "Stop" stops it.
     While the log is being read all the events are shown, and the search waits for the end.
   - The end says how many match, how many events were read if they are not all, and how many could not be read. An empty box, or `Esc`, brings all back.
-- **New events** do not move the list under the pointer: a line says how many there are, and shows them when pressed, as Windows does. With a filter only those that match count.
+- **New events** do not move the list under the pointer: the refresh button turns yellow with their number, and shows them when pressed. With a filter only those that match count.
   - It is Windows that says it: the app never asks at intervals. It can be a few seconds late. If Windows does not do it for a log, the status bar says so, and there is `F5`.
   - Analytic and debug logs cannot be followed in this way: Windows does not allow it.
-- **Show in Event logs**, in the details of a service or a task, opens the log with a filter "About" that only comes from there; in the window of the filter it can be taken off, or put
+- **Show in Event logs**, the magnifier in the details of a service or a task, opens the log with a filter "About" that only comes from there; in the window of the filter it can be taken off, or put
   together with other fields. It takes the place of the filter that the log had.
   - For a service: `System`, what the Service Control Manager wrote with its name or its display name. For the copy of a service made for each user, only this copy; the details also
     count the copies of before. The crashes written in `Application` are only in the details.

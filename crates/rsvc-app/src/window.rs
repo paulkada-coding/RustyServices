@@ -26,6 +26,7 @@ use crate::{
     properties::{self, Properties},
     records,
     registry::{self, Registry},
+    sized_panel::{SizedPanel, Usual},
     status_bar,
     table::{self, EntryList},
     text,
@@ -38,7 +39,7 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState},
     label::Label,
     menu::{DropdownMenu as _, PopupMenuItem},
-    resizable::{ResizableState, h_resizable, resizable_panel},
+    resizable::{h_resizable, resizable_panel},
     table::{DataTable, TableEvent, TableState},
     v_flex,
 };
@@ -97,6 +98,11 @@ actions!(
 );
 
 /// To be called after `gpui_kit::init`: the last binding wins, and some keys already mean something to the widgets.
+/// As wide as the window allows: 380 px in one of usual size.
+const DETAILS_WIDTH: Usual = Usual { share: 0.25, opens_from: px(380.), least: px(300.), most: 0.5 };
+/// Of the height of the window, for what Windows recorded.
+const RECORDS_MOST: f32 = 0.35;
+
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-f", FocusSearch, Some(CONTEXT)),
@@ -131,7 +137,7 @@ pub fn bind_keys(cx: &mut App) {
 pub struct MainWindow {
     pub(crate) history_filter: history::Filter,
     /// The width of the details, as the user left it.
-    details_width: Entity<ResizableState>,
+    details_width: SizedPanel,
     table: Entity<TableState<EntryList>>,
     search: Entity<InputState>,
     /// The tab whose hint the search box has.
@@ -321,7 +327,7 @@ impl MainWindow {
             }
         });
         let mut this = Self {
-            details_width: cx.new(|_| ResizableState::default()),
+            details_width: SizedPanel::new(DETAILS_WIDTH, cx),
             history_filter: history::Filter::default(),
             table,
             search,
@@ -1163,7 +1169,8 @@ impl MainWindow {
             .child(settings.on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))))
     }
 
-    fn render_details(&self, details: Details, cx: &mut Context<Self>) -> impl IntoElement {
+    /// `height`: that of the window.
+    fn render_details(&self, details: Details, height: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let kind = self.selected.as_ref().map_or_else(|| self.kind(cx), EntryId::kind);
         let offers = self.selected.clone().map(|entry| self.render_offers(&entry, &details.offers, cx));
@@ -1195,8 +1202,13 @@ impl MainWindow {
         let above = (!above.is_empty()).then(|| panel::titled(text::BOX_SCHEDULE, above, cx));
         let boxes =
             panel::boxes(kind, below).into_iter().map(|(title, fields)| panel::titled(title, fields, cx));
-        let mut boxes = above.into_iter().chain(boxes);
-        let records = records.map(|records| panel::framed(records, cx));
+        let boxes = above.into_iter().chain(boxes);
+        // Always in sight under the rest, which scrolls. It scrolls too when it is long.
+        let records = records.map(|records| {
+            let (line, ground) = (cx.theme().border, cx.theme().title_bar);
+            let place = v_flex().debug_selector(|| "records".into()).flex_none().w_full().px_4().py_3();
+            place.max_h(height * RECORDS_MOST).border_t_1().border_color(line).bg(ground).child(records)
+        });
         v_flex()
             .size_full()
             .bg(cx.theme().background)
@@ -1236,10 +1248,9 @@ impl MainWindow {
                     .border_color(cx.theme().border)
                     .overflow_y_scroll()
                     .children(description)
-                    .children(boxes.next())
-                    .children(records)
                     .children(boxes),
             )
+            .children(records)
             .children(
                 show_in_reg
                     .map(|button| h_flex().p_2().border_t_1().border_color(cx.theme().border).child(button)),
@@ -1255,13 +1266,10 @@ impl MainWindow {
             })
             .ok();
         };
-        let open_viewer = cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.open_outside(console::open_event_viewer, cx);
-        });
         let show_logs =
             cx.listener(|this, _: &ClickEvent, window, cx| this.show_events_of_selected(window, cx));
         let is_task = matches!(self.selected, Some(EntryId::Task(_)));
-        records::render(section, self.open_record.as_ref(), toggle, show_logs, is_task, open_viewer, cx)
+        records::render(section, self.open_record.as_ref(), toggle, show_logs, is_task, cx)
     }
 
     /// What the status bar says, and whether it is about something that went wrong.
@@ -1343,7 +1351,8 @@ impl Render for MainWindow {
             .accessibility_label(text::kind(self.kind(cx)));
         let several = self.selected_tasks(cx);
         let details = if several.is_empty() {
-            self.details(cx).map(|details| self.render_details(details, cx).into_any_element())
+            let height = window.viewport_size().height;
+            self.details(cx).map(|details| self.render_details(details, height, cx).into_any_element())
         } else {
             Some(self.render_bulk(several, cx).into_any_element())
         };
@@ -1410,17 +1419,11 @@ impl Render for MainWindow {
                     this.change_list(cx, |list, _| list.set_pointed(*hovered));
                 }))
                 .child(list);
+            self.details_width.place(details.is_some(), window.viewport_size().width, cx);
             let split = h_resizable("list-split")
-                .with_state(&self.details_width)
+                .with_state(self.details_width.state())
                 .child(resizable_panel().child(list))
-                .child(
-                    resizable_panel()
-                        .size(px(380.))
-                        .size_range(px(300.)..px(640.))
-                        .fixed()
-                        .visible(details.is_some())
-                        .children(details),
-                );
+                .child(self.details_width.panel().children(details));
             v_flex()
                 .flex_1()
                 .min_w_0()

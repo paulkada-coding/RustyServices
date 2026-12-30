@@ -16,7 +16,11 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use rsvc_core::{
-    log_event::{EventRead, FullEvent},
+    log_event::{
+        EventRead, FIELD_COMPUTER, FIELD_ID, FIELD_KERNEL_TIME, FIELD_LEVEL, FIELD_LOG, FIELD_PROCESS_ID,
+        FIELD_PROCESSOR_ID, FIELD_PROCESSOR_TIME, FIELD_QUALIFIERS, FIELD_RECORD_NUMBER, FIELD_SESSION_ID,
+        FIELD_THREAD_ID, FIELD_TIME, FIELD_USER_TIME, FIELD_VERSION, FullEvent,
+    },
     logs::{EventLine, LogName, Sentence},
 };
 use rsvc_platform::browser::Page;
@@ -91,7 +95,7 @@ struct ViewData<'a> {
     in_dialog: bool,
 }
 
-/// Draws the event pane below the list: wide and low, so what is in it is side by side.
+/// Draws the event pane below the list.
 pub fn render_pane(logs: &EventLogs, line: &EventLine, cx: &Context<EventLogs>) -> Stateful<Div> {
     let view = cx.weak_entity();
     let (has_prev, has_next, selected_count) = logs.navigation_state(cx);
@@ -367,23 +371,54 @@ fn render_body(data: &ViewData<'_>, cx: &App) -> AnyElement {
     }
 }
 
-/// The width of a name and its value among those side by side.
-const CELL: Pixels = px(300.);
+/// What every event has, in this order: short, and always of the same kind. The other fields are written by who wrote the event.
+const STANDARD: [&str; 15] = [
+    FIELD_TIME,
+    FIELD_LEVEL,
+    FIELD_ID,
+    FIELD_LOG,
+    FIELD_COMPUTER,
+    FIELD_RECORD_NUMBER,
+    FIELD_VERSION,
+    FIELD_QUALIFIERS,
+    FIELD_PROCESS_ID,
+    FIELD_THREAD_ID,
+    FIELD_SESSION_ID,
+    FIELD_PROCESSOR_ID,
+    FIELD_KERNEL_TIME,
+    FIELD_USER_TIME,
+    FIELD_PROCESSOR_TIME,
+];
 
-/// As `boxed`, with as many names and values to a line as the pane has room for.
-fn spread(title: &'static str, cells: impl Iterator<Item = Div>, cx: &App) -> Div {
-    let theme = cx.theme();
-    let cells = cells.map(|cell| cell.w(CELL).flex_none().px_2().py_1p5());
-    v_flex().w_full().flex_none().child(look::caption(title, cx).px_0().pt_0()).child(
-        h_flex()
-            .w_full()
-            .flex_wrap()
-            .items_start()
-            .border_1()
-            .border_color(theme.border)
-            .rounded(theme.radius)
-            .children(cells),
-    )
+type Fields = Vec<(&'static str, String)>;
+
+/// The standard fields, and those of this event. A field that is not known here is among the second ones: none is lost.
+fn split(fields: Fields) -> (Fields, Fields) {
+    let place = |name: &str| STANDARD.iter().position(|standard| *standard == name);
+    let (mut standard, own): (Fields, Fields) =
+        fields.into_iter().partition(|(name, _)| place(name).is_some());
+    standard.sort_by_key(|(name, _)| place(name));
+    (standard, own)
+}
+
+/// A name and its value, which has all the rest of the line.
+fn line(id: String, name: impl Into<SharedString>, value: String, name_width: Pixels, cx: &App) -> Div {
+    h_flex()
+        .w_full()
+        .items_start()
+        .gap_3()
+        .child(
+            Label::new(name)
+                .id(SharedString::from(format!("{id}-name")))
+                .w(name_width)
+                .flex_none()
+                .pt(px(2.))
+                .text_xs()
+                .text_color(cx.theme().muted_foreground),
+        )
+        .child(div().flex_1().min_w_0().child(
+            Label::new(value).id(SharedString::from(format!("{id}-value"))).selectable(true).text_sm(),
+        ))
 }
 
 /// Names and values in a box with its title, as in the details of a service or of a task.
@@ -471,28 +506,34 @@ fn render_general(data: &ViewData<'_>, cx: &App) -> Stateful<Div> {
         Some(EventRead::Ready(full)) => full.fields(),
         _ => words::line_fields(data.line, data.log),
     };
-    let rows = fields.into_iter().enumerate().map(|(ix, (name, value))| {
-        h_flex()
-            .w_full()
-            .items_start()
-            .gap_3()
-            .child(
-                Label::new(name)
-                    .id(SharedString::from(format!("{prefix}-field-name-{ix}")))
-                    .w(px(110.))
-                    .flex_none()
-                    .text_xs()
-                    .text_color(muted),
-            )
-            .child(
-                div().flex_1().min_w_0().child(
-                    Label::new(value)
-                        .id(SharedString::from(format!("{prefix}-field-val-{ix}")))
-                        .selectable(true)
-                        .text_sm(),
-                ),
-            )
-    });
+    let (standard, own) = split(fields);
+    let lines = |fields: Fields, kind: &'static str, name_width| {
+        fields.into_iter().enumerate().map(move |(ix, (name, value))| {
+            line(format!("{prefix}-{kind}-{ix}"), name, value, name_width, cx)
+        })
+    };
+    let message =
+        v_flex().w_full().flex_none().child(look::caption(words::BOX_MESSAGE, cx).px_0().pt_0()).child(top);
+    let own = (!own.is_empty()).then(|| boxed(words::BOX_ABOUT, lines(own, "own", px(150.)), cx));
+    let standard = boxed(words::BOX_STANDARD, lines(standard, "standard", px(110.)), cx);
+    // Side by side while there is room, otherwise one under the other.
+    let columns = h_flex()
+        .w_full()
+        .flex_none()
+        .flex_wrap()
+        .items_start()
+        .gap_4()
+        .child(
+            v_flex()
+                .flex_grow(3.)
+                .flex_shrink_1()
+                .flex_basis(px(460.))
+                .min_w_0()
+                .gap_3()
+                .child(message)
+                .children(own),
+        )
+        .child(div().flex_grow(1.).flex_shrink_1().flex_basis(px(340.)).min_w_0().child(standard));
 
     v_flex()
         .id(SharedString::from(format!("{prefix}-general-scroll")))
@@ -501,20 +542,8 @@ fn render_general(data: &ViewData<'_>, cx: &App) -> Stateful<Div> {
         .w_full()
         .px_3()
         .py_2()
-        .gap_2()
         .overflow_y_scroll()
-        .child(
-            v_flex()
-                .w_full()
-                .flex_none()
-                .child(look::caption(words::BOX_MESSAGE, cx).px_0().pt_0())
-                .child(top),
-        )
-        .child(if data.in_dialog {
-            boxed(words::BOX_EVENT, rows, cx)
-        } else {
-            spread(words::BOX_EVENT, rows, cx)
-        })
+        .child(columns)
 }
 
 fn render_values(data: &ViewData<'_>, cx: &App) -> Stateful<Div> {
@@ -551,28 +580,11 @@ fn render_values(data: &ViewData<'_>, cx: &App) -> Stateful<Div> {
         );
     }
 
-    let rows = values.into_iter().enumerate().map(|(ix, (name, value))| {
-        h_flex()
-            .w_full()
-            .items_start()
-            .gap_3()
-            .child(
-                Label::new(name)
-                    .id(SharedString::from(format!("{prefix}-val-name-{ix}")))
-                    .w(px(110.))
-                    .flex_none()
-                    .text_xs()
-                    .text_color(muted),
-            )
-            .child(
-                div().flex_1().min_w_0().child(
-                    Label::new(value.to_owned())
-                        .id(SharedString::from(format!("{prefix}-val-text-{ix}")))
-                        .selectable(true)
-                        .text_sm(),
-                ),
-            )
-    });
+    // One to a line: a value can be of any length.
+    let rows = values
+        .into_iter()
+        .enumerate()
+        .map(|(ix, (name, value))| line(format!("{prefix}-val-{ix}"), name, value.to_owned(), px(200.), cx));
 
     let binary = (!hex.is_empty()).then(|| {
         v_flex()
@@ -605,8 +617,7 @@ fn render_values(data: &ViewData<'_>, cx: &App) -> Stateful<Div> {
             )
     });
 
-    let values =
-        if data.in_dialog { boxed(words::BOX_VALUES, rows, cx) } else { spread(words::BOX_VALUES, rows, cx) };
+    let values = boxed(words::BOX_VALUES, rows, cx);
     body.child(div().debug_selector(move || format!("{prefix}-values")).w_full().flex_none().child(values))
         .children(binary)
 }
@@ -693,7 +704,18 @@ fn render_non_ready(data: &ViewData<'_>, cx: &App) -> AnyElement {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: it would bring in GPUI's own `test`.
-    use super::{LONGEST_LINE, XmlLines};
+    use super::{FIELD_ID, FIELD_TIME, LONGEST_LINE, XmlLines, split};
+
+    #[test]
+    fn standard_fields_are_apart_and_none_is_lost() {
+        let fields = ["Source", FIELD_ID, "New field", FIELD_TIME].map(|name| (name, String::new())).to_vec();
+        let names = |fields: Vec<(&'static str, String)>| {
+            fields.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+        };
+        let (standard, own) = split(fields);
+        assert_eq!(names(standard), [FIELD_TIME, FIELD_ID]);
+        assert_eq!(names(own), ["Source", "New field"]);
+    }
 
     #[test]
     fn a_very_long_line_is_split_and_nothing_is_lost() {

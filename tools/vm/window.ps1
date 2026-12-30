@@ -385,8 +385,10 @@ try {
             if ($isOn) { [void](Wait-Element '^Ended with an error') }
         }
     }
-    Step 'open the Event Viewer from there' {
-        Push-Button '^Open Event Viewer$'
+    Step 'open the Event Viewer from the event logs' {
+        Open-Tab 'Event logs'
+        Push-Mouse (Wait-Element '^System(,|$)' 30)
+        Push-Button '^Open Windows Event Viewer$'
         $viewer = Wait-For 'it opens' { Get-Process 'mmc' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match 'Event Viewer' } } 60
         $viewer | Stop-Process -Force
     }

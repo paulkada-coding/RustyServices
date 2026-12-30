@@ -207,6 +207,12 @@ says so.
 | 252 | 2026-12-29 | The details of an event open with 60% of the height of the window, and can be given up to 80% | Asked by the user: higher, and not a fixed measure |
 | 253 | 2026-12-29 | The search of the registry is as those of the other pages: same box, and what to look at is chosen with buttons that stay down, not with boxes to tick | Asked by the user |
 | 254 | 2026-12-29 | The search box of the registry is always in the bar and searches as one types, with no button to find; what to look at is chosen with icons. Esc stops, then empties the box. Replaces 253 and the bar that opened | Asked by the user: two buttons named Find, a search unlike the others, words in place of icons |
+| 255 | 2026-12-30 | "Recorded by Windows" stays at the bottom of the details, and the rest scrolls above it. A magnifier at its top right shows the events in the tab "Event logs"; "Open Event Viewer" is no longer there, only in that tab | Asked by the user |
+| 256 | 2026-12-30 | What is selected has the same mark in every tree and table: the short bar of the registry | Asked by the user. In the tables it was a part of the background, and got wider with the window |
+| 257 | 2026-12-30 | The details open with a share of the window, and keep it when the window changes, also after the user has dragged their edge: a quarter of the width for an entry (from 380 px), 60% of the height for an event, 35% for a value of the registry | Asked by the user. The 60% of 252 was never applied: a panel born hidden opened with its least height, 180 px |
+| 258 | 2026-12-30 | In the details of an event the standard fields (time, level, number, log, computer and the like) are in a column on the right; the message, and what who wrote the event decides, on the left with all the room. A field or a value to a line, never side by side (replaces the fields of 247) | Asked by the user: with many columns long texts went to a new line |
+| 259 | 2026-12-30 | New events turn the refresh button yellow, with their number next to it. The line above the list is no longer there (replaces the line of 145) | Asked by the user |
+| 260 | 2026-12-30 | New view, import view, open log file and new folder are icons, without words | Asked by the user |
 
 ## Open questions
 

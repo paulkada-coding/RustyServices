@@ -1,7 +1,10 @@
 //! The values table on the right side of the Registry tab: `(Default)` pinned first, sortable columns with
 //! remembered widths, and exact formatting for copying.
 
-use crate::registry::{font::FontChoice, words};
+use crate::{
+    look,
+    registry::{font::FontChoice, words},
+};
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, SelectionKey, Sizable as _, h_flex,
     label::Label,
@@ -461,7 +464,7 @@ impl TableDelegate for ValueTable {
         &mut self,
         row_ix: usize,
         _: &mut Window,
-        _: &mut Context<TableState<Self>>,
+        cx: &mut Context<TableState<Self>>,
     ) -> Stateful<Div> {
         let height = self.font.table_row_height();
         div()
@@ -469,6 +472,8 @@ impl TableDelegate for ValueTable {
             .debug_selector(move || format!("reg-val-row-{row_ix}"))
             .h(height)
             .min_h(height)
+            .relative()
+            .child(look::row_mark(row_ix, cx))
             .items_center()
     }
 

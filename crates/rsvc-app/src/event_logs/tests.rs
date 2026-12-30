@@ -607,7 +607,38 @@ fn choosing_an_event_shows_pane_and_tabs_and_discards_late_answers(cx: &mut Test
     });
     draw(cx);
     assert!(test.logs.read_with(cx, |logs, _| logs.pane_open()));
-    assert!(cx.debug_bounds("event-detail-pane").is_some());
+    // Not the least height: the share of the window that it is made for, also after the window has changed.
+    let is_share = |cx: &mut VisualTestContext| {
+        let pane = cx.debug_bounds("event-detail-pane").unwrap().size.height;
+        let window = cx.update(|window, _| window.viewport_size().height);
+        assert!((pane - window * 0.6).abs() < px(2.), "{pane:?} of {window:?}");
+    };
+    is_share(cx);
+    cx.simulate_resize(gpui_kit::size(px(1900.), px(1300.)));
+    draw(cx);
+    is_share(cx);
+    // The share given by dragging the edge stays too.
+    let edge = cx.debug_bounds("event-detail-pane").unwrap().origin + gpui_kit::point(px(300.), px(0.));
+    cx.simulate_mouse_down(edge, gpui_kit::MouseButton::Left, Modifiers::none());
+    for step in [20., 130.] {
+        cx.simulate_mouse_move(
+            edge + gpui_kit::point(px(0.), px(step)),
+            gpui_kit::MouseButton::Left,
+            Modifiers::none(),
+        );
+        draw(cx);
+    }
+    cx.simulate_mouse_up(
+        edge + gpui_kit::point(px(0.), px(130.)),
+        gpui_kit::MouseButton::Left,
+        Modifiers::none(),
+    );
+    draw(cx);
+    let height = |cx: &mut VisualTestContext| cx.debug_bounds("event-detail-pane").unwrap().size.height;
+    assert!((height(cx) - px(1300. * 0.5)).abs() < px(6.), "{:?}", height(cx));
+    cx.simulate_resize(gpui_kit::size(px(1900.), px(1000.)));
+    draw(cx);
+    assert!((height(cx) - px(1000. * 0.5)).abs() < px(6.), "{:?}", height(cx));
     assert!(cx.debug_bounds("pane-reading").is_some());
     assert!(test.log_requests.borrow().contains(&LogRequest::Event { number: 30 }));
 
