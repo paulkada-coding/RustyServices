@@ -20,7 +20,7 @@ use crate::{
     details::Details,
     event_logs::{self, EventLogs},
     history, icons,
-    link::{Link, Replace},
+    link::{Link, Replace, SaveEnglish},
     look,
     preview::{self, Goal, Preview},
     properties::{self, Properties},
@@ -46,6 +46,7 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use rsvc_core::{
     change::{Change, Offers},
+    english::EnglishServices,
     model::{Changes, Progress, Snapshot},
     outline::View,
     row::{EntryId, EntryKind, start_text},
@@ -154,7 +155,12 @@ pub struct MainWindow {
     registry_shown: bool,
     /// Deferred focus to the table when `set_kind` left the registry tab without a window handle.
     focus_table_next: bool,
+    /// What is shown: `arrived`, or the same with the services in English.
     snapshot: Snapshot,
+    arrived: Snapshot,
+    english_services: EnglishServices,
+    english: bool,
+    save_english: SaveEnglish,
     /// When the last read of everything ended.
     read_at: Option<LocalTime>,
     selected: Option<EntryId>,
@@ -202,6 +208,8 @@ impl MainWindow {
             open_page,
             load_columns,
             save_columns,
+            english,
+            save_english,
             registry_answers,
             ask_registry,
             registry_long_answers,
@@ -347,6 +355,10 @@ impl MainWindow {
             registry_shown: false,
             focus_table_next: false,
             snapshot: Snapshot::default(),
+            arrived: Snapshot::default(),
+            english_services: EnglishServices::default(),
+            english,
+            save_english,
             read_at: None,
             selected: None,
             selected_before: Default::default(),
@@ -419,8 +431,9 @@ impl MainWindow {
         if is_complete(&snapshot) && !is_complete(&self.snapshot) {
             self.read_at = Some(clock::now());
         }
-        self.snapshot = snapshot;
-        self.change_list(cx, |list, snapshot| list.update(snapshot));
+        self.english_services.update(&snapshot);
+        self.arrived = snapshot;
+        self.put_in_words(cx);
         self.select_created(cx);
         self.continue_update(cx);
         self.continue_bulk(cx);
@@ -430,6 +443,22 @@ impl MainWindow {
                 cx.notify();
             });
         }
+    }
+
+    /// Shows what arrived, in the language that was chosen.
+    fn put_in_words(&mut self, cx: &mut Context<Self>) {
+        self.snapshot = self.arrived.clone();
+        if self.english {
+            self.english_services.apply(&mut self.snapshot);
+        }
+        self.change_list(cx, |list, snapshot| list.update(snapshot));
+    }
+
+    fn toggle_english(&mut self, cx: &mut Context<Self>) {
+        self.english = !self.english;
+        self.put_in_words(cx);
+        let (save, english) = (self.save_english.clone(), self.english);
+        cx.background_spawn(async move { save(english) }).detach();
     }
 
     pub fn change_query(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Query)) {
@@ -1065,6 +1094,23 @@ impl MainWindow {
                 .tooltip(text::NEW_TASK_HINT)
                 .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx)))
         });
+        let english = (self.kind(cx) == EntryKind::Service).then(|| {
+            let (is_on, can) = (self.english, self.english_services.has_any());
+            let icon = Icon::new(icons::ENGLISH);
+            Button::new("services-in-english")
+                .debug_selector(|| "services-in-english".into())
+                .outline()
+                .icon(if is_on { icon.text_color(cx.theme().primary) } else { icon })
+                .accessibility_label(text::ENGLISH)
+                .toggled(is_on)
+                .disabled(!is_on && !can)
+                .tooltip(match (is_on, can) {
+                    (true, _) => text::ENGLISH_ON,
+                    (false, true) => text::ENGLISH_OFF,
+                    (false, false) => text::ENGLISH_NONE,
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_english(cx)))
+        });
         h_flex()
             .w_full()
             .px_3()
@@ -1086,6 +1132,7 @@ impl MainWindow {
             .child(self.render_filters(cx))
             .child(div().flex_1())
             .children(new_task)
+            .children(english)
             .child(
                 Button::new("hide-windows")
                     // Entries are missing from the list: it has to be evident.
@@ -1319,6 +1366,9 @@ impl MainWindow {
         // While reading, entries are missing only for a moment.
         if lines.undecided > 0 && !reading {
             parts.push((text::undecided(lines.undecided), false));
+        }
+        if self.english && kind == EntryKind::Service && self.english_services.missing() > 0 {
+            parts.push((text::without_english(self.english_services.missing()), false));
         }
         let folders = self.snapshot.tasks_progress.unreadable_folders.len();
         if folders > 0 && kind == EntryKind::Task {
@@ -1667,6 +1717,8 @@ mod tests {
             open_page: Arc::new(|_| Ok(())),
             load_columns: Arc::new(|| None),
             save_columns: Arc::new(|_| {}),
+            english: false,
+            save_english: Arc::new(|_| {}),
             can_change,
             replace: answer,
             updates: None,
@@ -3078,12 +3130,47 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_services_can_be_shown_in_english(cx: &mut TestAppContext) {
+        use crate::records;
+        use rsvc_core::{english::InEnglish, event_about::About};
+        let (test, cx) = open(cx);
+        let shown = |cx: &mut VisualTestContext| {
+            test.view.read_with(cx, |view, _| view.snapshot.services[0].status.display_name.to_string())
+        };
+        let before = shown(cx);
+        click("services-in-english".into(), cx);
+        assert!(!test.view.read_with(cx, |view, _| view.english), "there is no English text");
+
+        let mut snapshot = test.demo.snapshot();
+        let Loadable::Ready(config) = &mut Arc::make_mut(&mut snapshot.services[0]).config else { panic!() };
+        config.english.name = InEnglish::Found("Print Spooler".into());
+        let entry = EntryId::Service(snapshot.services[0].status.name.clone());
+        test.snapshots.try_send(snapshot.clone()).unwrap();
+        test.select(&entry, cx);
+        assert_eq!(shown(cx), before);
+        click("services-in-english".into(), cx);
+        assert_eq!(shown(cx), "Print Spooler");
+        // The logs have the name of Windows.
+        let about = test.view.read_with(cx, |view, _| records::about(&view.snapshot, &entry));
+        let About::Service { display_name, .. } = about.unwrap() else { panic!() };
+        assert_eq!(display_name.as_deref(), Some(&*before));
+        // Also in what arrives later.
+        test.snapshots.try_send(snapshot).unwrap();
+        draw(cx);
+        assert_eq!(shown(cx), "Print Spooler");
+        click("services-in-english".into(), cx);
+        assert_eq!(shown(cx), before);
+        click("tab-tasks".into(), cx);
+        assert!(cx.debug_bounds("services-in-english").is_none());
+    }
+
+    #[gpui_kit::test]
     fn what_windows_recorded_is_in_the_details(cx: &mut TestAppContext) {
         let (test, cx) = open(cx);
         let mut snapshot = test.demo.snapshot();
         let entry = EntryId::Service(snapshot.services[0].status.name.clone());
         test.select(&entry, cx);
-        assert!(cx.debug_bounds("record-times-0").is_none(), "nothing has arrived yet");
+        assert!(cx.debug_bounds("text-loading").is_some(), "nothing has arrived yet");
         let time = |hour| LocalTime { year: 2026, month: 12, day: 24, hour, minute: 5 };
         let group = |what, times: &[u32]| Group {
             what,
@@ -3097,6 +3184,7 @@ mod tests {
             Some(Recorded { entry: entry.clone(), records: Loadable::Ready(Arc::new(records)) });
         test.snapshots.try_send(snapshot).unwrap();
         draw(cx);
+        assert!(cx.debug_bounds("text-loading").is_none());
         assert!(cx.debug_bounds("record-times-0").is_none(), "only the summary");
         let height = |cx: &mut VisualTestContext| cx.debug_bounds("records").unwrap().size.height;
         let closed = height(cx);
@@ -3114,6 +3202,7 @@ mod tests {
         let other = EntryId::Service(test.demo.snapshot().services[1].status.name.clone());
         test.select(&other, cx);
         assert!(cx.debug_bounds("record-times-0").is_none());
+        assert!(cx.debug_bounds("text-loading").is_some());
         assert_eq!(height(cx), all, "nothing moves from one entry to the other");
         click("records-turn".into(), cx);
         assert_eq!(height(cx), closed);

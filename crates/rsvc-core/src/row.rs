@@ -204,6 +204,7 @@ impl Row {
             searchable: searchable([
                 &status.display_name,
                 &status.name.0,
+                service.other_name().as_deref().unwrap_or_default(),
                 description.map_or("", String::as_str),
             ]),
         }
@@ -299,7 +300,7 @@ fn made_by(provenance: &Loadable<Provenance>) -> Loadable<Arc<str>> {
 }
 
 /// A line break between the texts keeps a word from matching across two of them.
-fn searchable(texts: [&str; 3]) -> String {
+fn searchable<const N: usize>(texts: [&str; N]) -> String {
     fold(&texts.join("\n"))
 }
 

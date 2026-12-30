@@ -61,6 +61,8 @@ fn setup(cx: &mut TestAppContext) -> (Harness, &mut VisualTestContext) {
         open_page: Arc::new(|_| Ok(())),
         load_columns: Arc::new(|| None),
         save_columns: Arc::new(|_| {}),
+        english: false,
+        save_english: Arc::new(|_| {}),
         can_change: true,
         replace: Arc::new(|_| Ok(Replacement::Off)),
         updates: None,

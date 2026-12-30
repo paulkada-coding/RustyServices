@@ -26,6 +26,7 @@ icon_assets!(
         FolderPlus,
         FolderArchive,
         Import,
+        Languages,
         ListPlus,
         Tag,
         Binary,
@@ -145,6 +146,7 @@ pub const NEW_VIEW: IconName = IconName::ListPlus;
 pub const IMPORT_VIEW: IconName = IconName::Import;
 pub const OPEN_LOG_FILE: IconName = IconName::FileInput;
 pub const NEW_FOLDER: IconName = IconName::FolderPlus;
+pub const ENGLISH: IconName = IconName::Languages;
 pub const NEW_LOG_FOLDER: IconName = IconName::FolderArchive;
 pub const EXPORT: IconName = IconName::FileOutput;
 pub const PERMISSIONS: IconName = IconName::Shield;

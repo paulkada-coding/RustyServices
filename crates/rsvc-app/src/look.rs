@@ -262,6 +262,23 @@ pub fn skeleton(lines: usize) -> Stateful<Div> {
         .children(lines)
 }
 
+/// As above, for a text: one line, or as many paragraphs as it takes.
+pub fn text_skeleton(paragraphs: Option<usize>) -> Stateful<Div> {
+    let bar = |share: f32| Skeleton::new().w(relative(share)).h(px(12.)).flex_none();
+    let paragraph = |_| v_flex().w_full().flex_none().gap_2().children([0.45, 0.9, 0.6].map(bar));
+    v_flex()
+        .id("text-loading")
+        .debug_selector(|| "text-loading".into())
+        .role(Role::Label)
+        .aria_value(text::READING)
+        .w_full()
+        .overflow_hidden()
+        .child(h_flex().w_full().h_6().flex_none().child(bar(0.55)))
+        .children(
+            paragraphs.map(|count| v_flex().w_full().pt_2().gap_4().children((0..count).map(paragraph))),
+        )
+}
+
 /// The sign of the level of an event: the same icon as the button that filters by it.
 pub fn level_mark(level: Level) -> Icon {
     let icon = match level {

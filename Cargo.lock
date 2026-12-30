@@ -6240,6 +6240,7 @@ dependencies = [
  "rsvc-core",
  "rsvc-platform",
  "windows 0.101.0",
+ "windows-registry 0.101.0",
 ]
 
 [[package]]

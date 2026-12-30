@@ -1,6 +1,7 @@
 //! What is known about each service and task. They stay two separate types: their data differ too much.
 
 use crate::{
+    english::English,
     events::Records,
     history::History,
     row::EntryId,
@@ -207,6 +208,8 @@ pub struct ServiceConfig {
     pub protected: Loadable<bool>,
     /// Read on its own: a few services point to a text that is missing.
     pub description: Loadable<String>,
+    /// Apart, because it would be the largest part of what is read.
+    pub english: Box<English>,
 }
 
 impl ServiceConfig {

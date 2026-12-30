@@ -90,6 +90,7 @@ fn invent_service(ix: usize, random: &mut Random) -> Service {
             is_user_copy: false,
         },
         config: Loadable::Ready(ServiceConfig {
+            english: Default::default(),
             start_type,
             triggers: if random.below(4) == 0 {
                 vec![ServiceTrigger { kind: ServiceTriggerKind::Device, starts: true }]

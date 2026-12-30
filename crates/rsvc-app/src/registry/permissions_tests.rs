@@ -87,6 +87,8 @@ impl PermHarness {
             open_page: std::sync::Arc::new(|_| Ok(())),
             load_columns: std::sync::Arc::new(|| None),
             save_columns: std::sync::Arc::new(|_| {}),
+            english: false,
+            save_english: Arc::new(|_| {}),
             snapshots: snap_rx,
             send: Rc::new(|_| {}),
             registry_answers: ans_rx,

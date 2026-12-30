@@ -223,6 +223,9 @@ says so.
 | 268 | 2026-12-30 | "Recorded by Windows" is as high for every entry: the summary in one line, and a button that opens all the rest in a third of the window, for every entry until it is closed (completes 255) | Asked by the user: it changed height at each entry |
 | 269 | 2026-12-30 | The details of an entry open from 400 px, not 380 (257) | With "Show in Registry" the longest line of buttons did not fit |
 | 270 | 2026-12-30 | In the bar of the registry only copy, export, permissions, refresh and Registry Editor are buttons. Favorites, new window, print and font go back in the menu with three dots (changes 265) | Confirmed by the user: they are seldom needed, and not clear as icons. They stay because `regedit` has them (92) |
+| 271 | 2026-12-30 | While what Windows recorded about an entry is being read, lines that pulse are in its place (replaces 261 for this) | Asked by the user: with an empty place one does not see that something is coming |
+| 272 | 2026-12-30 | A button of the services shows their names and descriptions in English. The search finds both names; it is remembered; nothing changes in Windows | Asked by the user: on a Windows in another language some services are in that language and others in English. Windows keeps the texts of every installed language |
+| 273 | 2026-12-30 | A service with a text for each language but not the English one keeps the one it has, and the status bar says how many they are | A name that is not in English must not seem a mistake |
 
 ## Open questions
 

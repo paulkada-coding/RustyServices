@@ -36,6 +36,10 @@ pub const REFRESH: &str = "Refresh everything (F5)";
 pub const HIDE_WINDOWS: &str = "Hide Windows";
 pub const HIDE_WINDOWS_HINT: &str =
     "Hide Windows: leaves out what is certainly part of it, according to the signature of its files (Ctrl+H)";
+pub const ENGLISH: &str = "Services in English";
+pub const ENGLISH_ON: &str = "Services in English: go back to the language of Windows";
+pub const ENGLISH_OFF: &str = "Services in English: names and descriptions, where Windows has them";
+pub const ENGLISH_NONE: &str = "Services in English: on this PC there is no other text to show";
 pub const CLOSE_DETAILS: &str = "Close the details (Esc)";
 pub const OPEN_SERVICES: &str = "Open Windows Services";
 pub const OPEN_TASKS: &str = "Open Windows Task Scheduler";
@@ -632,6 +636,13 @@ pub fn shown(shown: usize, total: usize) -> String {
 
 pub fn unreadable(count: usize) -> String {
     format!("{count} could not be read")
+}
+
+pub fn without_english(count: usize) -> String {
+    match count {
+        1 => "1 service lacks an English text".into(),
+        _ => format!("{count} services lack an English text"),
+    }
 }
 
 pub fn tasks_at_sign_in(count: usize) -> String {

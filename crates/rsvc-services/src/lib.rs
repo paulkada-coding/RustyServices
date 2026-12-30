@@ -3,6 +3,7 @@
 #![allow(unsafe_code)] // it exists to call Windows directly
 
 mod control;
+mod english;
 
 use rsvc_core::{
     model::{
@@ -38,6 +39,8 @@ pub struct WindowsServices {
     manager: Option<Handle>,
     /// `u64` gives the alignment needed by the structures that Windows writes here.
     buffer: Vec<u64>,
+    /// `None`: nobody asked for them.
+    english: Option<english::Texts>,
 }
 
 struct Handle(SC_HANDLE);
@@ -50,6 +53,11 @@ impl Drop for Handle {
 }
 
 impl WindowsServices {
+    /// It reads the English texts too, which only the app shows.
+    pub fn with_english() -> Self {
+        Self { english: Some(Default::default()), ..Default::default() }
+    }
+
     fn manager(&mut self) -> Result<SC_HANDLE, Error> {
         if let Some(manager) = &self.manager {
             return Ok(manager.0);
@@ -178,6 +186,7 @@ impl WindowsServices {
             protected: Loadable::from(protected),
             shares_process: kind & SERVICE_WIN32_SHARE_PROCESS.0 != 0,
             description: Loadable::from(description),
+            english: self.english.as_mut().map(|texts| texts.of(name).into()).unwrap_or_default(),
         })
     }
 

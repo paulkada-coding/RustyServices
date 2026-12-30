@@ -19,6 +19,7 @@ fn service(name: &str, running: bool, start_type: StartType, needs: &[&str]) -> 
             is_user_copy: false,
         },
         config: Loadable::Ready(ServiceConfig {
+            english: Default::default(),
             start_type,
             triggers: Vec::new(),
             account: String::new(),

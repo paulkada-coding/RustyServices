@@ -182,6 +182,7 @@ impl ServiceSource for Pc {
         let found = world.services.iter().find(|service| service.0 == &*name.0);
         let (_, _, start_type, needs) = found.ok_or(SourceError::NotFound)?;
         Ok(ServiceConfig {
+            english: Default::default(),
             start_type: *start_type,
             triggers: Vec::new(),
             account: world.accounts.get(&*name.0).cloned().unwrap_or_default(),

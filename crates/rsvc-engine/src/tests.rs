@@ -111,6 +111,7 @@ impl ServiceSource for Fake {
         match state.service_errors.get(&*name.0) {
             Some(error) => Err(error.clone()),
             None => Ok(ServiceConfig {
+                english: Default::default(),
                 start_type: StartType::Manual,
                 triggers: Vec::new(),
                 depends_on: Vec::new(),

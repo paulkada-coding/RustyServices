@@ -1,7 +1,7 @@
 //! What Windows recorded about the selected entry, in its details. The words are here and not in `text.rs`, because no other
 //! part of the window uses them.
 
-use crate::text;
+use crate::{look, text};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -63,13 +63,13 @@ impl Open {
 pub fn about(snapshot: &Snapshot, entry: &EntryId) -> Option<About> {
     match entry {
         EntryId::Service(name) => {
-            let folded = |service: &Service| service.status.display_name.to_lowercase();
+            let folded = |service: &Service| service.windows_name().to_lowercase();
             let service = snapshot.services.iter().find(|service| service.status.name == *name);
             // With the name of another service there would be its events too.
             let is_only = |service: &&Arc<Service>| {
                 snapshot.services.iter().filter(|other| folded(other) == folded(service)).count() == 1
             };
-            let display_name = service.filter(is_only).map(|service| service.status.display_name.clone());
+            let display_name = service.filter(is_only).map(|service| service.windows_name().clone());
             Some(About::Service { name: name.0.clone(), display_name })
         }
         EntryId::Task(path) => Some(About::Task(path.0.clone())),
@@ -133,7 +133,7 @@ impl Section {
         };
         let last_run = last_run.and_then(|task| task.status.ready()?.last_run);
         Some(match records {
-            // It takes a moment at each entry: a word that comes and goes would only disturb.
+            // Lines that pulse are drawn in its place.
             Loadable::Pending => Self::default(),
             Loadable::Ready(records) => Self::ready(records, entry, last_run),
             unreadable => {
@@ -328,8 +328,8 @@ pub fn render(
         .on_click(turn);
     let head = h_flex().w_full().flex_none().child(title).child(div().flex_1()).child(turn).child(show);
     let summary = match section.summary.is_empty() {
-        // The place stays.
-        true => div().text_sm().child("\u{a0}").into_any_element(),
+        // Being read.
+        true => look::text_skeleton(is_all.then_some(2)).into_any_element(),
         false if is_all => label("summary", 0, section.summary).into_any_element(),
         false => label("summary", 0, section.summary).w_full().truncate().into_any_element(),
     };

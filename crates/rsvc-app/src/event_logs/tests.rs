@@ -99,6 +99,8 @@ fn open_with_columns(
         open_page,
         load_columns,
         save_columns,
+        english: false,
+        save_english: Arc::new(|_| {}),
         can_change: true,
         replace: Arc::new(|_| Ok(Replacement::Off)),
         updates: None,

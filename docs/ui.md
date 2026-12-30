@@ -148,6 +148,9 @@ In all of them:
 - **State is never shown by color alone**: there is always a symbol and a word.
 - **Search** matches every word typed, in any order, ignoring case and accents. It covers the name, display
   name, path and description.
+- **Services in English** is a button of the services only, for a Windows in another language: names and descriptions become the English ones, everywhere
+  in the window, and the choice is remembered. The search always finds both names. It is off when there is nothing else to show. A text that its maker wrote
+  only once stays as it is; the status bar says how many services should have an English text that is not on this PC. What Windows records keeps its own language.
 - **Hide Windows** is the button with four squares, the last one replaced by a cross: its name appears under the pointer, and a screen reader says it. It is
   off at first start, so the first view is complete. The status bar says how many entries
   are hidden, and the button stays colored. It hides only what is

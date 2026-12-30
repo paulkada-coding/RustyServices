@@ -33,7 +33,7 @@ Three rules hold everywhere:
 | Crate | Responsibility | `unsafe` |
 |---|---|---|
 | `rsvc-core` | Types, filters, search, commands, policy, undo rules. No Windows code | denied |
-| `rsvc-services` | Reads and changes services through the Service Control Manager | allowed |
+| `rsvc-services` | Reads and changes services through the Service Control Manager. For the app, not for the helper, also reads their English texts from the files of Windows, opened only as data | allowed |
 | `rsvc-tasks` | Reads and changes tasks through the Task Scheduler COM API | allowed |
 | `rsvc-startup` | Reads the [startup apps](startup.md) from the registry, the folders and the packages, and turns them on and off | denied |
 | `rsvc-events` | Reads from the logs of Windows [what went wrong](events.md) with the selected service or task | denied |

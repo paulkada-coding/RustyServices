@@ -273,6 +273,7 @@ mod tests {
             provenance: Loadable::Pending,
             config: config.map_or(Loadable::Denied, |start_type| {
                 Loadable::Ready(ServiceConfig {
+                    english: Default::default(),
                     start_type,
                     triggers: Vec::new(),
                     depends_on: Vec::new(),

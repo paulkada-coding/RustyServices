@@ -149,6 +149,12 @@ pub type LoadColumns = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 /// Saves the Event logs columns text; errors are ignored. Never call on the UI thread.
 pub type SaveColumns = Arc<dyn Fn(String) + Send + Sync>;
 
+/// Remembers whether the services are in English; errors are ignored. Never call on the UI thread.
+pub type SaveEnglish = Arc<dyn Fn(bool) + Send + Sync>;
+
+/// It is there while the services are in English.
+const ENGLISH_FILE: &str = "services-in-english";
+
 pub struct Link {
     pub snapshots: Receiver<Snapshot>,
     /// Never waits.
@@ -170,6 +176,9 @@ pub struct Link {
     pub open_page: OpenPage,
     pub load_columns: LoadColumns,
     pub save_columns: SaveColumns,
+    /// The services were in English when the app was closed.
+    pub english: bool,
+    pub save_english: SaveEnglish,
     /// Otherwise the changes can only be previewed.
     pub can_change: bool,
     pub replace: Replace,
@@ -282,7 +291,7 @@ impl Link {
     pub fn to_windows(is_new: bool) -> Self {
         let (sender, snapshots) = async_channel::unbounded();
         let sources = Sources {
-            services: Box::new(|| Box::new(rsvc_services::WindowsServices::default())),
+            services: Box::new(|| Box::new(rsvc_services::WindowsServices::with_english())),
             processes: Box::new(|| Box::new(rsvc_platform::process::WindowsProcesses::default())),
             startup: Box::new(|| Box::new(rsvc_startup::WindowsStartup::default())),
             origins: Box::new(|| Box::new(rsvc_platform::origin::WindowsOrigins::default())),
@@ -325,6 +334,15 @@ impl Link {
             open_page: Arc::new(browser::open),
             load_columns: Arc::new(move || crate::event_logs::columns::read_file(&columns_folder)),
             save_columns: Arc::new(move |text| crate::event_logs::columns::write_file(&save_folder, &text)),
+            english: data_folder().join(ENGLISH_FILE).exists(),
+            save_english: Arc::new(|english| {
+                let file = data_folder().join(ENGLISH_FILE);
+                // At worst, the next time it has to be chosen again.
+                let _ = match english {
+                    true => std::fs::create_dir_all(data_folder()).and_then(|()| std::fs::write(file, "")),
+                    false => std::fs::remove_file(file),
+                };
+            }),
             can_change: cfg!(feature = "changes"),
             replace: Arc::new(|wanted| wanted.map_or_else(replacement::read, replacement::ask)),
             updates: update::is_possible().then(UpdateLink::to_windows),
