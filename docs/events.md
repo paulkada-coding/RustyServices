@@ -1,7 +1,7 @@
 # Why it failed
 
-Design of milestone [M6](roadmap.md#m6-why-it-failed). The first part, read-only, is done and passes its [tests in a virtual
-machine](#tests). The second, the [tab](#the-tab), and the third, views, summary, saved logs and saving, are written. Their [tests](#tests) in a virtual machine ran once and do not pass yet: what they found is corrected, and they have to run again. All the rest is only designed. When a part is done, what it says moves to the document it belongs to, and
+Design of milestone [M6](roadmap.md#m6-why-it-failed). The first three parts are done and pass their [tests in a virtual
+machine](#tests): what is in the details, the [tab](#the-tab), and views, summary, saved logs and saving. All the rest is only designed. When a part is done, what it says moves to the document it belongs to, and
 here only a link remains.
 
 ## Why
@@ -231,7 +231,7 @@ Properties (`rsvc-probe --logs properties`), the same day, against `EventLogConf
 different. All of them take 2.4 s, the slowest 20 ms. Windows also gives an "oldest record number", which was 1 for `System` when its first event had the number 1,616: the app does not show it.
 
 The events about one service (`rsvc-probe --logs about service <name>`), the same day: the same as `Get-WinEvent` for three services, with 190, 49 and 18 events. For a task Windows
-accepts the question, but here the history is off and empty: with real runs it is still to be tried in the virtual machine.
+accepts the question, but here the history is off and empty: with real runs the events are the same as those of Windows in the [virtual machine](#tests).
 
 One analytic log was on and could be read, with 1,077 events: 119 sentences compared, none different.
 
@@ -569,9 +569,8 @@ and opened by the other; a log of 20 MB scrolled, ordered and searched while the
 **In the virtual machine**, changes: every line of their table and its undo, compared with `wevtutil gl`; the copy of a cleared log opens in the Event Viewer and has as many events
 as before; no copy possible, nothing cleared; a file moved, with the refusals of the path; `Security` read only after the button; requests that the app would not make, refused.
 
-The tests of the tab are in `tools/vm/logs.ps1` and `tools/vm/windows/hand-logs.ps1` ([steps 47 and 48](vm-tests.md#tests-by-hand)). They [ran once](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/52541965778) on Windows Server 2025 and
-Windows 11 for ARM, and do not pass yet. Almost everything agreed with Windows: the content of the events, nearly every filter, views in both ways, saved logs in every format, broken files,
-and the Event Viewer opened a log saved by the app. They found two defects of the app, corrected and to be tried there again:
+The tests of the tab are in `tools/vm/logs.ps1` and `tools/vm/windows/hand-logs.ps1` ([steps 47 and 48](vm-tests.md#tests-by-hand)). They [pass](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/52774897662) on Windows Server 2025 and
+Windows 11 for ARM, and [on ordinary PCs](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/52765053056). The [first time](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/52541965778) they found two defects of the app, now corrected:
 
 - A filter about a service or a task with both `&` and `'` in its name found nothing. In a question in XML Windows does not find a text that has both,
   however it is written, and does not say it. With `>` in place of `&` it does; `<` was not tried, and is taken as `&`. The app now gives the condition without XML. Where XML is needed, in a view or with events left out, it says
@@ -580,6 +579,7 @@ and the Event Viewer opened a log saved by the app. They found two defects of th
   again for each kind of event. On one PC all the 242 kinds of event in `System` then had the names that Windows gives. `Get-WinEvent` has the same defect: to compare, use a new session for each kind.
 
 The tests had four: they took the categories from one session of `Get-WinEvent`, the text file has the sentence as its last column, the large log was given a limit too close to its size, so it probably lost its oldest events, and the Event Viewer sometimes refuses to be looked at.
+Those from the window had two more: the list of the logs is read when the tab is opened the first time, so a log made later is there only after `F5`; and Windows gives the title of a column the same kind as a line.
 
 Those of the details are in `tools/vm/events.ps1`, except for: battery (no machine has one), a log that fills while the app is open, false events, Windows in another
 language, many events.
