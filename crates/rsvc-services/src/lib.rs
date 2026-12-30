@@ -163,6 +163,7 @@ impl WindowsServices {
             .map(|info| unsafe { (*info.cast::<SERVICE_LAUNCH_PROTECTED_INFO>()).dwLaunchProtected })
             .map(|level| level != SERVICE_LAUNCH_PROTECTED_NONE)
             .map_err(source_error);
+        let template = user_copy(&name.0).filter(|_| kind & USER_COPY != 0).map(|(template, _)| template);
         let description = self
             .query(&service, SERVICE_CONFIG_DESCRIPTION)
             // SAFETY: as above.
@@ -186,7 +187,7 @@ impl WindowsServices {
             protected: Loadable::from(protected),
             shares_process: kind & SERVICE_WIN32_SHARE_PROCESS.0 != 0,
             description: Loadable::from(description),
-            english: self.english.as_mut().map(|texts| texts.of(name).into()).unwrap_or_default(),
+            english: self.english.as_mut().map(|texts| texts.of(name, template).into()).unwrap_or_default(),
         })
     }
 

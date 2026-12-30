@@ -32,8 +32,18 @@ const IN_A_BLOCK: u16 = 16;
 pub struct Texts(HashMap<String, InEnglish>);
 
 impl Texts {
-    pub fn of(&mut self, name: &ServiceName) -> English {
-        let key = LOCAL_MACHINE.open(format!(r"SYSTEM\CurrentControlSet\Services\{}", name.0));
+    /// `template`: the service that `name` is the copy of, for a user. Windows writes the name of a copy in its own language,
+    /// and only the template still has it in the others.
+    pub fn of(&mut self, name: &ServiceName, template: Option<&str>) -> English {
+        let mut english = self.of_key(&name.0);
+        if let Some(template) = template.filter(|_| english.name == InEnglish::OnlyOne) {
+            english.name = self.of_key(template).name;
+        }
+        english
+    }
+
+    fn of_key(&mut self, name: &str) -> English {
+        let key = LOCAL_MACHINE.open(format!(r"SYSTEM\CurrentControlSet\Services\{name}"));
         let mut text = |value: &str| match &key {
             // Without the value there is no text at all.
             Ok(key) => key.get_string(value).map_or(InEnglish::OnlyOne, |raw| self.text(raw)),
@@ -177,7 +187,7 @@ mod tests {
     /// On a Windows without English there may be none, and on some PCs a program has written a text of its own.
     #[test]
     fn the_real_ones() {
-        let english = Texts::default().of(&ServiceName("Spooler".into()));
+        let english = Texts::default().of(&ServiceName("Spooler".into()), None);
         let key = LOCAL_MACHINE.open(r"SYSTEM\CurrentControlSet\Services\Spooler").unwrap();
         for (value, text, start) in [
             ("DisplayName", english.name, "Print Spooler"),
@@ -188,6 +198,20 @@ mod tests {
             if let InEnglish::Found(text) = text {
                 assert!(text.starts_with(start), "{value}: {text}");
             }
+        }
+    }
+
+    /// There may be no copies, as when nobody is signed in.
+    #[test]
+    fn a_copy_for_a_user_has_the_name_of_its_template() {
+        let mut texts = Texts::default();
+        let template = texts.of(&ServiceName("cbdhsvc".into()), None).name;
+        let copy = ServiceName("cbdhsvc_rsvc-none".into());
+        assert_eq!(texts.of(&copy, None).name, InEnglish::Missing);
+        let key = LOCAL_MACHINE.open(r"SYSTEM\CurrentControlSet\Services").unwrap();
+        for name in key.keys().unwrap().filter(|name| name.starts_with("cbdhsvc_")) {
+            let copy = texts.of(&ServiceName(name.as_str().into()), Some("cbdhsvc"));
+            assert_eq!(copy.name, template, "{name}");
         }
     }
 }
