@@ -4,7 +4,7 @@ Changes are tested only here, never on a real PC. A new command is published onl
 
 **Status:** everything on this page passes, apart from what is [left out](#left-out): the automatic tests on Windows Server 2025, on
 Windows 11 for ARM, where the programs run emulated, and on Windows 11 for ordinary (x64) PCs; the tests by hand, done
-[without hands](#without-hands), on the last one. The last round, on 2026-12-30, was not on a single commit: after the first runs only the scripts of two tests changed, not the app.
+[without hands](#without-hands), on the last one. The last round, on 2026-12-30, is that of the release 0.3.0, all on the installer that was published.
 
 Before a change reaches `main` it has to pass the light checks: format, clippy and `cargo test`, the same as the workflow "CI". These tests are for a release:
 before it, everything in `main` has to pass "Real changes" and "Installer" on GitHub, and all the tests on Windows 11 in
@@ -40,6 +40,7 @@ So `main` can hold code not yet tried here: the status above says which.
 | 2026-12-30 | The same two | [Automatic tests](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/52774897662), with those steps corrected: all passed on both. The request for the password came in front, with nothing changed about it |
 | 2026-12-30 | GitHub Actions, Windows 11 Enterprise (x64) in three virtual machines | [All the tests of this page](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/52765053056), on the same app: all passed, except for five steps of the part `reading`. The test looked for a value of the registry that the details, higher than before, now cover |
 | 2026-12-30 | GitHub Actions, Windows 11 Enterprise (x64) in a virtual machine | [Only the part `reading`](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/52784042749), with that corrected: all passed |
+| 2026-12-30 | GitHub Actions, all the machines above | [The release 0.3.0](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/52822274772): "Real changes", "Installer" and all the tests of this page, on the installer that was then published: all passed at the first try |
 
 The pictures of the run 51770912658 show a problem that no step noticed: after a wrong password, the second request opened behind the app, and
 the test brought it to the front by itself. The app now lets it come forward, and the test checks it.
