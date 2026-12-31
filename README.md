@@ -28,33 +28,13 @@ Next: changes to the event logs and to the registry, the network and the firewal
 
 ## A look at it
 
-The services, sorted by the memory they use:
+<img src="docs/images/look-services.webp" alt="Services. See what is running, and what it costs: the list of the services with state, memory and CPU, the heaviest first">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/services-dark.png">
-  <img src="docs/images/services-light.png" alt="The tab Services: the services sorted by the memory they use, and on the right the details of the first one">
-</picture>
+<img src="docs/images/look-scheduled-tasks.webp" alt="Scheduled tasks. Know what starts by itself, and when: the list of the tasks with what starts them, the last run and the next one">
 
-Before a change, what it would do:
+<img src="docs/images/look-event-logs.webp" alt="Event logs. Find out what went wrong: the list of the events, and below it the whole message of the selected one">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/preview-dark.png">
-  <img src="docs/images/preview-light.png" alt="The preview before stopping the service Print Spooler: it says that the service will be back after a restart, offers to set it to manual, and says that Windows will ask for permission">
-</picture>
-
-The event logs, with the details of an event under the list:
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/event-logs-dark.png">
-  <img src="docs/images/event-logs-light.png" alt="The tab Event logs: the list of the logs, the events of System, and the message and the values of the selected one">
-</picture>
-
-The registry, for now only to read, search, export and print:
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/registry-dark.png">
-  <img src="docs/images/registry-light.png" alt="The tab Registry: the tree of the keys, the values of CurrentVersion and the details of the key">
-</picture>
+<img src="docs/images/look-registry.webp" alt="Registry. Explore the registry with ease: the tree of the keys, and the values of the selected one">
 
 ## Documentation
 
