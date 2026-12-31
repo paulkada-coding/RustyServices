@@ -194,6 +194,8 @@ pub struct Group {
     pub crash: Option<Problem>,
     /// The most recent first. Never empty.
     pub times: Vec<LocalTime>,
+    /// The number of the most recent event: the same thing can be told by more than one.
+    pub event: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -235,6 +237,7 @@ impl Records {
 
 /// One failure.
 struct Failure {
+    event: u32,
     seconds: i64,
     time: LocalTime,
     what: What,
@@ -246,7 +249,15 @@ struct Failure {
 
 impl Failure {
     fn new(event: &Event, what: What, why: Option<Problem>) -> Self {
-        Self { seconds: event.seconds(), time: event.time, what, why, crash: None, run: None }
+        Self {
+            event: event.id,
+            seconds: event.seconds(),
+            time: event.time,
+            what,
+            why,
+            crash: None,
+            run: None,
+        }
     }
 }
 
@@ -557,11 +568,11 @@ fn exit_code(event: &Event, code: u32) -> u32 {
 fn group(mut failures: Vec<Failure>) -> Vec<Group> {
     failures.sort_by_key(|failure| std::cmp::Reverse(failure.seconds));
     let mut groups: Vec<Group> = Vec::new();
-    for Failure { time, what, why, crash, .. } in failures {
+    for Failure { event, time, what, why, crash, .. } in failures {
         match groups.iter_mut().find(|group| (&group.what, &group.why, &group.crash) == (&what, &why, &crash))
         {
             Some(group) => group.times.push(time),
-            None => groups.push(Group { what, why, crash, times: vec![time] }),
+            None => groups.push(Group { what, why, crash, times: vec![time], event }),
         }
     }
     groups

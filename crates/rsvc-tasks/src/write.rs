@@ -8,7 +8,8 @@ use crate::{
 use roxmltree::Node;
 use rsvc_core::{
     source::{Problem, SourceError},
-    task_draft::{IfRunning, Repeat, RunAs, Schedule, Start, TaskDraft},
+    task_draft::{Flaw, IfRunning, Repeat, RunAs, Schedule, Start, TaskDraft},
+    task_event::EventValue,
 };
 use std::ops::Range;
 
@@ -22,14 +23,16 @@ const PRINCIPAL: &str = "Author";
 const TASK_PARTS: [&str; 6] = ["RegistrationInfo", "Triggers", "Principals", "Settings", "Data", "Actions"];
 const PROGRAM_PARTS: [&str; 3] = ["Command", "Arguments", "WorkingDirectory"];
 /// Windows wants what is common to all the starts before what belongs to some.
-const START_PARTS: [&str; 11] = [
+const START_PARTS: [&str; 13] = [
     "Enabled",
     "StartBoundary",
     "EndBoundary",
     "Repetition",
     "ExecutionTimeLimit",
     "UserId",
+    "Subscription",
     "Delay",
+    "ValueQueries",
     "RandomDelay",
     "ScheduleByDay",
     "ScheduleByWeek",
@@ -113,6 +116,7 @@ fn is_writable(draft: &TaskDraft) -> bool {
     [&draft.description, &program.command, &program.arguments, &program.folder]
         .into_iter()
         .all(|text| text.chars().all(is_allowed))
+        && draft.questions().all(|question| question.text().is_ok_and(|text| text.chars().all(is_allowed)))
 }
 
 fn duration(seconds: u64) -> String {
@@ -182,6 +186,11 @@ fn start(start: &Start, me: &str) -> Fields {
             fields.push(("Delay", seconds(start.delay)));
         }
         Schedule::Startup => fields.push(("Delay", seconds(start.delay))),
+        // The values for the program are not among them: they are never written.
+        Schedule::Event(event) => {
+            fields.push(("Subscription", event.question.text().ok().map(Content::Text)));
+            fields.push(("Delay", seconds(start.delay)));
+        }
         Schedule::Daily { .. } | Schedule::Weekly { .. } | Schedule::Monthly { .. } => {
             fields.push(("RandomDelay", seconds(start.random_delay)));
             let (kind, schedule) = calendar(&start.schedule);
@@ -199,6 +208,7 @@ fn start_tag(schedule: &Schedule) -> &'static str {
         Schedule::Daily { .. } | Schedule::Weekly { .. } | Schedule::Monthly { .. } => "CalendarTrigger",
         Schedule::SignIn { .. } => "LogonTrigger",
         Schedule::Startup => "BootTrigger",
+        Schedule::Event(_) => "EventTrigger",
     }
 }
 
@@ -234,7 +244,9 @@ fn calendar(schedule: &Schedule) -> (&'static str, Content) {
         }
         Schedule::Daily { every } => ("ScheduleByDay", parts(vec![("DaysInterval", text(every))])),
         // Not in a calendar.
-        Schedule::Once | Schedule::SignIn { .. } | Schedule::Startup => ("", parts(Vec::new())),
+        Schedule::Once | Schedule::SignIn { .. } | Schedule::Startup | Schedule::Event(_) => {
+            ("", parts(Vec::new()))
+        }
     }
 }
 
@@ -268,6 +280,8 @@ fn principal(run_as: RunAs, me: &str) -> Content {
 pub fn new(draft: &TaskDraft, me: &str) -> Outcome<String> {
     if !is_writable(draft) {
         return Err(not_writable());
+    } else if draft.starts.iter().any(|start| !values(start).is_empty()) {
+        return Err(failure(&Flaw::EventValues.to_string()));
     }
     let starts = draft.starts.iter().map(|start| start_part(start, me)).collect();
     let principal = Part::new(format!(r#"Principal id="{PRINCIPAL}""#), principal(draft.run_as, me));
@@ -416,16 +430,45 @@ fn set(xml: &str, task: Node, place: Place, name: &'static str, new: Option<Cont
     }
 }
 
-/// The starts before and after those that differ are not touched. The others are taken in pairs.
+/// What the event gives to the program.
+fn values(start: &Start) -> &[EventValue] {
+    match &start.schedule {
+        Schedule::Event(event) => &event.values,
+        _ => &[],
+    }
+}
+
+/// The starts with values stay where they are, whatever else changes: this app cannot write them again. Those between two of them
+/// change on their own.
 fn set_starts(xml: &mut String, from: &[Start], to: &[Start], me: &str) -> Outcome<()> {
+    let mut parts = Vec::new();
+    let (mut old, mut new) = (0, 0);
+    for (ix, start) in to.iter().enumerate().filter(|(_, start)| !values(start).is_empty()) {
+        let found = from[old..].iter().position(|other| values(other) == values(start));
+        let found = old + found.ok_or_else(|| failure(&Flaw::EventValues.to_string()))?;
+        parts.extend([(old..found, new..ix), (found..found + 1, ix..ix + 1)]);
+        (old, new) = (found + 1, ix + 1);
+    }
+    parts.push((old..from.len(), new..to.len()));
+    // From the last, so the places of the others stay the same.
+    for (old, new) in parts.into_iter().rev() {
+        set_some_starts(xml, old.start, &from[old], &to[new], me)?;
+    }
+    Ok(())
+}
+
+/// Those that begin at the place `offset`. The starts before and after those that differ are not touched. The others are taken in
+/// pairs.
+fn set_some_starts(xml: &mut String, offset: usize, from: &[Start], to: &[Start], me: &str) -> Outcome<()> {
     let first = from.iter().zip(to).take_while(|(old, new)| old == new).count();
     let (old, new) = (&from[first..], &to[first..]);
     let last = old.iter().rev().zip(new.iter().rev()).take_while(|(old, new)| old == new).count();
     let (old, new) = (&old[..old.len() - last], &new[..new.len() - last]);
     let both = old.len().min(new.len());
+    let first = offset + first;
     for (ix, (old, new)) in old.iter().zip(new).enumerate() {
         let place = Place::Start(first + ix);
-        if start_tag(&old.schedule) == start_tag(&new.schedule) {
+        if start_tag(&old.schedule) == start_tag(&new.schedule) && values(old) == values(new) {
             set_all(xml, place, start(old, me), start(new, me))?;
         } else {
             apply(xml, |xml, task| {

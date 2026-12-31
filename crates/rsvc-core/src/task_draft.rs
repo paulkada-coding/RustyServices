@@ -1,7 +1,11 @@
 //! What can be chosen about a task: a closed list of fields, never the text that Windows keeps. The app, the preview, the
 //! history and the program with administrator rights all use this same description.
 
-use crate::{model::TaskPath, time::LocalTime};
+use crate::{
+    model::TaskPath,
+    task_event::{EventQuestion, EventStart},
+    time::LocalTime,
+};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 use std::fmt;
 
@@ -29,6 +33,8 @@ const MAX_DESCRIPTION: usize = 2000;
 /// Windows accepts no more.
 const MAX_STARTS: usize = 48;
 const MAX_SHOWN_STARTS: usize = 8;
+/// Of all the questions about events together: they are shown whole, in pages.
+const MAX_SHOWN_QUESTIONS: usize = 2000;
 
 const MINUTE: u64 = 60;
 const DAY: u64 = 86_400;
@@ -49,7 +55,23 @@ impl TaskDraft {
             return Err(Flaw::TooManyStarts);
         }
         self.starts.iter().try_for_each(|start| start.check(self.run_as))?;
+        let questions: usize = self.events().map(EventStart::length).sum();
+        if questions > if full_rights { MAX_SHOWN_QUESTIONS } else { MAX_TEXT } {
+            return Err(Flaw::TooLong);
+        }
         check_time(self.options.time_limit)
+    }
+
+    /// The starts that wait for an event.
+    pub fn events(&self) -> impl Iterator<Item = &EventStart> {
+        self.starts.iter().filter_map(|start| match &start.schedule {
+            Schedule::Event(event) => Some(event),
+            _ => None,
+        })
+    }
+
+    pub fn questions(&self) -> impl Iterator<Item = &EventQuestion> {
+        self.events().map(|event| &event.question)
     }
 
     /// Equal, apart from what Windows does not keep: spaces around the texts, and how a line ends.
@@ -240,11 +262,12 @@ fn is_complete(path: &str) -> bool {
 pub struct Start {
     pub schedule: Schedule,
     pub enabled: bool,
-    /// The time of a schedule; for the others, the moment from which they count. Only `SignIn` and `Startup` can do without.
+    /// The time of a schedule; for the others, the moment from which they count. Only `SignIn`, `Startup` and
+    /// `Event` can do without.
     pub from: Option<Moment>,
     pub until: Option<Moment>,
     pub repeat: Option<Repeat>,
-    /// Seconds to wait. Only for `SignIn` and `Startup`.
+    /// Seconds to wait. Only for `SignIn`, `Startup` and `Event`.
     pub delay: Option<u64>,
     /// At most this many seconds later, at random. Only for the schedules. Kept, not offered.
     pub random_delay: Option<u64>,
@@ -255,7 +278,11 @@ pub struct Start {
 impl Start {
     fn as_kept(&self) -> Self {
         let moment = |moment: Option<Moment>| moment.map(Moment::in_utc);
-        Self { from: moment(self.from), until: moment(self.until), ..self.clone() }
+        let schedule = match &self.schedule {
+            Schedule::Event(event) => Schedule::Event(event.as_kept()),
+            schedule => schedule.clone(),
+        };
+        Self { schedule, from: moment(self.from), until: moment(self.until), ..self.clone() }
     }
 
     fn check(&self, run_as: RunAs) -> Result<(), Flaw> {
@@ -267,6 +294,9 @@ impl Start {
             _ => {}
         }
         self.schedule.check()?;
+        if let Schedule::Event(event) = &self.schedule {
+            event.check(run_as.has_full_rights())?;
+        }
         if self.schedule.has_time() && self.from.is_none() {
             return Err(Flaw::WrongDate);
         }
@@ -314,12 +344,14 @@ pub enum Schedule {
         anyone: bool,
     },
     Startup,
+    /// When Windows, or a program, writes in a log.
+    Event(EventStart),
 }
 
 impl Schedule {
     /// It happens at a time and not because of an event.
     pub fn has_time(&self) -> bool {
-        !matches!(self, Self::SignIn { .. } | Self::Startup)
+        !matches!(self, Self::SignIn { .. } | Self::Startup | Self::Event(_))
     }
 
     fn check(&self) -> Result<(), Flaw> {
@@ -327,7 +359,7 @@ impl Schedule {
             numbers.is_sorted_by(|a, b| a < b) && numbers.iter().all(|number| (from..=to).contains(number))
         };
         let is_right = match self {
-            Self::Once | Self::SignIn { .. } | Self::Startup => true,
+            Self::Once | Self::SignIn { .. } | Self::Startup | Self::Event(_) => true,
             Self::Daily { every } => (1..=365).contains(every),
             Self::Weekly { weekdays, .. } if weekdays.is_empty() => return Err(Flaw::NoDays),
             Self::Weekly { every, weekdays } => (1..=52).contains(every) && is_list(weekdays, 0, 6),
@@ -570,6 +602,14 @@ pub enum Flaw {
     WrongRepeat,
     WrongNumber,
     TooManyStarts,
+    /// Of the events.
+    NoLog,
+    /// The name of a log, of a source or of what the events are about, that a question cannot hold.
+    EventName,
+    /// Not a question that Windows understands.
+    WrongQuestion,
+    /// Values of the event for the program: they are kept, never written.
+    EventValues,
 }
 
 impl fmt::Display for Flaw {
@@ -604,6 +644,16 @@ impl fmt::Display for Flaw {
             }
             Self::WrongNumber => "One of the numbers is out of what Windows accepts.",
             Self::TooManyStarts => "It has too many starts.",
+            Self::NoLog => "Choose the log of the event.",
+            Self::EventName => {
+                "Windows cannot look for one of these names. That of a log cannot have these characters: < > & | \\ : ? * or quotes. A source cannot have both kinds of quotes, or a single one together with & or <."
+            }
+            Self::WrongQuestion => {
+                "This is not a question about the events that Windows understands. It has to be in XML, on logs of this PC, and to begin with <QueryList>."
+            }
+            Self::EventValues => {
+                "This app does not write starts that give values of the event to the program: it only keeps those of a task that already has them."
+            }
         })
     }
 }

@@ -1,6 +1,7 @@
 use super::*;
 use rsvc_core::{
     task_draft::{Moment, Program, TaskOptions},
+    task_event::{EventKind, EventQuestion, EventStart, Subject},
     time::LocalTime,
 };
 
@@ -96,6 +97,25 @@ fn at(schedule: Schedule) -> Start {
     }
 }
 
+fn on(question: EventQuestion) -> Start {
+    at(Schedule::Event(EventStart::new(question)))
+}
+
+/// With names that try to be a part of the question, or of the definition.
+fn kind() -> EventKind {
+    let about = Some(Subject::Task(r"\Bob's > ]]>".into()));
+    EventKind { about, ..EventKind::new("Application", "A & B] or *</Select></Subscription>", Some(1)) }
+}
+
+/// As somebody else could write it: this app would write none of these.
+const OTHERS: &str = "<QueryList>
+  <!-- of others -->
+  <Query Id=\"0\" Path=\"System\">
+    <Select Path=\"System\">*[System[(Level=1  or Level=2) and TimeCreated[timediff(@SystemTime) &lt;= 1000]]]</Select>
+    <Suppress Path=\"System\">*[EventData[Data=\"Bob's &amp; Ann's \u{200b}\"]]</Suppress>
+  </Query>
+</QueryList>";
+
 fn example() -> TaskDraft {
     TaskDraft {
         description: "Two lines:\n<&> \u{1f600} \"'".into(),
@@ -120,6 +140,8 @@ fn example() -> TaskDraft {
             Start { delay: Some(90), ..at(Schedule::SignIn { anyone: false }) },
             at(Schedule::SignIn { anyone: true }),
             Start { delay: Some(3600), ..at(Schedule::Startup) },
+            Start { delay: Some(30), ..on(EventQuestion::Kind(kind())) },
+            on(EventQuestion::Written(OTHERS.into())),
         ],
         program: Program {
             command: r"C:\R&D\a.exe".into(),
@@ -319,8 +341,9 @@ fn starts_are_added_and_removed() {
     assert!(!new.contains("Trigger>"));
     let (new, ..) = edited(&new, |draft| draft.starts = example().starts);
     assert!(new.contains(
-        "\r\n    <BootTrigger>\r\n      <Delay>PT1H</Delay>\r\n    </BootTrigger>\r\n  </Triggers>"
+        "\r\n    <BootTrigger>\r\n      <Delay>PT1H</Delay>\r\n    </BootTrigger>\r\n    <EventTrigger>"
     ));
+    assert!(new.contains("</Subscription>\r\n    </EventTrigger>\r\n  </Triggers>"));
 
     let (new, ..) = edited(&xml(), |draft| draft.starts[0] = at(Schedule::Startup));
     assert!(new.contains("<BootTrigger />") && !new.contains("first"));
@@ -390,4 +413,134 @@ fn what_windows_loses_is_noticed() {
     assert_eq!(lost(&before.replace("<Inner/>", "")).as_deref(), Some("NewSetting"));
     assert_eq!(lost(&before.replace("DaysInterval>1", "DaysInterval>2")).as_deref(), Some("what was asked"));
     assert!(lost(&before.replace("InteractiveToken", "Password")).is_some());
+}
+
+/// A task with starts of others: one with values for the program, among two without.
+fn with_events() -> String {
+    let question = |text: &str| escape(text).replace('\n', "\r\n");
+    let triggers = format!(
+        r#"  <Triggers>
+    <EventTrigger id="a">
+      <Subscription>{others}</Subscription>
+    </EventTrigger>
+    <EventTrigger id="b">
+      <Enabled>true</Enabled>
+      <Subscription>{others}</Subscription>
+      <Delay>PT1M</Delay>
+      <ValueQueries>
+        <Value name="Text">Event/EventData/Data[@Name="x"]</Value>
+        <!-- another -->
+        <Value name="Number">Event/System/EventRecordID</Value>
+      </ValueQueries>
+    </EventTrigger>
+    <EventTrigger id="c">
+      <Subscription>{ours}</Subscription>
+    </EventTrigger>
+"#,
+        others = question(OTHERS),
+        ours = question(&EventKind::new("System", "", Some(5)).text().unwrap()),
+    );
+    let xml = xml();
+    let (before, rest) = xml.split_once("  <Triggers>").unwrap();
+    let (_, after) = rest.split_once("  </Triggers>").unwrap();
+    let triggers = triggers.replace("\r\n", "\n").replace('\n', "\r\n");
+    format!("{before}{triggers}  </Triggers>{after}")
+}
+
+/// The definition of the start with that identifier.
+fn trigger<'a>(xml: &'a str, id: &str) -> &'a str {
+    let start = xml.find(&format!(r#"<EventTrigger id="{id}">"#)).unwrap();
+    let end = xml[start..].find("</EventTrigger>").unwrap();
+    &xml[start..start + end]
+}
+
+#[test]
+fn the_question_of_others_stays_when_something_else_changes() {
+    let xml = with_events();
+    assert_eq!(edit(&xml, &read(&xml), &ACCOUNTS).unwrap(), xml);
+    let written = EventQuestion::Written(OTHERS.into());
+    assert_eq!(read(&xml).questions().next(), Some(&written), "nothing is lost");
+
+    let (new, before, after) = edited(&xml, |draft| {
+        draft.description = "New".into();
+        draft.starts[0].enabled = false;
+        draft.starts[1].delay = Some(5);
+    });
+    assert_eq!(before, ["<Delay>PT1M</Delay>"]);
+    assert_eq!(after, ["<Description>New</Description>", "<Enabled>false</Enabled>", "<Delay>PT5S</Delay>"]);
+    let subscription = |xml: &str, id| {
+        let (_, rest) = trigger(xml, id).split_once("<Subscription>").unwrap();
+        rest.split_once("</Subscription>").unwrap().0.to_owned()
+    };
+    for id in ["a", "b", "c"] {
+        assert_eq!(subscription(&new, id), subscription(&xml, id));
+    }
+    // Only the question that was changed is written.
+    let (new, before, after) = edited(&xml, |draft| draft.starts[2] = on(EventQuestion::Kind(kind())));
+    assert!(before.len() == 1 && after.len() == 1, "{before:?} {after:?}");
+    assert_eq!((trigger(&new, "a"), trigger(&new, "b")), (trigger(&xml, "a"), trigger(&xml, "b")));
+}
+
+/// This app cannot write the values of an event, so it never touches the start that has them, wherever the others go.
+#[test]
+fn the_values_of_an_event_stay_or_go_with_their_start() {
+    let xml = with_events();
+    let values = |xml: &str| {
+        let (_, rest) = xml.split_once("<ValueQueries>").unwrap();
+        rest.split_once("</ValueQueries>").unwrap().0.to_owned()
+    };
+    let changes: [fn(&mut Vec<Start>); 9] = [
+        |starts| drop(starts.remove(0)),
+        |starts| drop(starts.remove(2)),
+        |starts| drop(starts.drain(..1)),
+        |starts| starts.insert(0, at(Schedule::Startup)),
+        |starts| starts.insert(1, at(Schedule::Startup)),
+        |starts| starts.insert(2, at(Schedule::Startup)),
+        |starts| starts.extend([at(Schedule::Startup), at(Schedule::Once)]),
+        |starts| {
+            starts[0] = at(Schedule::SignIn { anyone: true });
+            starts.drain(2..);
+            starts[1].enabled = false;
+        },
+        |starts| {
+            let Schedule::Event(event) = &mut starts[1].schedule else { panic!("it is an event") };
+            event.question = EventQuestion::Kind(EventKind::new("System", "", Some(9)));
+            starts.remove(0);
+            starts.insert(0, at(Schedule::Once));
+            starts.insert(0, at(Schedule::Once));
+        },
+    ];
+    for (ix, change) in changes.into_iter().enumerate() {
+        let (new, ..) = edited(&xml, |draft| change(&mut draft.starts));
+        assert_eq!(values(&new), values(&xml), "{ix}");
+        assert!(trigger(&new, "b").contains("ValueQueries"), "{ix}");
+    }
+
+    let (new, _, after) = edited(&xml, |draft| drop(draft.starts.remove(1)));
+    assert!(after.is_empty() && !new.contains("ValueQueries"), "{new}");
+    let Schedule::Event(own) = read(&xml).starts[1].schedule.clone() else { panic!("it is an event") };
+    let (new, ..) = edited(&xml, |draft| draft.starts[1] = on(own.question.clone()));
+    assert!(!new.contains("ValueQueries"), "the same start without them is another one: {new}");
+
+    let mut twice = read(&xml);
+    twice.starts.push(twice.starts[1].clone());
+    let mut other = read(&xml);
+    other.starts.swap(0, 1);
+    let Schedule::Event(event) = &mut other.starts[0].schedule else { panic!("it is an event") };
+    event.values[0].query = "Event".into();
+    for draft in [twice.clone(), other] {
+        assert!(edit(&xml, &draft, &ACCOUNTS).is_err());
+    }
+    assert!(self::new(&twice, ME).is_err(), "not in a new task either");
+}
+
+#[test]
+fn what_cannot_be_a_question_is_not_written() {
+    let control = EventQuestion::Written("<QueryList>\u{1}</QueryList>".into());
+    let no_log = EventQuestion::Kind(EventKind::new("", "", None));
+    for question in [control, no_log] {
+        let draft = TaskDraft { starts: vec![on(question)], ..example() };
+        assert!(new(&draft, ME).is_err());
+        assert!(edit(&xml(), &TaskDraft { run_as: RunAs::Me, ..draft }, &ACCOUNTS).is_err());
+    }
 }

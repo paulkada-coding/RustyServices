@@ -19,6 +19,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 
 . "$PSScriptRoot\startup.ps1"
 . "$PSScriptRoot\events.ps1"
+. "$PSScriptRoot\task-events.ps1"
 . "$PSScriptRoot\logs.ps1"
 $names = 'rsvc-test-user', 'rsvc-test-base', 'rsvc-test-slow', 'rsvc-test-fails'
 
@@ -72,6 +73,7 @@ function Remove-Person {
 function Remove-TestEntries {
     Remove-TestTasks
     Remove-FailingEntries
+    Remove-EventEntries
     Remove-LogEntries
     # Before the folder, where the packages are.
     Remove-StartupEntries
@@ -178,6 +180,8 @@ function Test-AsPerson {
     & "$PSScriptRoot\rsvc-probe.exe" --vm-tasks-of $user.SID.Value make
     $script:failed += $LASTEXITCODE
     Start-AsPerson '--vm-tasks-as-user' $password
+    "`nTasks that start when an event happens, as a user without administrator rights"
+    Start-AsPerson '--vm-task-events-as-user' $password
     & "$PSScriptRoot\rsvc-probe.exe" --vm-tasks-of $user.SID.Value check
     $script:failed += $LASTEXITCODE
 
@@ -229,6 +233,9 @@ try {
     Test-FailingServices
     "`nWhat Windows recorded about the tasks that fail"
     Test-FailingTasks
+    "`nTasks that start when an event happens, as an administrator"
+    # While the history of the tasks is on: some of them wait for its events.
+    Test-TasksOnEvents
     "`nTasks, as a user without administrator rights"
     Test-AsPerson
     "`nThe tab of the event logs"

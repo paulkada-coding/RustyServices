@@ -8,6 +8,7 @@ use crate::{
     row::EntryId,
     source::{Problem, Safety, SourceError, TaskControl},
     task_draft::{MAX_SHOWN_TEXT, RunAs, TaskDraft, is_hidden},
+    task_event::{EventQuestion, LogWriters, WatchedLog},
     task_plan, words,
 };
 use std::sync::Arc;
@@ -87,10 +88,12 @@ impl From<SourceError> for Halt {
     }
 }
 
-/// The task as it is before the change, if there is one, and what is known about the files that it would run.
+/// The task as it is before the change, if there is one, and what is known about the files that it would run and about the logs
+/// whose events would start it.
 struct Found {
     definition: Option<TaskDefinition>,
     safety: Safety,
+    logs: Vec<WatchedLog>,
 }
 
 fn examine(tasks: &mut dyn TaskControl, side: Side, commands: &[Command]) -> Result<Found, Halt> {
@@ -133,8 +136,49 @@ fn examine(tasks: &mut dyn TaskControl, side: Side, commands: &[Command]) -> Res
     };
     match safety {
         Safety::Replaceable(file) => Err(Refusal::Replaceable(file).into()),
-        safety => Ok(Found { definition, safety }),
+        safety => {
+            let logs = match command {
+                Command::CreateTask { draft, .. } | Command::EditTask { to: draft, .. } => {
+                    watched_logs(tasks, definition.as_ref(), draft)?
+                }
+                _ => Vec::new(),
+            };
+            Ok(Found { definition, safety, logs })
+        }
     }
+}
+
+/// A question that was not there before has to be good for Windows: this is the last moment to say why it is not.
+fn watched_logs(
+    tasks: &mut dyn TaskControl,
+    before: Option<&TaskDefinition>,
+    draft: &TaskDraft,
+) -> Result<Vec<WatchedLog>, SourceError> {
+    let before = before.and_then(|definition| definition.draft.as_ref().ok());
+    let mut logs: Vec<WatchedLog> = Vec::new();
+    for question in draft.questions() {
+        let is_new = !before.is_some_and(|before| before.questions().any(|old| old.is_same(question)));
+        if !is_new && !draft.run_as.has_full_rights() {
+            continue;
+        }
+        let found = match tasks.logs(question) {
+            Err(error) if is_new => return Err(error),
+            Err(_) => {
+                let name = match question {
+                    EventQuestion::Kind(kind) => kind.log.clone(),
+                    EventQuestion::Written(_) => String::new(),
+                };
+                vec![WatchedLog { name, writers: LogWriters::Unknown }]
+            }
+            Ok(found) => found,
+        };
+        for log in found {
+            if !logs.iter().any(|other| other.name.eq_ignore_ascii_case(&log.name)) {
+                logs.push(log);
+            }
+        }
+    }
+    Ok(logs)
 }
 
 /// Only what matters for the rules: this task, or that there is none with its name.
@@ -229,7 +273,7 @@ fn question(command: &Command, found: &Found, user: &str) -> String {
     let end = match (command, &found.definition) {
         (Command::CreateTask { path, draft }, _) => {
             lines.push(format!("New task: {}", shown(&path.0)));
-            describe(&mut lines, draft, user, &found.safety);
+            describe(&mut lines, draft, user, found);
             "Create this task?"
         }
         (Command::EditTask { path, from, to }, definition) => {
@@ -240,7 +284,7 @@ fn question(command: &Command, found: &Found, user: &str) -> String {
             lines.push(format!("What changes: {}", changed.join(", ").to_lowercase().replace("pc", "PC")));
             lines.push(String::new());
             lines.push("As it will be:".into());
-            describe(&mut lines, to, user, &found.safety);
+            describe(&mut lines, to, user, found);
             let kept = definition.as_ref().map_or(&[][..], |definition| &definition.kept);
             if !kept.is_empty() {
                 lines.push(format!("Other settings, which stay: {}", shown(&kept.join(", "))));
@@ -250,10 +294,10 @@ fn question(command: &Command, found: &Found, user: &str) -> String {
         (Command::DeleteTask { path, .. }, Some(definition)) => {
             lines.push(format!("Task to delete: {}", shown(&path.0)));
             let actions = definition.actions.iter().map(words::action);
-            list(&mut lines, "What it does", actions.collect(), "nothing");
+            list(&mut lines, "What it does", actions.collect(), "nothing", MAX_SHOWN_TEXT);
             lines.push(format!("Account: {}", shown(&definition.account)));
             let starts = definition.triggers.iter().map(words::trigger);
-            list(&mut lines, "Starts", starts.collect(), "only when somebody asks");
+            list(&mut lines, "Starts", starts.collect(), "only when somebody asks", MAX_SHOWN_TEXT);
             lines.push(String::new());
             let reason = task_plan::why_final(path, definition).unwrap_or_default();
             lines.push(format!("It cannot be undone. {}", shown(&reason)));
@@ -266,7 +310,7 @@ fn question(command: &Command, found: &Found, user: &str) -> String {
     lines.join("\n")
 }
 
-fn describe(lines: &mut Vec<String>, draft: &TaskDraft, user: &str, safety: &Safety) {
+fn describe(lines: &mut Vec<String>, draft: &TaskDraft, user: &str, found: &Found) {
     let or = |text: &str, empty: &str| if text.is_empty() { empty.to_owned() } else { shown(text) };
     let program = &draft.program;
     lines.push(format!("Program: {}", shown(&program.command)));
@@ -282,12 +326,38 @@ fn describe(lines: &mut Vec<String>, draft: &TaskDraft, user: &str, safety: &Saf
     };
     lines.push(format!("Account: {account}"));
     lines.push(format!("Rights: {rights}"));
-    let starts = draft.starts.iter().map(words::start).collect();
-    list(lines, "Starts", starts, "only when somebody asks");
+    let has_full_rights = draft.run_as.has_full_rights();
+    // The question about an event can be long, and what is at its end counts as much as the rest: the draft was already checked,
+    // so all of it fits in a few pages.
+    let max = if has_full_rights { usize::MAX } else { MAX_SHOWN_TEXT };
+    list(lines, "Starts", draft.starts.iter().map(words::start).collect(), "only when somebody asks", max);
+    let values: Vec<String> =
+        draft.events().flat_map(|event| &event.values).map(|value| value.words()).collect();
+    if !values.is_empty() {
+        let values = cut(&values.join("; "), max);
+        lines.push(format!("Values for the program, chosen by whoever writes the event: {values}"));
+    }
     if !draft.enabled {
         lines.push("It is disabled: it does not run until it is enabled.".into());
     }
-    if *safety == Safety::Commands {
+    for log in found.logs.iter().filter(|_| has_full_rights) {
+        let name = match log.name.as_str() {
+            "" => "one of the logs of its question".into(),
+            name => format!("the log “{}”", shown(name)),
+        };
+        let text = match log.writers {
+            LogWriters::Protected => continue,
+            LogWriters::Everybody => format!(
+                "Every program can write in {name}: every program will be able to start this task, with these rights."
+            ),
+            LogWriters::Unknown => format!(
+                "It is not known who can write in {name}: maybe every program, which could then start this task with these rights."
+            ),
+        };
+        lines.push(String::new());
+        lines.push(text);
+    }
+    if found.safety == Safety::Commands {
         lines.push(String::new());
         lines.push(
             "This program does whatever the arguments say, also with files that are not named here. Go on only if you understand them."
@@ -303,13 +373,13 @@ fn describe(lines: &mut Vec<String>, draft: &TaskDraft, user: &str, safety: &Saf
 /// A window has no room for more.
 const MAX_LINES: usize = 8;
 
-fn list(lines: &mut Vec<String>, name: &str, texts: Vec<String>, empty: &str) {
+fn list(lines: &mut Vec<String>, name: &str, texts: Vec<String>, empty: &str, max: usize) {
     match &texts[..] {
         [] => lines.push(format!("{name}: {empty}")),
-        [text] => lines.push(format!("{name}: {}", shown(text))),
+        [text] => lines.push(format!("{name}: {}", cut(text, max))),
         _ => {
             lines.push(format!("{name}:"));
-            lines.extend(texts.iter().take(MAX_LINES).map(|text| format!("- {}", shown(text))));
+            lines.extend(texts.iter().take(MAX_LINES).map(|text| format!("- {}", cut(text, max))));
             if texts.len() > MAX_LINES {
                 lines.push(format!("- and {} more", texts.len() - MAX_LINES));
             }
@@ -320,9 +390,13 @@ fn list(lines: &mut Vec<String>, name: &str, texts: Vec<String>, empty: &str) {
 /// Texts of tasks made by others can have anything: what cannot be seen becomes a question mark, and the rest is cut. Those of a
 /// draft with full rights were already checked, and stay as they are.
 fn shown(text: &str) -> String {
+    cut(text, MAX_SHOWN_TEXT)
+}
+
+fn cut(text: &str, max: usize) -> String {
     let visible = |c| if is_hidden(c) { '?' } else { c };
-    let mut shown: String = text.chars().take(MAX_SHOWN_TEXT).map(visible).collect();
-    if text.chars().count() > MAX_SHOWN_TEXT {
+    let mut shown: String = text.chars().take(max).map(visible).collect();
+    if text.chars().count() > max {
         shown.push_str("...");
     }
     shown

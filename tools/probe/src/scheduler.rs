@@ -4,6 +4,7 @@
 use rsvc_core::{
     model::TaskPath,
     task_draft::{IfRunning, Moment, Program, Repeat, RunAs, Schedule, Start, TaskDraft, TaskOptions},
+    task_event::{EventQuestion, EventStart, EventValue},
     time::parse_duration,
 };
 use rsvc_platform::account::account_name;
@@ -208,6 +209,22 @@ impl Scheduler {
                     let trigger = trigger.cast::<IBootTrigger>()?;
                     delay = seconds(|value| trigger.Delay(value))?;
                     Schedule::Startup
+                }
+                TASK_TRIGGER_EVENT => {
+                    let trigger = trigger.cast::<IEventTrigger>()?;
+                    delay = seconds(|value| trigger.Delay(value))?;
+                    let values = trigger.ValueQueries()?;
+                    let values = (1..=number(|value| values.Count(value))?).map(|ix| {
+                        let pair = values.get_Item(ix)?;
+                        Ok(EventValue {
+                            name: text(|value| pair.Name(value))?,
+                            query: text(|value| pair.Value(value))?,
+                        })
+                    });
+                    Schedule::Event(EventStart {
+                        question: EventQuestion::read(&text(|value| trigger.Subscription(value))?),
+                        values: values.collect::<Result<_>>()?,
+                    })
                 }
                 other => return Err(unexpected(&format!("{other:?}"))),
             };

@@ -2,9 +2,11 @@ use super::*;
 use crate::{
     change::{Offers, is_in_place, is_undoable, offers, undo, verify},
     history::{History, Record},
+    logs::TASK_HISTORY,
     model::{Action, LastResult, Provenance, TaskStatus, Trigger, TriggerKind},
     source::{Problem, SourceError, UnreadableFolder},
     task_draft::{Flaw, Program, Schedule, Start, TaskOptions, Uneditable},
+    task_event::{EventKind, EventValue},
     time::LocalTime,
 };
 
@@ -514,4 +516,117 @@ fn the_history_says_it_in_a_few_words() {
     assert_eq!(create.describe(), r"Created, to run C:\Tools\copy.exe with arguments as: Local System");
     let delete = Command::DeleteTask { path: path(r"\Copy"), was: None, xml: "".into() };
     assert_eq!(delete.describe(), "Deleted");
+}
+
+fn on_event(log: &str, id: Option<u16>, run_as: RunAs) -> TaskDraft {
+    let question = EventQuestion::Kind(EventKind::new(log, "", id));
+    let mut draft = draft(run_as);
+    draft.starts[0].schedule = Schedule::Event(EventStart::new(question));
+    draft
+}
+
+fn with_values(mut draft: TaskDraft, names: &[&str]) -> TaskDraft {
+    let Schedule::Event(event) = &mut draft.starts[0].schedule else { panic!("it is an event") };
+    let value = |name: &&str| EventValue { name: (*name).into(), query: "Event/System/EventID".into() };
+    event.values = names.iter().map(value).collect();
+    draft
+}
+
+#[test]
+fn who_can_start_a_task_with_an_event() {
+    let everybody = "Every program can write in ";
+    let maybe = "If every program can write in ";
+    for (log, warning) in [
+        ("System", None),
+        ("security", None),
+        ("Application", Some(everybody)),
+        ("Setup", Some(everybody)),
+        (TASK_HISTORY, Some(everybody)),
+        ("Contoso/Admin", Some(maybe)),
+    ] {
+        for run_as in RunAs::ALL {
+            let plan =
+                ask(&pc(vec![]), r"\Copy", Change::CreateTask(on_event(log, Some(7), run_as))).unwrap();
+            let warning = warning.filter(|_| run_as.has_full_rights());
+            for text in [everybody, maybe] {
+                let is_there = plan.warnings.iter().any(|found| found.starts_with(text));
+                assert_eq!(is_there, warning == Some(text), "{log} {run_as:?}: {:?}", plan.warnings);
+            }
+            assert!(names(&plan, 1)[0].starts_with(&format!("On an event of the log “{log}”, number 7")));
+        }
+    }
+    let mut written = on_event("System", None, RunAs::System);
+    let question = EventQuestion::Written("<QueryList>...</QueryList>".into());
+    written.starts[0].schedule = Schedule::Event(EventStart::new(question));
+    written.starts.push(written.starts[0].clone());
+    let plan = ask(&pc(vec![]), r"\Copy", Change::CreateTask(written)).unwrap();
+    let count = plan.warnings.iter().filter(|text| text.starts_with(maybe)).count();
+    assert_eq!(count, 1, "the same thing is said once: {:?}", plan.warnings);
+}
+
+#[test]
+fn events_that_are_too_many() {
+    let warnings = |log, id| {
+        let change = Change::CreateTask(on_event(log, id, RunAs::Me));
+        ask(&pc(vec![]), r"\Copy", change).unwrap().warnings
+    };
+    assert!(warnings("System", Some(7)).is_empty());
+    assert!(warnings("System", None)[0].contains("thousands of times"));
+    assert!(warnings(TASK_HISTORY, Some(201))[0].contains("it could start itself"));
+}
+
+#[test]
+fn values_of_an_event_only_stay() {
+    let old = with_values(on_event("Application", Some(7), RunAs::Me), &["Text", "Number"]);
+    assert_eq!(
+        refused(&pc(vec![]), r"\New", Change::CreateTask(old.clone())),
+        Refusal::Flaw(Flaw::EventValues)
+    );
+    let mut pc = with_draft(r"\Copy", old.clone());
+
+    let renamed = TaskDraft { description: "Copies".into(), ..old.clone() };
+    let plan = ask(&pc, r"\Copy", Change::EditTask(renamed)).unwrap();
+    let text =
+        "It gives to its program these values of the event, chosen by whoever writes it: Text, Number.";
+    assert!(plan.notes.iter().any(|note| note.starts_with(text)), "{:?}", plan.notes);
+    assert!(is_undoable(&plan.commands[0]));
+
+    // Not on another start, nor on two.
+    let other = with_values(on_event("Application", Some(7), RunAs::Me), &["Number"]);
+    let mut twice = old.clone();
+    twice.starts.push(old.starts[0].clone());
+    for wrong in [other, twice] {
+        assert_eq!(refused(&pc, r"\Copy", Change::EditTask(wrong)), Refusal::Flaw(Flaw::EventValues));
+    }
+
+    // They can go away, but not come back.
+    let without = on_event("Application", Some(7), RunAs::Me);
+    let plan = ask(&pc, r"\Copy", Change::EditTask(without)).unwrap();
+    assert!(names(&plan, 0)[0].contains("giving these values of the event to its program: Text, Number"));
+    assert!(
+        plan.notes.iter().any(|note| note.starts_with("This cannot be undone from here.")),
+        "{:?}",
+        plan.notes
+    );
+    assert!(!is_undoable(&plan.commands[0]));
+    let deleted = ask(&pc, r"\Copy", Change::DeleteTask).unwrap();
+    assert!(is_undoable(&deleted.commands[0]), "Windows writes an ordinary one again as it was");
+    execute(&mut pc, &plan.commands);
+    assert_eq!(undo(&pc, &plan.commands), Err(Refusal::Flaw(Flaw::EventValues)));
+
+    let full = with_values(on_event("Application", Some(7), RunAs::System), &["Text"]);
+    let pc = with_draft(r"\Copy", full.clone());
+    let plan = ask(&pc, r"\Copy", Change::EditTask(TaskDraft { enabled: false, ..full })).unwrap();
+    assert!(
+        plan.warnings.iter().any(|warning| warning.contains("whoever writes it: Text.")),
+        "{:?}",
+        plan.warnings
+    );
+    let plan = ask(&pc, r"\Copy", Change::DeleteTask).unwrap();
+    assert!(
+        plan.warnings.iter().any(|warning| warning.contains("values of the event")),
+        "{:?}",
+        plan.warnings
+    );
+    assert!(plan.commands[0].asks_user() && !is_undoable(&plan.commands[0]));
 }

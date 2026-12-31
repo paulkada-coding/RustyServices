@@ -5,7 +5,8 @@ use crate::{
     change::Change,
     model::{Action, TaskStatus, Trigger, TriggerKind},
     source::{TaskSource, UnreadableFolder},
-    task_draft::{Flaw, Program, Uneditable},
+    task_draft::{Flaw, Program, Schedule, Start, Uneditable},
+    task_event::{EventKind, EventStart, EventValue},
     task_plan::tests::{definition, draft, path, pc as snapshot_of},
 };
 use std::collections::HashMap;
@@ -20,6 +21,10 @@ struct Pc {
     replaceable: Option<&'static str>,
     runs_commands: bool,
     declines: bool,
+    /// Who can write in the logs, whichever they are.
+    writers: Option<LogWriters>,
+    /// The questions about events that were looked at.
+    asked: Vec<EventQuestion>,
     /// What happens while the question is open.
     meanwhile: Option<Surprise>,
     /// Windows writes something else.
@@ -141,6 +146,18 @@ impl TaskControl for Pc {
             None if self.runs_commands => Safety::Commands,
             None => Safety::Safe,
         })
+    }
+
+    fn logs(&mut self, question: &EventQuestion) -> Result<Vec<WatchedLog>, SourceError> {
+        self.asked.push(question.clone());
+        let name = match question {
+            EventQuestion::Kind(kind) => kind.log.clone(),
+            EventQuestion::Written(_) => "Setup".into(),
+        };
+        match self.writers {
+            Some(writers) => Ok(vec![WatchedLog { name, writers }]),
+            None => Err(failure()),
+        }
     }
 
     fn confirm(&mut self, question: &str) -> bool {
@@ -527,5 +544,116 @@ fn a_task_that_cannot_be_read_is_there() {
     pc.tasks.clear();
     for commands in requests {
         assert_eq!(pc.refused(Side::App, &commands), Refusal::Gone);
+    }
+}
+
+fn on_event(question: EventQuestion, run_as: RunAs) -> TaskDraft {
+    let old = draft(run_as);
+    let schedule = Schedule::Event(EventStart::new(question));
+    TaskDraft { starts: vec![Start { schedule, ..old.starts[0].clone() }], ..old }
+}
+
+fn errors_of(log: &str) -> EventQuestion {
+    EventQuestion::Kind(EventKind::new(log, "Example", Some(7)))
+}
+
+#[test]
+fn who_can_start_it_with_an_event_is_in_the_question() {
+    let everybody = "Every program can write in the log “Application”: every program will be able to start this task, with these rights.";
+    let unknown = "It is not known who can write in the log “Application”: maybe every program, which could then start this task with these rights.";
+    for run_as in RunAs::ALL {
+        for (writers, line) in [
+            (LogWriters::Everybody, Some(everybody)),
+            (LogWriters::Unknown, Some(unknown)),
+            (LogWriters::Protected, None),
+        ] {
+            let mut pc = Pc { writers: Some(writers), ..Default::default() };
+            let commands = pc.plan(r"\Copy", Change::CreateTask(on_event(errors_of("Application"), run_as)));
+            assert_eq!(make(&mut pc, Side::Helper, &commands), Answer::Done);
+            let question = &pc.questions[0];
+            let start = "Starts: On an event of the log “Application”, source “Example”, number 7";
+            assert!(question.lines().any(|found| found == start), "{question}");
+            // An ordinary task has nothing that any program does not have.
+            let line = line.filter(|_| run_as.has_full_rights());
+            for text in [everybody, unknown] {
+                assert_eq!(question.lines().any(|found| found == text), line == Some(text), "{question}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_wrong_question_stops_before_any_change() {
+    for (side, run_as) in [(Side::App, RunAs::Me), (Side::Helper, RunAs::System)] {
+        for (is_there, change) in [
+            (false, Change::CreateTask(on_event(errors_of("Nowhere"), run_as))),
+            (true, Change::EditTask(on_event(errors_of("Nowhere"), run_as))),
+        ] {
+            let mut pc = if is_there { Pc::with(definition(draft(run_as))) } else { Pc::default() };
+            let commands = pc.plan(r"\Copy", change);
+            assert_eq!(check(&mut pc, side, &commands), Err(failure()));
+            let failed = Answer::Failed { done: 0, problem: failure().into() };
+            assert_eq!(make(&mut pc, side, &commands), failed);
+            assert!(pc.done.is_empty() && pc.questions.is_empty());
+        }
+    }
+}
+
+/// Such as that of a program that was removed, with its log: the rest of the task can still be edited.
+#[test]
+fn a_question_that_stays_can_be_about_a_log_that_is_gone() {
+    for (side, run_as) in [(Side::App, RunAs::Me), (Side::Helper, RunAs::System)] {
+        for question in [errors_of("Gone"), EventQuestion::Written("<QueryList>...</QueryList>".into())] {
+            let old = on_event(question.clone(), run_as);
+            let mut pc = Pc::with(definition(old.clone()));
+            let commands = pc.plan(r"\Copy", Change::EditTask(TaskDraft { enabled: false, ..old }));
+            assert_eq!(make(&mut pc, side, &commands), Answer::Done);
+            if side == Side::App {
+                assert!(pc.asked.is_empty(), "the answer would not be used");
+                continue;
+            }
+            let name = if question == errors_of("Gone") {
+                "the log “Gone”"
+            } else {
+                "one of the logs of its question"
+            };
+            let text = format!("\nIt is not known who can write in {name}: maybe every program");
+            assert!(pc.questions[0].contains(&text), "{}", pc.questions[0]);
+        }
+    }
+}
+
+/// With full rights nothing is cut, because what is at the end counts as much as the rest.
+#[test]
+fn a_long_question_is_shown_whole() {
+    let end = "*[System[EventID=7]]</Select></Query></QueryList>";
+    let long = format!("<QueryList><Query><Select Path='Setup'>{}{end}", " ".repeat(1500));
+    let mut pc = Pc { writers: Some(LogWriters::Everybody), ..Default::default() };
+    let draft = on_event(EventQuestion::Written(long), RunAs::System);
+    let commands = pc.plan(r"\Copy", Change::CreateTask(draft));
+    assert_eq!(make(&mut pc, Side::Helper, &commands), Answer::Done);
+    assert!(pc.questions[0].contains(end), "{}", pc.questions[0]);
+}
+
+#[test]
+fn the_values_of_the_event_are_in_the_question() {
+    let mut old = on_event(errors_of("Application"), RunAs::System);
+    let Schedule::Event(event) = &mut old.starts[0].schedule else { panic!("it is an event") };
+    event.values = vec![
+        EventValue { name: "Text".into(), query: "Event/EventData/Data".into() },
+        EventValue { name: "Number".into(), query: "Event/System/EventID".into() },
+    ];
+    let mut pc = Pc { writers: Some(LogWriters::Protected), ..Pc::with(definition(old.clone())) };
+    let commands = pc.plan(r"\Copy", Change::EditTask(TaskDraft { enabled: false, ..old.clone() }));
+    assert_eq!(make(&mut pc, Side::Helper, &commands), Answer::Done);
+    let line = "Values for the program, chosen by whoever writes the event: Text: Event/EventData/Data; Number: Event/System/EventID";
+    assert!(pc.questions[0].lines().any(|found| found == line), "{}", pc.questions[0]);
+    // Nobody can add them, not even with a request that the app never makes.
+    let create = Command::CreateTask { path: path(r"\New"), draft: old.clone() };
+    let mut pc = Pc::with(definition(on_event(errors_of("Application"), RunAs::System)));
+    let from = on_event(errors_of("Application"), RunAs::System);
+    let edit = Command::EditTask { path: path(r"\Copy"), from, to: old };
+    for command in [create, edit] {
+        assert_eq!(pc.refused(Side::Helper, &[command]), Refusal::Flaw(Flaw::EventValues));
     }
 }

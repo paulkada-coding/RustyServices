@@ -118,8 +118,9 @@ pub fn trigger(trigger: &Trigger) -> String {
 /// One of the starts of a draft, with everything that it says: two different starts never have the same words.
 pub fn start(start: &Start) -> String {
     let is_calendar = start.schedule.has_time() && start.schedule != Schedule::Once;
-    let mut text = match start.schedule {
+    let mut text = match &start.schedule {
         Schedule::SignIn { anyone: true } => "At the sign-in of anybody".into(),
+        Schedule::Event(event) => event.words(),
         _ => when(&as_trigger(start)),
     };
     if let Some(delay) = start.delay {
@@ -204,6 +205,7 @@ pub(crate) fn as_trigger(start: &Start) -> Trigger {
         }
         Schedule::SignIn { .. } => (TriggerKind::SignIn, Calendar::default()),
         Schedule::Startup => (TriggerKind::Startup, Calendar::default()),
+        Schedule::Event(_) => (TriggerKind::Event, Calendar::default()),
     };
     Trigger {
         enabled: start.enabled,

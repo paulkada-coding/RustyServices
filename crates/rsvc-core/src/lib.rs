@@ -30,6 +30,7 @@ pub mod startup;
 pub mod startup_change;
 pub mod task_change;
 pub mod task_draft;
+pub mod task_event;
 mod task_plan;
 pub mod text;
 pub mod time;

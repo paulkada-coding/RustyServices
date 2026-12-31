@@ -1,4 +1,5 @@
 use super::*;
+use crate::task_event::{EventKind, EventValue};
 use Flaw::*;
 
 fn draft(run_as: RunAs) -> TaskDraft {
@@ -32,6 +33,11 @@ fn start(schedule: Schedule) -> Start {
         random_delay: None,
         time_limit: None,
     }
+}
+
+fn event(question: &str) -> EventStart {
+    let value = EventValue { name: "Text".into(), query: "Event/EventData/Data".into() };
+    EventStart { question: EventQuestion::Written(question.into()), values: vec![value] }
 }
 
 /// What is wrong with a task that has this start.
@@ -319,6 +325,7 @@ fn a_draft_is_written_and_read_again() {
             ..start(Schedule::Monthly { days: vec![1], last: true, months: vec![2] })
         },
         start(Schedule::Startup),
+        start(Schedule::Event(event("<QueryList>\n</QueryList>"))),
     ];
     let draft = TaskDraft { starts: starts.into(), ..draft(RunAs::System) };
     let text = serde_json::to_string(&draft).unwrap();
@@ -345,6 +352,10 @@ fn every_text_is_a_sentence() {
         WrongRepeat,
         WrongNumber,
         TooManyStarts,
+        NoLog,
+        EventName,
+        WrongQuestion,
+        EventValues,
     ];
     let reasons = [
         Uneditable::Password,
@@ -357,5 +368,37 @@ fn every_text_is_a_sentence() {
     let texts = flaws.iter().map(Flaw::to_string).chain(reasons.iter().map(Uneditable::to_string));
     for text in texts {
         assert!(text.starts_with(char::is_uppercase) && text.ends_with(['.', '|']), "{text}");
+    }
+}
+
+#[test]
+fn a_start_with_an_event() {
+    let on = |log: &str| {
+        let kind = EventKind::new(log, "Example", Some(7));
+        start(Schedule::Event(EventStart::new(EventQuestion::Kind(kind))))
+    };
+    for run_as in RunAs::ALL {
+        assert_eq!(with_start(run_as, Start { delay: Some(30), ..on("Application") }), Ok(()), "{run_as:?}");
+        let random = Start { random_delay: Some(30), ..on("Application") };
+        assert_eq!(with_start(run_as, random), Err(WrongNumber));
+        assert_eq!(with_start(run_as, on(" ")), Err(NoLog));
+        assert_eq!(with_start(run_as, on("a\"b")), Err(EventName));
+        assert_eq!(with_start(run_as, on("a\u{200b}b")), Err(HiddenCharacter), "a person chooses the names");
+        let empty = start(Schedule::Event(event(" \n ")));
+        assert_eq!(with_start(run_as, empty), Err(WrongQuestion));
+        let lines = start(Schedule::Event(event("<QueryList>\r\n\t<Query/></QueryList>")));
+        assert_eq!(with_start(run_as, lines), Ok(()), "{run_as:?}");
+        let control = start(Schedule::Event(event("<QueryList>\u{7}</QueryList>")));
+        assert_eq!(with_start(run_as, control), Err(HiddenCharacter));
+        // What others wrote in an ordinary task can have anything that XML can.
+        let hidden = with_start(run_as, start(Schedule::Event(event("<QueryList>\u{202e}</QueryList>"))));
+        assert_eq!(hidden, if run_as.has_full_rights() { Err(HiddenCharacter) } else { Ok(()) });
+        // The questions of all the starts count together.
+        let long = start(Schedule::Event(event(&"a".repeat(600))));
+        let several = |count| TaskDraft { starts: vec![long.clone(); count], ..draft(run_as) }.check();
+        assert_eq!(several(3), Ok(()));
+        assert_eq!(several(4), if run_as.has_full_rights() { Err(TooLong) } else { Ok(()) });
+        // With full rights there cannot be so many, however short.
+        assert_eq!(several(14), Err(if run_as.has_full_rights() { TooManyStarts } else { TooLong }));
     }
 }

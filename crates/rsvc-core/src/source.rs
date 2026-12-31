@@ -12,6 +12,7 @@ use crate::{
     protocol::Answer,
     startup::{StartupEntry, StartupId, StartupList, StartupPlace},
     task_draft::{Program, TaskDraft},
+    task_event::{EventQuestion, WatchedLog},
 };
 use serde::{Deserialize, Serialize};
 use std::{fmt, sync::Arc};
@@ -153,6 +154,9 @@ pub trait TaskControl: TaskSource {
     fn restore(&mut self, path: &TaskPath, xml: &str) -> Result<(), SourceError>;
     /// Whether other programs can replace what this one runs.
     fn safety(&mut self, program: &Program) -> Result<Safety, SourceError>;
+    /// The logs named in a question about events, and who can write there. An error if Windows would not understand the question,
+    /// or if one of the logs is not there.
+    fn logs(&mut self, question: &EventQuestion) -> Result<Vec<WatchedLog>, SourceError>;
     /// Asks the user, in a window that other programs cannot touch. Only the program with administrator rights uses it.
     fn confirm(&mut self, question: &str) -> bool;
     /// The name of the user of the app, to be shown in that window.

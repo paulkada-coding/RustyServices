@@ -1,5 +1,6 @@
 use super::*;
 use crate::definition::document;
+use rsvc_core::task_event::EventKind;
 
 const ME: &str = "S-1-5-21-1-2-3-1001";
 const PRINCIPAL: &str = "<UserId>S-1-5-21-1-2-3-1001</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel>";
@@ -245,12 +246,64 @@ fn starts_without_a_time() {
     for other in [
         r"<LogonTrigger><UserId>PC\Bob</UserId></LogonTrigger>",
         "<IdleTrigger/>",
-        "<EventTrigger><Subscription>x</Subscription></EventTrigger>",
         "<RegistrationTrigger/>",
         "<SessionStateChangeTrigger><StateChange>SessionLock</StateChange></SessionStateChangeTrigger>",
         "<WnfStateChangeTrigger><StateName>1</StateName></WnfStateChangeTrigger>",
     ] {
         assert_eq!(starts_of(other), Err(Uneditable::OtherStart), "{other}");
+    }
+}
+
+fn on_event(inside: &str) -> Reading<Start> {
+    starts_of(&format!("<EventTrigger>{inside}</EventTrigger>")).map(|mut starts| starts.remove(0))
+}
+
+/// As it is inside a definition.
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+#[test]
+fn starts_with_an_event() {
+    let ours = r#"<QueryList><Query Id="0" Path="System"><Select Path="System">*[System[Provider[@Name='A &amp; B'] and EventID=7034]]</Select></Query></QueryList>"#;
+    let kind = EventQuestion::Kind(EventKind::new("System", "A & B", Some(7034)));
+    let expected = |question, values, delay| Start {
+        from: None,
+        delay,
+        ..at(Schedule::Event(EventStart { question, values }))
+    };
+    let subscription = format!("<Subscription>{}</Subscription>", escaped(ours));
+    assert_eq!(on_event(&subscription), Ok(expected(kind.clone(), vec![], None)));
+    let delay = "<Delay>PT30S</Delay>";
+    assert_eq!(on_event(&format!("{subscription}{delay}")), Ok(expected(kind.clone(), vec![], Some(30))));
+
+    // Everything of the question of somebody else stays, also the lines.
+    let others = "<QueryList>\n  <Query Id=\"0\">\n    <Select Path=\"System\">*[System[(EventID=7034)]]</Select>\n  </Query>\n</QueryList>";
+    let written = on_event(&format!("<Subscription>{}</Subscription>", escaped(others)));
+    assert_eq!(written, Ok(expected(EventQuestion::Written(others.into()), vec![], None)));
+    let inside = format!("<Subscription><![CDATA[{others}]]></Subscription>");
+    assert_eq!(on_event(&inside), written, "it is only another way to write it");
+
+    let values =
+        r#"<ValueQueries><Value name="Text">Event/EventData/Data</Value><Value name="a"/></ValueQueries>"#;
+    let value = |name: &str, query: &str| EventValue { name: name.into(), query: query.into() };
+    let read = vec![value("Text", "Event/EventData/Data"), value("a", "")];
+    assert_eq!(on_event(&format!("{subscription}{values}")), Ok(expected(kind, read, None)));
+
+    is_unknown(on_event(""), "Subscription");
+    is_unknown(
+        on_event(&format!("{subscription}<NumberOfOccurrences>3</NumberOfOccurrences>")),
+        "NumberOfOccurrences",
+    );
+    is_unknown(on_event(&format!("{subscription}<MatchingElement>a</MatchingElement>")), "MatchingElement");
+    is_unknown(on_event(&format!("{subscription}<RandomDelay>PT1M</RandomDelay>")), "RandomDelay");
+    for (values, part) in [
+        ("<Value>a</Value>", "Value"),
+        ("<Other/>", "Other"),
+        (r#"<Value name="a" b="c">a</Value>"#, "b"),
+        (r#"<Value name="a"><Inner/></Value>"#, "Inner"),
+    ] {
+        is_unknown(on_event(&format!("{subscription}<ValueQueries>{values}</ValueQueries>")), part);
     }
 }
 

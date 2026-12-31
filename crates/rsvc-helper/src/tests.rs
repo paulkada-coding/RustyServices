@@ -9,6 +9,7 @@ use rsvc_core::{
     source::*,
     startup::{StartupEntry, StartupId, StartupPlace, StartupState},
     task_draft::{Flaw, Program, RunAs, TaskDraft, TaskOptions},
+    task_event::{EventQuestion, WatchedLog},
 };
 use std::{
     cell::RefCell,
@@ -313,6 +314,10 @@ impl TaskControl for Pc {
             Some(file) => Safety::Replaceable(file.into()),
             None => Safety::Safe,
         })
+    }
+
+    fn logs(&mut self, _: &EventQuestion) -> Result<Vec<WatchedLog>, SourceError> {
+        Ok(Vec::new())
     }
 
     fn confirm(&mut self, question: &str) -> bool {
