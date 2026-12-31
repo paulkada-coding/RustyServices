@@ -519,6 +519,13 @@ pub struct RawLogFile {
     pub is_full: Option<bool>,
 }
 
+impl RawLogFile {
+    /// Windows has not written in this log yet.
+    pub fn is_missing(&self) -> bool {
+        self.bytes.is_none() && self.created.is_none() && self.written.is_none()
+    }
+}
+
 pub fn channel_properties(name: &str) -> Result<RawProperties, SourceError> {
     let channel = HSTRING::from(name);
     // SAFETY: the channel name lives until the end of the call.

@@ -8,7 +8,7 @@ use crate::text;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{Modifiers, TestAppContext, VisualTestContext};
 use rsvc_core::{
-    change::{Change, Command},
+    change::{Change, Command, Refusal},
     history::{Outcome, Record},
     log_change::{Contents, LogCopy, LogEntry, LogSettings, LogState, ReadCopy, ToRead, default_path},
     log_properties::WhenFull,
@@ -169,6 +169,38 @@ fn the_form_of_the_properties_becomes_one_change(cx: &mut TestAppContext) {
     test.click("confirm", cx);
     assert_eq!(test.asked_changes().len(), 1);
     assert!(!test.dialogs(cx), "both windows close");
+}
+
+#[gpui_kit::test]
+fn what_cannot_be_done_is_said_in_the_form(cx: &mut TestAppContext) {
+    let (test, cx) = open(cx);
+    test.open_one("System", true, Reading::Ended, cx);
+    test.logs.update_in(cx, |logs, window, cx| logs.show_properties(log_name("System"), window, cx));
+    test.show(knows("System", true), cx);
+    assert!(cx.debug_bounds("log-properties").is_some());
+    let choose = |is_on, megabytes: &'static str, cx: &mut VisualTestContext| {
+        test.logs.update_in(cx, |logs, window, cx| {
+            let form = logs.form.clone().unwrap();
+            form.update(cx, |form, cx| form.choose(is_on, megabytes, WhenFull::Overwrite, window, cx));
+        });
+        draw(cx);
+        test.logs.read_with(cx, |logs, cx| {
+            let form = logs.form.as_ref().unwrap().read(cx);
+            (form.change(cx).is_some(), form.refusal(cx))
+        })
+    };
+    assert_eq!(choose(true, "20", cx), (false, None), "nothing is different");
+    assert_eq!(choose(true, "0.5", cx), (false, Some(Refusal::LogSize)));
+    test.click("log-properties-continue", cx);
+    assert!(cx.debug_bounds("confirm").is_none(), "there is no second window only to say no");
+    // Another answer must not take away what is being corrected.
+    test.show(knows("System", false), cx);
+    assert_eq!(
+        test.logs.read_with(cx, |logs, cx| logs.form.as_ref().unwrap().read(cx).refusal(cx)),
+        Some(Refusal::LogSize)
+    );
+    assert_eq!(choose(false, "20", cx), (false, Some(Refusal::AlwaysOn)));
+    assert_eq!(choose(true, "64", cx), (true, None));
 }
 
 #[gpui_kit::test]
