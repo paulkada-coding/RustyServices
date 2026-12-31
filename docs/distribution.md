@@ -56,5 +56,4 @@ Options for a single developer in the European Union, checked on 2026-12-24:
 | Certificate from another authority | 150-300 dollars a year | The holder | |
 | Azure Artifact Signing | About 10 dollars a month | The holder | Not available to single developers in the European Union |
 
-Decided: the first release comes out without, then SignPath is asked, after the first release with the new name. If they refuse, Certum. The programs already have the product name
-and version that SignPath requires.
+Decided: the releases come out without a signature, and SignPath is not asked for now ([decision 279](decisions.md)).

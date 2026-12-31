@@ -231,10 +231,11 @@ says so.
 | 276 | 2026-12-30 | The next version is 0.3.0, the first called RustyWinAdmin. Its notes say what is not tried yet (print, large fonts in the registry), and that it has to be installed by hand over the old ones | Asked by the user |
 | 277 | 2026-12-30 | With the details open the column of the names gets narrower, down to 200 px, so that the others stay in sight. Not any more in a tab whose columns the user has changed | At 1280 px the details, 400 px wide (269), covered the memory and the CPU. Corrected before 0.3.0, as asked by the user |
 | 278 | 2026-12-30 | In English, the copy of a service made for a user has the name of the service it is a copy of, and its own ending | Windows writes the name of a copy in one language only. Corrected before 0.3.0, as asked by the user |
+| 279 | 2026-12-31 | SignPath is not asked for a signature for now: the releases stay without one | Chosen by the user. SignPath wants a known project, and this one is a week old |
 
 ## Open questions
 
 | Question | Proposal | Needed by |
 |---|---|---|
-| **Code signing**: which certificate, and at what cost | SignPath Foundation, free; otherwise Certum ([comparison](distribution.md#signature)). To be asked after the first release with the new name (163, 229) | Now |
+| **Code signing**: which certificate, and at what cost | SignPath Foundation, free; otherwise Certum ([comparison](distribution.md#signature)). Not asked for now: decision 279 | Now |
 | **Tasks that only administrators can see**: show them while unlocked? | First count them in a virtual machine and on a real PC. If they are few or only of Windows, just say that some can be missing; otherwise names first, and the rest only for the selected one | After M3 |

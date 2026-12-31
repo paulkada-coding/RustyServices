@@ -1,6 +1,6 @@
-<img src="assets/rustywinadmin.svg" alt="The logo of RustyWinAdmin: a window from which three tools hang, as in a tree" width="96" height="96">
-
 # RustyWinAdmin
+
+<img src="docs/images/overview.webp" alt="The five pages of RustyWinAdmin in three dimensions: event logs, scheduled tasks, registry and startup apps stand around the window of the services, in the front">
 
 A native Windows app, written in Rust, to **manage Windows from one window**: services, scheduled tasks, startup apps, event logs and
 the registry, which Windows splits across as many tools.
@@ -8,11 +8,6 @@ It began with one question: *what starts by itself on this PC, and what is it co
 change shows its effects first, and most can be undone.
 
 The app never runs as administrator: a separate small program does, only for the changes that need it, after the permission prompt of Windows.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/services-dark.png">
-  <img src="docs/images/services-light.png" alt="The tab Services: the services sorted by the memory they use, and on the right the details of the first one">
-</picture>
 
 > **Status: early development.** Services, scheduled tasks and startup apps can be read and changed ([tests](docs/vm-tests.md)). The event
 > logs and the registry can only be read, for now. The last version is 0.3.0:
@@ -32,6 +27,13 @@ The app never runs as administrator: a separate small program does, only for the
 Next: changes to the event logs and to the registry, the network and the firewall, the devices ([roadmap](docs/roadmap.md)).
 
 ## A look at it
+
+The services, sorted by the memory they use:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/services-dark.png">
+  <img src="docs/images/services-light.png" alt="The tab Services: the services sorted by the memory they use, and on the right the details of the first one">
+</picture>
 
 Before a change, what it would do:
 
