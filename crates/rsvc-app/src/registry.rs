@@ -399,6 +399,8 @@ pub struct Registry {
     pending_copy: Option<PendingCopy>,
     binary_width: Width,
     binary_scroll: UniformListScrollHandle,
+    /// The value `binary_scroll` belongs to: another value is read from its beginning.
+    binary_scroll_of: Option<(KeyPath, Name)>,
     show_as_bytes: bool,
     find: FindState,
     export: ExportState,
@@ -489,6 +491,7 @@ impl Registry {
             results_height: SizedPanel::new(Edge::Bottom, RESULTS_HEIGHT, cx),
             binary_width: Width::One,
             binary_scroll: UniformListScrollHandle::new(),
+            binary_scroll_of: None,
             show_as_bytes: false,
             find,
             export: ExportState::default(),
@@ -1743,6 +1746,12 @@ impl Registry {
             self.notice = Some((words::COPY_INTERRUPTED.to_owned(), true));
         }
         self.selected_value = Some(row.name.clone());
+        // The same value read again (F5) stays where it was scrolled to.
+        let shown = Some((self.selected.clone(), row.name.clone()));
+        if self.binary_scroll_of != shown {
+            self.binary_scroll = UniformListScrollHandle::new();
+            self.binary_scroll_of = shown;
+        }
         self.value_error = None;
         match row.value {
             None => {
