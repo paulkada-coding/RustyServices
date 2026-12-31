@@ -73,7 +73,7 @@ pub fn about(snapshot: &Snapshot, entry: &EntryId) -> Option<About> {
             Some(About::Service { name: name.0.clone(), display_name })
         }
         EntryId::Task(path) => Some(About::Task(path.0.clone())),
-        EntryId::Startup(_) => None,
+        EntryId::Startup(_) | EntryId::Log(_) => None,
     }
 }
 
@@ -120,7 +120,7 @@ impl Section {
     /// `None`: Windows records nothing about such an entry.
     pub fn new(snapshot: &Snapshot, entry: &EntryId) -> Option<Self> {
         let records = match entry {
-            EntryId::Startup(_) => return None,
+            EntryId::Startup(_) | EntryId::Log(_) => return None,
             // Of the entry that was selected before: the answer about this one has not arrived.
             _ => match snapshot.recorded.as_ref().filter(|recorded| recorded.entry == *entry) {
                 Some(recorded) => &recorded.records,

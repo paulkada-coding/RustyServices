@@ -1,6 +1,7 @@
 //! The "Event logs" tab: tree of logs on the left, events table and complete event pane on the right.
 
 mod about;
+pub mod changes;
 pub mod columns;
 mod copy;
 mod event;
@@ -23,6 +24,8 @@ pub mod words;
 
 #[cfg(test)]
 mod about_tests;
+#[cfg(test)]
+mod changes_tests;
 #[cfg(test)]
 mod filter_tests;
 #[cfg(test)]
@@ -175,6 +178,9 @@ pub struct EventLogs {
     /// A log opened from elsewhere, to bring into sight in the tree.
     to_reveal: Option<LogName>,
     properties: log_properties::Shown,
+    /// What can be chosen in the window of the properties.
+    form: Option<Entity<log_properties::LogForm>>,
+    engine: changes::FromEngine,
     show_direct: bool,
     /// Logs in the tree, without the search.
     offered: usize,
@@ -392,6 +398,8 @@ impl EventLogs {
             expanded,
             to_reveal: None,
             properties: None,
+            form: None,
+            engine: changes::FromEngine::default(),
             show_direct: false,
             offered: 0,
             open_log: None,
@@ -475,7 +483,9 @@ impl EventLogs {
         (self.ask)(LogJob::Library);
         if self.is_summary {
             self.summary.update(cx, |page, cx| page.refresh(cx));
-        } else if let Some(log) = self.open_log.clone() {
+        } else if let Some(log) = self.open_log.clone()
+            && !self.read_again(cx)
+        {
             self.open(log, true, cx);
         }
         cx.notify();
@@ -1358,7 +1368,7 @@ impl EventLogs {
         }
         self.to_reveal.take_if(|revealed| *revealed != log);
         self.open_log = Some(log.clone());
-        self.open_kind = kind;
+        self.open_kind = if self.is_copy(&log) { LogKind::Operational } else { kind };
         self.open_more = more;
         self.reading = Reading::Going;
         match &not_yet {
@@ -1400,6 +1410,7 @@ impl EventLogs {
         });
         let is_asked = not_yet.is_none();
         if is_asked {
+            let (log, kind, query) = self.source_of(&log, kind, query);
             (self.send)(LogRequest::Open { opened, log: log.clone(), kind, more, query });
             // Which kind of file it is, and how many events it holds.
             if matches!(log.place(), Place::File(_)) {
@@ -1461,10 +1472,12 @@ impl EventLogs {
         let table = self.table.read(cx);
         let chosen = table.selected_rows(cx).into_iter();
         let chosen = chosen.filter_map(|ix| table.delegate().event_at(ix).map(|line| line.number)).collect();
+        let name = self.place_name(&log);
+        let (log, kind, query) = self.source_of(&log, self.open_kind, self.effective_query(&log));
         let what = save::ToSave {
-            name: self.place_name(&log),
-            kind: self.open_kind,
-            query: self.effective_query(&log),
+            name,
+            kind,
+            query,
             chosen,
             columns: table.delegate().columns().iter().map(|spec| spec.column).collect(),
             log,
@@ -1533,6 +1546,7 @@ impl EventLogs {
                     if self.open_log.as_ref() == Some(&name)
                         && let Some(ready) = info.ready()
                         && ready.kind.is_direct() != self.open_kind.is_direct()
+                        && !self.engine.is_copy(&name)
                     {
                         reopen_as = Some((name.clone(), ready.kind));
                     }
@@ -1878,6 +1892,7 @@ impl EventLogs {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let infos = self.infos.clone();
+        let infos_of_menu = infos.clone();
         let filtered = self.filtered_logs.clone();
         let query = self.filter.read(cx).value();
         let view = cx.weak_entity();
@@ -1905,7 +1920,8 @@ impl EventLogs {
                 .context_menu(move |_, entry, menu, _, cx| {
                     match library_tree::item_of(&entry.item().id) {
                         Some(library_tree::Item::Log(log)) => {
-                            log_properties::fill_menu(menu, Some(log), view.clone())
+                            let info = infos_of_menu.get(&log).and_then(Loadable::ready);
+                            log_properties::fill_menu(menu, log, info.map(|info| info.is_on), view.clone())
                         }
                         Some(item) => {
                             let Some(this) = view.upgrade() else { return menu };
@@ -2459,8 +2475,10 @@ impl EventLogs {
             Place::File(path) => Some(library_words::saved_log_note(path, self.file_computer.as_deref())),
             Place::Log(_) | Place::View(_) => None,
         });
+        let copy_note = self.render_copy_note(cx);
         let has_any = banners.off_with_events.is_some()
             || saved_note.is_some()
+            || copy_note.is_some()
             || banners.direct_on.is_some()
             || banners.failed_halfway.is_some()
             || limit_bar.is_some()
@@ -2469,6 +2487,7 @@ impl EventLogs {
         v_flex()
             .w_full()
             .when(has_any, |this| this.gap_1())
+            .children(copy_note)
             .children(saved_note.map(|message| {
                 div().px_3().pt_2().debug_selector(|| "saved-log-note".into()).child(look::notice(
                     "saved-log-note",
@@ -2477,11 +2496,11 @@ impl EventLogs {
                     cx,
                 ))
             }))
-            .children(
-                banners.off_with_events.map(|message| {
-                    div().px_3().pt_2().child(look::notice("log-off-events", message, false, cx))
-                }),
-            )
+            .children(banners.off_with_events.map(|message| {
+                let notice = look::notice("log-off-events", message, false, cx);
+                let notice = div().flex_1().min_w_0().child(notice);
+                h_flex().px_3().pt_2().gap_2().child(notice).children(self.render_turn_on(cx))
+            }))
             .children(
                 banners.direct_on.map(|message| {
                     div().px_3().pt_2().child(look::notice("log-direct-on", message, false, cx))
@@ -2515,6 +2534,8 @@ impl Render for EventLogs {
         let saving = self.saver.read(cx).render_strip(&self.saver, cx);
         let visible = self.table.read(cx).delegate().columns().to_vec();
         let sort = self.sort;
+        let offer = self.empty_offer();
+        self.table.update(cx, |table, _| table.delegate_mut().set_offer(offer));
         let table = div()
             .id("event-table-wrap")
             .size_full()

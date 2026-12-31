@@ -3,6 +3,9 @@
 use crate::*;
 use rsvc_core::{
     change::{self, Change, Command, Refusal},
+    log_change::*,
+    log_properties::WhenFull,
+    logs::{LogKind, LogName},
     model::*,
     protocol::{self, Answer, Order},
     row::EntryId,
@@ -96,11 +99,12 @@ impl Pc {
         change::plan(&snapshot, &EntryId::Task(TaskPath(path.into())), &[change]).unwrap().commands
     }
 
-    fn executor(&self) -> Executor<Pc, Pc, Pc> {
+    fn executor(&self) -> Executor<Pc, Pc, Pc, Pc> {
         Executor {
             services: self.clone(),
             tasks: self.clone(),
             startup: self.clone(),
+            logs: self.clone(),
             patience: Duration::from_millis(20),
             interval: Duration::from_millis(1),
         }
@@ -136,6 +140,88 @@ impl StartupControl for Pc {
     fn set(&mut self, id: &StartupId, on: bool) -> Result<(), SourceError> {
         self.act("startup", &format!("{id} {on}"))
     }
+}
+
+/// Two logs, both on and with one event.
+impl LogStates for Pc {
+    fn names(&mut self) -> Result<Vec<LogName>, SourceError> {
+        Ok(["Chat", "Security"].map(|name| LogName(name.into())).into())
+    }
+
+    fn state(&mut self, log: &LogName) -> Result<LogState, SourceError> {
+        let settings = LogSettings {
+            is_on: !self.0.borrow().done.iter().any(|done| done.starts_with("log set")),
+            max_bytes: 1 << 20,
+            when_full: WhenFull::Overwrite,
+            path: default_path(log).into(),
+        };
+        let contents = Loadable::Ready(Contents { events: 1, newest: Some(7), since: None });
+        Ok(LogState { kind: LogKind::Operational, settings, by_policy: Default::default(), contents })
+    }
+
+    fn place(&mut self, _: &str) -> Result<Result<(), PathFlaw>, SourceError> {
+        Ok(Ok(()))
+    }
+}
+
+impl LogControl for Pc {
+    fn set(&mut self, log: &LogName, _: &LogSettings, to: &LogSettings) -> Result<(), SourceError> {
+        self.act("log set", &format!("{log} {}", to.is_on))
+    }
+
+    fn new_copy(&mut self, log: &LogName) -> Result<Arc<str>, SourceError> {
+        Ok(format!("copy of {log}").into())
+    }
+
+    fn clear(&mut self, log: &LogName, copy: Option<&str>) -> Result<(), SourceError> {
+        self.act("log clear", &format!("{log} {copy:?}"))
+    }
+
+    fn export(&mut self, _: &LogName, _: &str) -> Result<(), SourceError> {
+        unreachable!("only for analytic and debug logs")
+    }
+
+    fn finish_copy(&mut self, _: &LogName, _: &str) -> Result<u64, SourceError> {
+        Ok(1)
+    }
+
+    fn discard_copy(&mut self, _: &str) {}
+
+    fn cleared(&mut self) -> Result<Vec<Arc<str>>, SourceError> {
+        Ok(Vec::new())
+    }
+
+    fn copy_to_read(&mut self, what: &ToRead) -> Result<LogCopy, SourceError> {
+        self.act("log read", &format!("{what:?}"))?;
+        Ok(LogCopy { file: "copy to read".into(), events: 1 })
+    }
+
+    fn confirm(&mut self, question: &str) -> bool {
+        TaskControl::confirm(self, question)
+    }
+}
+
+#[test]
+fn logs_are_changed_and_read_by_themselves() {
+    let pc = pc();
+    let clear = |log: &str| Command::ClearLog { log: LogName(log.into()), last: None };
+    let copy = LogCopy { file: "copy of Chat".into(), events: 1 };
+    assert_eq!(pc.execute(&[clear("Chat")]), Answer::Copied(copy));
+    assert_eq!(pc.done(), [r#"log clear Chat Some("copy of Chat")"#]);
+    assert!(pc.0.borrow().questions[0].contains("Chat"));
+    let run = Command::RunTask { path: TaskPath(r"\T".into()) };
+    for bad in [vec![clear("Chat"), run.clone()], vec![run, clear("Chat")], vec![clear("chat")]] {
+        assert!(matches!(pc.execute(&bad), Answer::Refused(_)), "{bad:?}");
+        assert!(pc.done().is_empty());
+    }
+
+    let read = |log: &str| Order::Read(ToRead::Log(LogName(log.into())));
+    let orders = [&read("Security"), &read(r"C:\Windows\System32\config\SAM"), &read("security")];
+    let (_, answers) = talk(&pc, protocol::VERSION, &orders, &[]);
+    let copy = LogCopy { file: "copy to read".into(), events: 1 };
+    let gone = Answer::Refused(Refusal::Gone);
+    assert_eq!(answers, [Answer::Copied(copy), gone.clone(), gone]);
+    assert_eq!(pc.done().len(), 1);
 }
 
 #[test]
@@ -584,7 +670,7 @@ fn talk(pc: &Pc, version: u32, orders: &[&Order], end: &[u8]) -> (io::ErrorKind,
 #[test]
 fn a_conversation() {
     let pc = pc();
-    let stop = Order { commands: pc.plan("User", &[Change::Stop]) };
+    let stop = Order::Change { commands: pc.plan("User", &[Change::Stop]) };
     let (end, answers) = talk(&pc, protocol::VERSION, &[&stop, &stop], &[]);
     assert_eq!(end, io::ErrorKind::UnexpectedEof, "the app closed");
     assert_eq!(answers, [Answer::Done, Answer::Refused(Refusal::NothingToDo)]);
@@ -602,7 +688,7 @@ fn a_conversation_over_a_real_pipe() {
     });
     let mut app = listener.accept(std::process::id(), Duration::from_secs(5), || true).unwrap();
     protocol::greet(&mut app).unwrap();
-    let stop = Order { commands: pc().plan("Base", &[Change::Stop]) };
+    let stop = Order::Change { commands: pc().plan("Base", &[Change::Stop]) };
     for expected in [Answer::Done, Answer::Refused(Refusal::NothingToDo)] {
         protocol::send(&mut app, &stop).unwrap();
         assert_eq!(protocol::receive::<Answer>(&mut app).unwrap(), expected);
@@ -617,7 +703,7 @@ fn a_conversation_over_a_real_pipe() {
         (vec![restore], Answer::Refused(Refusal::Invalid)),
         (vec![long], Answer::Refused(Refusal::Invalid)),
     ] {
-        protocol::send(&mut app, &Order { commands }).unwrap();
+        protocol::send(&mut app, &Order::Change { commands }).unwrap();
         assert_eq!(protocol::receive::<Answer>(&mut app).unwrap(), expected);
     }
     drop(app);
@@ -628,7 +714,7 @@ fn a_conversation_over_a_real_pipe() {
 #[test]
 fn after_a_message_that_makes_no_sense_nothing_else_is_heard() {
     let pc = pc();
-    let stop = Order { commands: pc.plan("User", &[Change::Stop]) };
+    let stop = Order::Change { commands: pc.plan("User", &[Change::Stop]) };
     let (end, answers) = talk(&pc, protocol::VERSION + 1, &[&stop], &[]);
     assert_eq!((end, answers.len()), (io::ErrorKind::InvalidData, 0), "another version");
     let (end, answers) = talk(&pc, protocol::VERSION, &[], &[2, 0, 0, 0, b'h', b'i', 0, 0]);

@@ -30,12 +30,12 @@ pub fn print_plans() {
         let refused: Vec<String> = offers.refused.iter().map(ToString::to_string).collect();
         let dependents = match &entry {
             EntryId::Service(name) => change::dependents(&snapshot, name),
-            EntryId::Task(_) | EntryId::Startup(_) => Vec::new(),
+            EntryId::Task(_) | EntryId::Startup(_) | EntryId::Log(_) => Vec::new(),
         };
         let dependents: Vec<String> = dependents.iter().map(ToString::to_string).collect();
         println!(
             "{}\t{}\t{}\t{}\t{}",
-            entry.kind().label(),
+            entry.kind().unwrap_or_default().label(),
             identity(&entry),
             possible.join(";"),
             refused.join(" "),
@@ -49,6 +49,7 @@ fn identity(entry: &EntryId) -> String {
         EntryId::Service(name) => name.to_string(),
         EntryId::Task(path) => path.to_string(),
         EntryId::Startup(id) => id.to_string(),
+        EntryId::Log(name) => name.to_string(),
     }
 }
 
@@ -127,6 +128,6 @@ fn print_rows(snapshot: &Snapshot) {
             Loadable::Ready(starts) => starts.to_string(),
             other => format!("{other:?}"),
         };
-        println!("{}\t{id}\t{state}\t{starts}\t{more}", row.id.kind().label());
+        println!("{}\t{id}\t{state}\t{starts}\t{more}", row.id.kind().unwrap_or_default().label());
     }
 }

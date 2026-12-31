@@ -640,6 +640,48 @@ function Test-Logs {
     Invoke-Section 'views' { Test-Views }
     Invoke-Section 'saved logs' { Test-SavedLogs }
     Invoke-Section 'files that are broken' { Test-BrokenFiles }
+    Invoke-Section 'changes' { Test-LogChanges }
+}
+
+# ---- Changes: turned on and off, size, when they are full, file, cleared; and Security read
+
+# What wevtutil says of a log, without how many events it has.
+function Get-LogSettings([string]$Log) {
+    (& wevtutil.exe gl $Log) -match '^\s*(enabled|channelAccess|retention|autoBackup|maxSize|logFileName):' -join "`n"
+}
+
+# The changes are made by the probe through the helper (tools/probe/src/vm_log_changes.rs): what is left is looked at from here.
+function Test-LogChanges {
+    Assert-Virtual
+    $log, $analytic = 'Microsoft-Windows-Bits-Client/Operational', 'Microsoft-Windows-WMI-Activity/Trace'
+    Add-TestLog
+    $written = @(Get-Written @{ LogName = $script:smallLog } | ForEach-Object { Get-WrittenKey $_ })
+    $copies = "$env:ProgramData\RustyWinAdmin\Cleared logs"
+    $before = @(Get-ChildItem $copies -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    $began = Get-Date
+    & wevtutil.exe sl $log /e:true /ms:4194304 /rt:false /ab:false
+    $settings = $log, $analytic | ForEach-Object { Get-LogSettings $_ }
+    & "$PSScriptRoot\tests\rsvc-app.exe" --vm-log-changes $log $analytic $script:smallLog $script:sourceA
+    $script:failed += [Math]::Abs($LASTEXITCODE)
+    Test-Same 'the settings of the logs are as before' ($log, $analytic | ForEach-Object { Get-LogSettings $_ }) $settings
+
+    # The copy has every event, and the Event Viewer reads files as Get-WinEvent does.
+    $made = @(Get-ChildItem $copies -Filter "$($script:smallLog) *.evtx" | Where-Object { $before -notcontains $_.FullName } | Sort-Object CreationTime)
+    Test-Fact 'the log was cleared twice, with a copy each time' ($made.Count -eq 2) $made.Count
+    if ($made) {
+        Test-Same 'the first copy has the events of the log' (Get-Written @{ Path = $made[0].FullName } | ForEach-Object { Get-WrittenKey $_ }) $written
+        # Everybody, all the users, those that signed in: none of them can write.
+        $others = 'S-1-1-0', 'S-1-5-32-545', 'S-1-5-11', 'S-1-5-4'
+        foreach ($place in $copies, $made[0].FullName) {
+            $rules = (Get-Acl $place).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+            $wrong = @($rules | Where-Object { $_.AccessControlType -eq 'Allow' -and $others -contains $_.IdentityReference.Value -and "$($_.FileSystemRights)" -match 'Write|Modify|FullControl|Delete|Create|Change' })
+            Test-Fact "only administrators can write in $place" (-not $wrong) ($wrong | ForEach-Object { "$($_.IdentityReference) $($_.FileSystemRights)" })
+        }
+    }
+    # Windows says in System that a log was cleared: 104, with its name.
+    $said = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 104; StartTime = $began } -ErrorAction SilentlyContinue | Where-Object { $_.ToXml() -match $script:smallLog })
+    Test-Fact 'Windows recorded that the log was cleared' ($said.Count -eq 2) $said.Count
+    Test-Fact 'no copy to read is left' (-not (Get-ChildItem "$env:ProgramData\RustyWinAdmin\Reading" -Filter '*.evtx' -ErrorAction SilentlyContinue)) 'there is one'
 }
 
 # ---- From the window (window.ps1, which runs as administrator), and 6: the Event Viewer itself

@@ -57,6 +57,14 @@ fn is_valid(name: &str) -> bool {
     })
 }
 
+/// 32 characters that nobody can guess.
+pub(crate) fn random_name() -> io::Result<String> {
+    let mut random = [0u8; 16];
+    // SAFETY: the buffer is valid.
+    unsafe { BCryptGenRandom(None, &mut random, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }.ok()?;
+    Ok(random.iter().fold(String::new(), |name, byte| format!("{name}{byte:02x}")))
+}
+
 /// The end of the app, before anybody is connected.
 pub struct Listener {
     pub name: String,
@@ -65,11 +73,7 @@ pub struct Listener {
 
 impl Listener {
     pub fn new() -> io::Result<Self> {
-        let mut random = [0u8; 16];
-        // SAFETY: the buffer is valid.
-        unsafe { BCryptGenRandom(None, &mut random, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }.ok()?;
-        let name = random.iter().fold(PREFIX.to_owned(), |name, byte| format!("{name}{byte:02x}"));
-        Self::with_name(name)
+        Self::with_name(format!("{PREFIX}{}", random_name()?))
     }
 
     fn with_name(name: String) -> io::Result<Self> {

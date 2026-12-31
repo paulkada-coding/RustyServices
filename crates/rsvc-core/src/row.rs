@@ -1,6 +1,7 @@
 //! What the list shows for one entry, whether it is a service, a scheduled task or a startup app.
 
 use crate::{
+    logs::LogName,
     model::{
         Dependency, LastResult, Loadable, Origin, Processes, Provenance, Service, ServiceConfig, ServiceName,
         ServiceState, Snapshot, StartType, Task, TaskPath, TaskState, TaskStatus,
@@ -18,14 +19,18 @@ pub enum EntryId {
     Service(ServiceName),
     Task(TaskPath),
     Startup(StartupId),
+    /// Never in the list: the logs have a tab of their own.
+    Log(LogName),
 }
 
 impl EntryId {
-    pub fn kind(&self) -> EntryKind {
+    /// `None`: it is not in a list.
+    pub fn kind(&self) -> Option<EntryKind> {
         match self {
-            Self::Service(_) => EntryKind::Service,
-            Self::Task(_) => EntryKind::Task,
-            Self::Startup(_) => EntryKind::Startup,
+            Self::Service(_) => Some(EntryKind::Service),
+            Self::Task(_) => Some(EntryKind::Task),
+            Self::Startup(_) => Some(EntryKind::Startup),
+            Self::Log(_) => None,
         }
     }
 }

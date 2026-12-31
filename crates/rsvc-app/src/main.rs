@@ -72,6 +72,7 @@ fn main() {
         })
         .detach();
         cx.on_app_quit(registry::flush_on_quit).detach();
+        cx.on_app_quit(|cx| cx.background_spawn(async { link::delete_copies() })).detach();
 
         let bounds = Bounds::centered(None, size(px(1310.), px(760.)), cx);
         let options = WindowOptions {

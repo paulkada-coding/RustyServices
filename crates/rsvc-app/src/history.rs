@@ -16,6 +16,7 @@ use rsvc_core::{
     row::EntryKind,
     time::LocalTime,
 };
+use std::sync::Arc;
 
 /// Older changes stay in the file.
 const SHOWN: usize = 100;
@@ -58,6 +59,21 @@ fn undo_button(id: impl Into<ElementId>, record: &Record, view: &WeakEntity<Main
         .accessibility_label(text::undo(&record.name))
         .on_click(move |_, window, cx| {
             view.update(cx, |this, cx| this.open_undo(id_of_record, window, cx)).ok();
+        })
+}
+
+/// For a log that was cleared: what was in it.
+fn open_copy_button(id: u64, name: &str, file: Arc<str>, view: &WeakEntity<MainWindow>) -> Button {
+    let view = view.clone();
+    Button::new(SharedString::from(format!("open copy {id}")))
+        .debug_selector(move || format!("open-copy-{id}"))
+        .outline()
+        .small()
+        .label(text::OPEN_COPY)
+        .accessibility_label(format!("{}: {name}", text::OPEN_COPY))
+        .on_click(move |_, window, cx| {
+            window.close_dialog(cx);
+            view.update(cx, |this, cx| this.open_copy(&file, window, cx)).ok();
         })
 }
 
@@ -106,37 +122,30 @@ pub fn render_last(changes: &Changes, closed: Option<u64>, cx: &mut Context<Main
 /// Which changes the dialog shows. Kept while the app is open.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct Filter {
-    kind: Option<EntryKind>,
+    kind: Option<Kind>,
     /// How many days back, today included.
     days: Option<i64>,
 }
 
-const KINDS: [(&str, Option<EntryKind>); 4] = [
+/// What a change is about. A log is in no list.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Entry(EntryKind),
+    Log,
+}
+
+const KINDS: [(&str, Option<Kind>); 5] = [
     ("All", None),
-    ("Services", Some(EntryKind::Service)),
-    ("Tasks", Some(EntryKind::Task)),
-    ("Startup apps", Some(EntryKind::Startup)),
+    ("Services", Some(Kind::Entry(EntryKind::Service))),
+    ("Tasks", Some(Kind::Entry(EntryKind::Task))),
+    ("Startup apps", Some(Kind::Entry(EntryKind::Startup))),
+    ("Event logs", Some(Kind::Log)),
 ];
 const DAYS: [(&str, Option<i64>); 4] =
     [("Any time", None), ("Today", Some(1)), ("7 days", Some(7)), ("30 days", Some(30))];
 
-fn kind_of(command: &Command) -> EntryKind {
-    match command {
-        Command::StartService { .. }
-        | Command::StopService { .. }
-        | Command::RestartService { .. }
-        | Command::SetStartType { .. }
-        | Command::SetOnFailure { .. }
-        | Command::SetAccount { .. } => EntryKind::Service,
-        Command::SetTaskEnabled { .. }
-        | Command::RunTask { .. }
-        | Command::StopTask { .. }
-        | Command::CreateTask { .. }
-        | Command::EditTask { .. }
-        | Command::DeleteTask { .. }
-        | Command::RestoreTask { .. } => EntryKind::Task,
-        Command::SetStartup { .. } => EntryKind::Startup,
-    }
+fn kind_of(command: &Command) -> Kind {
+    command.entry().kind().map_or(Kind::Log, Kind::Entry)
 }
 
 /// A number that grows by one each day.
@@ -154,9 +163,9 @@ impl Filter {
     }
 }
 
-fn choices<T: Copy + PartialEq + 'static>(
+fn choices<T: Copy + PartialEq + 'static, const N: usize>(
     id: &'static str,
-    all: [(&'static str, T); 4],
+    all: [(&'static str, T); N],
     chosen: T,
     view: &WeakEntity<MainWindow>,
     set: fn(&mut Filter, T),
@@ -264,6 +273,10 @@ fn entry(history: &History, record: &Record, view: &WeakEntity<MainWindow>, cx: 
     let time = format!("{:02}:{:02}", record.time.hour, record.time.minute);
     let undo = can_undo(history, record)
         .then(|| undo_button(SharedString::from(format!("undo {id}")), record, view));
+    let copy = match &record.outcome {
+        Outcome::Copied(copy) => Some(open_copy_button(id, &record.name, copy.file.clone(), view)),
+        _ => None,
+    };
     h_flex()
         .w_full()
         .flex_none()
@@ -299,6 +312,7 @@ fn entry(history: &History, record: &Record, view: &WeakEntity<MainWindow>, cx: 
                                 .min_w_0()
                                 .child(label(outcome, "outcome").text_xs().text_color(color)),
                         )
+                        .children(copy)
                         .children(undo),
                 ),
         )
@@ -337,7 +351,7 @@ mod tests {
 
 #[cfg(test)]
 mod filter_tests {
-    use super::{Command, EntryKind, Filter, LocalTime, Outcome, Record, day_number};
+    use super::{Command, EntryKind, Filter, Kind, LocalTime, Outcome, Record, day_number};
     use rsvc_core::model::TaskPath;
 
     #[::core::prelude::v1::test]
@@ -355,7 +369,9 @@ mod filter_tests {
             undoes: None,
         };
         let today = at(2026, 12, 28);
-        let keeps = |kind, days| Filter { kind, days }.keeps(&record, today);
+        let keeps = |kind: Option<EntryKind>, days| {
+            Filter { kind: kind.map(Kind::Entry), days }.keeps(&record, today)
+        };
         assert!(keeps(None, None) && keeps(Some(EntryKind::Task), Some(7)));
         assert!(!keeps(Some(EntryKind::Service), None) && !keeps(None, Some(6)));
     }

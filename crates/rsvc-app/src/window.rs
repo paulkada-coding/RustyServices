@@ -18,7 +18,7 @@ mod updates;
 use crate::{
     actions::{self, Action, Actions, Actor},
     details::Details,
-    event_logs::{self, EventLogs},
+    event_logs::{self, EventLogs, changes::LogsEvent},
     history, icons,
     link::{Link, Replace, SaveEnglish},
     look,
@@ -47,6 +47,7 @@ use gpui_kit::{prelude::FluentBuilder as _, *};
 use rsvc_core::{
     change::{Change, Offers},
     english::EnglishServices,
+    logs::LogName,
     model::{Changes, Progress, Snapshot},
     outline::View,
     row::{EntryId, EntryKind, start_text},
@@ -63,7 +64,7 @@ use rsvc_platform::{
     replacement::{Consoles, Replacement},
     shell::show_in_folder,
 };
-use std::rc::Rc;
+use std::{collections::HashSet, rc::Rc};
 use task_editor::TaskEditor;
 use updates::Updater;
 
@@ -193,7 +194,7 @@ pub struct MainWindow {
     _registry_receiver: Task<()>,
     _registry_long_receiver: Task<()>,
     _registry_remembered_receiver: Option<Task<()>>,
-    _subscriptions: [Subscription; 6],
+    _subscriptions: [Subscription; 7],
 }
 
 impl MainWindow {
@@ -301,6 +302,9 @@ impl MainWindow {
         table.focus_handle(cx).focus(window, cx);
 
         let subscriptions = [
+            cx.subscribe_in(&event_logs, window, |this, _, event, window, cx| {
+                this.on_logs(event, window, cx)
+            }),
             cx.subscribe(&table, Self::on_table_event),
             // A row added to the selection or taken from it.
             cx.subscribe(&table.read(cx).selection_events().clone(), |this, _, _: &SelectionChange, cx| {
@@ -432,6 +436,7 @@ impl MainWindow {
             self.read_at = Some(clock::now());
         }
         self.english_services.update(&snapshot);
+        self.event_logs.update(cx, |logs, cx| logs.on_snapshot(&snapshot, cx));
         self.arrived = snapshot;
         self.put_in_words(cx);
         self.select_created(cx);
@@ -769,7 +774,7 @@ impl MainWindow {
                 }
                 return;
             }
-            EntryId::Startup(_) => return,
+            EntryId::Startup(_) | EntryId::Log(_) => return,
         };
         let Some(properties) = Properties::new(&self.snapshot, name) else { return };
         let view = cx.weak_entity();
@@ -858,7 +863,41 @@ impl MainWindow {
         window.defer(cx, move |window, cx| history::open(view, window, cx));
     }
 
+    /// What the tab of the logs asks for.
+    fn on_logs(&mut self, event: &LogsEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            LogsEvent::Know(log) => (self.send)(Request::Log(log.clone())),
+            LogsEvent::Read(what) => (self.send)(Request::ReadLog(what.clone())),
+            LogsEvent::Change(log, change, below) => {
+                let goal = Goal::Change(EntryId::Log(log.clone()), vec![change.clone()]);
+                self.open_goal(goal, *below, window, cx);
+            }
+        }
+    }
+
+    /// The events of a log as they were before clearing it.
+    pub fn open_copy(&mut self, file: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_event_logs(window, cx);
+        self.event_logs.update(cx, |logs, cx| logs.show_copy(file, window, cx));
+    }
+
     fn open_goal(&mut self, goal: Goal, below: usize, window: &mut Window, cx: &mut Context<Self>) {
+        // Nobody reads the logs until something is asked about them.
+        let logs: HashSet<LogName> = match &goal {
+            Goal::Change(EntryId::Log(log), _) => [log.clone()].into(),
+            Goal::Change(..) => HashSet::new(),
+            Goal::Undo(record) => record
+                .commands
+                .iter()
+                .filter_map(|command| match command.entry() {
+                    EntryId::Log(log) => Some(log),
+                    _ => None,
+                })
+                .collect(),
+        };
+        for log in logs {
+            (self.send)(Request::Log(log));
+        }
         let view = cx.weak_entity();
         let send = self.send.clone();
         let confirm: preview::Confirm =
@@ -886,6 +925,7 @@ impl MainWindow {
                     EntryId::Service(name) => name.0.to_string(),
                     EntryId::Task(path) => path.0.to_string(),
                     EntryId::Startup(id) => id.name.to_string(),
+                    EntryId::Log(name) => name.to_string(),
                 };
                 cx.write_to_clipboard(ClipboardItem::new_string(name));
             }
@@ -894,7 +934,7 @@ impl MainWindow {
                     self.open_outside(move || show_in_folder(&file), cx);
                 }
             }
-            Action::OpenConsole => self.open_windows(entry.kind(), cx),
+            Action::OpenConsole => self.open_windows(entry.kind().unwrap_or_default(), cx),
         }
     }
 
@@ -955,7 +995,8 @@ impl MainWindow {
                 })
         });
         // For a task it is always there, like the others.
-        let properties = actions.properties.filter(|possible| *possible || entry.kind() == EntryKind::Task);
+        let properties =
+            actions.properties.filter(|possible| *possible || entry.kind() == Some(EntryKind::Task));
         let properties = properties.map(|possible| {
             let (label, hint, icon) = actions::properties_of(entry);
             icon_button(label, icon, hint.into(), Action::Properties)
@@ -967,7 +1008,7 @@ impl MainWindow {
             icon_button(label, icon, label.into(), Action::OpenFolder).disabled(!possible)
         });
         // Windows keeps no task there that can be shown.
-        let in_registry = (entry.kind() != EntryKind::Task).then(|| {
+        let in_registry = (entry.kind() != Some(EntryKind::Task)).then(|| {
             let target = rsvc_core::registry::target::of_entry(entry);
             let name = registry::words::SHOW_IN_REGISTRY;
             Button::new("show-in-registry")
@@ -1250,7 +1291,7 @@ impl MainWindow {
     /// `height`: that of the window.
     fn render_details(&self, details: Details, height: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
-        let kind = self.selected.as_ref().map_or_else(|| self.kind(cx), EntryId::kind);
+        let kind = self.selected.as_ref().and_then(EntryId::kind).unwrap_or_else(|| self.kind(cx));
         let offers = self.selected.clone().map(|entry| self.render_offers(&entry, &details.offers, cx));
         let records = self.selected.as_ref().and_then(|entry| records::Section::new(&self.snapshot, entry));
         let records = records.map(|section| self.render_records(section, cx));
@@ -1968,7 +2009,7 @@ mod tests {
         let (test, cx) = open(cx);
         let ids = test.ids(cx);
         assert_eq!(ids.len(), SERVICES);
-        assert!(ids.iter().all(|id| id.kind() == EntryKind::Service));
+        assert!(ids.iter().all(|id| id.kind() == Some(EntryKind::Service)));
         cx.simulate_keystrokes("ctrl-2");
         draw(cx);
         assert_eq!(test.ids(cx).len(), TASKS);
@@ -2009,7 +2050,7 @@ mod tests {
         draw(cx);
         let ids = test.ids(cx);
         assert_eq!(ids.len(), STARTUP);
-        assert!(ids.iter().all(|id| id.kind() == EntryKind::Startup));
+        assert!(ids.iter().all(|id| id.kind() == Some(EntryKind::Startup)));
         test.select(&ids[0], cx);
         assert!(test.has_details(cx));
         // The keys that change the others do nothing here.

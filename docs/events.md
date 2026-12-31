@@ -1,7 +1,7 @@
 # Why it failed
 
 Design of milestone [M6](roadmap.md#m6-why-it-failed). The first three parts are done and pass their [tests in a virtual
-machine](#tests): what is in the details, the [tab](#the-tab), and views, summary, saved logs and saving. All the rest is only designed. When a part is done, what it says moves to the document it belongs to, and
+machine](#tests): what is in the details, the [tab](#the-tab), and views, summary, saved logs and saving. The fourth, the [changes](#changes), is written, but its tests in a virtual machine have not run yet. All the rest is only designed. When a part is done, what it says moves to the document it belongs to, and
 here only a link remains.
 
 ## Why
@@ -124,7 +124,7 @@ error, a run over its limit, a second start and a stop asked by the user; the ot
 | Case | What it says |
 |---|---|
 | Nothing found | "No problem recorded since 2026-05-26". Never "no errors" alone |
-| The log is off | "Not known: Windows is not keeping the history of the tasks", and where it can be turned on in the Task Scheduler |
+| The log is off | "Not known: Windows is not keeping the history of the tasks", and where it can be turned on in the Task Scheduler. The tab "Event logs" can do it too |
 | Off, but with events of before | Those events, and "The log is turned off: what happens after 2026-11-03 is not known" |
 | On, but it starts after the last run | The same as the others, and "The history starts after the last run" |
 | The crashes could not be read | The problems all the same, and why the reason is missing |
@@ -302,11 +302,15 @@ service or a task stays only there. The details keep what they have, plus "Show 
     count the copies of before. The crashes written in `Application` are only in the details.
   - For a task: its history, every step of every run. As in Windows, the few events that do not have the name of the task are missing. When the history is off and has nothing, the
     tab says that nothing is known, not that there are no events.
-- **Properties** of a log, only to read: button above the list, `Alt+Enter`, or the menu of the right button in the tree. A file that Windows denies is shown as denied, with the
-  settings that can be read.
+- **Properties** of a log: button above the list, `Alt+Enter`, or the menu of the right button in the tree. A file that Windows denies is shown as denied, with the
+  settings that can be read. Under them the settings that can be changed: on or off, largest size, what to do when it is full, file. "Continue" opens one preview for all of them;
+  what a policy decided, or what Windows does not allow, is off, with the reason.
+- **Turn on, turn off, clear** are in the menu of the right button in the tree. "Turn on" is also in the line that says that a log is off, and in its empty list; "Clear the log" in the properties too.
 - **Analytic and debug logs** are shown when asked, from the oldest event. With one that is on, a line says that its latest events may be missing until it is turned off.
 - **Refresh** (`F5`) reads again the list of the logs and the open one. The chosen event, the filter and the closed groups stay.
-- A log that needs the permission has the button "Show with administrator rights". The app never asks by itself.
+- A log that needs the permission has the button "Show with administrator rights". The app never asks by itself. What is shown is [a copy](#reading-what-only-administrators-can-read): a line
+  says when it was made, with "Read it again". `F5` makes a new copy only while the helper is running, otherwise it reads the same one again.
+  The views and the summary do not use these copies: there the log stays among those that were refused.
 - "Hide Windows" does not act here: almost everything is of Windows.
 - "Open Event Viewer" goes among the buttons above the events too, as the tool of Windows does in the other tabs.
 
@@ -343,7 +347,7 @@ the console and from the texts inside its libraries (`EventViewer.resources.dll`
 | **Reading** | | |
 | Why a service or a task failed, by hand among all the events | In its details, grouped by reason and in words. Windows does not have it | 1 (done) |
 | Lists the events of a log, with columns to choose, move and put back, order and groups, all opened or closed at once | Page "Logs" | 2 |
-| Properties of a log: full name, file, size, dates, whether it is on | The same, only to read; changing them is part 4 | 2 |
+| Properties of a log: full name, file, size, dates, whether it is on | Yes. Changing them is [below](#changes) | 2 |
 | Pause and resume the reading of a long log | Yes | 2 |
 | Shows one event: sentence, fields, values, XML; goes to the previous and the next | Under the list | 2 |
 | Copies one event or several, as text or as a table | Yes | 2 |
@@ -411,13 +415,12 @@ One question to 89 administrative logs answers in 0.2 s, and to 399 logs in 0.6 
 
 ## Changes
 
-Only designed: no code before the first part is in `main`.
+The first three commands are written and tested on an invented PC; their [tests in a virtual machine](#tests) are written and have not run. The subscriptions are only designed.
 
 ```rust
 SetLog   { log: LogName, from: LogSettings, to: LogSettings } // on or off, largest size, what to do when it is full, file
-ClearLog { log: LogName, last: u64 }                          // the number of the last event that the user saw
-ReadLog  { log: LogName, query: Query, after: Bookmark }      // only for the logs that the user cannot read
-SaveLog  { log: LogName, query: Query }                       // the same
+ClearLog { log: LogName, last: Option<u64> }                  // the number of the last event that the user saw, if the log can be read
+Order::Read(ToRead::{Log(LogName), Cleared(file name)})       // not a change: a copy for the user, of a log or of the copy of a cleared one
 CreateSubscription, EditSubscription, DeleteSubscription, SetSubscriptionEnabled, RetrySubscription
 ```
 
@@ -426,29 +429,50 @@ the names that Windows lists in that moment. A path of a file is never a name of
 
 | Change | Preview | Permission | Undo |
 |---|---|---|---|
-| Turn a log on | What it writes about, and up to which size. For analytic and debug ones, that they can slow the PC down and that turning them on deletes what they hold | Prompt | Turns it off. What it recorded stays |
+| Turn a log on | Up to which size it can grow. For analytic and debug ones, that they can slow the PC down and that turning them on deletes what they hold | Prompt; and a yes for an analytic or debug one that holds events | Turns it off. What it recorded stays |
 | Turn it off | What will not be known any more; for the history, why a task fails | Prompt, and a yes in the window of the helper | Turns it on. What happened in between is lost |
-| Larger size | How much space it can take | Prompt | The previous size |
+| Larger size | How much space it can take | Prompt | The previous size, with a yes because it is smaller |
 | Smaller size | That the oldest events can be lost | Prompt and yes | The size, not the events: it says so |
 | When it is full: overwrite the oldest, keep a copy and start again, or stop writing | For the last one, that new events will be lost; for the copies, that they pile up | Prompt; and yes for "stop writing" | The previous choice |
-| Move the file | From where to where. That the events written until now stay in the old file | Prompt and yes | The previous place |
-| Clear | How many events, since when, where the copy will be | Prompt and yes, always | **None.** Windows cannot put events back in a log. The copy can be opened in "Saved logs" |
-| Read or save a log that only administrators can read | For saving, that every program of the user will be able to read the file | Prompt | - |
+| Move the file | From where to where. That the events written until now stay in the old file | Prompt and yes | The previous place, with a yes |
+| Clear | How many events, since when, where the copy will be | Prompt and yes, always | **None.** Windows cannot put events back in a log. The history has "Open the copy" |
+| Read or save a log that only administrators can read | None: next to the button, that every program of the user could read the copy until the app closes | Prompt | - |
 | Subscriptions | From which PCs, which events, with which account. That the service "Windows Event Collector" will be started and made automatic, if it is not | Prompt and yes | The previous one. Not its password: it is asked again |
 | Save, custom views, saved logs | None: nothing changes in Windows | None: the app does it, with the rights of the user | - |
 
+- **One request**, checked four times with the same rules (`rsvc_core::log_change`): by the app for the preview, again before the permission prompt, by the helper before its question and after the
+  yes. Then the helper reads the settings back: if Windows did not keep them, it says so.
 - `System`, `Application` and `Security` cannot be turned off: it is Windows that does not allow it. The app says so instead of trying.
+- An analytic or debug log that is on can only be turned off: Windows changes nothing else in it, and does not clear it.
+- **Sizes** go from 1 MB to 16 TB. Windows rounds them to 64 KB and says 4 KB more than it was given: two sizes that differ only for this are the same, and what is
+  written is rounded down, so an undo does not make the log grow.
 - **Clearing.** [`EvtClearLog`](https://learn.microsoft.com/windows/win32/api/winevt/nf-winevt-evtclearlog) saves and clears in one call, so no event is lost between
   the two. The helper always gives the name of the copy, chosen by itself, and refuses if it cannot make it. Then it opens the copy and counts its events.
-  Whoever does not want the copy deletes it afterwards. The analytic and debug logs may not allow it: then the preview says that there is no copy.
-- **Where the copy goes.** Not in a folder of the user, where a program could prepare a trap for who writes with full rights, but in a folder in
-  `ProgramData` made by the installer, where only administrators can write and which uninstalling does not remove. It is the same that [M7](network.md#changes) uses. If its
-  permissions are not those expected, nothing is cleared.
-- **Files chosen by the user**, as in M7: the helper never writes where the user says. For a log that only administrators can read it exports in its own folder, and the app
-  copies the file from there.
-- **Moving the file** is the exception, because the path is part of the setting. It is accepted only on a disk of this PC, in a folder where only administrators can write, with
-  a name that ends with `.evtx` and does not exist yet.
+  Whoever does not want the copy deletes it afterwards, as administrator.
+  - The analytic and debug logs may not allow it. They are off, so nothing is written meanwhile: the helper tries the copy first, and its question says if there is none. If the
+    copy has fewer events than the log nothing is cleared. If the user says no, the copy is deleted.
+  - If somebody cleared the log after the user looked at it, the request is refused. Events written in the meantime go in the copy.
+- **Where the copy goes.** Not in a folder of the user, where a program could prepare a trap for who writes with full rights, but in
+  `%ProgramData%\RustyWinAdmin\Cleared logs`. The helper makes it the first time, with permissions that let only administrators write; uninstalling does not remove it. If its
+  permissions are not those expected, or it is a link, nothing is cleared and the message names the folder.
+  Who could read the log can read its copy; if the permissions of the log are not understood, only administrators can.
+- **Files chosen by the user**, as in M7: the helper never writes where the user says. The app saves a log that only administrators can read from the copy made to show it.
+- **Moving the file** is the exception, because the path is part of the setting. Where Windows puts the log by default is always accepted: it is the undo. Any other
+  path has to be complete, without variables, at most 240 characters, end with `.evtx`, and not exist yet; on a fixed disk of this PC; outside the folder of Windows. Its folder has to be one where only
+  administrators can write, and the service of the logs too. The simplest is a folder that is not there yet: the helper makes it with the right permissions, if nobody else can
+  replace those above it.
 - Windows itself writes in `System`, or in `Security`, that a log was cleared, and by whom. The app does not touch that.
+
+### Reading what only administrators can read
+
+The helper has Windows export the whole log to a file with a random name in `%ProgramData%\RustyWinAdmin\Reading`, which only administrators and that user can read. The app opens it as it opens any
+file, with its own rights: filter, search, details and saving are the same code as for the other logs.
+
+The first design passed the events through the pipe, with a query sent by the app. This way the program with full rights never interprets the text of an event, and no query reaches it.
+The price is a file that lasts longer: the app deletes it when a newer one takes its place, when it closes and, if it was left, when it starts again. The helper deletes those older than a day.
+
+### Not written yet
+
 - **Start a task when an event happens**: a new kind of start with log, source and number, chosen from an event, from a problem in the details ("Do something when it happens
   again…") or written in the form. The app writes the question to Windows; a task with one written by others can be edited, and its question stays as it is unless the user changes it.
   - For a task with full rights, a log where everybody can write means that everybody can start it. The preview and the helper say so.
@@ -461,7 +485,7 @@ the names that Windows lists in that moment. A path of a file is never a name of
 
 ## Security
 
-Reading needs no rights and no helper, so the [rules of the helper](security.md#the-helper) do not change. The new danger is **believing the text of an event**.
+Reading needs no rights and no helper, except for the logs that Windows refuses; the changes are among the [commands of the helper](security.md#event-logs). The new danger is **believing the text of an event**.
 The first table is about the part that is written; the second about the others.
 
 | Threat | Measure |
@@ -481,8 +505,9 @@ The first table is about the part that is written; the second about the others.
 | The sentence of any source is in a library named in the registry | Only administrators can register one. Windows reads the text from it and does not run it: after 9,741 sentences of 145 sources no library had been loaded as a program. In the tab every source is allowed, as in Windows; in the details still only the two above |
 | A saved log made by others, to deceive or to break who opens it | It is opened by the app, with the rights of the user and never by the helper. The list says that it is a file and from which PC. The same limits for the texts |
 | A program that controls the app clears the logs, or turns them off, to hide what it did | A yes in the window of the helper, always, and a copy where only administrators can write |
-| It asks the helper to read `Security` | Only after the user pressed the button, while the helper is running. What it can see then is in the [risks of the unlock](security.md#unlocked) |
-| A question written by hand, or in an imported view | It is given to Windows as data, and can only choose events. The helper refuses one that names a file or another log |
+| It asks the helper to read `Security` | It needs a helper that is running, so a yes to the permission prompt. What it can see then is in the [risks of the unlock](security.md#unlocked). The request has only the name of a log that Windows lists, or of a file in the folder of the copies: never a path |
+| A trap in the folders of `ProgramData`: made first by others, with other permissions, or a link | Owner and permissions are checked every time. If they are not right nothing is written there, and nothing is cleared |
+| A question written by hand, or in an imported view | It is given to Windows as data, by the app and never by the helper, and can only choose events |
 | A log moved where others can write, or over another file | The rules on the path [above](#changes) |
 | A subscription that sends events to others, or a password in it | It only collects. The password goes from the window of Windows to the helper, never through the app, as for the [account of a service](security.md) |
 | A false PC in place of the real one | The connection is made by Windows, with its authentication. The app does not go back to a weaker one |
@@ -501,6 +526,17 @@ what the log says.
 | `rsvc-app` | `records.rs`: the words and the drawing |
 | `tools/probe` | `events.rs`, for `--events` |
 
+The changes:
+
+| Crate | What |
+|---|---|
+| `rsvc-core` | `log_change.rs`: the settings, the rules, the previews, the questions of the helper, and the only order in which a change is made. The traits `LogStates` (reads) and `LogControl` (changes) are in `source.rs` |
+| `rsvc-events` | `change.rs`: both traits, for this PC |
+| `rsvc-platform` | `event_settings.rs`: settings, policies, permissions, clearing. `log_folder.rs`: the two folders in `ProgramData`, and whether a file can be put somewhere |
+| `rsvc-engine` | `changes.rs`, `router.rs`: the logs that the window asked about are read by the worker of the changes, and are in the snapshot |
+| `rsvc-app` | `event_logs/changes.rs`: the buttons, and the copy that is shown in place of a log. `event_logs/log_properties.rs`: the form |
+| `tools/probe` | `vm_log_changes.rs`, for `--vm-log-changes` |
+
 The tab "Event logs":
 
 | Crate | What |
@@ -514,7 +550,7 @@ The tab "Event logs":
 
 - **No new rule on `unsafe`, and no new library**: `windows` only needs one more part of it (`Win32_System_EventLog`), and the XML is read by `roxmltree`, used already
   for the tasks.
-- The messages between app and helper do not change in the first three parts, except for reading and saving what only administrators can read.
+- The messages between app and helper do not change in the first three parts. In the fourth a message is a change or something to read (protocol 6).
 - The tab needs one more kind of source, for blocks of events, and files of its own in `rsvc-app`. The subscriptions are in another library of Windows (`wecapi.dll`), also in
   `windows`.
 
@@ -534,7 +570,7 @@ pub trait EventSource {
 | 1 (done) | What went wrong, in the details | On invented data every rule of this page has a test; in the virtual machine the app shows the same problems as the Event Viewer |
 | 2 (done) | The tab: every log, one event with everything, filter, search, copy, full history of a task | The same events, in number and content, as `Get-WinEvent`, for every log of the test PCs |
 | 3 (done) | Views, summary, saved logs, saving in the four formats | A view and a log saved here open in the Event Viewer, and the other way round |
-| 4 | Turn on and off, size, when it is full, file, clear; reading `Security` | The [tests](#tests) of the changes pass |
+| 4 (written, not tested in a virtual machine) | Turn on and off, size, when it is full, file, clear; reading `Security` | The [tests](#tests) of the changes pass |
 | 5 | Start a task when an event happens | The same |
 | 6 | Subscriptions | The same, with two virtual machines |
 | 7 | Another PC | The same, with two virtual machines |
@@ -581,6 +617,9 @@ Windows 11 for ARM, and [on ordinary PCs](https://github.com/paulkada-coding/Rus
 The tests had four: they took the categories from one session of `Get-WinEvent`, the text file has the sentence as its last column, the large log was given a limit too close to its size, so it probably lost its oldest events, and the Event Viewer sometimes refuses to be looked at.
 Those from the window had two more: the list of the logs is read when the tab is opened the first time, so a log made later is there only after `F5`; and Windows gives the title of a column the same kind as a line.
 
+Those of the changes are at the end of `Test-Logs`, in `tools/vm/logs.ps1` (`Test-LogChanges`), which starts the probe with `--vm-log-changes`. **They have not run yet.** From the window nothing tries them in a virtual machine: there are only the tests
+on invented data.
+
 Those of the details are in `tools/vm/events.ps1`, except for: battery (no machine has one), a log that fills while the app is open, false events, Windows in another
 language, many events.
 
@@ -604,7 +643,8 @@ Learned from them, on Windows Server 2025 and Windows 11 for ARM:
 | Why does Windows refuse to add the sentences for another PC (error 267 of `EvtArchiveExportedLog`) on the PC where it was written, also with `wevtutil al`? The app saves the events and says it. On the machines of GitHub it does not happen. To be tried as a normal user and as administrator | 3 |
 | Does the console list the analytic and debug logs in its table of the sizes, when they are shown? | 3 |
 | Does a smaller size lose events at once, or only when the log is cleared? | 4 |
-| Can the copy be made while clearing an analytic or debug log? | 4 |
+| Can an analytic or debug log be copied? The app works in both cases, and the test prints the answer | 4 |
+| Does Windows let go of the copy made to read `Security` as soon as it is closed? Otherwise it is deleted only at the next start | 4 |
 | Can a normal user make a task that starts with an event, and for which logs? | 5 |
 | Can a subscription be read, or its state, without administrator rights? | 6 |
 
@@ -618,7 +658,7 @@ Confirmed by the user on 2026-12-26 ([decisions](decisions.md) 110 to 117). The 
 | What is shown | Only the problems, not the changes of start type nor the runs that went well | They answer "why it failed"; the others were 390 of 461 events here |
 | Where | In the details, near the top, grouped by reason | It is the first question about something that failed |
 | Words | Ours for the known events, Windows' for the others | Short, and without losing anything |
-| History off | The app says so and how to turn it on with Windows. The button comes with the fourth part | The first part changes nothing |
+| History off | The app says so and how to turn it on with Windows. The button is in the tab "Event logs" | The first part changes nothing |
 | New failure while the details are open | The logs are read again, because the entry changed, at most every 10 s | Otherwise the panel would be out of date; it is not a timer |
 | What is offered | At least everything that the Event Viewer and the history of the Task Scheduler do, reading included, without exceptions | Asked by the user for every tool |
 

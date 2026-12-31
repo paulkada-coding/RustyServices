@@ -3,6 +3,8 @@
 
 use crate::{
     account::{self, AccountKind},
+    log_change::{self, LogSettings, PathFlaw},
+    logs::LogName,
     model::{
         Dependency, Loadable, OnFailure, Origin, RecoveryAction, Service, ServiceConfig, ServiceName,
         ServiceState, Snapshot, StartType, Task, TaskPath, TaskState,
@@ -43,6 +45,9 @@ pub enum Change {
     DeleteTask,
     /// Undo only: puts back a deleted ordinary task from its whole definition.
     RestoreTask(Arc<str>),
+    /// All the settings that the log will have.
+    SetLog(LogSettings),
+    ClearLog,
 }
 
 /// What will be executed: a closed list. The lists of names and the `from` values record what the user saw. If the
@@ -122,6 +127,17 @@ pub enum Command {
         from: bool,
         to: bool,
     },
+    SetLog {
+        log: LogName,
+        from: LogSettings,
+        to: LogSettings,
+    },
+    /// The program with administrator rights always makes a copy first, where it wants and not where it is told.
+    ClearLog {
+        log: LogName,
+        /// The number of the last event when the user saw the preview. `None`: the user cannot read this log.
+        last: Option<u64>,
+    },
 }
 
 /// Why a change is not possible. The text is a complete sentence.
@@ -172,6 +188,12 @@ pub enum Refusal {
     ByPolicy,
     /// A startup app for which Windows has no switch.
     OnlyOnce,
+    /// A log that Windows does not let anybody turn off.
+    AlwaysOn,
+    /// Windows changes and clears an analytic or debug log only while it is off.
+    TurnOffFirst,
+    LogSize,
+    LogPath(PathFlaw),
     /// Not a request that this app can make.
     Invalid,
 }
@@ -238,6 +260,12 @@ impl fmt::Display for Refusal {
             Self::OnlyOnce => {
                 write!(f, "It starts only once, then Windows forgets it: there is no way to turn it off.")
             }
+            Self::AlwaysOn => write!(f, "Windows does not allow to turn off this log."),
+            Self::TurnOffFirst => {
+                write!(f, "Windows allows it only while this log is off: turn it off first.")
+            }
+            Self::LogSize => write!(f, "The largest size of a log has to be from 1 MB to 16 TB."),
+            Self::LogPath(flaw) => write!(f, "{flaw}"),
             Self::Invalid => write!(f, "The request is not valid."),
         }
     }
@@ -292,6 +320,10 @@ pub fn offers(snapshot: &Snapshot, entry: &EntryId) -> Offers {
     if let EntryId::Startup(id) = entry {
         return startup_change::offers(snapshot, id);
     }
+    if let EntryId::Log(_) = entry {
+        // Its tab offers them by itself.
+        return Offers::default();
+    }
     let mut offers = Offers::default();
     let planner = match Planner::new(snapshot, entry) {
         Ok(planner) => planner,
@@ -337,6 +369,9 @@ pub fn plan(snapshot: &Snapshot, entry: &EntryId, changes: &[Change]) -> Result<
     if let EntryId::Startup(id) = entry {
         return startup_change::plan(snapshot, id, changes);
     }
+    if let EntryId::Log(log) = entry {
+        return log_change::plan(snapshot, log, changes);
+    }
     Planner::new(snapshot, entry)?.plan(changes)
 }
 
@@ -345,7 +380,13 @@ pub fn is_undoable(command: &Command) -> bool {
     if task_change::is_definition(command) {
         return task_plan::is_undoable(command);
     }
-    !matches!(command, Command::RestartService { .. } | Command::RunTask { .. } | Command::StopTask { .. })
+    !matches!(
+        command,
+        Command::RestartService { .. }
+            | Command::RunTask { .. }
+            | Command::StopTask { .. }
+            | Command::ClearLog { .. }
+    )
 }
 
 /// Puts things back as they were before `commands`, which were executed in this order. `Ok(None)`: they leave nothing
@@ -356,6 +397,9 @@ pub fn undo(snapshot: &Snapshot, commands: &[Command]) -> Result<Option<Plan>, R
     }
     if let Some(command) = commands.iter().find(|command| startup_change::is_startup(command)) {
         return startup_change::undo(snapshot, command);
+    }
+    if let Some(command) = commands.iter().find(|command| log_change::is_log(command)) {
+        return log_change::undo(snapshot, command);
     }
     // All the commands of a change are for one entry.
     let Some(entry) = commands.iter().find(|command| is_undoable(command)).map(Command::entry) else {
@@ -405,7 +449,9 @@ pub fn undo(snapshot: &Snapshot, commands: &[Command]) -> Result<Option<Plan>, R
             | Command::EditTask { .. }
             | Command::DeleteTask { .. }
             | Command::RestoreTask { .. }
-            | Command::SetStartup { .. } => continue,
+            | Command::SetStartup { .. }
+            | Command::SetLog { .. }
+            | Command::ClearLog { .. } => continue,
         };
         changes.push(change);
     }
@@ -434,6 +480,9 @@ pub fn verify(snapshot: &Snapshot, commands: &[Command]) -> Result<(), Refusal> 
     let entry = first.entry();
     if commands.len() > MAX_COMMANDS || commands.iter().any(|command| command.entry() != entry) {
         return Err(Refusal::Invalid);
+    }
+    if log_change::is_log(first) {
+        return log_change::verify(snapshot, commands);
     }
     let changes: Vec<Change> = commands.iter().map(Command::change).collect();
     let expected = if commands.iter().any(task_change::is_definition) {
@@ -494,6 +543,7 @@ pub fn is_in_place(snapshot: &Snapshot, command: &Command) -> Option<bool> {
             is_enabled(task).map(|enabled| enabled == *to)
         }
         Command::SetStartup { .. } => startup_change::is_in_place(snapshot, command),
+        Command::SetLog { .. } => log_change::is_in_place(snapshot, command),
         command if task_change::is_definition(command) => task_plan::is_in_place(snapshot, command),
         _ => None,
     }
@@ -651,7 +701,7 @@ impl<'a> Planner<'a> {
                 (task.path.name().into(), Target::Task { task, state })
             }
             // They have their own plan.
-            EntryId::Startup(_) => return Err(Refusal::Invalid),
+            EntryId::Startup(_) | EntryId::Log(_) => return Err(Refusal::Invalid),
         };
         let plan = Plan {
             entry: entry.clone(),
@@ -1187,6 +1237,8 @@ impl Change {
             Self::EditTask(_) => "Save changes",
             Self::DeleteTask => "Delete",
             Self::RestoreTask(_) => "Put back",
+            Self::SetLog(_) => "Change",
+            Self::ClearLog => "Clear",
         }
     }
 }
@@ -1194,6 +1246,13 @@ impl Change {
 impl Plan {
     /// "Stop “Example Updater” and set it to manual?"
     pub fn title(&self) -> String {
+        if let [Command::SetLog { from, to, .. }] = &self.commands[..] {
+            return format!(
+                "{} “{}”?",
+                log_change::verb(from, to).unwrap_or("Change the settings of"),
+                self.name
+            );
+        }
         let phrase = |(ix, change): (usize, &Change)| {
             let what = if ix == 0 { format!("“{}”", self.name) } else { "it".into() };
             match change.label().strip_prefix("Set to ") {
@@ -1212,6 +1271,9 @@ impl Plan {
 
     /// The button says what will happen: "Stop 2 services".
     pub fn confirm(&self) -> String {
+        if let [Command::SetLog { from, to, .. }] = &self.commands[..] {
+            return log_change::verb(from, to).unwrap_or("Change").into();
+        }
         let services = self.commands.iter().map(|command| match command {
             Command::StartService { needs, then, .. } => 1 + needs.len() + then.len(),
             Command::StopService { dependents, .. } | Command::RestartService { dependents, .. } => {
@@ -1259,6 +1321,7 @@ impl Command {
             | Self::DeleteTask { path, .. }
             | Self::RestoreTask { path, .. } => EntryId::Task(path.clone()),
             Self::SetStartup { id, .. } => EntryId::Startup(id.clone()),
+            Self::SetLog { log, .. } | Self::ClearLog { log, .. } => EntryId::Log(log.clone()),
         }
     }
 
@@ -1281,6 +1344,8 @@ impl Command {
             Self::RestoreTask { xml, .. } => Change::RestoreTask(xml.clone()),
             Self::SetStartup { to: true, .. } => Change::TurnOn,
             Self::SetStartup { to: false, .. } => Change::TurnOff,
+            Self::SetLog { to, .. } => Change::SetLog(to.clone()),
+            Self::ClearLog { .. } => Change::ClearLog,
         }
     }
 
@@ -1291,6 +1356,7 @@ impl Command {
             Self::CreateTask { draft, .. } => draft.run_as.has_full_rights(),
             Self::EditTask { to, .. } => to.run_as.has_full_rights(),
             Self::DeleteTask { .. } => !is_undoable(self),
+            Self::SetLog { .. } | Self::ClearLog { .. } => log_change::may_ask(self),
             _ => false,
         }
     }
@@ -1349,6 +1415,8 @@ impl Command {
             Self::RestoreTask { .. } => "Put back".into(),
             Self::SetStartup { to: true, .. } => "Turned on".into(),
             Self::SetStartup { to: false, .. } => "Turned off".into(),
+            Self::SetLog { from, to, .. } => log_change::describe(from, to),
+            Self::ClearLog { .. } => "Cleared".into(),
         }
     }
 }

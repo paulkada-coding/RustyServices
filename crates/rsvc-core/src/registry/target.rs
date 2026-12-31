@@ -25,7 +25,7 @@ pub fn of_entry(entry: &EntryId) -> Option<RegistryTarget> {
             let key = key_path(Root::LocalMachine, &["SYSTEM", "CurrentControlSet", "Services", &name.0]);
             Some(RegistryTarget { key, value: None })
         }
-        EntryId::Task(_) => None,
+        EntryId::Task(_) | EntryId::Log(_) => None,
         EntryId::Startup(id) => {
             let key = startup_key(id.place)?;
             Some(RegistryTarget { key, value: Some(Name::from(id.name.as_ref())) })

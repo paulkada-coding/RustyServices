@@ -9,6 +9,8 @@ use rsvc_core::{
     change::Command,
     events::ServiceInLogs,
     history::{History, Outcome, Record},
+    log_change::{LogCopy, LogEntry, LogState, ReadCopy, ToRead},
+    logs::LogName,
     model::{
         Action, Changes, Loadable, Own, Processes, Progress, Provenance, Service, ServiceConfig, ServiceName,
         ServiceStatus, Snapshot, Switch, SwitchProblem, Task, TaskDefinition, TaskPath, TaskState,
@@ -79,9 +81,13 @@ pub enum OriginJob {
 
 pub struct OriginReply(pub EntryId, pub Read<Provenance>);
 
+pub struct LogReply(pub LogName, pub Read<LogState>);
+
 pub enum ChangeJob {
     Read,
     Make(ChangeRequest),
+    /// With the copy that the new one replaces.
+    ReadLog(ToRead, Option<LogCopy>),
     /// The result of a change that a crash had left without an answer.
     Save(Record),
     Unlock,
@@ -96,6 +102,7 @@ pub enum ChangeReply {
     /// The history could not be written, so nothing was changed.
     NotStarted(Problem),
     Saved(Record, Result<(), Problem>),
+    LogRead(ReadCopy),
     Unlocked(Result<(), ChangeError>),
     /// Whether the program with administrator rights has ended.
     Locked(bool),
@@ -184,6 +191,9 @@ pub struct Plan {
     origin_job: Option<InFlight>,
     /// The logs of Windows about the selected entry.
     recording: Recording,
+    /// Only those that a change is about: whether they have to be read, and what is known.
+    logs: BTreeMap<LogName, (bool, Arc<LogEntry>)>,
+    read_logs: Vec<ReadCopy>,
 
     changes: Changes,
     change_jobs: VecDeque<ChangeJob>,
@@ -232,6 +242,8 @@ impl Plan {
             startup_outdated: false,
             origin_job: None,
             recording: Recording::default(),
+            logs: BTreeMap::new(),
+            read_logs: Vec::new(),
             changes: Changes::default(),
             change_jobs: [ChangeJob::Read].into(),
             changing: false,
@@ -279,6 +291,22 @@ impl Plan {
                     self.change_jobs.push_back(ChangeJob::Make(request));
                 }
             }
+            Request::Log(log) => self.read_log(log),
+            Request::ReadLog(what) => {
+                let old = self.read_logs.iter_mut().find(|read| read.what == what);
+                let copy = old.as_ref().and_then(|read| read.copy.ready().cloned());
+                match old {
+                    // Already asked.
+                    Some(read) if read.copy.is_pending() => return,
+                    Some(read) => read.copy = Loadable::Pending,
+                    None => {
+                        let copy = Loadable::Pending;
+                        self.read_logs.push(ReadCopy { what: what.clone(), copy, time: None });
+                    }
+                }
+                self.change_jobs.push_back(ChangeJob::ReadLog(what, copy));
+                self.changed = true;
+            }
             // While a change is being made, the prompt can already be open for it.
             Request::Unlock => {
                 if self.own.helper.is_none() && self.own.switch.is_none() && !self.changing {
@@ -308,6 +336,7 @@ impl Plan {
     }
 
     fn read_all(&mut self, now: Instant) {
+        self.logs.values_mut().for_each(|(is_due, _)| *is_due = true);
         self.recording.read_now(now);
         self.list_at = now;
         for slot in self.services.values_mut() {
@@ -332,7 +361,7 @@ impl Plan {
                     slot.definition = slot.definition.or_quietly();
                 }
             }
-            Some(EntryId::Startup(_)) | None => {}
+            Some(EntryId::Startup(_) | EntryId::Log(_)) | None => {}
         }
     }
 
@@ -352,7 +381,7 @@ impl Plan {
         } else {
             let preferred = self.selected.iter().chain(&self.shown).filter_map(|entry| match entry {
                 EntryId::Service(name) => Some(name),
-                EntryId::Task(_) | EntryId::Startup(_) => None,
+                EntryId::Task(_) | EntryId::Startup(_) | EntryId::Log(_) => None,
             });
             let name = preferred
                 .chain(self.services.keys())
@@ -422,7 +451,7 @@ impl Plan {
                 }))
             }
             EntryId::Task(path) => Some(EventJob::Task(path.clone())),
-            EntryId::Startup(_) => None,
+            EntryId::Startup(_) | EntryId::Log(_) => None,
         })
     }
 
@@ -441,6 +470,7 @@ impl Plan {
                 EntryId::Service(name) => self.services.get_mut(name).and_then(ServiceSlot::take_origin),
                 EntryId::Task(path) => self.tasks.get_mut(path).and_then(TaskSlot::take_origin),
                 EntryId::Startup(id) => self.startup.get_mut(id).and_then(StartupSlot::take_origin),
+                EntryId::Log(_) => None,
             };
             if job.is_some() {
                 return job;
@@ -603,6 +633,33 @@ impl Plan {
                     self.changed = true;
                 }
             }
+            EntryId::Log(_) => {}
+        }
+    }
+
+    fn read_log(&mut self, log: LogName) {
+        let entry = LogEntry { name: log.clone(), state: Loadable::Pending };
+        self.logs.entry(log).or_insert_with(|| (false, Arc::new(entry))).0 = true;
+        self.changed = true;
+    }
+
+    /// Whether the window can be seen does not matter: it is asked only by the user, or by a change.
+    pub fn next_log_job(&mut self) -> Option<LogName> {
+        let (log, (is_due, _)) = self.logs.iter_mut().find(|(_, (is_due, _))| *is_due)?;
+        *is_due = false;
+        Some(log.clone())
+    }
+
+    pub fn log_reply(&mut self, LogReply(name, result): LogReply) {
+        let state = match result {
+            Err(SourceError::NotFound) => Loadable::Ready(None),
+            result => Loadable::from(result.map(Some)),
+        };
+        if let Some((_, entry)) = self.logs.get_mut(&name)
+            && entry.state != state
+        {
+            *entry = Arc::new(LogEntry { name, state });
+            self.changed = true;
         }
     }
 
@@ -664,6 +721,7 @@ impl Plan {
             ChangeReply::History(Ok(history)) => {
                 self.changes.history = Arc::new(history);
                 self.changes.problem = None;
+                self.read_interrupted();
             }
             ChangeReply::History(Err(problem)) | ChangeReply::Saved(_, Err(problem)) => {
                 self.changes.problem = Some(problem);
@@ -685,6 +743,10 @@ impl Plan {
                 self.changes.not_started = Some(problem);
             }
             ChangeReply::Saved(record, Ok(())) => Arc::make_mut(&mut self.changes.history).put(record),
+            ChangeReply::LogRead(read) => {
+                self.read_logs.retain(|known| known.what != read.what);
+                self.read_logs.push(read);
+            }
             ChangeReply::Unlocked(result) => {
                 self.own.switch = None;
                 self.own.problem = match result {
@@ -722,6 +784,18 @@ impl Plan {
         self.changed = true;
     }
 
+    /// Nobody reads the logs otherwise, and without it nothing could be said of the changes that a crash interrupted.
+    fn read_interrupted(&mut self) {
+        let history = self.changes.history.clone();
+        for record in history.records.iter().filter(|record| record.outcome == Outcome::Pending) {
+            for command in &record.commands {
+                if let EntryId::Log(log) = command.entry() {
+                    self.read_log(log);
+                }
+            }
+        }
+    }
+
     /// What the user sees after a change is what Windows says, not what was asked.
     fn read_touched(&mut self, record: &Record, now: Instant) {
         self.list_at = now;
@@ -745,6 +819,7 @@ impl Plan {
                         .filter(|part| part.has(id.place))
                         .for_each(|part| self.read_startup_first(part));
                 }
+                EntryId::Log(log) => self.read_log(log),
             }
         }
     }
@@ -965,6 +1040,8 @@ impl Plan {
             changes: self.changes.clone(),
             own: self.own.clone(),
             recorded: self.recording.shown().cloned(),
+            logs: self.logs.values().map(|(_, entry)| entry.clone()).collect(),
+            read_logs: self.read_logs.clone(),
         };
         self.reconcile(&snapshot);
         Some(snapshot)

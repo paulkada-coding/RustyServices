@@ -74,7 +74,7 @@ impl Query {
     }
 
     fn accepts_kind(&self, row: &Row) -> bool {
-        row.id.kind() == self.kind
+        row.id.kind() == Some(self.kind)
     }
 
     fn accepts_words(&self, row: &Row) -> bool {
@@ -110,8 +110,9 @@ impl Counts {
             if query.hides(row) {
                 continue;
             }
-            counts.all[row.id.kind() as usize] += 1;
-            counts.found[row.id.kind() as usize] += usize::from(query.accepts_words(row));
+            let Some(kind) = row.id.kind() else { continue };
+            counts.all[kind as usize] += 1;
+            counts.found[kind as usize] += usize::from(query.accepts_words(row));
             if query.accepts_kind(row) {
                 for (count, filter) in counts.filters.iter_mut().zip(Filter::ALL) {
                     *count += usize::from(filter.accepts(row) == Some(true));

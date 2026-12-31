@@ -3,6 +3,7 @@
 
 use crate::{
     change::{Command, Refusal},
+    log_change::{self, LogCopy},
     model::Snapshot,
     source::Problem,
     time::LocalTime,
@@ -17,6 +18,8 @@ pub enum Outcome {
     Pending,
     /// Confirmed by reading the state back.
     Done,
+    /// The same, with a copy of what was deleted.
+    Copied(LogCopy),
     /// The first `done` commands were executed, the next one was not.
     Failed { done: usize, problem: Problem },
     /// Nothing was changed, for this reason.
@@ -50,7 +53,7 @@ impl Record {
             Outcome::Pending | Outcome::NotDone | Outcome::Refused(_) => &[],
             Outcome::Failed { done, .. } => &self.commands[..(*done).min(self.commands.len())],
             // If it did not happen after all, the undo finds nothing to do and says so.
-            Outcome::Done | Outcome::Unfinished | Outcome::Interrupted => &self.commands,
+            Outcome::Done | Outcome::Copied(_) | Outcome::Unfinished | Outcome::Interrupted => &self.commands,
         }
     }
 
@@ -61,6 +64,7 @@ impl Record {
             return Some(self.outcome.clone());
         }
         let still_reading = |command: &Command| match command.entry() {
+            crate::row::EntryId::Log(log) => log_change::is_pending(snapshot, &log),
             crate::row::EntryId::Startup(id) => {
                 let entry = snapshot.startup.iter().find(|entry| entry.id == id);
                 entry.map_or(!snapshot.startup_progress.listed, |entry| entry.state.is_pending())

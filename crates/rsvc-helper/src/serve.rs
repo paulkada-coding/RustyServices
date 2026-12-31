@@ -1,7 +1,8 @@
 use crate::Executor;
 use rsvc_core::{
+    log_change,
     protocol::{self, Order},
-    source::{ServiceControl, StartupControl, TaskControl},
+    source::{LogControl, ServiceControl, StartupControl, TaskControl},
 };
 use std::{
     io::{self, Read, Write},
@@ -34,16 +35,19 @@ impl Activity {
 
 /// Answers one request at a time, until the app goes away or says something that is not a request. A change that was
 /// started is always completed, even if nobody is there to hear the answer.
-pub fn serve<S: ServiceControl, T: TaskControl, A: StartupControl>(
+pub fn serve<S: ServiceControl, T: TaskControl, A: StartupControl, L: LogControl>(
     stream: &mut (impl Read + Write),
-    executor: &mut Executor<S, T, A>,
+    executor: &mut Executor<S, T, A, L>,
     activity: &Activity,
 ) -> io::Result<()> {
     protocol::greet(stream)?;
     loop {
         let order: Order = protocol::receive(stream)?;
         activity.set(None);
-        let answer = executor.execute(&order.commands);
+        let answer = match &order {
+            Order::Change { commands } => executor.execute(commands),
+            Order::Read(what) => log_change::read(&mut executor.logs, what),
+        };
         activity.set(Some(Instant::now()));
         protocol::send(stream, &answer)?;
     }

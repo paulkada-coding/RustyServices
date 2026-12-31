@@ -15,6 +15,7 @@ pub mod event_view;
 pub mod event_work;
 pub mod events;
 pub mod history;
+pub mod log_change;
 pub mod log_event;
 pub mod log_properties;
 pub mod logs;

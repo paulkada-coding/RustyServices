@@ -22,16 +22,17 @@ use windows::{
             WIN32_ERROR,
         },
         System::EventLog::{
-            EVT_FORMAT_MESSAGE_FLAGS, EVT_HANDLE, EVT_PUBLISHER_METADATA_PROPERTY_ID, EVT_QUERY_PROPERTY_ID,
-            EVT_SYSTEM_PROPERTY_ID, EVT_VARIANT, EVT_VARIANT_TYPE_ARRAY, EvtChannelConfigClassicEventlog,
-            EvtChannelConfigEnabled, EvtChannelConfigOwningPublisher, EvtChannelConfigType,
-            EvtChannelLoggingConfigAutoBackup, EvtChannelLoggingConfigLogFilePath,
-            EvtChannelLoggingConfigMaxSize, EvtChannelLoggingConfigRetention, EvtChannelTypeAdmin,
-            EvtChannelTypeAnalytic, EvtChannelTypeDebug, EvtChannelTypeOperational, EvtCreateBookmark,
-            EvtCreateRenderContext, EvtEventPath, EvtFormatMessage, EvtFormatMessageEvent,
-            EvtFormatMessageId, EvtFormatMessageKeyword, EvtFormatMessageLevel, EvtFormatMessageOpcode,
-            EvtFormatMessageTask, EvtGetChannelConfigProperty, EvtGetEventInfo, EvtGetExtendedStatus,
-            EvtGetLogInfo, EvtGetObjectArrayProperty, EvtGetObjectArraySize, EvtGetPublisherMetadataProperty,
+            EVT_CHANNEL_CONFIG_PROPERTY_ID, EVT_FORMAT_MESSAGE_FLAGS, EVT_HANDLE,
+            EVT_PUBLISHER_METADATA_PROPERTY_ID, EVT_QUERY_PROPERTY_ID, EVT_SYSTEM_PROPERTY_ID, EVT_VARIANT,
+            EVT_VARIANT_TYPE_ARRAY, EvtChannelConfigClassicEventlog, EvtChannelConfigEnabled,
+            EvtChannelConfigOwningPublisher, EvtChannelConfigType, EvtChannelLoggingConfigAutoBackup,
+            EvtChannelLoggingConfigLogFilePath, EvtChannelLoggingConfigMaxSize,
+            EvtChannelLoggingConfigRetention, EvtChannelTypeAdmin, EvtChannelTypeAnalytic,
+            EvtChannelTypeDebug, EvtChannelTypeOperational, EvtCreateBookmark, EvtCreateRenderContext,
+            EvtEventPath, EvtFormatMessage, EvtFormatMessageEvent, EvtFormatMessageId,
+            EvtFormatMessageKeyword, EvtFormatMessageLevel, EvtFormatMessageOpcode, EvtFormatMessageTask,
+            EvtGetChannelConfigProperty, EvtGetEventInfo, EvtGetExtendedStatus, EvtGetLogInfo,
+            EvtGetObjectArrayProperty, EvtGetObjectArraySize, EvtGetPublisherMetadataProperty,
             EvtGetQueryInfo, EvtLogCreationTime, EvtLogFileSize, EvtLogFull, EvtLogLastAccessTime,
             EvtLogLastWriteTime, EvtLogNumberOfLogRecords, EvtNext, EvtNextChannelPath, EvtNextPublisherId,
             EvtOpenChannelConfig, EvtOpenChannelEnum, EvtOpenChannelPath, EvtOpenFilePath, EvtOpenLog,
@@ -522,14 +523,7 @@ pub fn channel_properties(name: &str) -> Result<RawProperties, SourceError> {
     let channel = HSTRING::from(name);
     // SAFETY: the channel name lives until the end of the call.
     let config = unsafe { Owned::new(EvtOpenChannelConfig(None, &channel, 0).map_err(source_error)?) };
-    let text = |property| {
-        let (values, bytes) = values(MAX_ARRAY_PROP_BYTES, |size, buffer, used| {
-            // SAFETY: `config` is live, and `buffer` has room for `size` bytes.
-            unsafe { EvtGetChannelConfigProperty(*config, property, 0, size, buffer, used) }
-        })?;
-        let start = values.as_ptr() as usize;
-        Ok::<_, SourceError>(read_opt_string(&values[0], start, start + bytes))
-    };
+    let text = |property| text_property(*config, property);
     let flag = |property| read_bool(&channel_property(*config, property)?).ok_or_else(unexpected);
     let max_bytes = read_opt_u64(&channel_property(*config, EvtChannelLoggingConfigMaxSize)?, 0, 0);
     Ok(RawProperties {
@@ -541,6 +535,29 @@ pub fn channel_properties(name: &str) -> Result<RawProperties, SourceError> {
         archives: flag(EvtChannelLoggingConfigAutoBackup)?,
         file: log_file(&channel),
     })
+}
+
+/// One of the settings of a log that are a text.
+pub(crate) fn channel_text(
+    name: &str,
+    property: EVT_CHANNEL_CONFIG_PROPERTY_ID,
+) -> Result<Option<String>, SourceError> {
+    // SAFETY: the channel name lives until the end of the call.
+    let config =
+        unsafe { Owned::new(EvtOpenChannelConfig(None, &HSTRING::from(name), 0).map_err(source_error)?) };
+    text_property(*config, property)
+}
+
+fn text_property(
+    config: EVT_HANDLE,
+    property: EVT_CHANNEL_CONFIG_PROPERTY_ID,
+) -> Result<Option<String>, SourceError> {
+    let (values, bytes) = values(MAX_ARRAY_PROP_BYTES, |size, buffer, used| {
+        // SAFETY: `config` is live, and `buffer` has room for `size` bytes.
+        unsafe { EvtGetChannelConfigProperty(config, property, 0, size, buffer, used) }
+    })?;
+    let start = values.as_ptr() as usize;
+    Ok(read_opt_string(&values[0], start, start + bytes))
 }
 
 fn log_file(channel: &HSTRING) -> Result<RawLogFile, SourceError> {
@@ -578,7 +595,7 @@ fn read_bool(value: &EVT_VARIANT) -> Option<bool> {
     (value.Type == EvtVarTypeBoolean.0 as u32).then(|| unsafe { value.Anonymous.BooleanVal.as_bool() })
 }
 
-fn unexpected() -> SourceError {
+pub(crate) fn unexpected() -> SourceError {
     SourceError::Failed(Problem { code: 0, message: "Unexpected answer of Windows.".into() })
 }
 
@@ -607,7 +624,7 @@ fn values(
 
 fn channel_property(
     config: EVT_HANDLE,
-    property: windows::Win32::System::EventLog::EVT_CHANNEL_CONFIG_PROPERTY_ID,
+    property: EVT_CHANNEL_CONFIG_PROPERTY_ID,
 ) -> Result<EVT_VARIANT, SourceError> {
     let mut value = EVT_VARIANT::default();
     let mut used = 0;

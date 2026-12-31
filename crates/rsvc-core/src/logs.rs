@@ -11,6 +11,7 @@ use crate::{
     text::fold,
     time::LocalTime,
 };
+use serde::{Deserialize, Serialize};
 use std::{any::Any, borrow::Cow, cmp::Ordering, collections::HashMap, fmt, sync::Arc};
 
 /// Keyword bits written by Windows on audit events.
@@ -33,7 +34,7 @@ const VIEW_PREFIX: &str = "view:";
 /// Something with events that can be opened: a log, with its full name as Windows knows it, such as `System` or
 /// `Microsoft-Windows-TaskScheduler/Operational`; or a file, or a view ([`Self::place`]). No log can be called like the
 /// last two: Windows does not accept `:` in a name.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct LogName(pub Arc<str>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

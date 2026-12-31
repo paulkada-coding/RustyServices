@@ -125,6 +125,11 @@ pub struct Saver {
 }
 
 impl Saver {
+    #[cfg(test)]
+    pub fn what(&self) -> Option<&ToSave> {
+        self.form.as_ref().map(|form| &form.what)
+    }
+
     pub fn new(ask: Rc<dyn Fn(LogJob)>, _cx: &mut Context<Self>) -> Self {
         Self { ask, form: None, running: None, ended: None, last: 0 }
     }
@@ -536,7 +541,9 @@ fn ask_to_replace(request: SaveRequest, window: &mut Window, cx: &mut Context<Sa
 /// Whether some of the events can be of `Security`. A saved file does not say where its events come from.
 fn reads_security(what: &ToSave) -> bool {
     let is_security = |name: &str| name.eq_ignore_ascii_case("Security");
-    matches!(what.log.place(), Place::Log(name) if is_security(name))
+    // The copy that administrators made is called as its log.
+    is_security(&what.name)
+        || matches!(what.log.place(), Place::Log(name) if is_security(name))
         || match what.query.as_deref() {
             Some(Query::Fields(filter)) => filter.logs.iter().any(|log| is_security(&log.0)),
             Some(Query::Xml(xml)) => xml.contains("\"Security\"") || xml.contains("'Security'"),
