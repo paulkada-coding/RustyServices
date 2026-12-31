@@ -823,7 +823,7 @@ pub(crate) fn xpath_literal(text: &str) -> Result<String, String> {
     if has_single { Ok(format!("\"{text}\"")) } else { Ok(format!("'{text}'")) }
 }
 
-fn escape_xml_text(text: &str) -> String {
+pub(crate) fn escape_xml_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
         match ch {

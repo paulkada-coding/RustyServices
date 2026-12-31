@@ -16,6 +16,7 @@ pub mod event_settings;
 pub mod event_watch;
 pub mod helper;
 pub mod instance;
+pub mod log_access;
 pub mod log_folder;
 pub mod origin;
 pub mod package;

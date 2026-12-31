@@ -1,11 +1,15 @@
 //! What can be chosen about a task, to create it or to edit it. Nothing is changed from here: the choices become a change like
 //! the others, with its preview.
 
+#[path = "task_editor/event.rs"]
+mod event;
+
 use crate::{
     icons, look,
     properties::{Choice, LINE, card, choice_menu, heading, hint, line, with},
     text,
 };
+use event::{EventBoxes, EventForm, Names};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
@@ -26,6 +30,7 @@ use rsvc_core::{
     task_draft::{
         self, Flaw, IfRunning, Moment, Program, Repeat, RunAs, Schedule, Start, TaskDraft, TaskOptions,
     },
+    task_event::{EventKind, EventQuestion, EventStart},
     time::LocalTime,
     words,
 };
@@ -73,13 +78,14 @@ const TIME_LIMITS: [Option<u64>; 8] = [
 const USUAL_END: i32 = 43_200;
 
 /// Those that this app offers.
-const KINDS: [TriggerKind; 6] = [
+const KINDS: [TriggerKind; 7] = [
     TriggerKind::Once,
     TriggerKind::Daily,
     TriggerKind::Weekly,
     TriggerKind::Monthly,
     TriggerKind::SignIn,
     TriggerKind::Startup,
+    TriggerKind::Event,
 ];
 /// From Monday. 0 is Sunday.
 const WEEK: [u8; 7] = [1, 2, 3, 4, 5, 6, 0];
@@ -92,6 +98,7 @@ fn kind_of(schedule: &Schedule) -> TriggerKind {
         Schedule::Monthly { .. } => TriggerKind::Monthly,
         Schedule::SignIn { .. } => TriggerKind::SignIn,
         Schedule::Startup => TriggerKind::Startup,
+        Schedule::Event(_) => TriggerKind::Event,
     }
 }
 
@@ -103,6 +110,11 @@ fn usual_schedule(kind: TriggerKind) -> Schedule {
         TriggerKind::Monthly => Schedule::Monthly { days: vec![1], last: false, months: (1..=12).collect() },
         TriggerKind::SignIn => Schedule::SignIn { anyone: false },
         TriggerKind::Startup => Schedule::Startup,
+        // The form writes there what is chosen.
+        TriggerKind::Event => {
+            let question = EventQuestion::Kind(EventKind::new("System", "", None));
+            Schedule::Event(EventStart::new(question))
+        }
         _ => Schedule::Once,
     }
 }
@@ -211,6 +223,7 @@ struct StartForm {
     days: String,
     from: When,
     until: Option<When>,
+    event: EventForm,
 }
 
 impl StartForm {
@@ -224,7 +237,12 @@ impl StartForm {
             Schedule::Monthly { days, .. } => days.iter().map(u8::to_string).collect::<Vec<_>>().join(", "),
             _ => "1".into(),
         };
+        let question = match &start.schedule {
+            Schedule::Event(event) => Some(&event.question),
+            _ => None,
+        };
         Self {
+            event: EventForm::new(question),
             id,
             every: every.to_string(),
             days,
@@ -240,6 +258,7 @@ impl StartForm {
         match &mut start.schedule {
             Schedule::Daily { every } | Schedule::Weekly { every, .. } => *every = number(&self.every)?,
             Schedule::Monthly { days, .. } => *days = days_of_month(&self.days)?,
+            Schedule::Event(event) => event.question = self.event.result()?,
             Schedule::Once | Schedule::SignIn { .. } | Schedule::Startup => {}
         }
         if start.schedule.has_time() {
@@ -329,6 +348,14 @@ impl Choices {
         }
     }
 
+    /// For a new task that starts when this event happens again: the rest is still to be chosen. The user chooses also the name,
+    /// because a sentence about the event would say little about what the task does.
+    pub fn for_event(event: EventKind, now: LocalTime) -> Self {
+        let schedule = Schedule::Event(EventStart::new(EventQuestion::Kind(event)));
+        let starts = vec![StartForm::new(0, empty_start(schedule), now)];
+        Self { starts, next_id: 1, ..Self::create() }
+    }
+
     /// `None` if the task cannot be edited, or is gone. The details say why.
     pub fn edit(snapshot: &Snapshot, path: &TaskPath, now: LocalTime) -> Option<Self> {
         if !change::offers(snapshot, &EntryId::Task(path.clone())).edit {
@@ -398,7 +425,11 @@ impl Choices {
     fn is_missing(&self, flaw: &Flaw) -> bool {
         match flaw {
             Flaw::Name => self.name.trim().is_empty(),
-            Flaw::NoProgram => true,
+            Flaw::NoProgram | Flaw::NoLog => true,
+            Flaw::WrongQuestion => self
+                .starts
+                .iter()
+                .any(|start| matches!(start.start.schedule, Schedule::Event(_)) && start.event.is_missing()),
             _ => false,
         }
     }
@@ -486,6 +517,7 @@ struct StartBoxes {
     hour: TextBox,
     end_day: TextBox,
     end_hour: TextBox,
+    event: EventBoxes,
 }
 
 impl StartBoxes {
@@ -515,6 +547,7 @@ impl StartBoxes {
                     until.hour = text.into();
                 }
             }),
+            event: EventBoxes::new(start, window, cx),
         }
     }
 }
@@ -529,7 +562,10 @@ pub struct TaskEditor {
     folder: TextBox,
     /// `None`: only the list of the starts can be seen.
     start: Option<StartBoxes>,
+    /// `None`: not read yet.
+    names: Option<Names>,
     _describing: Subscription,
+    _reading: Task<()>,
 }
 
 impl TaskEditor {
@@ -577,6 +613,15 @@ impl TaskEditor {
             window,
             cx,
         );
+        let names = cx.background_executor().spawn(async { event::read_names() });
+        let reading = cx.spawn(async move |this, cx| {
+            let names = names.await;
+            this.update(cx, |this, cx| {
+                this.names = Some(names);
+                cx.notify();
+            })
+            .ok();
+        });
         // With only one there is nothing to choose from.
         let start = match &choices.starts[..] {
             [start] => Some(StartBoxes::new(start, window, cx)),
@@ -591,7 +636,9 @@ impl TaskEditor {
             arguments,
             folder,
             start,
+            names: None,
             _describing: describing,
+            _reading: reading,
         }
     }
 
@@ -808,6 +855,9 @@ fn general(editor: &TaskEditor, form: &Entity<TaskEditor>, cx: &App) -> Div {
         Label::new(words::run_as(run_as)).id("account").into_any_element()
     };
     let what = name.into_iter().chain([block(text::DESCRIPTION, description)]).collect();
+    // Chosen before the form opened: without this, nobody would know it here.
+    let start = choices.starts.first().filter(|_| is_new).and_then(|start| start.result().ok());
+    let start = start.map(|start| hint("start-chosen", text::start_chosen(&words::start(&start)), cx));
     let hints = [
         Some(("account-hint", text::run_as_hint(run_as))),
         (!is_new).then_some(("account-kept", text::ACCOUNT_KEPT)),
@@ -819,7 +869,7 @@ fn general(editor: &TaskEditor, form: &Entity<TaskEditor>, cx: &App) -> Div {
         .gap_3()
         .child(card(what, cx))
         .child(card(vec![line(text::RUNS_AS, account)], cx))
-        .child(v_flex().px_1().gap_1().children(hints))
+        .child(v_flex().px_1().gap_1().children(start).children(hints))
 }
 
 fn starts(editor: &TaskEditor, form: &Entity<TaskEditor>, cx: &App) -> Div {
@@ -843,7 +893,7 @@ fn starts(editor: &TaskEditor, form: &Entity<TaskEditor>, cx: &App) -> Div {
     };
     let shown = editor.start.as_ref().and_then(|boxes| {
         let start = choices.start(boxes.id)?;
-        Some(start_page(start, boxes, choices.draft.run_as, form, cx))
+        Some(start_page(start, boxes, choices.draft.run_as, editor.names.as_ref(), form, cx))
     });
     let add = h_flex().child(div().debug_selector(|| "add-start".into()).child(add));
     v_flex().gap_3().child(list).child(add).children(shown)
@@ -903,6 +953,7 @@ fn start_page(
     start: &StartForm,
     boxes: &StartBoxes,
     run_as: RunAs,
+    names: Option<&Names>,
     form: &Entity<TaskEditor>,
     cx: &App,
 ) -> Div {
@@ -931,8 +982,14 @@ fn start_page(
     let every = |name, unit: &'static str| {
         line(text::EVERY, h_flex().gap_2().child(boxes.every.show("start-every", name, 60.)).child(unit))
     };
+    let mut hints: Vec<Div> = Vec::new();
     match schedule {
         Schedule::Once | Schedule::Startup => {}
+        Schedule::Event(event) => {
+            let more;
+            (more, hints) = event::lines(start, &boxes.event, names, !event.values.is_empty(), form, cx);
+            lines.extend(more);
+        }
         Schedule::Daily { .. } => lines.push(every(text::EVERY_DAYS, "days")),
         Schedule::Weekly { weekdays, .. } => {
             lines.push(every(text::EVERY_WEEKS, "weeks"));
@@ -979,7 +1036,10 @@ fn start_page(
     let reasons = reasons.into_iter().enumerate().map(|(ix, reason)| {
         Label::new(reason).id(("why-not", ix)).text_xs().text_color(cx.theme().muted_foreground)
     });
-    v_flex().gap_3().child(card(lines, cx)).child(v_flex().px_1().gap_1().children(reasons).children(zone))
+    v_flex()
+        .gap_3()
+        .child(card(lines, cx))
+        .child(v_flex().px_1().gap_1().children(hints).children(reasons).children(zone))
 }
 
 /// Each once.
@@ -1113,15 +1173,22 @@ fn options(editor: &TaskEditor, form: &Entity<TaskEditor>, cx: &App) -> Div {
 mod tests {
     // Not `super::*`: it would bring in GPUI's own `test`, which then expands into itself without end.
     use super::{
-        Change, Choices, DAY, EntryId, Flaw, HOUR, KINDS, LocalTime, Moment, Program, Repeat, RunAs,
-        Schedule, Start, StartForm, TaskDraft, TaskOptions, TaskPath, When, check_schedule, check_start,
-        days_of_month, empty_start, kind_of, set_member, usual_schedule, without_quotes,
+        Change, Choices, DAY, EntryId, EventKind, EventQuestion, EventStart, Flaw, HOUR, KINDS, LocalTime,
+        Moment, Program, Repeat, RunAs, Schedule, Start, StartForm, TaskDraft, TaskOptions, TaskPath, When,
+        check_schedule, check_start, days_of_month, empty_start, kind_of, set_member, usual_schedule,
+        without_quotes,
     };
+
+    use rsvc_core::task_event::EventValue;
 
     const NOW: LocalTime = LocalTime { year: 2026, month: 12, day: 31, hour: 23, minute: 40 };
 
     fn moment(text: &str) -> Option<Moment> {
         Some(Moment::parse(text).unwrap())
+    }
+
+    fn event() -> EventQuestion {
+        EventQuestion::Kind(EventKind::new("Contoso/Admin", "Contoso", Some(7)))
     }
 
     /// Every kind of start, with all that the form keeps without showing it.
@@ -1143,6 +1210,16 @@ mod tests {
             timed(Schedule::Monthly { days: Vec::new(), last: true, months: (1..=12).collect() }),
             Start { from, delay: Some(45), ..empty_start(Schedule::SignIn { anyone: false }) },
             Start { enabled: false, ..empty_start(Schedule::Startup) },
+            Start { delay: Some(45), ..empty_start(Schedule::Event(EventStart::new(event()))) },
+            Start {
+                enabled: false,
+                ..empty_start(Schedule::Event(EventStart {
+                    question: EventQuestion::Written(
+                        "<QueryList>\n\t<!-- of others -->\r\n</QueryList> ".into(),
+                    ),
+                    values: vec![EventValue { name: "Text".into(), query: "Event/EventData/Data".into() }],
+                }))
+            },
         ]
     }
 
@@ -1304,6 +1381,30 @@ mod tests {
             }
             assert!(possible >= 4, "{run_as:?}: the schedules are always possible");
         }
+    }
+
+    #[test]
+    fn a_new_task_that_waits_for_an_event() {
+        let EventQuestion::Kind(kind) = event() else { panic!("it is a kind") };
+        let mut form = Choices::for_event(kind, NOW);
+        assert!(matches!(form.change(), Err(Some(Flaw::Name))), "only the start is chosen");
+        form.set("Example", RunAs::Me, good_program());
+        let (_, change) = form.change().unwrap();
+        let Change::CreateTask(draft) = change else { panic!("{change:?}") };
+        assert_eq!(draft.starts, [empty_start(Schedule::Event(EventStart::new(event())))]);
+        assert_ne!(form.add_start(NOW), 0, "each start has its own number");
+
+        form.change_start(0, |start| start.event.log = " ".into());
+        let flaw = form.change().unwrap_err().unwrap();
+        assert!(flaw == Flaw::NoLog && form.is_missing(&flaw));
+        form.change_start(0, |start| {
+            start.event.set_written(true);
+            start.event.question = "*".into();
+        });
+        assert_eq!(form.change(), Err(Some(Flaw::WrongQuestion)));
+        assert!(!form.is_missing(&Flaw::WrongQuestion));
+        form.change_start(0, |start| start.event.question.clear());
+        assert!(form.is_missing(&Flaw::WrongQuestion));
     }
 
     #[test]

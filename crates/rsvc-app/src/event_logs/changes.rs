@@ -14,9 +14,11 @@ use rsvc_core::{
     change::{Change, Command},
     event_filter::Query,
     log_change::{CLEARED_FOLDER, LogCopy, LogEntry, LogState, ReadCopy, ToRead},
+    log_event::EventRead,
     logs::{LogKind, LogName, Place},
     model::{Access, Loadable, Snapshot},
     row::EntryId,
+    task_event::EventKind,
     time::LocalTime,
 };
 use std::{collections::HashMap, sync::Arc};
@@ -30,6 +32,8 @@ pub enum LogsEvent {
     Change(LogName, Change, usize),
     /// Has a copy made by the program with administrator rights.
     Read(ToRead),
+    /// Opens the form of a new task that starts when an event like this happens.
+    Wait(EventKind),
 }
 
 impl EventEmitter<LogsEvent> for EventLogs {}
@@ -221,6 +225,37 @@ impl EventLogs {
         self.open_place(LogName::file(file), cx);
         self.rebuild_tree(cx);
         self.focus_table(window, cx);
+    }
+
+    /// What a task would wait for, to start when an event like the open one happens. An error says why there can be none.
+    pub(super) fn to_wait_for(&self) -> Result<EventKind, &'static str> {
+        let (Some(open), Some(line)) = (&self.open_log, &self.lead) else {
+            return Err(words::TASK_AFTER_READING);
+        };
+        let log = match open.place() {
+            Place::Log(log) => log,
+            // Those cleared here are of this PC.
+            Place::File(_) if to_read(open).is_none() => return Err(words::TASK_NOT_OF_FILE),
+            // The event says its own. While it is read, the one of before is still on the screen.
+            Place::File(_) | Place::View(_) => match &self.lead_read {
+                Some((number, EventRead::Ready(event))) if *number == line.number => &event.log,
+                _ => return Err(words::TASK_AFTER_READING),
+            },
+        };
+        let kind = self.infos.get(&LogName(log.into())).and_then(Loadable::ready).map(|info| info.kind);
+        if kind.is_some_and(LogKind::is_direct) {
+            return Err(words::TASK_NOT_OF_DIRECT);
+        }
+        // Without a number it would be any event.
+        let id = u16::try_from(line.id).map_err(|_| words::TASK_NOT_POSSIBLE)?;
+        let event = EventKind::new(log, &line.source, Some(id));
+        if event.text().is_ok() { Ok(event) } else { Err(words::TASK_NOT_POSSIBLE) }
+    }
+
+    pub(super) fn ask_task(&mut self, cx: &mut Context<Self>) {
+        if let Ok(event) = self.to_wait_for() {
+            cx.emit(LogsEvent::Wait(event));
+        }
     }
 
     pub(super) fn ask_change(&mut self, log: LogName, change: Change, below: usize, cx: &mut Context<Self>) {

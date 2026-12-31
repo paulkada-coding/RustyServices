@@ -5,6 +5,8 @@
 //! No task made here ever starts by itself: the dates are far away. Their names begin with `rsvc-test-`, so that the script
 //! can remove them also after a failure.
 
+pub mod events;
+
 use crate::{
     scheduler::Scheduler,
     vm::{LAST_QUESTION, QUESTIONS, SAYS_YES, answer_questions, is_virtual_machine, report},

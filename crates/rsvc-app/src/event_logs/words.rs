@@ -79,6 +79,13 @@ pub const HELP_WINDOWS_DETAIL: &str =
     "Opens support.microsoft.com and sends the source, the event ID and the version of Windows";
 pub const HELP_LEARN: &str = "Search on Microsoft Learn";
 pub const HELP_LEARN_DETAIL: &str = "Opens learn.microsoft.com and searches for the source and the event ID";
+pub const TASK_ON_EVENT: &str = "Do something when it happens again";
+pub const TASK_ON_EVENT_HINT: &str =
+    "Do something when it happens again: make a task that starts when Windows records an event like this one";
+pub const TASK_AFTER_READING: &str = "The event has not been read";
+pub const TASK_NOT_OF_FILE: &str = "The events of a saved log can be of another PC";
+pub const TASK_NOT_OF_DIRECT: &str = "Windows starts no task from an analytic or debug log";
+pub const TASK_NOT_POSSIBLE: &str = "Windows cannot look for events like this one";
 pub const ENLARGE: &str = "Enlarge";
 pub const CLOSE: &str = "Close";
 pub const CLOSE_HINT: &str = "Close (Esc)";

@@ -232,6 +232,22 @@ says so.
 | 277 | 2026-12-30 | With the details open the column of the names gets narrower, down to 200 px, so that the others stay in sight. Not any more in a tab whose columns the user has changed | At 1280 px the details, 400 px wide (269), covered the memory and the CPU. Corrected before 0.3.0, as asked by the user |
 | 278 | 2026-12-30 | In English, the copy of a service made for a user has the name of the service it is a copy of, and its own ending | Windows writes the name of a copy in one language only. Corrected before 0.3.0, as asked by the user |
 | 279 | 2026-12-31 | SignPath is not asked for a signature for now: the releases stay without one | Chosen by the user. SignPath wants a known project, and this one is a week old |
+| 280 | 2026-12-31 | Parts of M6 that do not touch the same files are written at the same time, each on its own branch; the documents they share are changed when they are joined | Asked by the user |
+| 281 | 2026-12-31 | A log that only administrators can read is copied whole to a file by Windows, asked by the helper, and the app opens the file (replaces the events through the pipe) | The program with full rights never interprets the text of an event. Until the app closes every program of the user can read the copy: it is said next to the button |
+| 282 | 2026-12-31 | The folders of the copies are made by the helper the first time, not by the installer. Owner and permissions are checked every time, and if they are wrong nothing is cleared | It works also for who updates, and a folder changed later is noticed |
+| 283 | 2026-12-31 | The copy of a cleared log can be read by who could read the log; if that is not understood, only by administrators | Clearing must not show to others what they could not see |
+| 284 | 2026-12-31 | For analytic and debug logs the copy is tried before the question of the helper, which says if there is none; with a yes they are cleared without it | Windows may not allow the copy of these logs |
+| 285 | 2026-12-31 | Turning on an analytic or debug log that has events needs a yes in the window of the helper too | Windows deletes them |
+| 286 | 2026-12-31 | The file of a log can be moved only to a fixed disk, in a folder where only administrators and the service of the logs write; the helper makes it if it is not there. The usual place is always accepted | So that the undo always works |
+| 287 | 2026-12-31 | The size of a log goes from 1 MB to 16 TB, rounded down | Windows rounds up: at each undo the log would grow |
+| 288 | 2026-12-31 | F5 on the copy of a log makes a new one only if the administrator rights are already there | No permission prompt that was not asked for |
+| 289 | 2026-12-31 | The start with an event accepts a question in XML too | The Task Scheduler offers it (92) |
+| 290 | 2026-12-31 | Only a question that the app would write with the same letters is shown as log, source and number; any other as XML | So nothing of a question written by others is lost |
+| 291 | 2026-12-31 | From a problem in the details the start is only about that service or task, as a check that can be taken away; of the event 201 only the runs with an error count | Windows uses one number for all of them, and writes 201 also when a task ends well |
+| 292 | 2026-12-31 | The values of an event passed to a program are never added by the app. If the start that has them is removed, there is no undo | They are text of others that becomes arguments |
+| 293 | 2026-12-31 | For a task with full rights the question has at most 2,000 characters | The window of the helper shows it whole |
+| 294 | 2026-12-31 | A log that does not exist, or a question that Windows does not understand, is refused before anything is changed | The task would never start, without saying it |
+| 295 | 2026-12-31 | In the details of an event a button makes a task that starts with events like it. Not for saved logs, nor for analytic and debug ones | The events of a saved log can be of another PC, and Windows starts no task from the other two |
 
 ## Open questions
 

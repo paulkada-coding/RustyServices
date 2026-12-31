@@ -422,6 +422,35 @@ pub fn not_with_account(label: &str) -> String {
     format!("{label} (not with this account)")
 }
 
+pub const WHICH_EVENTS: &str = "Which events";
+pub const EVENT_LOG: &str = "Log";
+pub const EVENT_SOURCE: &str = "Source";
+pub const EVENT_NUMBER: &str = "Number (event ID)";
+/// In an empty box.
+pub const ANY: &str = "Any";
+pub const EVENT_QUESTION: &str = "Question in XML";
+pub const EVENT_QUESTION_HINT: &str = "As in the tab “XML” of a filter of the event logs: it can name several logs, and it has to begin with <QueryList>.";
+pub const EVENT_VALUES_KEPT: &str = "This start gives to the program some values of the event, as $(Name) in the arguments. This app does not write them: they stay as they are.";
+pub const ANY_EVENT: &str =
+    "Without a source and a number, everything that is written in the log starts the task.";
+pub const NAMES_UNKNOWN: &str =
+    "The names of the logs and of the sources of this PC could not be read: they have to be written whole.";
+pub const NO_SUCH_LOG: &str = "There is no log with this name on this PC.";
+
+pub fn events_by(question: bool) -> &'static str {
+    if question { "Chosen by a question in XML" } else { "Those of one kind" }
+}
+
+/// `what` is such as "about the service “Spooler”".
+pub fn only(what: &str) -> String {
+    format!("Only {what}")
+}
+
+/// What `start` says is under the box of the account, in the first page.
+pub fn start_chosen(start: &str) -> String {
+    format!("When it starts is already chosen: {}", start.replacen("On ", "on ", 1))
+}
+
 pub fn sign_in_of(anyone: bool) -> &'static str {
     if anyone { "Anybody" } else { "Me" }
 }

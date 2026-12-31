@@ -142,6 +142,8 @@ pub const PROPERTIES: IconName = IconName::SlidersHorizontal;
 pub const SAVE: IconName = IconName::Save;
 pub const SUMMARY: IconName = IconName::ChartColumn;
 pub const VIEW: IconName = IconName::List;
+/// A task that starts when an event happens again.
+pub const NEW_TASK_ON_EVENT: IconName = IconName::CalendarClock;
 pub const NEW_VIEW: IconName = IconName::ListPlus;
 pub const IMPORT_VIEW: IconName = IconName::Import;
 pub const OPEN_LOG_FILE: IconName = IconName::FileInput;

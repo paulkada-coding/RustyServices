@@ -10,11 +10,14 @@ use gpui_kit::{Modifiers, TestAppContext, VisualTestContext};
 use rsvc_core::{
     change::{Change, Command},
     history::{Outcome, Record},
-    log_change::{Contents, LogCopy, LogEntry, LogSettings, LogState, ReadCopy, ToRead, default_path},
+    log_change::{
+        CLEARED_FOLDER, Contents, LogCopy, LogEntry, LogSettings, LogState, ReadCopy, ToRead, default_path,
+    },
     log_properties::WhenFull,
     logs::{LogInfo, LogKind, LogName},
     model::{Helper, Loadable, Snapshot},
     source::SourceError,
+    task_event::EventKind,
     time::LocalTime,
 };
 use rsvc_engine::{LogRequest, LogUpdate, Reading, Request};
@@ -267,4 +270,45 @@ fn other_files_and_views_have_nothing_to_ask(cx: &mut TestAppContext) {
     test.logs.update_in(cx, |logs, window, cx| logs.show_properties(file, window, cx));
     draw(cx);
     assert!(cx.debug_bounds("log-properties-continue").is_none(), "a file has no settings");
+}
+
+#[gpui_kit::test]
+fn a_task_is_made_from_an_event(cx: &mut TestAppContext) {
+    let (test, cx) = open(cx);
+    test.open_system(&[30, 20], cx);
+    let waits =
+        |test: &Test, cx: &mut VisualTestContext| test.logs.read_with(cx, |logs, _| logs.to_wait_for());
+    assert_eq!(waits(&test, cx), Err(words::TASK_AFTER_READING), "no event is chosen");
+    let choose_first = |test: &Test, cx: &mut VisualTestContext| {
+        test.logs.update(cx, |logs, cx| {
+            logs.table_state().update(cx, |table, cx| table.set_selected_row(0, cx));
+        });
+        draw(cx);
+    };
+    choose_first(&test, cx);
+    // In a log everything is in the line: there is nothing to wait for.
+    let event = EventKind::new("System", "Service Control Manager", Some(7034));
+    assert_eq!(waits(&test, cx), Ok(event));
+    assert!(!test.dialogs(cx));
+    test.click("pane-task-on-event", cx);
+    assert!(test.dialogs(cx), "the form of a new task opens");
+    assert_eq!(test.asked_changes().len(), 0, "nothing is changed without the preview");
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+
+    // The events of a file can be of another PC, those of a log cleared here cannot: they say which log it was.
+    for (file, expected) in [
+        (r"C:\Users\Ann\a.evtx".to_owned(), Err(words::TASK_NOT_OF_FILE)),
+        (format!(r"C:\ProgramData\{CLEARED_FOLDER}\a.evtx"), Err(words::TASK_AFTER_READING)),
+    ] {
+        test.logs.update(cx, |logs, cx| logs.open_place(LogName::file(&file), cx));
+        draw(cx);
+        let opened = test.opened_id(cx);
+        let lines = vec![event_line(5)];
+        test.send(LogUpdate::Lines { opened, lines, unreadable: 0, state: Reading::Ended }, cx);
+        choose_first(&test, cx);
+        assert_eq!(waits(&test, cx), expected, "{file}");
+        test.click("pane-task-on-event", cx);
+        assert!(!test.dialogs(cx), "the button is off");
+    }
 }

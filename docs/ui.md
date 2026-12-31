@@ -193,6 +193,11 @@ was chosen in one is kept while another is open. A click outside does not close 
 - **Who it runs as**: you; you, with administrator rights; Local System; Local Service; Network Service. A line says what each means.
   For all except the first, other lines say that the program must be in a protected folder and that a separate window will ask for a yes.
 - **The kinds of start that an account cannot have** are in the menu, switched off, with the reason under it.
+- **"On an event"** is one of the kinds of start. "Which events" is either "Those of one kind", with log, source and number, or "Chosen by a question in XML". An empty source or number means any.
+  While a name is written, up to four names of this PC that have those letters appear as buttons under the box; if there is no log with that name a line says so,
+  and the change would be refused. From one way to the other the form keeps what it can: a question of others stays whole.
+  [What it does](events.md#start-a-task-when-an-event-happens).
+- **"Do something when it happens again"**, under each problem [recorded by Windows](events.md#what-the-details-say), opens this form with that start already chosen: the first page says it. The rest is empty.
 - A task without starts is allowed: it runs only when asked.
 - What is missing or wrong is said at the bottom, with the page where it is, and "Continue" stays off. What is only still to be written
   is not shown as an error.

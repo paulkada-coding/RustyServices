@@ -93,6 +93,8 @@ struct ViewData<'a> {
     has_prev: bool,
     has_next: bool,
     in_dialog: bool,
+    /// Why no task can start with an event like this. `None`: one can.
+    no_task: Option<&'static str>,
 }
 
 /// Draws the event pane below the list.
@@ -112,6 +114,7 @@ pub fn render_pane(logs: &EventLogs, line: &EventLine, cx: &Context<EventLogs>) 
         has_prev,
         has_next,
         in_dialog: false,
+        no_task: logs.to_wait_for().err(),
     };
     let theme = cx.theme();
     v_flex()
@@ -151,6 +154,7 @@ pub fn render_dialog(
         has_prev,
         has_next,
         in_dialog: true,
+        no_task: state.to_wait_for().err(),
     };
     let prev_view = view.clone();
     let next_view = view.clone();
@@ -284,6 +288,20 @@ fn render_header(data: &ViewData<'_>, view: WeakEntity<EventLogs>, cx: &App) -> 
             })
     };
 
+    let new_task = {
+        let view = view.clone();
+        Button::new(SharedString::from(format!("{prefix}-task-on-event")))
+            .debug_selector(move || format!("{prefix}-task-on-event"))
+            .ghost()
+            .icon(Icon::new(icons::NEW_TASK_ON_EVENT))
+            .accessibility_label(words::TASK_ON_EVENT)
+            .tooltip(data.no_task.unwrap_or(words::TASK_ON_EVENT_HINT))
+            .disabled(data.no_task.is_some())
+            .on_click(move |_, _, cx| {
+                view.update(cx, |this, cx| this.ask_task(cx)).ok();
+            })
+    };
+
     let enlarge = (!data.in_dialog).then(|| {
         let view = view.clone();
         Button::new("enlarge-event")
@@ -316,6 +334,7 @@ fn render_header(data: &ViewData<'_>, view: WeakEntity<EventLogs>, cx: &App) -> 
         .child(next)
         .child(copy)
         .child(help)
+        .child(new_task)
         .children(enlarge);
     let name = h_flex().min_w_0().gap_2().items_center().child(level_badge).child(
         div()

@@ -161,9 +161,10 @@ where a request from the app counts the least: it is treated as if a hostile pro
 | A text so long that part of the question is outside the screen, which Windows would cut without saying it | A long question becomes several windows ("part 1 of 2"), and each needs a yes |
 | The request holds something that the question does not show | The helper accepts only the fields of a task, never a definition, and a field that it does not know is an error |
 | Texts that deceive the reader: hidden characters, characters that reverse the order, new lines, spaces of other kinds | Refused, not removed |
-| Texts too long to be read in a window | Refused: at most 260 characters for a path, 500 for the arguments |
+| Texts too long to be read in a window | Refused: at most 260 characters for a path, 500 for the arguments, 2,000 for the questions about events |
 | The program is replaced after the yes | The program, its start folder and the files named in the arguments must be on a drive of this PC, inside Windows or `Program Files`. Nobody but the administrators may be able to replace them or a folder above them, nor to add a file next to the program, which could load it. Links are followed, and each step is checked |
 | `%windir%`, whose value any program of the user can change, or `$(Arg0)`, chosen by who starts the task | Refused in the program, in the arguments and in the folder |
+| An event, which any program can write, starts the task or chooses its arguments | The helper reads who can write in the log and says in its question if everybody can: then everybody can start the task, but not choose what it does. It refuses new values of the event for the program ([details](events.md#start-a-task-when-an-event-happens)) |
 | A name without a path, found where another program put it first | The complete path is required, without `..` |
 | A shell, such as PowerShell, which does whatever its arguments say | Allowed, with a warning in the preview and another in the question. The files that are named must be protected like the program |
 | An ordinary task, already prepared by another program, that gets full rights | The account of a task cannot be changed. If `from` is not the present state, nothing is done |
@@ -173,7 +174,7 @@ where a request from the app counts the least: it is treated as if a hostile pro
 | A definition changed in the history file before an undo | The helper refuses every definition. The app puts one back only as an ordinary task, and removes it if it turns out to be something else |
 | The permission prompt is answered with another administrator | "The user" is who runs the app, read by the helper from the pipe, not who answered. The window shows the name |
 
-Warnings for the user, in the preview: a shell, Local System, administrator rights, a task of another program or in a folder of Microsoft
+Warnings for the user, in the preview: a shell, Local System, administrator rights, an event that every program can write, a task of another program or in a folder of Microsoft
 (that program may stop updating, or make the task again).
 
 The arguments of a task can be read by every program of its user and stay in the history of this app: the form says not to write

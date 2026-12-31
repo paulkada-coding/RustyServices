@@ -52,6 +52,7 @@ use rsvc_core::{
     outline::View,
     row::{EntryId, EntryKind, start_text},
     source::Problem,
+    task_event::EventKind,
     time::LocalTime,
     view::{Filter, Query},
 };
@@ -813,6 +814,17 @@ impl MainWindow {
         }
     }
 
+    /// The form of a new task that starts when this event happens again, from any tab. The rest is still to be chosen, and nothing
+    /// is changed without the preview.
+    pub(crate) fn open_task_on_event(
+        &mut self,
+        event: EventKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_editor(task_editor::Choices::for_event(event, clock::now()), window, cx);
+    }
+
     /// The task that was just created, as soon as it is known.
     fn select_created(&mut self, cx: &mut Context<Self>) {
         let Some((change, entry)) = task_editor::created(self.changes()) else { return };
@@ -868,6 +880,7 @@ impl MainWindow {
         match event {
             LogsEvent::Know(log) => (self.send)(Request::Log(log.clone())),
             LogsEvent::Read(what) => (self.send)(Request::ReadLog(what.clone())),
+            LogsEvent::Wait(event) => self.open_task_on_event(event.clone(), window, cx),
             LogsEvent::Change(log, change, below) => {
                 let goal = Goal::Change(EntryId::Log(log.clone()), vec![change.clone()]);
                 self.open_goal(goal, *below, window, cx);
@@ -1377,13 +1390,18 @@ impl MainWindow {
             this.records_open = !this.records_open;
             cx.notify();
         });
+        let view = cx.weak_entity();
+        let wait_for = move |event: EventKind, window: &mut Window, cx: &mut App| {
+            view.update(cx, |this, cx| this.open_task_on_event(event, window, cx)).ok();
+        };
         let shown = records::Shown {
+            open: self.open_record.as_ref(),
             is_task,
             has_events: self.has_events,
             has_more: self.has_more,
             is_open: self.records_open,
         };
-        records::render(section, self.open_record.as_ref(), toggle, show_logs, turn, shown, cx)
+        records::render(section, toggle, show_logs, turn, wait_for, shown, cx)
     }
 
     /// What the status bar says, and whether it is about something that went wrong.
@@ -1682,6 +1700,7 @@ mod tests {
         },
         outline::View,
         task_draft::{Program, RunAs, Schedule, TaskDraft, Uneditable},
+        task_event::{EventKind, EventQuestion, EventStart, Subject},
         time::LocalTime,
     };
     use rsvc_engine::ChangeRequest;
@@ -2677,6 +2696,93 @@ mod tests {
         assert_eq!(asked(&test), []);
     }
 
+    fn questions(form: &Entity<TaskEditor>, cx: &mut VisualTestContext) -> Option<Vec<EventQuestion>> {
+        form.read_with(cx, |form, _| match form.choices().change() {
+            Ok((_, Change::CreateTask(draft) | Change::EditTask(draft))) => {
+                Some(draft.questions().cloned().collect())
+            }
+            _ => None,
+        })
+    }
+
+    #[gpui_kit::test]
+    fn an_event_is_written_in_the_form(cx: &mut TestAppContext) {
+        let (test, cx) = open(cx);
+        test.view.update_in(cx, |view, window, cx| {
+            view.open_task_on_event(EventKind::new("Application", "Example", Some(7)), window, cx);
+        });
+        draw(cx);
+        let form = editor(&test, cx);
+        form.update(cx, |form, cx| {
+            form.choose(|choices| choices.set("My copy", RunAs::Me, example("")), cx);
+            form.show(task_editor::Page::Starts, cx);
+        });
+        draw(cx);
+        let kind = |log, source, id| Some(vec![EventQuestion::Kind(EventKind::new(log, source, id))]);
+        assert_eq!(questions(&form, cx), kind("Application", "Example", Some(7)));
+        assert!(cx.debug_bounds("similar-log-0").is_none(), "it is a log of this PC");
+        let write = |selector: &'static str, text: &str, cx: &mut VisualTestContext| {
+            click(selector.into(), cx);
+            cx.simulate_keystrokes("ctrl-a backspace");
+            cx.simulate_input(text);
+            draw(cx);
+        };
+        write("event-log", "cont", cx);
+        assert_eq!(questions(&form, cx), kind("cont", "Example", Some(7)));
+        click("similar-log-0".into(), cx);
+        assert_eq!(questions(&form, cx), kind("Contoso/Admin", "Example", Some(7)));
+        assert!(cx.debug_bounds("similar-log-0").is_none(), "it is chosen");
+        write("event-source", "contoso", cx);
+        click("similar-source-1".into(), cx);
+        write("event-number", "12", cx);
+        assert_eq!(questions(&form, cx), kind("Contoso/Admin", "Contoso Backup", Some(12)));
+        write("event-number", "a", cx);
+        assert_eq!(questions(&form, cx), None);
+        write("event-number", " ", cx);
+        assert_eq!(questions(&form, cx), kind("Contoso/Admin", "Contoso Backup", None));
+        write("event-log", " ", cx);
+        assert_eq!(questions(&form, cx), None);
+        assert_eq!(asked(&test), []);
+    }
+
+    #[gpui_kit::test]
+    fn a_question_of_others_is_shown_and_kept(cx: &mut TestAppContext) {
+        let question =
+            "<QueryList>\n  <Query Path='System'>\n    <Select>*</Select>\n  </Query>\n</QueryList>";
+        let question = EventQuestion::Written(question.into());
+        let schedule = Schedule::Event(EventStart::new(question.clone()));
+        let mut before = draft(RunAs::Me);
+        before.starts = vec![rsvc_core::task_draft::Start {
+            schedule,
+            enabled: true,
+            from: None,
+            until: None,
+            repeat: None,
+            delay: None,
+            random_delay: None,
+            time_limit: None,
+        }];
+        let (test, _, cx) = open_with_task(Ok(before), cx);
+        cx.simulate_keystrokes("alt-enter");
+        draw(cx);
+        let form = editor(&test, cx);
+        form.update(cx, |form, cx| form.show(task_editor::Page::Starts, cx));
+        draw(cx);
+        assert!(cx.debug_bounds("event-question").is_some() && cx.debug_bounds("event-log").is_none());
+        form.update(cx, |form, cx| form.show(task_editor::Page::General, cx));
+        draw(cx);
+        click("task-description".into(), cx);
+        cx.simulate_input("Another");
+        assert_eq!(questions(&form, cx), Some(vec![question]), "the rest changes, and it does not");
+        form.update(cx, |form, cx| form.show(task_editor::Page::Starts, cx));
+        draw(cx);
+        click("event-question".into(), cx);
+        cx.simulate_keystrokes("ctrl-end");
+        cx.simulate_input("x");
+        draw(cx);
+        assert_eq!(questions(&form, cx), None, "it is no longer a question");
+    }
+
     #[gpui_kit::test]
     fn a_task_is_edited(cx: &mut TestAppContext) {
         let before = draft(RunAs::Me);
@@ -3264,6 +3370,7 @@ mod tests {
             why: None,
             crash: None,
             times: times.iter().map(|hour| time(*hour)).collect(),
+            event: 7031,
         };
         let groups = vec![group(What::StoppedByItself, &[9, 8]), group(What::HungAtStart, &[7])];
         let records = Records { groups, since: Some(time(1)), ..Default::default() };
@@ -3285,6 +3392,32 @@ mod tests {
             click("record-times-0".into(), cx);
             assert_eq!(is_open(cx), expected);
         }
+        // A task for the next time: the form has the event, and the rest is to be chosen.
+        click("record-again-0".into(), cx);
+        let form = editor(&test, cx);
+        form.update(cx, |form, cx| {
+            form.choose(|choices| choices.set("My copy", RunAs::Me, example("")), cx);
+        });
+        draw(cx);
+        click("continue".into(), cx);
+        let (task, changes) = previewed(&test, cx);
+        assert_eq!(task, EntryId::Task(TaskPath(r"\My copy".into())));
+        let [Change::CreateTask(draft)] = &changes[..] else { panic!("{changes:?}") };
+        let [EventStart { question: EventQuestion::Kind(kind), .. }] =
+            &draft.events().collect::<Vec<_>>()[..]
+        else {
+            panic!("{draft:?}")
+        };
+        assert_eq!((&*kind.log, kind.id), ("System", Some(7031)));
+        assert!(
+            matches!(&kind.about, Some(Subject::Service { name, .. }) if entry == EntryId::Service(rsvc_core::model::ServiceName(name.as_str().into())))
+        );
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(!has_dialog(cx));
+        assert_eq!(asked(&test), []);
         // It is about another entry: nothing of the first one stays on the screen.
         let other = EntryId::Service(test.demo.snapshot().services[1].status.name.clone());
         test.select(&other, cx);

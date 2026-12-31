@@ -389,7 +389,7 @@ unsafe fn permissions(handle: HANDLE, kind: SE_OBJECT_TYPE) -> Result<Permission
 
 /// # Safety
 /// The list must be a valid one.
-unsafe fn allowed(list: *const ACL) -> Result<Vec<(u32, String)>, Error> {
+pub(crate) unsafe fn allowed(list: *const ACL) -> Result<Vec<(u32, String)>, Error> {
     const ALLOWED: u8 = 0;
     const ALLOWED_WITH_CONDITION: u8 = 9;
     const DENIED: u8 = 1;

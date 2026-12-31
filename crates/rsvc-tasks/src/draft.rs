@@ -10,6 +10,7 @@ use rsvc_core::{
         IfRunning, Moment, Program, Repeat, RunAs, Schedule, Start, TaskDraft, TaskOptions, USUAL_TIME_LIMIT,
         Uneditable,
     },
+    task_event::{EventQuestion, EventStart, EventValue},
     time::parse_duration,
 };
 
@@ -147,9 +148,13 @@ fn content(node: Node) -> Reading<String> {
     has_only(node, &[])?;
     match elements(node).next() {
         Some(other) => Err(unknown(other.tag_name().name())),
-        // A comment can divide it in parts.
-        None => Ok(node.children().filter(Node::is_text).filter_map(|part| part.text()).collect()),
+        None => Ok(text_of(node)),
     }
+}
+
+/// A comment can divide it in parts.
+fn text_of(node: Node) -> String {
+    node.children().filter(Node::is_text).filter_map(|part| part.text()).collect()
 }
 
 pub fn draft(task: Node, accounts: &Accounts) -> Reading<TaskDraft> {
@@ -275,12 +280,15 @@ fn start(trigger: Node, accounts: &Accounts) -> Reading<Start> {
         }
         "LogonTrigger" => &["UserId", "Delay"],
         "BootTrigger" => &["Delay"],
+        // Not those that need several events: no tool of Windows writes them.
+        "EventTrigger" => &["Subscription", "Delay", "ValueQueries"],
         _ => return Err(Uneditable::OtherStart),
     };
     let fields = Fields::only(trigger, &[&COMMON[..], own].concat(), &["id"])?;
     let schedule = match kind {
         "TimeTrigger" => Schedule::Once,
         "BootTrigger" => Schedule::Startup,
+        "EventTrigger" => Schedule::Event(event(&fields)?),
         "LogonTrigger" => match fields.word("UserId")? {
             None => Schedule::SignIn { anyone: true },
             Some(user) if accounts.who(&user) == Who::Me => Schedule::SignIn { anyone: false },
@@ -306,6 +314,31 @@ fn start(trigger: Node, accounts: &Accounts) -> Reading<Start> {
         random_delay: fields.seconds("RandomDelay")?.filter(|delay| *delay > 0),
         time_limit,
     })
+}
+
+fn event(trigger: &Fields) -> Reading<EventStart> {
+    let question = trigger.text("Subscription")?.ok_or_else(|| unknown("Subscription"))?;
+    let value = |node: Node| {
+        if node.tag_name().name() != "Value" {
+            return Err(unknown(node.tag_name().name()));
+        }
+        has_only(node, &["name"])?;
+        match elements(node).next() {
+            Some(other) => Err(unknown(other.tag_name().name())),
+            None => Ok(EventValue {
+                name: node.attribute("name").ok_or_else(|| unknown("Value"))?.into(),
+                query: text_of(node),
+            }),
+        }
+    };
+    let values = match trigger.node("ValueQueries") {
+        Some(values) => {
+            has_only(values, &[])?;
+            elements(values).map(value).collect::<Reading<Vec<_>>>()?
+        }
+        None => Vec::new(),
+    };
+    Ok(EventStart { question: EventQuestion::read(&question), values })
 }
 
 fn repeat(repetition: Node) -> Reading<Repeat> {

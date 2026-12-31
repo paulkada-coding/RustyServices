@@ -14,6 +14,7 @@ use rsvc_core::{
     source::{Safety, SourceError, TaskSource, UnreadableFolder},
     startup::{StartupEntry, StartupId, StartupPlace, StartupState},
     task_draft::{Flaw, Program, RunAs, TaskDraft, TaskOptions},
+    task_event::{EventQuestion, WatchedLog},
 };
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 
@@ -177,6 +178,10 @@ impl TaskControl for Pc {
         } else {
             Ok(Safety::Safe)
         }
+    }
+
+    fn logs(&mut self, _: &EventQuestion) -> Result<Vec<WatchedLog>, SourceError> {
+        Ok(Vec::new())
     }
 
     fn confirm(&mut self, question: &str) -> bool {

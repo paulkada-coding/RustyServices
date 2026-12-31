@@ -4,13 +4,17 @@
 
 mod definition;
 mod draft;
+mod question;
 mod write;
+
+pub use question::is_question;
 
 use draft::Accounts;
 use rsvc_core::{
     model::{LastResult, TaskDefinition, TaskPath, TaskState, TaskStatus},
     source::{Problem, Safety, SourceError, TaskControl, TaskSource, UnreadableFolder},
-    task_draft::{Program, RunAs, TaskDraft},
+    task_draft::{Flaw, Program, RunAs, TaskDraft},
+    task_event::{EventQuestion, WatchedLog},
     time::LocalTime,
 };
 use rsvc_platform::{
@@ -18,7 +22,7 @@ use rsvc_platform::{
     approval,
     clock::utc_offset,
     error::{message, problem, source_error},
-    safety,
+    log_access, safety,
 };
 use std::marker::PhantomData;
 use windows::{
@@ -351,6 +355,18 @@ impl TaskControl for WindowsTasks {
 
     fn safety(&mut self, program: &Program) -> std::result::Result<Safety, SourceError> {
         safety::of(program)
+    }
+
+    fn logs(&mut self, question: &EventQuestion) -> std::result::Result<Vec<WatchedLog>, SourceError> {
+        let wrong = |flaw: Flaw| write::failure(&flaw.to_string());
+        let text = question.text().map_err(wrong)?;
+        let names = question::logs(&text).ok_or_else(|| wrong(Flaw::WrongQuestion))?;
+        let logs = names
+            .into_iter()
+            .map(|name| Ok(WatchedLog { writers: log_access::writers(&name)?, name }))
+            .collect::<std::result::Result<_, SourceError>>()?;
+        log_access::check_question(&text)?;
+        Ok(logs)
     }
 
     fn confirm(&mut self, question: &str) -> bool {

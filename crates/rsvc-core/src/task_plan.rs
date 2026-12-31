@@ -8,7 +8,8 @@ use crate::{
     model::{Loadable, Origin, Snapshot, Task, TaskDefinition, TaskPath, TaskState},
     policy::{self, TaskClass},
     row::EntryId,
-    task_draft::{RunAs, TaskDraft, check_path},
+    task_draft::{Flaw, RunAs, TaskDraft, check_path},
+    task_event::{EventQuestion, EventStart, LogWriters, usual_writers},
     words,
 };
 use std::sync::Arc;
@@ -98,7 +99,7 @@ pub(crate) fn is_undoable(command: &Command) -> bool {
     match command {
         Command::CreateTask { .. } => true,
         // The task could have had something that is refused now, such as `%windir%` with full rights.
-        Command::EditTask { from, .. } => from.check().is_ok(),
+        Command::EditTask { from, to, .. } => from.check().is_ok() && keeps_values(to, from),
         Command::DeleteTask { was, xml, .. } => way_back(was.as_ref(), xml).is_some(),
         // It can be deleted again like any other.
         _ => false,
@@ -149,7 +150,10 @@ fn looks_ordinary(xml: &str) -> bool {
 /// The draft from which the task could be made again, if it says everything about it.
 fn whole(path: &TaskPath, definition: &TaskDefinition) -> Option<TaskDraft> {
     let draft = definition.draft.as_ref().ok()?;
-    let is_whole = definition.kept.is_empty() && draft.check().is_ok() && check_path(path).is_ok();
+    let is_whole = definition.kept.is_empty()
+        && draft.check().is_ok()
+        && draft.events().all(|event| event.values.is_empty())
+        && check_path(path).is_ok();
     is_whole.then(|| draft.clone())
 }
 
@@ -167,6 +171,7 @@ pub(crate) fn why_final(path: &TaskPath, definition: &TaskDefinition) -> Option<
         }
         Ok(draft) => match (draft.check(), check_path(path)) {
             (Err(flaw), _) | (_, Err(flaw)) => format!("This app would not accept it as it is now. {flaw}"),
+            _ if draft.events().any(|event| !event.values.is_empty()) => Flaw::EventValues.to_string(),
             _ => "This app does not know everything that it has.".into(),
         },
     })
@@ -208,6 +213,9 @@ fn create(
 ) -> Result<Command, Refusal> {
     check_path(path).map_err(Refusal::Flaw)?;
     draft.check().map_err(Refusal::Flaw)?;
+    if draft.events().any(|event| !event.values.is_empty()) {
+        return Err(Refusal::Flaw(Flaw::EventValues));
+    }
     is_free(snapshot, path)?;
     let program = &draft.program;
     let mut runs: Vec<Arc<str>> = vec![program.command.as_str().into()];
@@ -237,7 +245,7 @@ fn create(
     if !draft.run_as.is_service_account() {
         plan.notes.push("It runs only while you are signed in.".into());
     }
-    warn_about_draft(plan, draft);
+    warn_about_draft(plan, path, draft);
     if policy::task(path) == TaskClass::Microsoft {
         plan.warnings.push("It is in the folder of the programs of Microsoft.".into());
     }
@@ -257,6 +265,9 @@ fn edit(plan: &mut Plan, snapshot: &Snapshot, path: &TaskPath, to: &TaskDraft) -
         return Err(Refusal::NothingToDo);
     }
     to.check().map_err(Refusal::Flaw)?;
+    if !keeps_values(&from, to) {
+        return Err(Refusal::Flaw(Flaw::EventValues));
+    }
     let before = words::draft(&from).into_iter().zip(words::draft(to));
     let differences = before.filter(|(before, after)| before != after);
     let differences: Vec<Arc<str>> = differences
@@ -267,12 +278,14 @@ fn edit(plan: &mut Plan, snapshot: &Snapshot, path: &TaskPath, to: &TaskDraft) -
         let kept = definition.kept.iter().map(|name| name.as_str().into()).collect();
         plan.effects.push(Effect { text: "It has other settings, which stay as they are:", names: kept });
     }
-    warn_about_draft(plan, to);
+    warn_about_draft(plan, path, to);
     warn_about_maker(plan, snapshot, task, definition, "or write the task again as it was");
     if let Err(flaw) = from.check() {
         plan.notes.push(format!(
             "This cannot be undone from here, because this app would not accept the task as it is now. {flaw}"
         ));
+    } else if !keeps_values(to, &from) {
+        plan.notes.push(format!("This cannot be undone from here. {}", Flaw::EventValues));
     }
     note_running(plan, task);
     Ok(Command::EditTask { path: path.clone(), from, to: to.clone() })
@@ -310,7 +323,57 @@ fn restore(
     Ok(Command::RestoreTask { path: path.clone(), xml: xml.clone() })
 }
 
-fn warn_about_draft(plan: &mut Plan, draft: &TaskDraft) {
+/// Whether the values of the events that `to` gives to its program are already there, in the same order: only so they can stay
+/// as they are.
+fn keeps_values(from: &TaskDraft, to: &TaskDraft) -> bool {
+    let mut present = from.events().map(|event| &event.values);
+    let mut wanted = to.events().map(|event| &event.values).filter(|values| !values.is_empty());
+    wanted.all(|values| present.any(|others| others == values))
+}
+
+/// Who can start it, and how often: an event is not chosen by the user.
+fn warn_about_events(plan: &mut Plan, path: &TaskPath, draft: &TaskDraft) {
+    let mut add = |warning: String| {
+        if !plan.warnings.contains(&warning) {
+            plan.warnings.push(warning);
+        }
+    };
+    for EventStart { question, .. } in draft.events() {
+        let (log, writers) = match question {
+            EventQuestion::Kind(kind) => (format!("the log “{}”", kind.log), usual_writers(&kind.log)),
+            EventQuestion::Written(_) => ("one of the logs of its question".into(), LogWriters::Unknown),
+        };
+        if draft.run_as.has_full_rights() {
+            match writers {
+                LogWriters::Protected => {}
+                LogWriters::Everybody => add(format!(
+                    "Every program can write in {log}: every program will be able to start this task, with the rights chosen here."
+                )),
+                LogWriters::Unknown => add(format!(
+                    "If every program can write in {log}, every program will be able to start this task, with the rights chosen here. The window that asks you to confirm says whether it is so."
+                )),
+            }
+        }
+        if matches!(question, EventQuestion::Kind(kind) if kind.is_any()) {
+            add(format!(
+                "Everything that is written in {log} starts it: it can be thousands of times a day."
+            ));
+        }
+        if question.finds_task(path) {
+            add("Windows writes there also the runs of this task: it could start itself again and again."
+                .into());
+        }
+    }
+    for event in draft.events().filter(|event| !event.values.is_empty()) {
+        let text = format!(
+            "It gives to its program these values of the event, chosen by whoever writes it: {}. This app leaves them as they are.",
+            event.value_names()
+        );
+        if draft.run_as.has_full_rights() { plan.warnings.push(text) } else { plan.notes.push(text) }
+    }
+}
+
+fn warn_about_draft(plan: &mut Plan, path: &TaskPath, draft: &TaskDraft) {
     let program = &draft.program;
     if command::target(&program.command, &program.arguments).host == Host::Shell {
         plan.warnings.push(format!(
@@ -328,6 +391,7 @@ fn warn_about_draft(plan: &mut Plan, draft: &TaskDraft) {
         ),
         RunAs::Me | RunAs::LocalService | RunAs::NetworkService => {}
     }
+    warn_about_events(plan, path, draft);
     if draft.run_as.has_full_rights() {
         plan.notes.push("You will be asked to confirm it again, in a separate window.".into());
     }

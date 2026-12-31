@@ -1,7 +1,8 @@
 # Why it failed
 
 Design of milestone [M6](roadmap.md#m6-why-it-failed). The first three parts are done and pass their [tests in a virtual
-machine](#tests): what is in the details, the [tab](#the-tab), and views, summary, saved logs and saving. The fourth, the [changes](#changes), is written, but its tests in a virtual machine have not run yet. All the rest is only designed. When a part is done, what it says moves to the document it belongs to, and
+machine](#tests): what is in the details, the [tab](#the-tab), and views, summary, saved logs and saving. The fourth, the [changes](#changes), and the fifth,
+[starting a task when an event happens](#start-a-task-when-an-event-happens), are written, but their tests in a virtual machine have not run yet. All the rest is only designed. When a part is done, what it says moves to the document it belongs to, and
 here only a link remains.
 
 ## Why
@@ -104,7 +105,7 @@ error, a run over its limit, a second start and a stop asked by the user; the ot
 │ The program crashed. It used memory    │
 │ that was not its own. (0xC0000005)     │
 │ 8 times, the last 2026-12-26 12:38     │
-│ [Show when]                            │
+│ [Show when] [Do something when it…]    │
 │                                        │
 │ Did not answer Windows within 30 s     │
 │ 2 times, the last 2026-12-22 23:02     │
@@ -114,6 +115,7 @@ error, a run over its limit, a second start and a stop asked by the user; the ot
   of the window, where it scrolls. It is as high for every entry, so nothing moves from one to the other. Startup apps do not have it: Windows does not record them.
 - Only for a task that failed while the history is off, "Last result" goes above it, because it is all that is known about why.
 - At most five kinds, the most recent first, then "And 3 other kinds of problem". "Show when" lists the last 20 times.
+- Each kind has "Do something when it happens again", which opens the form of a [task that starts then](#start-a-task-when-an-event-happens).
 - The code of a task that failed is explained by the same rules as its last result: a small number was chosen by the program.
 - **"Since" is always there.** It is the date of the oldest event still in the log: before it nobody knows.
 - The lens is always there: it shows in the tab "Event logs" every event about the entry, also those that are not problems. It is off only if the log was asked and has none.
@@ -473,15 +475,45 @@ The price is a file that lasts longer: the app deletes it when a newer one takes
 
 ### Not written yet
 
-- **Start a task when an event happens**: a new kind of start with log, source and number, chosen from an event, from a problem in the details ("Do something when it happens
-  again…") or written in the form. The app writes the question to Windows; a task with one written by others can be edited, and its question stays as it is unless the user changes it.
-  - For a task with full rights, a log where everybody can write means that everybody can start it. The preview and the helper say so.
-  - Values of the event passed to the program (`ValueQueries`) are text of others that becomes arguments. The app does not write them. In a task that has them they stay, and the
-    preview says it.
-  - Whether Windows lets a normal user make such a task is not in the documentation that was read. To be tried.
 - **Another PC** is read, and changed, with the rights that the user has there: the helper of this PC has no part in it. The name and password of another user are asked with the
   window of Windows and never saved. The app always shows of which PC the events are. The rest is designed before its part, because services and tasks of another PC
   could use the same connection; it stays [out of the first release](requirements.md#out-of-scope-for-the-first-release).
+
+### Start a task when an event happens
+
+Written, but not yet tried in a virtual machine. It is one more kind of start in the [form of the tasks](ui.md#new-task-and-edit), with the preview, the history and the undo of the others.
+
+- **Which events**: those of one kind, with log, source and number, or those of a question in XML, as in the Task Scheduler. An empty source or number means any. While a name is written, up to four
+  names of this PC that have those letters appear under the box.
+- **From a problem in the details**: "Do something when it happens again" opens the form of a new task that already has this start. The name, the program and the rest are to be chosen.
+- **Only about that service or task.** Windows uses the same number for every service, so the question has its name too, as a check that can be taken away: without it the failure of any service would
+  start the task. Of 201, which Windows writes also when a task ends well, it takes only those with an error.
+- The button is off, and says why, in three cases: the history of the tasks is turned off, so nothing would ever start; the service is the copy for one user, which has another name at each sign-in;
+  Windows cannot look for that name.
+- Another service with the same display name counts too: most of these events have only that one.
+- **From an event of the tab**, with a button in its details: any event with the same log, source and number, whatever it is about. The button is off, and says why, for a saved log, whose events can be of
+  another PC, and for an analytic or debug log. In a view the log is the one that the event says.
+
+How the question is written and read:
+
+- The app writes one line, always in the same way. It recognizes as "of one kind" only a question that it would write with exactly those letters. Any other is shown as it is, in XML.
+- **A question written by others stays as it is**, letter by letter, unless the user changes it. Changing something else of the task does not touch it, nor the values below.
+- A name goes between quotes, so it stays a name even if it looks like a condition. One that cannot be written is refused: with both kinds of quotes, or with `'` together with `&` or `<`, which
+  Windows [would not find](#tests) without saying it.
+- A new question has to be XML that begins with `<QueryList>`, about logs of this PC and not files. Windows is asked whether it understands it before anything is changed.
+- **Values of the event passed to the program** (`ValueQueries`, used as `$(Name)` in the arguments) are text of others that becomes arguments. The app never writes them. In a task that has them they stay,
+  and the preview says which. If the start that has them is removed, the preview says that there is no undo.
+
+What the preview says more:
+
+| Case | What it says |
+|---|---|
+| Full rights, and a log where every program can write | That every program will be able to start the task, with those rights. The app knows it for `Application`, `Setup` and the history of the tasks. For `System` and `Security` it says nothing: there only Windows and the administrators write |
+| Full rights, and any other log | "If every program can write in…". The window of the helper, which reads the permissions of the log on this PC, says whether it is so |
+| Neither a source nor a number | That everything written in the log starts it, maybe thousands of times a day |
+| The history of the tasks, not about another task | That the task could start itself again and again |
+
+Whether Windows lets a normal user make such a task is not in the documentation that was read. The app tries, and says what Windows answers.
 
 ## Security
 
@@ -509,6 +541,9 @@ The first table is about the part that is written; the second about the others.
 | A trap in the folders of `ProgramData`: made first by others, with other permissions, or a link | Owner and permissions are checked every time. If they are not right nothing is written there, and nothing is cleared |
 | A question written by hand, or in an imported view | It is given to Windows as data, by the app and never by the helper, and can only choose events |
 | A log moved where others can write, or over another file | The rules on the path [above](#changes) |
+| Any program writes an event only to start a task with full rights | The preview and the window of the helper say it. The helper reads who can write in the log: it does not believe the app. What the task does is that which the person accepted: nothing of the event reaches its program |
+| A question for a start with an event that hides something | Shown whole, in several windows if it is long, and at most 2,000 characters for a task with full rights. Hidden characters are refused. It cannot be about a file, nor have entities |
+| Values of the event given to a program with full rights | The helper refuses those that the task does not have already. `$(…)` in the arguments of such a task is refused as [any variable](security.md#tasks-with-full-rights) |
 | A subscription that sends events to others, or a password in it | It only collects. The password goes from the window of Windows to the helper, never through the app, as for the [account of a service](security.md) |
 | A false PC in place of the real one | The connection is made by Windows, with its authentication. The app does not go back to a weaker one |
 
@@ -536,6 +571,16 @@ The changes:
 | `rsvc-engine` | `changes.rs`, `router.rs`: the logs that the window asked about are read by the worker of the changes, and are in the snapshot |
 | `rsvc-app` | `event_logs/changes.rs`: the buttons, and the copy that is shown in place of a log. `event_logs/log_properties.rs`: the form |
 | `tools/probe` | `vm_log_changes.rs`, for `--vm-log-changes` |
+
+The start with an event:
+
+| Crate | What |
+|---|---|
+| `rsvc-core` | `task_event.rs`: the kind of events, its question and its words. `task_plan.rs` and `task_change.rs`: what the preview and the helper say |
+| `rsvc-tasks` | `question.rs`: which logs a question is about. `draft.rs` and `write.rs`: the start in the definition |
+| `rsvc-platform` | `log_access.rs`: who can write in a log, and whether Windows understands a question |
+| `rsvc-app` | `task_editor/event.rs`: its part of the form. `records.rs`: the button of a problem |
+| `tools/probe` | `vm_tasks/events.rs`, for the tests |
 
 The tab "Event logs":
 
@@ -571,7 +616,7 @@ pub trait EventSource {
 | 2 (done) | The tab: every log, one event with everything, filter, search, copy, full history of a task | The same events, in number and content, as `Get-WinEvent`, for every log of the test PCs |
 | 3 (done) | Views, summary, saved logs, saving in the four formats | A view and a log saved here open in the Event Viewer, and the other way round |
 | 4 (written, not tested in a virtual machine) | Turn on and off, size, when it is full, file, clear; reading `Security` | The [tests](#tests) of the changes pass |
-| 5 | Start a task when an event happens | The same |
+| 5 (written, not tested in a virtual machine) | Start a task when an event happens | The same |
 | 6 | Subscriptions | The same, with two virtual machines |
 | 7 | Another PC | The same, with two virtual machines |
 
@@ -623,7 +668,20 @@ on invented data.
 Those of the details are in `tools/vm/events.ps1`, except for: battery (no machine has one), a log that fills while the app is open, false events, Windows in another
 language, many events.
 
-Learned from them, on Windows Server 2025 and Windows 11 for ARM:
+The tests of the tasks that start with an event are in `tools/vm/task-events.ps1` and `tools/probe/src/vm_tasks/events.rs`. **They have not run yet.**
+
+| Tested | How |
+|---|---|
+| Every kind of question, for every account | Made, edited, undone and deleted. What Windows says is asked to its own objects, and in the end the definition is the same text |
+| Tasks of others | A question on several lines, with two logs and something left out, and two values: untouched after every edit of the rest |
+| The window of the helper | It says who can write in the log, and shows a long question to its end |
+| Hostile requests | Values, files, logs that do not exist, hidden characters, names that try to change the question, a question too long: refused, and nobody is asked |
+| Real starts | An event with the right number and one with another; one about another service; a task that ends well and one that ends with an error |
+| A user without administrator rights | Asks for one on each of four logs. The answer of Windows is printed. Either the task is as it was asked, or there is an error and no task |
+
+Not covered: the real start of a task that runs as a user, because there nobody is signed in; and the form, which is tried by hand.
+
+Learned from those of the details, on Windows Server 2025 and Windows 11 for ARM:
 
 - 7000, 7001, 7009, 7023, 7024, 7031 and 7034 hold the name of the service in the binary part. 7038 and 7041 do not: there the name is among the values.
 - Windows writes 201, 203 with 101, 322 and 329 as the table of the tasks says. A task ended by the user gives 330 and 111.
