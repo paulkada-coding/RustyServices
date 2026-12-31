@@ -8,6 +8,26 @@ if ("$($computer.Manufacturer) $($computer.Model)" -notmatch 'VirtualBox|VMware|
     throw "This is not a virtual machine ($($computer.Manufacturer) $($computer.Model)): nothing was done."
 }
 . "$PSScriptRoot\driver.ps1"
+# For a click with Ctrl or Shift held. A posted message carries no keys, and the window asks Windows which ones are held: for that
+# moment the script shares its keyboard with the window, and marks the key in it. No key is pressed, so which window is in front
+# does not matter: on the computers of GitHub it can be another one, and Windows does not let a script change it.
+Add-Type -Namespace Rsvc -Name Keyboard -MemberDefinition @'
+[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(System.IntPtr window, System.IntPtr process);
+[DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+[DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
+[DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] keys);
+[DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] keys);
+public static void Hold(System.IntPtr window, int key, bool held) {
+    byte[] keys = new byte[256];
+    GetKeyboardState(keys); // gives this thread a queue, without which it cannot be joined
+    uint me = GetCurrentThreadId(), other = GetWindowThreadProcessId(window, System.IntPtr.Zero);
+    if (held && !AttachThreadInput(me, other, true)) throw new System.InvalidOperationException("The keyboard of the window cannot be shared.");
+    GetKeyboardState(keys);
+    keys[key] = (byte)(held ? 0x80 : 0);
+    SetKeyboardState(keys);
+    if (!held) AttachThreadInput(me, other, false);
+}
+'@
 New-Item -ItemType Directory -Force $Pictures | Out-Null
 $program = "$PSScriptRoot\rsvc-app.exe"
 $historyFile = "$env:LOCALAPPDATA\RustyWinAdmin\history.jsonl"
@@ -392,7 +412,6 @@ try {
     }
     # Several tasks at once. They are made here, and run.ps1 -Remove deletes them with their folder. "a" to "c", "f1" to
     # "f3", "x" and "y" run as Local System, "d" and "e" as the user; "f2" cannot be run by hand; "x" and "y" are never chosen.
-    Add-Type -Namespace Rsvc -Name Keyboard -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, System.UIntPtr extra);'
     $control, $shift = 0x11, 0x10
     function Get-BulkName([string]$Short) { "rsvc-test-bulk-$Short" }
     function Get-BulkTask([string]$Short) { Get-Task (Get-BulkName $Short) '\rsvc-test\' }
@@ -406,18 +425,14 @@ try {
         $expected = @($script:states.Keys | ForEach-Object { "$_=$($script:states[$_])" }) -join ' '
         if ($found -ne $expected) { throw "Windows says $found, and not $expected" }
     }
-    # A click with Ctrl or Shift held. The window asks Windows which keys are held, and what is posted to it does not count:
-    # the key is pressed on the keyboard, with the window in front.
-    function Push-Holding([byte]$Key, [string]$Name) {
-        $find = { Find-All "^$([regex]::Escape($Name))$" | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'DataItem' } | Select-Object -First 1 }
-        [void][Rsvc.Window]::SetForegroundWindow($script:window)
-        Wait-For 'the window is in front' { [Rsvc.Window]::GetForegroundWindow() -eq $script:window } | Out-Null
-        [Rsvc.Keyboard]::keybd_event($Key, 0, 0, [UIntPtr]::Zero)
+    # A click on a row with Ctrl or Shift held.
+    function Push-Holding([int]$Key, [string]$Name) {
+        $row = Wait-For "'$Name' is in the list" { Find-All "^$([regex]::Escape($Name))$" | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'DataItem' } | Select-Object -First 1 }
+        [Rsvc.Keyboard]::Hold($script:window, $Key, $true)
         try {
-            Start-Sleep -Milliseconds 300
-            Push-Mouse (Wait-For "'$Name' is in the list" $find)
+            Push-Mouse $row
             Start-Sleep -Milliseconds 500
-        } finally { [Rsvc.Keyboard]::keybd_event($Key, 0, 2, [UIntPtr]::Zero) }
+        } finally { [Rsvc.Keyboard]::Hold($script:window, $Key, $false) }
     }
     # These and no others: a click on the first, then Ctrl and a click on each of the rest.
     function Select-Tasks([string[]]$Short) {
@@ -458,15 +473,23 @@ try {
         Push-Button '^History of changes$'
         [void](Wait-Element '^Any time$')
         Start-Sleep -Milliseconds 700
-        $button = Wait-For "the history can undo the change to $Short" {
-            Find-All "^Undo the change to $(Get-BulkName $Short)$" | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'Button' -and $_.Current.IsEnabled } | Select-Object -First 1
+        try {
+            # Only what comes after the filters is in the history: the line under the list can have a button with the same name,
+            # and a press there, outside the history, would only close it.
+            $button = Wait-For "the history can undo the change to $Short" {
+                $inHistory = $false
+                foreach ($element in Find-All "^Any time$|^Undo the change to $(Get-BulkName $Short)$") {
+                    if ($element.Current.Name -eq 'Any time') { $inHistory = $true }
+                    elseif ($inHistory -and $element.Current.ControlType.ProgrammaticName -match 'Button' -and $element.Current.IsEnabled) { return $element }
+                }
+            }
+            $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            & $Answer | Out-Null
+            Wait-For 'the undo ends' { try { $new = @(Get-History | Select-Object -Skip $before); $new.Count -and $new[-1].outcome -ne 'pending' } catch { $false } } 90 | Out-Null
+        } finally {
+            # Also after a failure, or the steps that follow would find it in the way. Twice: a preview can be on top of it.
+            foreach ($i in 1, 2) { if (Find-All '^Any time$') { Send-Key 0x1B; Start-Sleep -Milliseconds 800 } }
         }
-        $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-        & $Answer | Out-Null
-        Wait-For 'the undo ends' { try { $new = @(Get-History | Select-Object -Skip $before); $new.Count -and $new[-1].outcome -ne 'pending' } catch { $false } } 90 | Out-Null
-        if (Find-All '^Any time$') { Send-Key 0x1B }
-        Wait-For 'the history closes' { -not (Find-All '^Any time$') } | Out-Null
-        Start-Sleep -Milliseconds 800
     }
 
     Step 'several tasks: choose three with Ctrl' {
@@ -569,10 +592,11 @@ try {
         Push-Button '^Refresh everything'
         Start-Sleep 5
         $before = @(Get-History).Count
-        foreach ($short in 'e', 'd') { Undo-Newest $short { Confirm-Preview "^Put back .*bulk-$short.*\?$" 'Put back' } }
+        # From the oldest: so each button is near the top of the history, where it can be pressed without scrolling.
         # One with full rights is made again, and the helper asks.
         Undo-Newest 'a' { Confirm-Preview '^Create .*bulk-a.*\?$' 'Create'; Answer-Question $true }
-        Expect-Lines $before 'RestoreTask e done undo', 'RestoreTask d done undo', 'CreateTask a done undo'
+        foreach ($short in 'd', 'e') { Undo-Newest $short { Confirm-Preview "^Put back .*bulk-$short.*\?$" 'Put back' } }
+        Expect-Lines $before 'CreateTask a done undo', 'RestoreTask d done undo', 'RestoreTask e done undo'
         Expect-Tasks @{ a = 'Ready'; d = 'Ready'; e = 'Disabled' }
         foreach ($short in 'd', 'e') { if ((Export-BulkTask $short) -ne $script:deleted[$short]) { throw "$short is different" } }
         $task = Get-BulkTask 'a'
