@@ -2,12 +2,14 @@
 //! collapsible group headings, lazy sentence loading for visible rows, and keyed selection.
 
 use crate::event_logs::{
-    EventLogs, columns,
+    EventLogs,
+    changes::EmptyOffer,
+    columns,
     words::{self, EmptyState},
 };
 use crate::look;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, SelectionKey, Sizable as _,
+    ActiveTheme as _, Disableable as _, Icon, IconName, SelectionKey, Sizable as _,
     button::Button,
     h_flex,
     menu::{PopupMenu, PopupMenuItem},
@@ -89,6 +91,7 @@ pub struct EventTable {
     sentences: HashMap<u64, (usize, Sentence)>,
     visible: Range<usize>,
     empty: EmptyState,
+    offer: Option<EmptyOffer>,
     ask: Rc<dyn Fn(Vec<u64>)>,
     view: WeakEntity<EventLogs>,
     last_asked: Vec<u64>,
@@ -115,6 +118,7 @@ impl EventTable {
             sentences: HashMap::new(),
             visible: 0..0,
             empty: EmptyState::NoLog,
+            offer: None,
             ask,
             view,
             last_asked: Vec::new(),
@@ -196,6 +200,10 @@ impl EventTable {
 
     pub fn set_empty(&mut self, empty: EmptyState) {
         self.empty = empty;
+    }
+
+    pub fn set_offer(&mut self, offer: Option<EmptyOffer>) {
+        self.offer = offer;
     }
 
     #[cfg(test)]
@@ -695,6 +703,25 @@ impl TableDelegate for EventTable {
                     view.update(cx, |this, cx| this.clear_filter(window, cx)).ok();
                 })
         });
+        let offer = self.offer.clone().map(|offer| {
+            let (view, label, is_possible) = (self.view.clone(), offer.label, offer.is_possible);
+            let note = offer.note.clone();
+            let button = Button::new("empty-offer")
+                .debug_selector(|| "empty-offer".into())
+                .outline()
+                .small()
+                .label(label)
+                .accessibility_label(label)
+                .disabled(!is_possible)
+                .on_click(move |_, _, cx| {
+                    view.update(cx, |this, cx| this.accept(&offer, cx)).ok();
+                });
+            let note = note.map(|note| {
+                let note = div().max_w(px(460.)).text_center().text_xs().child(note);
+                note.debug_selector(|| "empty-offer-note".into()).text_color(theme.muted_foreground)
+            });
+            v_flex().items_center().gap_2().child(button).children(note)
+        });
         v_flex()
             .size_full()
             .items_center()
@@ -710,6 +737,7 @@ impl TableDelegate for EventTable {
                     .child(self.empty.message().to_owned()),
             )
             .children(clear)
+            .children(offer)
     }
 
     fn render_td(

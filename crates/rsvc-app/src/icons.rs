@@ -223,6 +223,8 @@ pub fn change(change: &Change) -> IconName {
         Change::DisableTask | Change::TurnOff => IconName::Ban,
         Change::CreateTask(_) => NEW,
         Change::EditTask(_) => EDIT,
+        Change::SetLog(_) => PROPERTIES,
+        Change::ClearLog => DELETE,
         Change::DeleteTask => DELETE,
         Change::RestoreTask(_) => IconName::Undo2,
     }
@@ -349,6 +351,7 @@ mod tests {
             Change::TurnOff,
             Change::DeleteTask,
             Change::RestoreTask("".into()),
+            Change::ClearLog,
         ];
         icons.extend(changes.iter().map(change));
         for icon in icons {

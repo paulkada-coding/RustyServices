@@ -36,6 +36,7 @@ impl Details {
             EntryId::Startup(id) => {
                 snapshot.startup.iter().find(|entry| entry.id == *id).map(|entry| Self::startup(entry))
             }
+            EntryId::Log(_) => None,
         };
         details.map(|details| Self { offers: change::offers(snapshot, id), ..details })
     }

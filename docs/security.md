@@ -55,7 +55,7 @@ credentials of a different user.
 
 ### Commands
 
-The helper accepts only the [listed commands](architecture.md#making-a-change). There is no "run this program" and no
+The helper accepts only the [listed commands](architecture.md#making-a-change), and the request to [read a log](#event-logs). There is no "run this program" and no
 "write this registry value". It does not trust the names or the lists it receives: it works out on its own what the change would be on
 the PC as it is now, and executes only if the request is identical. Then it reads the result back.
 
@@ -81,6 +81,7 @@ While a helper is running it can ask, without any prompt, for everything that ne
 | Change what Windows does when such a service fails, also "restart the PC" | Choose a program to run in that case |
 | Turn on and off the startup apps of everyone, which start with the rights of who signs in | Add one, or change what it runs |
 | Enable, disable, run and stop every task, and delete those that can be made again from here | Create or edit a task with full rights, or delete one that cannot be undone, without a yes in the window of the helper |
+| Read every log of Windows, also `Security`, with who signed in and when | Clear a log, turn it off, make it smaller, move it or stop its writing without that yes |
 | Run something with full rights **that is already on the PC**. If the program of a service or of a task is in a folder where everybody can write, it can replace that program first, and so get full rights | Give another account to a service without a yes or a password; run a program that nobody had registered |
 
 None of this is new: it was so for the minutes after each change. **What changes is the time**, which can become hours. Moreover, the 5 minutes
@@ -119,6 +120,26 @@ program and the new account. Without a yes, nothing changes.
   present account could not be written back; and accounts made for another service.
 
 This is tested on an invented PC and, with the real helper, on a virtual machine ([results](vm-tests.md)).
+
+### Event logs
+
+Who takes control of a PC wants to delete what it recorded, and `Security` says things that a normal program should not know. The changes, and why they are made in this way, are in
+[Event logs](events.md#changes). Their tests on an invented PC pass; those in a virtual machine have not run yet.
+
+| Threat | Measure |
+|---|---|
+| A program that controls the app clears a log, or stops its writing | A yes in the window of the helper: to clear, turn off, make smaller, move, or stop when it is full |
+| It says yes with a false reason | The question is written by the helper, from what it read. It says how many events, since when, and where the copy goes |
+| The events are lost all the same | No copy, no clearing. The copy is made by the same call of Windows that clears, and then counted. Only an analytic or debug log that cannot be copied is cleared without, and the question says it |
+| The copy is changed or deleted | It is in a folder where only administrators can write. Owner and permissions are checked every time, and links refused |
+| The copy lets others read what the log did not | It has the same readers as the log. If its permissions are not understood, only administrators |
+| A name that is not of a log: a path, a file, another way of writing it | It has to be, letter by letter, one of those that Windows lists in that moment |
+| The file of a log put over another one, in a folder prepared by others, or on another computer | The path is refused, unless the file does not exist, the disk is fixed, and only administrators can write in its folder. The folder of Windows is refused too, except for the usual place of that log |
+| Reading: the text of an event attacks the program with full rights | The helper has Windows copy the log to a file, and does not look inside, except for counting. The app reads it, with the rights of the user |
+| Reading: a request that names any file | Only the name of a log, or of a file that is in the folder of the cleared logs |
+
+**The copy made to read a log** can be read by administrators and by the user who runs the app, so also by every program of that user. It lasts until the app closes, or until a newer one takes its
+place; if the app ended badly, until it starts again, or until the helper finds it a day old. The app says it next to the button.
 
 ### Ordinary tasks
 
@@ -217,6 +238,7 @@ applies to an undo as to any other change, and the user has to confirm it.
   consider UAC a complete security boundary, and neither do we. The closed list of commands limits the damage, and so does the short life of
   the helper, unless the user [unlocks](#unlocked).
 - **Unlocked and forgotten**: there is no longest time. The helper stays also while Windows is locked, or the PC sleeps.
+- **A log made larger, or turned on**, needs no yes: it can only take space, up to the size written in the preview. An analytic one can also slow the PC down; the yes is asked if it holds events, because turning it on deletes them.
 - **An ordinary task** can be changed by every program of the same user, before and after this app writes it. It has no more rights than
   that program already has, but it starts again after a restart.
 - **A task with administrator rights that runs as the user** can be started by every program of that user, at any time, because Windows

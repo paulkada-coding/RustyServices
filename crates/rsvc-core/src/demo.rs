@@ -33,6 +33,8 @@ impl Demo {
             origins_progress: Progress::default(),
             services_progress: done.clone(),
             tasks_progress: done.clone(),
+            logs: Vec::new(),
+            read_logs: Vec::new(),
             startup_progress: done,
             changes: Changes::default(),
             own: Own::default(),

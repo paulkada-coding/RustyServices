@@ -15,7 +15,7 @@ use rsvc_core::{
     event_view::{self, ColumnSpec, EventColumn, EventSort},
     log_event::{EventRead, EventTime, EventValue, Field, FullEvent},
     logs::{EventLine, Level, LogInfo, LogKind, LogName, MoreFields, Sentence},
-    model::Loadable,
+    model::{Loadable, Snapshot},
     source::{Problem, SourceError},
     time::LocalTime,
 };
@@ -39,6 +39,7 @@ pub(super) struct Test {
     /// What was asked about the views and the saved logs, and where to answer.
     pub(super) jobs: Rc<RefCell<Vec<LogJob>>>,
     pub(super) answers: async_channel::Sender<LogAnswer>,
+    pub(super) snapshots: async_channel::Sender<Snapshot>,
 }
 
 pub(super) fn open(cx: &mut TestAppContext) -> (Test, &mut VisualTestContext) {
@@ -131,6 +132,7 @@ fn open_with_columns(
         saved_columns,
         jobs,
         answers,
+        snapshots: snapshots_tx,
     };
     (test, cx)
 }

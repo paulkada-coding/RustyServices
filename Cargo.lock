@@ -6194,6 +6194,7 @@ name = "rsvc-helper"
 version = "0.3.0"
 dependencies = [
  "rsvc-core",
+ "rsvc-events",
  "rsvc-platform",
  "rsvc-services",
  "rsvc-startup",

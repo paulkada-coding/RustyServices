@@ -3,6 +3,9 @@
 use super::*;
 use rsvc_core::{
     change::{self, Change},
+    log_change::{Contents, LogSettings, LogState, PathFlaw, default_path},
+    log_properties::WhenFull,
+    logs::{LogKind, LogName},
     model::{
         Action, LastResult, Loadable, Progress, Snapshot, Task, TaskDefinition, TaskPath, TaskState,
         TaskStatus,
@@ -89,7 +92,7 @@ impl Pc {
 
     fn execute(&self, commands: &[Command]) -> Result<Answer, ChangeError> {
         self.0.borrow_mut().done.clear();
-        Router::new(self.clone(), self.clone(), self.clone()).execute(commands)
+        Router::new(self.clone(), self.clone(), self.clone(), self.clone()).execute(commands)
     }
 
     fn done(&self) -> Vec<String> {
@@ -239,6 +242,65 @@ fn only_the_startup_apps_of_everyone_need_a_permission() {
     assert_eq!(pc.done(), ["startup Chat false"]);
 }
 
+/// Two logs, both on.
+impl LogStates for Pc {
+    fn names(&mut self) -> Result<Vec<LogName>, SourceError> {
+        self.0
+            .borrow()
+            .fails
+            .clone()
+            .map_or(Ok(["Chat", "System"].map(|name| LogName(name.into())).into()), Err)
+    }
+
+    fn state(&mut self, log: &LogName) -> Result<LogState, SourceError> {
+        Ok(LogState {
+            kind: LogKind::Operational,
+            settings: LogSettings {
+                is_on: true,
+                max_bytes: 1 << 20,
+                when_full: WhenFull::Overwrite,
+                path: default_path(log).into(),
+            },
+            by_policy: Default::default(),
+            contents: Loadable::Ready(Contents { events: 3, newest: Some(9), since: None }),
+        })
+    }
+
+    fn place(&mut self, _: &str) -> Result<Result<(), PathFlaw>, SourceError> {
+        Ok(Err(PathFlaw::Replaceable))
+    }
+}
+
+#[test]
+fn logs_are_changed_only_by_the_helper_and_what_would_be_refused_asks_for_nothing() {
+    let pc = Pc::default();
+    let set = |name: &str, change: fn(&mut LogSettings)| {
+        let log = LogName(name.into());
+        let from = pc.clone().state(&log).unwrap().settings;
+        let mut to = from.clone();
+        change(&mut to);
+        Command::SetLog { log, from, to }
+    };
+    let clear = |name: &str| Command::ClearLog { log: LogName(name.into()), last: Some(9) };
+    for good in [set("Chat", |to| to.is_on = false), clear("Chat"), clear("System")] {
+        assert_eq!(pc.execute(&[good]), Ok(Answer::Done));
+        assert_eq!(pc.done(), ["helper 1"]);
+    }
+    for (bad, refusal) in [
+        (set("System", |to| to.is_on = false), Refusal::AlwaysOn),
+        (set("Chat", |to| to.path = r"D:\Logs\Chat.evtx".into()), Refusal::LogPath(PathFlaw::Replaceable)),
+        (clear("Nothing"), Refusal::Gone),
+    ] {
+        assert_eq!(pc.execute(&[bad]), Ok(Answer::Refused(refusal)));
+        assert!(pc.done().is_empty());
+    }
+    assert_eq!(pc.execute(&[clear("Chat"), clear("System")]), Ok(Answer::Refused(Refusal::Invalid)));
+
+    // The helper may know more.
+    pc.0.borrow_mut().fails = Some(SourceError::Denied);
+    assert_eq!(pc.execute(&[clear("Chat")]), Ok(Answer::Done));
+}
+
 impl ChangeSource for Pc {
     fn execute(&mut self, commands: &[Command]) -> Result<Answer, ChangeError> {
         let mut world = self.0.borrow_mut();
@@ -260,7 +322,7 @@ impl ChangeSource for Pc {
 #[test]
 fn an_unlock_is_about_the_helper_and_changes_nothing_else() {
     let pc = Pc::with(r"\T", RunAs::Me);
-    let mut router = Router::new(pc.clone(), pc.clone(), pc.clone());
+    let mut router = Router::new(pc.clone(), pc.clone(), pc.clone(), pc.clone());
     assert_eq!(router.unlock(), Ok(()));
     // The ordinary tasks still do not need it.
     let commands = pc.plan(r"\T", Change::DeleteTask);

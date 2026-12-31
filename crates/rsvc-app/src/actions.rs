@@ -71,6 +71,16 @@ impl Actions {
                     folder: None,
                 };
             }
+            // The tab "Event logs" offers what can be done with a log.
+            EntryId::Log(_) => {
+                return Self {
+                    main: Vec::new(),
+                    start_types: Vec::new(),
+                    start_type: None,
+                    properties: None,
+                    folder: None,
+                };
+            }
             EntryId::Startup(_) => {
                 let switch = if is_possible(&Change::TurnOn) { Change::TurnOn } else { Change::TurnOff };
                 return Self {
@@ -99,8 +109,10 @@ impl Actions {
 pub fn properties_of(entry: &EntryId) -> (&'static str, &'static str, assets::IconName) {
     match entry {
         EntryId::Service(_) => (text::PROPERTIES, text::PROPERTIES_HINT, icons::PROPERTIES),
-        // The startup apps have nothing of this.
-        EntryId::Task(_) | EntryId::Startup(_) => (text::EDIT, text::EDIT_HINT, icons::EDIT),
+        // The startup apps have nothing of this, and the logs have their own.
+        EntryId::Task(_) | EntryId::Startup(_) | EntryId::Log(_) => {
+            (text::EDIT, text::EDIT_HINT, icons::EDIT)
+        }
     }
 }
 
@@ -132,6 +144,7 @@ pub fn menu(snapshot: &Snapshot, entry: &EntryId, menu: PopupMenu, act: Actor) -
         EntryId::Service(_) => text::COPY_SERVICE,
         EntryId::Task(_) => text::COPY_TASK,
         EntryId::Startup(_) => text::COPY_STARTUP,
+        EntryId::Log(_) => text::COPY_LOG,
     };
     let menu = menu.separator().item(item(copy, icons::COPY, Action::CopyName));
     let menu = match actions.folder {
@@ -140,7 +153,11 @@ pub fn menu(snapshot: &Snapshot, entry: &EntryId, menu: PopupMenu, act: Actor) -
         }
         None => menu,
     };
-    let menu = menu.item(item(text::open_windows(entry.kind()), icons::OPEN_OUTSIDE, Action::OpenConsole));
+    let menu = menu.item(item(
+        text::open_windows(entry.kind().unwrap_or_default()),
+        icons::OPEN_OUTSIDE,
+        Action::OpenConsole,
+    ));
     let Some(possible) = actions.properties else { return menu };
     let (label, _, icon) = properties_of(entry);
     menu.separator().item(item(label, icon, Action::Properties).disabled(!possible))
@@ -164,6 +181,7 @@ mod tests {
                 EntryId::Service(_) => 3,
                 EntryId::Task(_) => 4,
                 EntryId::Startup(_) => 1,
+                EntryId::Log(_) => 0,
             };
             assert_eq!(actions.main.len(), places, "{entry:?}");
             let main = actions.main.into_iter().filter(|(_, possible)| *possible).map(|(change, _)| change);

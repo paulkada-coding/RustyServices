@@ -4,6 +4,8 @@ use crate::ChangeRequest;
 use rsvc_core::{
     change::Command,
     history::{Outcome, Record},
+    log_change::{LogCopy, ReadCopy, ToRead},
+    model::Loadable,
     protocol::Answer,
     source::{ChangeError, ChangeSource, HistoryStore, Problem},
     time::LocalTime,
@@ -29,6 +31,7 @@ pub fn make(
     };
     record.outcome = match answer {
         Ok(Answer::Done) => Outcome::Done,
+        Ok(Answer::Copied(copy)) => Outcome::Copied(copy),
         Ok(Answer::Refused(refusal)) => Outcome::Refused(refusal),
         Ok(Answer::Failed { done, problem }) => Outcome::Failed { done, problem },
         Ok(Answer::Unfinished) => Outcome::Unfinished,
@@ -39,6 +42,31 @@ pub fn make(
     // The change was made: if this line cannot be written, the next start will look at the PC, as after a crash.
     let _ = store.add(&record);
     Ok(record)
+}
+
+/// The time is of before the copy: what is written meanwhile could be missing.
+pub fn read_log(
+    source: &mut dyn ChangeSource,
+    what: ToRead,
+    old: Option<LogCopy>,
+    time: LocalTime,
+) -> ReadCopy {
+    let explain = |message: String| Loadable::Failed(Problem { code: 0, message: message.into() });
+    let copy = match source.read_log(&what) {
+        Ok(Answer::Copied(copy)) => Loadable::Ready(copy),
+        Ok(Answer::Refused(refusal)) => explain(refusal.to_string()),
+        Ok(Answer::Failed { problem, .. }) | Err(ChangeError::NotSent(problem)) => Loadable::Failed(problem),
+        Err(ChangeError::Declined) => Loadable::Denied,
+        Ok(Answer::Done | Answer::Unfinished) | Err(ChangeError::Lost) => {
+            explain("The program with administrator rights did not answer.".into())
+        }
+    };
+    if copy.ready().is_some()
+        && let Some(old) = old
+    {
+        source.forget_log(&old);
+    }
+    ReadCopy { what, copy, time: Some(time) }
 }
 
 /// A copy of what is going to be deleted, in a file that Windows can import: also when it cannot be undone from here.

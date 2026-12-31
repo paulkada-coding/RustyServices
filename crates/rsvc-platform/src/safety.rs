@@ -147,7 +147,7 @@ fn is_relative(file: &str) -> bool {
 }
 
 /// A path on a drive letter, without `..`. `None` for everything else: the network, variables, names alone, other streams of a file.
-fn complete(text: &str) -> Option<PathBuf> {
+pub(crate) fn complete(text: &str) -> Option<PathBuf> {
     let text = text.trim().replace('/', r"\");
     let (drive, rest) = text.split_once(r":\")?;
     let is_drive = |drive: &str| drive.len() == 1 && drive.chars().all(|c| c.is_ascii_alphabetic());
@@ -241,7 +241,7 @@ fn target_of(link: &Path, parent: &Path) -> Option<PathBuf> {
     complete(target.strip_prefix(r"\\?\").unwrap_or(target))
 }
 
-fn is_fixed(drive: &Path) -> bool {
+pub(crate) fn is_fixed(drive: &Path) -> bool {
     // SAFETY: the text is valid until the end of the call. It does not contact the drive.
     unsafe { GetDriveTypeW(&HSTRING::from(drive.as_os_str())) == DRIVE_FIXED }
 }
@@ -276,7 +276,7 @@ pub(crate) fn protected_folders() -> &'static [PathBuf] {
     })
 }
 
-fn known_folder(which: &GUID) -> Option<PathBuf> {
+pub(crate) fn known_folder(which: &GUID) -> Option<PathBuf> {
     // SAFETY: Windows gives a text that ends with a zero, and it is released once, after copying it.
     unsafe {
         let path = SHGetKnownFolderPath(which, KF_FLAG_DEFAULT, None).ok()?;
@@ -289,10 +289,29 @@ fn known_folder(which: &GUID) -> Option<PathBuf> {
 /// To write in a file, or to add one to a folder.
 const WRITE: u32 = 0x2 | 0x4;
 /// To delete what is in a folder; to delete the thing itself, change who can do what or become its owner; everything.
-const REPLACE: u32 = 0x40 | 0x1_0000 | 0x4_0000 | 0x8_0000 | 0x1000_0000 | 0x4000_0000;
+pub(crate) const REPLACE: u32 = 0x40 | 0x1_0000 | 0x4_0000 | 0x8_0000 | 0x1000_0000 | 0x4000_0000;
+
+/// To put something in a folder, or something else in its place.
+pub(crate) const FOLDER_RIGHTS: u32 = WRITE | REPLACE;
 
 /// Whether only administrators can replace a file or a folder. With `nothing_new`, also write in it.
 fn is_closed(path: &Path, nothing_new: bool) -> Answer<bool> {
+    is_closed_to(path, if nothing_new { FOLDER_RIGHTS } else { REPLACE })
+}
+
+/// Whether only administrators have any of these rights on a file or a folder.
+pub(crate) fn is_closed_to(path: &Path, rights: u32) -> Answer<bool> {
+    Ok(permissions_of(path)?.are_closed(rights))
+}
+
+/// Whether one of these, given by their identifiers, can add files to a folder. The groups they are in are not looked at.
+pub(crate) fn lets_write(folder: &Path, who: &[&str]) -> Answer<bool> {
+    let allowed = permissions_of(folder)?.allowed;
+    let is_enough = |(mask, one): &(u32, String)| mask & WRITE == WRITE && who.contains(&one.as_str());
+    Ok(allowed.is_none_or(|allowed| allowed.iter().any(is_enough)))
+}
+
+fn permissions_of(path: &Path) -> Answer<Permissions> {
     let file = OpenOptions::new()
         .access_mode(READ_CONTROL.0)
         // The link itself, not where it leads; folders can be opened only with the other one.
@@ -300,9 +319,7 @@ fn is_closed(path: &Path, nothing_new: bool) -> Answer<bool> {
         .open(path)
         .map_err(|error| problem_of(error.raw_os_error()))?;
     // SAFETY: the file is open until the end of the call.
-    let permissions = unsafe { permissions(HANDLE(file.as_raw_handle()), SE_FILE_OBJECT) }
-        .map_err(crate::error::source_error)?;
-    Ok(permissions.are_closed(if nothing_new { WRITE | REPLACE } else { REPLACE }))
+    unsafe { permissions(HANDLE(file.as_raw_handle()), SE_FILE_OBJECT) }.map_err(crate::error::source_error)
 }
 
 /// Whether only administrators can write in a folder or replace it. The folders above are not looked at.

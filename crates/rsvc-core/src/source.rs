@@ -5,6 +5,8 @@ use crate::{
     change::Command,
     events::{Records, ServiceInLogs},
     history::Record,
+    log_change::{LogCopy, LogSettings, LogState, PathFlaw, ToRead},
+    logs::LogName,
     model::{
         Action, Helper, OnFailure, Processes, Provenance, ServiceConfig, ServiceName, ServiceStatus,
         StartType, TaskDefinition, TaskPath, TaskStatus,
@@ -167,6 +169,38 @@ pub trait StartupControl {
     fn set(&mut self, id: &StartupId, on: bool) -> Result<(), SourceError>;
 }
 
+/// What has to be known of the logs to change them. Used by the app too, which can only read.
+pub trait LogStates {
+    /// All those of this PC.
+    fn names(&mut self) -> Result<Vec<LogName>, SourceError>;
+    /// `NotFound` if it is not there. What the user cannot read is `Denied` inside it.
+    fn state(&mut self, log: &LogName) -> Result<LogState, SourceError>;
+    /// Whether the file of a log can go there. The text was already checked.
+    fn place(&mut self, path: &str) -> Result<Result<(), PathFlaw>, SourceError>;
+}
+
+/// Changes the logs, and makes copies of them. Only `rsvc-helper` uses it. All the copies are in folders of its own, where
+/// only administrators can write: if their permissions are not those, it gives an error.
+pub trait LogControl: LogStates {
+    /// Writes only what differs, then reads it again.
+    fn set(&mut self, log: &LogName, from: &LogSettings, to: &LogSettings) -> Result<(), SourceError>;
+    /// The path of a file that is not there yet, for the copy of a log that is going to be cleared.
+    fn new_copy(&mut self, log: &LogName) -> Result<Arc<str>, SourceError>;
+    /// Windows writes the copy and deletes the events in one call. If it cannot write it, it deletes nothing.
+    fn clear(&mut self, log: &LogName, copy: Option<&str>) -> Result<(), SourceError>;
+    /// Only the copy.
+    fn export(&mut self, log: &LogName, copy: &str) -> Result<(), SourceError>;
+    /// Lets read the copy those who can read the log, and nobody else. Then opens it and counts its events.
+    fn finish_copy(&mut self, log: &LogName, copy: &str) -> Result<u64, SourceError>;
+    fn discard_copy(&mut self, copy: &str);
+    /// The names of the files with the copies of the cleared logs.
+    fn cleared(&mut self) -> Result<Vec<Arc<str>>, SourceError>;
+    /// A copy that only administrators and the user of the app can read.
+    fn copy_to_read(&mut self, what: &ToRead) -> Result<LogCopy, SourceError>;
+    /// Asks the user, in a window that other programs cannot touch.
+    fn confirm(&mut self, question: &str) -> bool;
+}
+
 /// About the files that a program runs, for a task with full rights.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Safety {
@@ -192,6 +226,13 @@ pub enum ChangeError {
 /// Has the changes made by the program with administrator rights, and waits for the answer.
 pub trait ChangeSource {
     fn execute(&mut self, commands: &[Command]) -> Result<Answer, ChangeError>;
+    /// Has a log copied to where the user can read it.
+    fn read_log(&mut self, _what: &ToRead) -> Result<Answer, ChangeError> {
+        let message = "Only the program with administrator rights can do it.".into();
+        Err(ChangeError::NotSent(Problem { code: 0, message }))
+    }
+    /// Deletes a copy made by [`Self::read_log`], if nobody has it open.
+    fn forget_log(&mut self, _copy: &LogCopy) {}
     /// Starts that program, which then stays until `lock`. It waits for the user to answer the permission prompt.
     fn unlock(&mut self) -> Result<(), ChangeError>;
     /// Has that program end, and waits for it. `false`: it is still there.

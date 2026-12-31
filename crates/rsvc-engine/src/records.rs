@@ -44,8 +44,8 @@ impl Recording {
 
     /// Whether what is shown changed.
     pub fn select(&mut self, entry: Option<&EntryId>, now: Instant) -> bool {
-        // Windows records nothing about the startup apps.
-        let entry = entry.filter(|entry| !matches!(entry, EntryId::Startup(_)));
+        // Windows records nothing about the startup apps, and the logs have a tab of their own.
+        let entry = entry.filter(|entry| !matches!(entry, EntryId::Startup(_) | EntryId::Log(_)));
         if self.shown.as_ref().map(|shown| &shown.entry) == entry {
             return false;
         }

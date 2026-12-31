@@ -21,6 +21,7 @@ use rsvc_core::{
     },
 };
 use rsvc_engine::Router;
+use rsvc_events::change::WindowsLogStates;
 use rsvc_platform::{account::current_user, helper::Helper};
 use rsvc_startup::WindowsStartup;
 use rsvc_tasks::WindowsTasks;
@@ -81,7 +82,7 @@ impl ChangeSource for Nobody {
 
 struct Test<H> {
     /// What the app uses.
-    router: Router<WindowsTasks, WindowsStartup, H>,
+    router: Router<WindowsTasks, WindowsStartup, WindowsLogStates, H>,
     tasks: WindowsTasks,
     windows: Scheduler,
     failed: usize,
@@ -342,7 +343,7 @@ impl<H: ChangeSource> Test<H> {
     fn new(helper: H) -> Self {
         let me = current_user().expect("the user has an identifier");
         Self {
-            router: Router::new(WindowsTasks::default(), WindowsStartup::default(), helper),
+            router: Router::new(WindowsTasks::default(), WindowsStartup::default(), WindowsLogStates, helper),
             tasks: WindowsTasks::default(),
             windows: Scheduler::new(me).expect("the Task Scheduler answers"),
             failed: 0,

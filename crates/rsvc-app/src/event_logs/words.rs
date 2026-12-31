@@ -1,11 +1,13 @@
 //! Every word of the Event logs tab, and the rules that turn the state of a log into what the user reads.
 
+pub use rsvc_core::text::number;
 use rsvc_core::{
     event_about::About,
     event_filter::{Query, SourceDetails},
     event_view::{EventColumn, EventSort},
+    log_change::when_full,
     log_event::{EventTime, FIELD_ID, FIELD_LEVEL, FIELD_LOG, FIELD_RECORD_NUMBER, FIELD_SOURCE, FIELD_TIME},
-    log_properties::{LogProperties, WhenFull},
+    log_properties::LogProperties,
     logs::{EventLine, LogInfo, LogKind, LogName, Place, Sentence},
     model::Loadable,
     source::{Problem, SourceError},
@@ -58,7 +60,7 @@ pub const EMPTY_OFF: &str = "This log is turned off and has no events.";
 pub const ALL_UNREADABLE: &str = "None of the events of this log could be read.";
 pub const NO_MATCH_OFF: &str =
     "No event matches the filter. This log is turned off: Windows is not writing in it.";
-pub const NO_HISTORY: &str = "Nothing is known of this task: Windows is not keeping the history of the tasks. It can be turned on in Windows Task Scheduler, with “Enable All Tasks History”.";
+pub const NO_HISTORY: &str = "Nothing is known of this task: Windows is not keeping the history of the tasks, because this log is off.";
 pub const OFF_WITH_EVENTS: &str = "This log is turned off. These events were recorded before.";
 pub const ACCESS_DENIED: &str = "Access denied. Windows shows this log only to administrators.";
 pub const READ_MORE: &str = "Read more";
@@ -182,8 +184,30 @@ pub const FIND_STOPPED: &str = "Stopped.";
 pub const PROPERTIES: &str = "Properties";
 pub const SAVE_EVENTS: &str = "Save events";
 pub const PROPERTIES_HINT: &str = "Log properties: file, size and limits (Alt+Enter)";
-pub const PROPERTIES_ONLY_READ: &str =
-    "Here they are only shown. Windows Event Viewer can change them, with administrator rights.";
+pub const SETTINGS: &str = "Settings";
+pub const STATE_ON: &str = "On";
+pub const STATE_OF_LOG: &str = "State";
+pub const LARGEST_SIZE: &str = "Largest size";
+pub const MEGABYTES: &str = "MB";
+pub const WHEN_FULL: &str = "When it is full";
+pub const FILE_OF_LOG: &str = "File";
+pub const USUAL_FILE: &str = "Put it back where Windows keeps it";
+pub const NOT_A_SIZE: &str = "Write the size in MB, such as 64 or 1.5.";
+pub const BY_POLICY: &str =
+    "An administrator decided some of these with a policy: they cannot be changed here.";
+pub const DIRECT_FIRST_OFF: &str =
+    "While this log is on it can only be turned off. After that, the rest can be changed too.";
+pub const LOG_GONE: &str = "Windows does not have this log any more.";
+pub const TURN_ON: &str = "Turn on";
+pub const TURN_OFF: &str = "Turn off";
+pub const CLEAR_LOG: &str = "Clear the log";
+pub const SHOW_AS_ADMINISTRATOR: &str = "Show with administrator rights";
+pub const ABOUT_COPY: &str = "Windows may ask for permission. A copy of the log is made for you and shown here: until this app closes, every program that you run could read it.";
+pub const WAITING_FOR_COPY: &str = "Making a copy of the log… Windows may ask for permission.";
+pub const NO_PERMISSION_GIVEN: &str = "The permission was not given.";
+pub const NO_NEW_COPY: &str = "There is no newer copy: the permission was not given.";
+pub const COPY_AGAIN: &str = "Read it again";
+pub const MAKING_COPY: &str = "Reading…";
 pub const NO_FILE: &str = "There is no file: Windows has not written in this log yet.";
 pub const NOT_SAID: &str = "Windows does not say it";
 pub const DIRECT_ON: &str = "This log is on. Its latest events may be missing until it is turned off.";
@@ -298,19 +322,6 @@ pub fn banners(
     };
     let unreadable = (unreadable_count > 0).then(|| self::unreadable(unreadable_count));
     Banners { off_with_events, direct_on, failed_halfway, limit_reached, unreadable }
-}
-
-/// Formats an integer with comma separators: `100,000`.
-pub fn number(value: u64) -> String {
-    let digits = value.to_string();
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    for (ix, ch) in digits.chars().enumerate() {
-        if ix > 0 && (digits.len() - ix).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
 }
 
 /// `2026-12-26 12:38:28`.
@@ -493,12 +504,15 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
-pub fn when_full(when: WhenFull) -> &'static str {
-    match when {
-        WhenFull::Overwrite => "New events take the place of the oldest",
-        WhenFull::Archive => "Keeps the full log in a file, and starts a new one",
-        WhenFull::Stop => "New events are lost, until the log is cleared",
-    }
+/// Above the events of a copy made by the program with administrator rights.
+pub fn copy_note(events: u64, time: Option<LocalTime>) -> String {
+    let events = if events == 1 { "1 event".to_owned() } else { format!("{} events", number(events)) };
+    let when = time.map_or_else(String::new, |time| format!(" at {:02}:{:02}", time.hour, time.minute));
+    format!("Copy with {events}, made with administrator rights{when}. What was written later is not in it.")
+}
+
+pub fn copy_failed(problem: &Problem) -> String {
+    format!("The copy could not be made: {problem}")
 }
 
 /// The boxes of the properties of a log.
@@ -540,7 +554,7 @@ pub fn properties(log: &LogName, properties: &LogProperties) -> Vec<(&'static st
     let mut boxes = vec![("Log", about)];
     // A saved log has no settings: it is only a file.
     if log.is_log() {
-        boxes.push(("Settings", settings));
+        boxes.push((SETTINGS, settings));
     }
     boxes.push(("File", file));
     boxes

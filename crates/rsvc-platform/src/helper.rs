@@ -1,8 +1,9 @@
 //! Starts the program that makes the changes, through the permission prompt of Windows, and talks to it.
 
-use crate::{approval::let_others_come_forward, error::problem, pipe::Listener};
+use crate::{approval::let_others_come_forward, error::problem, log_folder, pipe::Listener};
 use rsvc_core::{
     change::Command,
+    log_change::{LogCopy, ToRead},
     model,
     protocol::{self, Answer, Order},
     source::{Announce, ChangeError, ChangeSource, HelperEvent, Problem},
@@ -71,23 +72,16 @@ impl Default for Helper {
 impl ChangeSource for Helper {
     fn execute(&mut self, commands: &[Command]) -> Result<Answer, ChangeError> {
         // Before anything else: a request that cannot be sent must not show the permission prompt.
-        let request = encode(commands)?;
-        let asks_user = commands.iter().any(Command::asks_user);
-        if asks_user && self.channel.is_some() {
-            let_others_come_forward();
-        }
-        // It may have closed in the meantime. A message that cannot be written was not received, so it can be repeated.
-        if let Some(mut channel) = self.channel.take()
-            && channel.write_all(&request).is_ok()
-        {
-            return self.answer(channel);
-        }
-        let mut channel = self.start(Start::Change)?;
-        if asks_user {
-            let_others_come_forward();
-        }
-        channel.write_all(&request).map_err(not_sent)?;
-        self.answer(channel)
+        let request = encode(&Order::Change { commands: commands.to_vec() })?;
+        self.send(&request, commands.iter().any(Command::asks_user))
+    }
+
+    fn read_log(&mut self, what: &ToRead) -> Result<Answer, ChangeError> {
+        self.send(&encode(&Order::Read(what.clone()))?, false)
+    }
+
+    fn forget_log(&mut self, copy: &LogCopy) {
+        log_folder::forget_read(Some(&copy.file));
     }
 
     fn unlock(&mut self) -> Result<(), ChangeError> {
@@ -138,6 +132,25 @@ impl Helper {
         Ok(channel)
     }
 
+    /// To the one that is there, or to a new one.
+    fn send(&mut self, request: &[u8], asks_user: bool) -> Result<Answer, ChangeError> {
+        if asks_user && self.channel.is_some() {
+            let_others_come_forward();
+        }
+        // It may have closed in the meantime. A message that cannot be written was not received, so it can be repeated.
+        if let Some(mut channel) = self.channel.take()
+            && channel.write_all(request).is_ok()
+        {
+            return self.answer(channel);
+        }
+        let mut channel = self.start(Start::Change)?;
+        if asks_user {
+            let_others_come_forward();
+        }
+        channel.write_all(request).map_err(not_sent)?;
+        self.answer(channel)
+    }
+
     fn answer(&mut self, mut channel: File) -> Result<Answer, ChangeError> {
         let answer = protocol::receive(&mut channel).map_err(|_| ChangeError::Lost)?;
         self.channel = Some(channel);
@@ -146,10 +159,10 @@ impl Helper {
 }
 
 /// The message as it travels.
-fn encode(commands: &[Command]) -> Result<Vec<u8>, ChangeError> {
+fn encode(order: &Order) -> Result<Vec<u8>, ChangeError> {
     let mut message = Vec::new();
     // In memory nothing else can go wrong.
-    protocol::send(&mut message, &Order { commands: commands.to_vec() }).map_err(|_| {
+    protocol::send(&mut message, order).map_err(|_| {
         let message = "This change is too long to be sent to the program that makes it, so nothing was changed. It can \
                        happen with a task that has a very long definition: use the Task Scheduler of Windows for it.";
         ChangeError::NotSent(Problem { code: 0, message: message.into() })
@@ -276,8 +289,10 @@ mod tests {
     #[test]
     fn a_request_arrives_as_it_was() {
         let commands = delete(1000);
-        let order: Order = protocol::receive(&mut &encode(&commands).unwrap()[..]).unwrap();
-        assert_eq!(order.commands, commands);
+        let order: Order =
+            protocol::receive(&mut &encode(&Order::Change { commands: commands.clone() }).unwrap()[..])
+                .unwrap();
+        assert_eq!(order, Order::Change { commands });
     }
 
     /// With this test in the place of the other program: nothing is started.

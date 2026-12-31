@@ -31,6 +31,7 @@ mod startup;
 mod tasks;
 mod testbed;
 mod vm;
+mod vm_log_changes;
 mod vm_logs;
 mod vm_startup;
 mod vm_tasks;
@@ -71,6 +72,9 @@ fn main() -> windows::core::Result<()> {
     match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["--service", behavior] => return testbed::run(behavior.into()),
         ["--vm-logs", request, answer] => std::process::exit(vm_logs::run(request, answer) as i32),
+        ["--vm-log-changes", log, direct, full, source] => {
+            std::process::exit(vm_log_changes::run(log, direct, full, source) as i32)
+        }
         ["--vm-test"] => std::process::exit(vm::run() as i32),
         ["--vm-tasks"] => std::process::exit(vm_tasks::run() as i32),
         ["--vm-tasks-as-user"] => std::process::exit(vm_tasks::run_as_user() as i32),

@@ -2,8 +2,9 @@
 
 use rsvc_core::{
     change::{Command, Refusal},
+    log_change::{self, LogCopy, ToRead},
     protocol::Answer,
-    source::{ChangeError, ChangeSource, Problem, SourceError, StartupControl, TaskControl},
+    source::{ChangeError, ChangeSource, LogStates, Problem, SourceError, StartupControl, TaskControl},
     startup_change,
     task_change::{self, Side},
 };
@@ -11,15 +12,16 @@ use rsvc_core::{
 /// The ordinary tasks of the user are created, edited and deleted here, and their startup apps turned on and off, without the
 /// permission prompt. Whatever controls this program could do the same without it, so the prompt would protect nothing. The
 /// rest goes to the helper.
-pub struct Router<T, S, H> {
+pub struct Router<T, S, L, H> {
     tasks: T,
     startup: S,
+    logs: L,
     helper: H,
 }
 
-impl<T: TaskControl, S: StartupControl, H: ChangeSource> Router<T, S, H> {
-    pub fn new(tasks: T, startup: S, helper: H) -> Self {
-        Self { tasks, startup, helper }
+impl<T: TaskControl, S: StartupControl, L: LogStates, H: ChangeSource> Router<T, S, L, H> {
+    pub fn new(tasks: T, startup: S, logs: L, helper: H) -> Self {
+        Self { tasks, startup, logs, helper }
     }
 
     /// Those of the user never go to the helper, also when Windows refuses: it could be running as somebody else.
@@ -62,10 +64,14 @@ impl<T: TaskControl, S: StartupControl, H: ChangeSource> Router<T, S, H> {
     }
 }
 
-impl<T: TaskControl, S: StartupControl, H: ChangeSource> ChangeSource for Router<T, S, H> {
+impl<T: TaskControl, S: StartupControl, L: LogStates, H: ChangeSource> ChangeSource for Router<T, S, L, H> {
     fn execute(&mut self, commands: &[Command]) -> Result<Answer, ChangeError> {
         if commands.iter().any(startup_change::is_startup) {
             return self.switch_startup(commands);
+        }
+        if commands.iter().any(log_change::is_log) {
+            let checked = log_change::check(&mut self.logs, commands);
+            return self.ask_if_possible(checked, commands);
         }
         if !commands.iter().any(task_change::is_definition) {
             return self.helper.execute(commands);
@@ -86,6 +92,14 @@ impl<T: TaskControl, S: StartupControl, H: ChangeSource> ChangeSource for Router
             Answer::Refused(refusal) if refusal != Refusal::Declined => Ok(answer),
             other => Ok(other),
         }
+    }
+
+    fn read_log(&mut self, what: &ToRead) -> Result<Answer, ChangeError> {
+        self.helper.read_log(what)
+    }
+
+    fn forget_log(&mut self, copy: &LogCopy) {
+        self.helper.forget_log(copy);
     }
 
     fn unlock(&mut self) -> Result<(), ChangeError> {

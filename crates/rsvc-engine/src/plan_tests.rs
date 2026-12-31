@@ -293,6 +293,7 @@ impl Test {
             ChangeJob::Save(_) => "save",
             ChangeJob::Unlock => "unlock",
             ChangeJob::Lock => "lock",
+            ChangeJob::ReadLog(..) => "read log",
         })
     }
 

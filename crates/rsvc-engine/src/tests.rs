@@ -4,6 +4,9 @@ use super::*;
 use rsvc_core::{
     events::{Records, ServiceInLogs},
     history::{History, Outcome},
+    log_change::{Contents, LogCopy, LogSettings, LogState, PathFlaw, default_path},
+    log_properties::WhenFull,
+    logs::LogKind,
     model::*,
     protocol::Answer,
     source::{ChangeError, Problem, SourceError, UnreadableFolder},
@@ -270,6 +273,18 @@ impl ChangeSource for Fake {
         state.answer.clone().unwrap_or(Ok(Answer::Done))
     }
 
+    fn read_log(&mut self, what: &ToRead) -> Result<Answer, ChangeError> {
+        let mut state = self.0.lock();
+        state.calls.push(format!("read {what:?}"));
+        let file = format!("copy {}", state.calls.len());
+        let copy = LogCopy { file: file.into(), events: 3 };
+        if state.declines { Err(ChangeError::Declined) } else { Ok(Answer::Copied(copy)) }
+    }
+
+    fn forget_log(&mut self, copy: &LogCopy) {
+        self.0.lock().calls.push(format!("forget {}", copy.file));
+    }
+
     fn unlock(&mut self) -> Result<(), ChangeError> {
         let mut state = self.0.lock();
         state.calls.push("unlock".into());
@@ -286,6 +301,37 @@ impl ChangeSource for Fake {
         state.calls.push("lock".into());
         state.announce.clone().unwrap()(HelperEvent::Ended(HELPER));
         true
+    }
+}
+
+/// Any log, on until something is changed.
+impl LogStates for Fake {
+    fn names(&mut self) -> Result<Vec<LogName>, SourceError> {
+        unreachable!("only who checks a change needs them")
+    }
+
+    fn state(&mut self, log: &LogName) -> Result<LogState, SourceError> {
+        let mut state = self.0.lock();
+        state.calls.push(format!("log {log}"));
+        if &*log.0 == "Gone" {
+            return Err(SourceError::NotFound);
+        }
+        let is_on = !state.calls.iter().any(|call| call.starts_with("change"));
+        Ok(LogState {
+            kind: LogKind::Operational,
+            settings: LogSettings {
+                is_on,
+                max_bytes: 1 << 20,
+                when_full: WhenFull::Overwrite,
+                path: default_path(log).into(),
+            },
+            by_policy: Default::default(),
+            contents: Loadable::Ready(Contents { events: 3, newest: Some(9), since: None }),
+        })
+    }
+
+    fn place(&mut self, _: &str) -> Result<Result<(), PathFlaw>, SourceError> {
+        unreachable!()
     }
 }
 
@@ -342,7 +388,7 @@ fn quiet() -> Timing {
 
 fn start(world: &Arc<World>, timing: Timing, task_workers: usize) -> Test {
     let (sender, snapshots) = channel();
-    let [a, b, c, d, e, f, g, h] = std::array::from_fn(|_| world.clone());
+    let [a, b, c, d, e, f, g, h, i] = std::array::from_fn(|_| world.clone());
     let sources = Sources {
         services: Box::new(move || Box::new(Fake(a))),
         processes: Box::new(move || Box::new(Fake(c))),
@@ -353,6 +399,7 @@ fn start(world: &Arc<World>, timing: Timing, task_workers: usize) -> Test {
             e.lock().announce = Some(announce);
             Box::new(Fake(e))
         }),
+        logs: Box::new(move || Box::new(Fake(i))),
         history: Box::new(move || Box::new(Fake(f))),
         clock: || LocalTime { year: 2026, month: 12, day: 24, hour: 9, minute: 5 },
         tasks: Arc::new(move || Box::new(Fake(b.clone()))),
@@ -869,6 +916,86 @@ fn a_change_interrupted_by_a_crash_is_resolved_at_the_next_start() {
     });
     assert!(world.lock().history.records.iter().all(|record| record.outcome != Outcome::Pending));
     assert!(!world.lock().calls.iter().any(|call| call.starts_with("change")), "nothing is repeated");
+}
+
+fn turn_off(log: &str) -> Command {
+    let log = LogName(log.into());
+    let from = LogSettings {
+        is_on: true,
+        max_bytes: 1 << 20,
+        when_full: WhenFull::Overwrite,
+        path: default_path(&log).into(),
+    };
+    let to = LogSettings { is_on: false, ..from.clone() };
+    Command::SetLog { log, from, to }
+}
+
+fn is_log_on(snapshot: &Snapshot) -> Option<bool> {
+    Some(snapshot.logs.first()?.state.ready()?.as_ref()?.settings.is_on)
+}
+
+#[test]
+fn a_log_is_read_when_it_is_asked_and_after_a_change() {
+    let world = World::new(&["A"], &[]);
+    let test = start(&world, quiet(), 1);
+    assert!(test.wait_loaded().logs.is_empty());
+    test.engine.send(Request::Log(LogName("Gone".into())));
+    test.wait("it is not there", |snapshot| {
+        snapshot.logs.first().is_some_and(|log| log.state == Loadable::Ready(None))
+    });
+    test.engine.send(one("Chat", turn_off("Chat")));
+    let is_off = |snapshot: &Snapshot| {
+        snapshot
+            .logs
+            .iter()
+            .any(|log| log.state.ready().and_then(Option::as_ref).is_some_and(|state| !state.settings.is_on))
+    };
+    let after = test.wait("it is read after the change", is_off);
+    assert_eq!(outcome(&after), Some(Outcome::Done));
+}
+
+#[test]
+fn a_change_of_a_log_interrupted_by_a_crash_reads_that_log() {
+    let world = World::new(&["A"], &[]);
+    let record = Record {
+        id: 7,
+        time: LocalTime { year: 2026, month: 12, day: 23, hour: 9, minute: 5 },
+        name: "Chat".into(),
+        commands: vec![turn_off("Chat")],
+        outcome: Outcome::Pending,
+        undoes: None,
+    };
+    world.lock().history.put(record);
+    let test = start(&world, quiet(), 1);
+    let snapshot = test.wait("it is resolved", |snapshot| {
+        snapshot.changes.history.records.first().is_some_and(|record| record.outcome != Outcome::Pending)
+    });
+    assert_eq!(snapshot.changes.history.records[0].outcome, Outcome::NotDone);
+    assert_eq!(is_log_on(&snapshot), Some(true));
+}
+
+#[test]
+fn a_log_is_copied_to_be_read_and_the_copy_of_before_is_deleted() {
+    let world = World::new(&["A"], &[]);
+    let test = start(&world, quiet(), 1);
+    let security = ToRead::Log(LogName("Security".into()));
+    let ask = || test.engine.send(Request::ReadLog(security.clone()));
+    let copy = |snapshot: &Snapshot| snapshot.read_logs.first().map(|read| read.copy.clone());
+    world.lock().declines = true;
+    ask();
+    test.wait("the user said no", |snapshot| copy(snapshot) == Some(Loadable::Denied));
+    world.lock().declines = false;
+    ask();
+    let first =
+        test.wait("there is a copy", |snapshot| copy(snapshot).is_some_and(|copy| copy.ready().is_some()));
+    let first = copy(&first).unwrap().ready().unwrap().clone();
+    ask();
+    let second = test.wait("there is another one", |snapshot| {
+        copy(snapshot).is_some_and(|copy| copy.ready().is_some_and(|copy| *copy != first))
+    });
+    assert!(second.read_logs.len() == 1 && second.read_logs[0].time.is_some());
+    assert!(second.changes.history.records.is_empty(), "nothing was changed");
+    assert!(world.lock().calls.contains(&format!("forget {}", first.file)));
 }
 
 #[test]

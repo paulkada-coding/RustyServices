@@ -3,6 +3,7 @@
 
 use crate::{
     change::{Command, Refusal},
+    log_change::{LogCopy, ToRead},
     source::Problem,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -10,7 +11,7 @@ use std::io::{self, Read, Write};
 
 /// To be increased whenever a message changes. The two programs are installed together, so there is no need to
 /// understand other versions: only to notice them.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 /// Longer messages are refused before reading them.
 const MAX_LENGTH: usize = 64 * 1024;
@@ -22,17 +23,21 @@ pub struct Hello {
     pub version: u32,
 }
 
-/// The commands of one change, all for the same entry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Order {
-    pub commands: Vec<Command>,
+pub enum Order {
+    /// The commands of one change, all for the same entry.
+    Change { commands: Vec<Command> },
+    /// A copy, only for the user of the app, of a log that only administrators can read.
+    Read(ToRead),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Answer {
     /// Executed, and confirmed by reading the state back.
     Done,
+    /// The same, and this is the copy that was made.
+    Copied(LogCopy),
     /// Nothing was changed.
     Refused(Refusal),
     /// The first `done` commands were executed, the next one was not.
@@ -84,7 +89,7 @@ mod tests {
 
     fn order() -> Order {
         let name = ServiceName("Società".into());
-        Order { commands: vec![Command::StopService { name, dependents: Vec::new() }] }
+        Order::Change { commands: vec![Command::StopService { name, dependents: Vec::new() }] }
     }
 
     fn refused(bytes: &[u8]) -> io::ErrorKind {
@@ -120,6 +125,8 @@ mod tests {
             good.replace("StopService", "RunProgram"),
             good.replace("dependents", "command"),
             good.replace("{\"commands\"", "{\"force\":true,\"commands\""),
+            good.replace("Change", "Run"),
+            r#"{"Read":{"File":"C:\\a.evtx"}}"#.into(),
             format!("{good} {good}"),
         ] {
             assert!(matches!(refused(&framed(&bad)), InvalidData | UnexpectedEof), "{bad:.60}");

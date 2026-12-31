@@ -4,6 +4,7 @@ use crate::{
     english::English,
     events::Records,
     history::History,
+    log_change::{LogEntry, ReadCopy},
     row::EntryId,
     source::{Problem, SourceError, UnreadableFolder},
     startup::{StartupEntry, UnreadablePlace},
@@ -531,6 +532,10 @@ pub struct Snapshot {
     pub services_progress: Progress,
     pub tasks_progress: Progress,
     pub startup_progress: Progress,
+    /// Only the logs that a change is about.
+    pub logs: Vec<Arc<LogEntry>>,
+    /// Those that only administrators can read.
+    pub read_logs: Vec<ReadCopy>,
 }
 
 /// What Windows recorded about the selected entry.

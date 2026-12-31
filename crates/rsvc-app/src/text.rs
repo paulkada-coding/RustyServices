@@ -115,6 +115,8 @@ pub const EDIT: &str = "Edit";
 pub const EDIT_HINT: &str = "Edit (Alt+Enter)";
 pub const COPY_SERVICE: &str = "Copy the name of the service";
 pub const COPY_TASK: &str = "Copy the path of the task";
+pub const COPY_LOG: &str = "Copy the name of the log";
+pub const OPEN_COPY: &str = "Open the copy";
 pub const COPY_STARTUP: &str = "Copy the name of the startup app";
 pub const OPEN_FOLDER: &str = "Open the folder of the file";
 pub const EXPAND: &str = "Expand";
@@ -483,6 +485,14 @@ pub fn outcome(outcome: &Outcome) -> String {
     match outcome {
         Outcome::Pending => "In progress".into(),
         Outcome::Done => "Done".into(),
+        Outcome::Copied(copy) => {
+            let events = if copy.events == 1 {
+                "1 event".into()
+            } else {
+                format!("{} events", rsvc_core::text::number(copy.events))
+            };
+            format!("Done. A copy with {events} is in {}", copy.file)
+        }
         Outcome::Failed { done: 0, problem } => format!("It did not work: {problem}"),
         Outcome::Failed { problem, .. } => format!("Only the first part was done: {problem}"),
         Outcome::Refused(refusal) => format!("Nothing was changed. {refusal}"),

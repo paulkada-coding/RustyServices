@@ -31,18 +31,20 @@ pub use logs_work::{LogAnswer, LogJob, LogWorker};
 pub use router::Router;
 
 use plan::{
-    ChangeJob, ChangeReply, OriginJob, OriginReply, Plan, ServiceJob, ServiceReply, StartupJob, StartupReply,
-    TaskJob, TaskReply,
+    ChangeJob, ChangeReply, LogReply, OriginJob, OriginReply, Plan, ServiceJob, ServiceReply, StartupJob,
+    StartupReply, TaskJob, TaskReply,
 };
 use records::{EventJob, EventReply};
 use rsvc_core::{
     change::Command,
     history::Record,
+    log_change::ToRead,
+    logs::LogName,
     model::{Snapshot, TaskPath},
     row::EntryId,
     source::{
-        Announce, ChangeSource, EventSource, HelperEvent, HistoryStore, OriginSource, ProcessSource,
-        ServiceSource, StartupSource, TaskSource,
+        Announce, ChangeSource, EventSource, HelperEvent, HistoryStore, LogStates, OriginSource,
+        ProcessSource, ServiceSource, StartupSource, TaskSource,
     },
     time::LocalTime,
 };
@@ -63,6 +65,8 @@ pub struct Sources {
     pub startup: Box<dyn FnOnce() -> Box<dyn StartupSource> + Send>,
     pub origins: Box<dyn FnOnce() -> Box<dyn OriginSource> + Send>,
     pub events: Box<dyn FnOnce() -> Box<dyn EventSource> + Send>,
+    /// Of the logs that a change is about.
+    pub logs: Box<dyn FnOnce() -> Box<dyn LogStates> + Send>,
     pub changes: Box<dyn FnOnce(Announce) -> Box<dyn ChangeSource> + Send>,
     /// Used by the same thread as the changes.
     pub history: Box<dyn FnOnce() -> Box<dyn HistoryStore> + Send>,
@@ -115,6 +119,10 @@ pub enum Request {
     Active(bool),
     /// Makes a change that the user has confirmed. Ignored while another one is being made.
     Change(ChangeRequest),
+    /// Reads again the settings of a log, which the user could change.
+    Log(LogName),
+    /// Has the program with administrator rights make a copy that the user can read.
+    ReadLog(ToRead),
     /// Asks for administrator rights now, and keeps them for the changes to come.
     Unlock,
     /// Gives them back, as soon as the change in progress ends.
@@ -139,6 +147,7 @@ enum Event {
     Startup(StartupReply),
     Origin(OriginReply),
     Records(EventReply),
+    Log(LogReply),
     Change(ChangeReply),
     Helper(HelperEvent),
     Stop,
@@ -185,6 +194,7 @@ fn run(
     let startup_worker = start_startup_worker(sources.startup, events.clone());
     let origin_worker = start_origin_worker(sources.origins, events.clone());
     let event_worker = start_event_worker(sources.events, events.clone());
+    let log_worker = start_log_worker(sources.logs, events.clone());
     let change_worker = start_change_worker(sources.changes, sources.history, sources.clock, events.clone());
     let task_workers: Vec<Sender<TaskJob>> = (0..sources.task_workers)
         .map(|ix| start_task_worker(ix, sources.tasks.clone(), events.clone()))
@@ -206,6 +216,9 @@ fn run(
         }
         while let Some(job) = plan.next_event_job(now) {
             let _ = event_worker.send(job);
+        }
+        while let Some(log) = plan.next_log_job() {
+            let _ = log_worker.send(log);
         }
         if let Some(snapshot) = plan.snapshot(now) {
             publish(snapshot);
@@ -233,6 +246,7 @@ fn run(
                 Event::Startup(reply) => plan.startup_reply(reply),
                 Event::Origin(reply) => plan.origin_reply(reply),
                 Event::Records(reply) => plan.event_reply(reply),
+                Event::Log(reply) => plan.log_reply(reply),
                 Event::Change(reply) => plan.change_reply(reply, now),
                 Event::Helper(event) => plan.helper_event(event),
                 Event::Stop => return,
@@ -347,6 +361,23 @@ fn start_event_worker(
     jobs
 }
 
+fn start_log_worker(
+    source: Box<dyn FnOnce() -> Box<dyn LogStates> + Send>,
+    events: Sender<Event>,
+) -> Sender<LogName> {
+    let (jobs, inbox) = channel::<LogName>();
+    spawn("log settings", move || {
+        let mut source = source();
+        for log in inbox {
+            let state = source.state(&log);
+            if events.send(Event::Log(LogReply(log, state))).is_err() {
+                return;
+            }
+        }
+    });
+    jobs
+}
+
 fn start_change_worker(
     source: Box<dyn FnOnce(Announce) -> Box<dyn ChangeSource> + Send>,
     store: Box<dyn FnOnce() -> Box<dyn HistoryStore> + Send>,
@@ -372,6 +403,9 @@ fn start_change_worker(
                     send(ChangeReply::Saved(record, result))
                 }
                 ChangeJob::Unlock => send(ChangeReply::Unlocked(source.unlock())),
+                ChangeJob::ReadLog(what, old) => {
+                    send(ChangeReply::LogRead(changes::read_log(&mut *source, what, old, clock())))
+                }
                 ChangeJob::Lock => send(ChangeReply::Locked(source.lock())),
                 ChangeJob::Make(request) => {
                     let pending = |record: &Record| {

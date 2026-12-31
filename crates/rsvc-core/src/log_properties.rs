@@ -1,10 +1,11 @@
-//! What Windows says of a log itself, and not of its events. Only read.
+//! What Windows says of a log itself, and not of its events.
 
 use crate::{log_event::EventTime, logs::LogKind, model::Loadable};
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 /// What Windows does with a new event when the log has reached its largest size.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WhenFull {
     Overwrite,
     Archive,

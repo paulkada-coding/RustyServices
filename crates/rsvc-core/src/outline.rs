@@ -46,7 +46,8 @@ impl Section {
     ];
 
     fn of(row: &Row) -> Self {
-        match (row.id.kind(), row.is_windows) {
+        // All the rows have one.
+        match (row.id.kind().unwrap_or_default(), row.is_windows) {
             (EntryKind::Service, false) => Self::Services,
             (EntryKind::Task, false) => Self::Tasks,
             (EntryKind::Startup, false) => Self::Startup,
@@ -175,7 +176,7 @@ impl Outline {
         let parents = shown_parents(rows, order, place);
         let mut children: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut top = Vec::new();
-        for &ix in order.iter().filter(|&&ix| rows[ix].id.kind() == EntryKind::Service) {
+        for &ix in order.iter().filter(|&&ix| rows[ix].id.kind() == Some(EntryKind::Service)) {
             self.places.insert(rows[ix].key, Place::Under(parents[ix].map(|parent| rows[parent].key)));
             match parents[ix] {
                 Some(parent) => children.entry(parent).or_default().push(ix),
@@ -284,7 +285,7 @@ fn shown_parents(rows: &[Row], order: &[usize], place: impl Fn(&Row) -> Option<P
 fn parents(rows: &[Row]) -> Vec<Option<usize>> {
     let services = rows.iter().enumerate().filter_map(|(ix, row)| match &row.id {
         EntryId::Service(name) => Some((name.0.to_lowercase(), ix)),
-        EntryId::Task(_) | EntryId::Startup(_) => None,
+        EntryId::Task(_) | EntryId::Startup(_) | EntryId::Log(_) => None,
     });
     let services: HashMap<String, usize> = services.collect();
     let mut parents: Vec<Option<usize>> =

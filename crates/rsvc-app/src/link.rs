@@ -15,7 +15,7 @@ use rsvc_engine::{
     registry_remembered::{RememberedCommand, RememberedEvent, RememberedFile, RememberedStore},
     updates::{self, Ask, Rhythm, UpdateSource, Updates},
 };
-use rsvc_events::{library::Shelves, work::WindowsLogWork};
+use rsvc_events::{change::WindowsLogStates, library::Shelves, work::WindowsLogWork};
 use rsvc_platform::{
     browser::{self, Page},
     helper::Helper,
@@ -266,6 +266,11 @@ impl PrintTarget for WindowsPrinter {
     }
 }
 
+/// The copies of the logs that only administrators can read, made for this user.
+pub fn delete_copies() {
+    rsvc_platform::log_folder::forget_read(None);
+}
+
 /// `%LOCALAPPDATA%\RustyWinAdmin`. Without that variable the path is not valid, and the history says so.
 fn data_folder() -> PathBuf {
     // Decided once: everything has to stay in the same folder, also if the move succeeds only at the next start.
@@ -296,15 +301,23 @@ impl Link {
             startup: Box::new(|| Box::new(rsvc_startup::WindowsStartup::default())),
             origins: Box::new(|| Box::new(rsvc_platform::origin::WindowsOrigins::default())),
             events: Box::new(|| Box::new(rsvc_events::WindowsEvents)),
+            logs: Box::new(|| Box::new(WindowsLogStates)),
             changes: Box::new(|announce| {
                 let startup = rsvc_startup::WindowsStartup::default();
-                Box::new(Router::new(WindowsTasks::default(), startup, Helper::new(announce)))
+                Box::new(Router::new(
+                    WindowsTasks::default(),
+                    startup,
+                    WindowsLogStates,
+                    Helper::new(announce),
+                ))
             }),
             history: Box::new(|| Box::new(HistoryFile::new(&data_folder()))),
             clock: rsvc_platform::clock::now,
             tasks: Arc::new(|| Box::new(WindowsTasks::default())),
             task_workers: TASK_WORKERS,
         };
+        // Those that a crash left.
+        std::thread::spawn(delete_copies);
         let engine = Engine::start(sources, Timing::default(), move |snapshot| {
             // It fails only when the window is already closed.
             let _ = sender.try_send(snapshot);

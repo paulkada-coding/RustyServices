@@ -597,13 +597,16 @@ impl Test {
             (
                 "an unknown command",
                 protocol::VERSION,
-                framed(r#"{"commands":[{"RunProgram":{"path":"cmd"}}]}"#),
+                framed(r#"{"Change":{"commands":[{"RunProgram":{"path":"cmd"}}]}}"#),
             ),
             (
                 "a task with its whole definition",
                 protocol::VERSION,
-                framed(r#"{"commands":[{"CreateTask":{"path":"\\rsvc-test-hostile","xml":"<Task/>"}}]}"#),
+                framed(
+                    r#"{"Change":{"commands":[{"CreateTask":{"path":"\\rsvc-test-hostile","xml":"<Task/>"}}]}}"#,
+                ),
             ),
+            ("a file to be read", protocol::VERSION, framed(r#"{"Read":{"File":"C:\\Windows\\win.ini"}}"#)),
             ("another version", protocol::VERSION + 1, Vec::new()),
         ];
         let both = messages.iter().flat_map(|message| [(false, message.clone()), (true, message.clone())]);

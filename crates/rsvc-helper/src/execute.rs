@@ -1,10 +1,11 @@
 use rsvc_core::{
     account,
     change::{self, Command, Refusal},
+    log_change,
     model::{Loadable, Service, ServiceName, ServiceState, Snapshot, StartType, Task, TaskPath, TaskState},
     protocol::Answer,
     row::EntryId,
-    source::{Problem, ServiceControl, SourceError, StartupControl, TaskControl},
+    source::{LogControl, Problem, ServiceControl, SourceError, StartupControl, TaskControl},
     startup_change,
     task_change::{self, Side},
 };
@@ -14,10 +15,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub struct Executor<S, T, A> {
+pub struct Executor<S, T, A, L> {
     pub services: S,
     pub tasks: T,
     pub startup: A,
+    pub logs: L,
     /// How long a service can take to start or stop before we stop waiting. Windows goes on anyway.
     pub patience: Duration,
     /// How often its state is read while waiting.
@@ -44,10 +46,13 @@ fn explain(message: &str) -> Halt {
     Halt::Problem(Problem { code: 0, message: message.into() })
 }
 
-impl<S: ServiceControl, T: TaskControl, A: StartupControl> Executor<S, T, A> {
+impl<S: ServiceControl, T: TaskControl, A: StartupControl, L: LogControl> Executor<S, T, A, L> {
     pub fn execute(&mut self, commands: &[Command]) -> Answer {
         if commands.iter().any(startup_change::is_startup) {
             return startup_change::make(&mut self.startup, Side::Helper, commands);
+        }
+        if commands.iter().any(log_change::is_log) {
+            return log_change::make(&mut self.logs, commands);
         }
         // These have their own rules, and ask the user about what is written and what cannot be undone. One at a time, and
         // alone: the question is about all that is going to happen.
@@ -85,7 +90,7 @@ impl<S: ServiceControl, T: TaskControl, A: StartupControl> Executor<S, T, A> {
         let snapshot = match first.entry() {
             EntryId::Service(_) => self.read_services()?,
             EntryId::Task(path) => self.read_task(path),
-            EntryId::Startup(_) => return Ok(Err(Refusal::Invalid)),
+            EntryId::Startup(_) | EntryId::Log(_) => return Ok(Err(Refusal::Invalid)),
         };
         if let Err(refusal) = change::verify(&snapshot, commands) {
             return Ok(Err(refusal));
@@ -161,7 +166,9 @@ impl<S: ServiceControl, T: TaskControl, A: StartupControl> Executor<S, T, A> {
             | Command::EditTask { .. }
             | Command::DeleteTask { .. }
             | Command::RestoreTask { .. }
-            | Command::SetStartup { .. } => Err(explain(&Refusal::Invalid.to_string())),
+            | Command::SetStartup { .. }
+            | Command::SetLog { .. }
+            | Command::ClearLog { .. } => Err(explain(&Refusal::Invalid.to_string())),
         }
     }
 

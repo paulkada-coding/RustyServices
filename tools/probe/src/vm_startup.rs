@@ -15,6 +15,7 @@ use rsvc_core::{
     startup::{StartupEntry, StartupId, StartupPlace, StartupState},
 };
 use rsvc_engine::Router;
+use rsvc_events::change::WindowsLogStates;
 use rsvc_platform::{helper::Helper, shell::startup_folder};
 use rsvc_startup::WindowsStartup;
 use rsvc_tasks::WindowsTasks;
@@ -177,7 +178,7 @@ fn value(number: u8, time: u64) -> Vec<u8> {
 }
 
 struct Test {
-    router: Router<WindowsTasks, WindowsStartup, Counted>,
+    router: Router<WindowsTasks, WindowsStartup, WindowsLogStates, Counted>,
     startup: WindowsStartup,
     failed: usize,
 }
@@ -236,7 +237,7 @@ pub fn make_for_everyone(is_there: bool) {
 impl Test {
     fn new(helper: Option<Helper>) -> Self {
         let startup = WindowsStartup::default();
-        let router = Router::new(WindowsTasks::default(), startup, Counted(helper));
+        let router = Router::new(WindowsTasks::default(), startup, WindowsLogStates, Counted(helper));
         Self { router, startup: WindowsStartup::default(), failed: 0 }
     }
 

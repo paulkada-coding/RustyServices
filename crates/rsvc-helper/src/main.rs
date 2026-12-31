@@ -42,6 +42,7 @@ fn main() {
 
     let mut executor = Executor {
         services: rsvc_services::WindowsServices::default(),
+        logs: rsvc_events::change::WindowsLogControl::for_user(user.clone()),
         tasks: rsvc_tasks::WindowsTasks::for_user(user),
         startup: rsvc_startup::WindowsStartup::for_everyone(),
         patience: Duration::from_secs(60),
