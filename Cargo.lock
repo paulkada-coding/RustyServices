@@ -6161,6 +6161,7 @@ dependencies = [
  "rsvc-services",
  "rsvc-startup",
  "rsvc-tasks",
+ "serde_json",
  "winresource",
 ]
 
