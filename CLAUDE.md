@@ -19,7 +19,7 @@ M6 ([why it failed](docs/events.md)): its first part, in the details, is done an
 "Event logs", with views, summary, saved logs and saving, are done and pass their [own tests](docs/events.md#tests) in both workflows too. The fourth (changes to the logs) and the fifth (starting a task with an event) are written,
 but their tests in a virtual machine have not run yet: no release before they pass. The other parts, and M7 ([who uses the network](docs/network.md)), are only designed.
 M9 ([the registry](docs/registry.md)): parts 1 and 2 of 7, all the reading, are written and were looked at in the app; the three defects of 0.2.0 are
-corrected (large fonts still to be looked at), and the print is still to be tried with a printer. See
+corrected, and the print is still to be tried with a printer. See
 [docs/roadmap.md](docs/roadmap.md). Existing crates: `rsvc-core`, `rsvc-services`, `rsvc-tasks`, `rsvc-startup`, `rsvc-events`, `rsvc-platform`, `rsvc-engine`,
 `rsvc-helper`, `rsvc-launcher`, `rsvc-app`, `tools/probe`; the others are created when needed.
 

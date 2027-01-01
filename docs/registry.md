@@ -347,7 +347,7 @@ Part 1 was compared with Windows on 12 branches, about 129,000 keys and 197,000 
 `ADOVMPPackage\Final`, whose values can be read but whose keys cannot be listed: the tab shows the values, and says that the rest is denied.
 
 Part 2 is written. Two things are missing before it is done: a look at its last pieces in the real app, and a print with a real printer.
-The three defects known in [0.2.0](releases/0.2.0.md) are corrected after it, with tests of the window without a screen; the large fonts are still to be looked at in the real app:
+The three defects known in [0.2.0](releases/0.2.0.md) are corrected after it, with tests of the window without a screen; the large fonts were looked at in the real app, where the bytes of a value, cut by the largest one, now scroll sideways too:
 the rows are as high as the text needs, a change of font brings the chosen key and value back into view, and "Choosing a printer…" is shown until the printer is chosen.
 
 - **Export**: compared with `reg export` on 11 branches, up to 26 MB: 10 are identical byte by byte. In `Services` the app also writes the values of the key that Windows leaves out because it cannot list it all.

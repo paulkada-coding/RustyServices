@@ -2,8 +2,8 @@
 
 Changes are tested only here, never on a real PC. A new command is published only when it passes here.
 
-**Status:** everything on this page passes, apart from what is [left out](#left-out) and the steps on
-[several tasks together](#several-tasks-together), which **have not passed yet**: the automatic tests on Windows Server 2025, on
+**Status:** everything on this page passes, apart from what is [left out](#left-out) the steps on
+[several tasks together](#several-tasks-together), the changes to the event logs and the tasks that start with an event, which **have not passed yet**: the automatic tests on Windows Server 2025, on
 Windows 11 for ARM, where the programs run emulated, and on Windows 11 for ordinary (x64) PCs; the tests by hand, done
 [without hands](#without-hands), on the last one. The last round, on 2026-12-30, is that of the release 0.3.0, all on the installer that was published.
 
