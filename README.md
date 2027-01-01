@@ -9,8 +9,8 @@ change shows its effects first, and most can be undone.
 
 The app never runs as administrator: a separate small program does, only for the changes that need it, after the permission prompt of Windows.
 
-> **Status: early development.** Services, scheduled tasks and startup apps can be read and changed ([tests](docs/vm-tests.md)). The event
-> logs and the registry can only be read, for now. The last version is 0.3.0:
+> **Status: early development.** Services, scheduled tasks, startup apps and event logs can be read and
+> changed ([tests](docs/vm-tests.md)). The registry can only be read, for now. The last version is 0.4.0:
 > [download](https://github.com/paulkada-coding/RustyWinAdmin/releases/latest). Who has RustyServices, its old name, has to
 > [install it by hand](docs/distribution.md#from-rustyservices).
 
@@ -20,11 +20,11 @@ The app never runs as administrator: a separate small program does, only for the
 - Hides what belongs to Windows, so third-party entries stand out.
 - Shows the memory and CPU used by each service, and says so when a process is shared.
 - Previews the effects of a change before making it, and undoes it afterwards.
-- Creates, edits and deletes scheduled tasks of the common kinds.
-- Says why a service or a task failed, and shows the event logs and the registry.
+- Creates, edits and deletes scheduled tasks of the common kinds, also those that start when an event happens.
+- Says why a service or a task failed, shows the event logs and changes their settings, and shows the registry.
 - Optionally opens in place of the Windows consoles, without touching any system file.
 
-Next: changes to the event logs and to the registry, the network and the firewall, the devices ([roadmap](docs/roadmap.md)).
+Next: changes to the registry, the network and the firewall, the devices ([roadmap](docs/roadmap.md)).
 
 ## A look at it
 

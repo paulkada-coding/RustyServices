@@ -250,6 +250,7 @@ says so.
 | 295 | 2026-12-31 | In the details of an event a button makes a task that starts with events like it. Not for saved logs, nor for analytic and debug ones | The events of a saved log can be of another PC, and Windows starts no task from the other two |
 | 296 | 2027-01-01 | In a start with an event, a name with a space after `&` or `<`, such as `A & B`, is refused; `>` is written as it is in the XML (corrects the cause in 239) | Windows [loses that space](events.md#spaces): the task would never start, without saying it |
 | 297 | 2027-01-01 | The events of an analytic or debug log that is off are counted by reading them | Windows never says how many they are, and the app refused to clear it |
+| 298 | 2027-01-01 | The next version is 0.4.0, with the changes to the event logs and the tasks that start with an event | New features, and every test passed. Asked by the user |
 
 ## Open questions
 
