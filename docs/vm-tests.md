@@ -2,7 +2,8 @@
 
 Changes are tested only here, never on a real PC. A new command is published only when it passes here.
 
-**Status:** everything on this page passes, apart from what is [left out](#left-out): the automatic tests on Windows Server 2025, on
+**Status:** everything on this page passes, apart from what is [left out](#left-out) and the steps on
+[several tasks together](#several-tasks-together), which **have not passed yet**: the automatic tests on Windows Server 2025, on
 Windows 11 for ARM, where the programs run emulated, and on Windows 11 for ordinary (x64) PCs; the tests by hand, done
 [without hands](#without-hands), on the last one. The last round, on 2026-12-30, is that of the release 0.3.0, all on the installer that was published.
 
@@ -113,6 +114,33 @@ and tests refuse to run if the firmware does not say that this is a virtual mach
 | Tasks that start with an event | Made, started by a real event, edited and undone, with questions written by others and requests that the app would not make; what Windows answers to a normal user. Not run yet |
 | The tab "Event logs" from the window | The window answers while a log of 20 MB is read, ordered and searched; the Event Viewer opens a log and a view saved by the app |
 | Closing the app while a service is stopping | With the helper unlocked. The app closes at once, the helper completes the change and ends, and the next start says that the result is not known |
+
+### Several tasks together
+
+Part of `window.ps1`, so of the workflow "Real changes". **Not passed yet.** In their [first run](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/53009323638),
+on 2026-12-31, two mistakes of the test made some fail: on ARM the window was not in front, and `Ctrl` pressed on the keyboard did not
+reach it; on both, the undo from the history pressed the button of the line under the list. Choosing, answering no, disabling, deleting
+and the failure in the middle passed on Windows Server 2025. **The corrected steps have not run**, and enabling, running and stopping
+several, and the two undos, have never passed. The steps make their own tasks in `\rsvc-test\`
+(`rsvc-test-bulk-...`, most as Local System, two as the user), and choose them with a click while `Ctrl` or `Shift` is marked as held in the
+keyboard that the script shares with the window: no key is pressed, so the app need not be in front. After each step, what Windows says of all of them, chosen or not, has to be what is expected.
+
+| Step | Expected |
+|---|---|
+| Choose three tasks with `Ctrl` | The app says "3 tasks selected" |
+| Open the question of Run, Enable, Disable and Delete, press `Enter`, then close | "Stop" cannot be pressed, as nothing runs. No line in the history and nothing changes |
+| Disable three, one already disabled | The question says that one is left as it is. The other two are disabled, each with its line in the history |
+| Undo the two, one at a time, from the history | They are enabled again |
+| Enable three, one already enabled, then undo | Two are enabled, then disabled as before |
+| Run three, one disabled | Two run. The disabled one does not, and a run cannot be undone |
+| Stop three, one not running | The two that run stop. A stop cannot be undone |
+| Delete three, two of them of the user | All three are gone, with a copy of each and a line each |
+| Undo the deletions | Those of the user have the same definition as before. The one of Local System is made again after the question, with the same account and program |
+| Run four: one disabled and, chosen with `Shift`, three of which the second cannot be run by hand | The first runs, the second fails, the third is not run: the app stops at the first that does not go through ([decision](decisions.md) 205) and says how many were made. The line under the list names the one that failed |
+| At the end | The two tasks that were never chosen have the same definition and the same last run |
+
+Not tried: a change stopped by answering no to the question of the helper or to the permission prompt (the app stops there too, which only
+the tests of the code check), and several tasks chosen with `Shift` and the arrows.
 
 ## Tests by hand
 

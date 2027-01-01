@@ -8,6 +8,26 @@ if ("$($computer.Manufacturer) $($computer.Model)" -notmatch 'VirtualBox|VMware|
     throw "This is not a virtual machine ($($computer.Manufacturer) $($computer.Model)): nothing was done."
 }
 . "$PSScriptRoot\driver.ps1"
+# For a click with Ctrl or Shift held. A posted message carries no keys, and the window asks Windows which ones are held: for that
+# moment the script shares its keyboard with the window, and marks the key in it. No key is pressed, so which window is in front
+# does not matter: on the computers of GitHub it can be another one, and Windows does not let a script change it.
+Add-Type -Namespace Rsvc -Name Keyboard -MemberDefinition @'
+[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(System.IntPtr window, System.IntPtr process);
+[DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+[DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
+[DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] keys);
+[DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] keys);
+public static void Hold(System.IntPtr window, int key, bool held) {
+    byte[] keys = new byte[256];
+    GetKeyboardState(keys); // gives this thread a queue, without which it cannot be joined
+    uint me = GetCurrentThreadId(), other = GetWindowThreadProcessId(window, System.IntPtr.Zero);
+    if (held && !AttachThreadInput(me, other, true)) throw new System.InvalidOperationException("The keyboard of the window cannot be shared.");
+    GetKeyboardState(keys);
+    keys[key] = (byte)(held ? 0x80 : 0);
+    SetKeyboardState(keys);
+    if (!held) AttachThreadInput(me, other, false);
+}
+'@
 New-Item -ItemType Directory -Force $Pictures | Out-Null
 $program = "$PSScriptRoot\rsvc-app.exe"
 $historyFile = "$env:LOCALAPPDATA\RustyWinAdmin\history.jsonl"
@@ -389,6 +409,227 @@ try {
                 [void](Wait-Element '^Ended with an error')
             }
         }
+    }
+    # Several tasks at once. They are made here, and run.ps1 -Remove deletes them with their folder. "a" to "c", "f1" to
+    # "f3", "x" and "y" run as Local System, "d" and "e" as the user; "f2" cannot be run by hand; "x" and "y" are never chosen.
+    $control, $shift = 0x11, 0x10
+    function Get-BulkName([string]$Short) { "rsvc-test-bulk-$Short" }
+    function Get-BulkTask([string]$Short) { Get-Task (Get-BulkName $Short) '\rsvc-test\' }
+    function Export-BulkTask([string]$Short) { Export-ScheduledTask -TaskPath '\rsvc-test\' -TaskName (Get-BulkName $Short) }
+    function Get-LastRun([string]$Short) { "$((Get-ScheduledTaskInfo -TaskPath '\rsvc-test\' -TaskName (Get-BulkName $Short)).LastRunTime)" }
+    # What Windows says of all of them, chosen or not, after these changes and no others.
+    $script:states = [ordered]@{ a = 'Ready'; b = 'Ready'; c = 'Disabled'; d = 'Ready'; e = 'Disabled'; f1 = 'Ready'; f2 = 'Ready'; f3 = 'Ready'; x = 'Ready'; y = 'Disabled' }
+    function Expect-Tasks([hashtable]$Changes = @{}) {
+        foreach ($short in $Changes.Keys) { $script:states[$short] = $Changes[$short] }
+        $found = @($script:states.Keys | ForEach-Object { $task = Get-BulkTask $_; "$_=$(if ($task) { $task.State } else { 'gone' })" }) -join ' '
+        $expected = @($script:states.Keys | ForEach-Object { "$_=$($script:states[$_])" }) -join ' '
+        if ($found -ne $expected) { throw "Windows says $found, and not $expected" }
+    }
+    # A click on a row with Ctrl or Shift held.
+    function Push-Holding([int]$Key, [string]$Name) {
+        $row = Wait-For "'$Name' is in the list" { Find-All "^$([regex]::Escape($Name))$" | Where-Object { $_.Current.ControlType.ProgrammaticName -match 'DataItem' } | Select-Object -First 1 }
+        [Rsvc.Keyboard]::Hold($script:window, $Key, $true)
+        try {
+            Push-Mouse $row
+            Start-Sleep -Milliseconds 500
+        } finally { [Rsvc.Keyboard]::Hold($script:window, $Key, $false) }
+    }
+    # These and no others: a click on the first, then Ctrl and a click on each of the rest.
+    function Select-Tasks([string[]]$Short) {
+        Select-Entry 'bulk' (Get-BulkName $Short[0])
+        foreach ($next in $Short[1..($Short.Count - 1)]) { Push-Holding $control (Get-BulkName $next) }
+        [void](Wait-Element "^$($Short.Count) tasks selected$")
+    }
+    # The button beside the list says how many it is for, and opens the question.
+    function Open-Bulk([string]$Verb, [int]$Count) {
+        Push-Button "^$Verb $Count$"
+        [void](Wait-Element "^$Verb $Count tasks?\?$")
+        Start-Sleep -Milliseconds 700
+    }
+    function Confirm-Bulk([string]$Verb, [int]$Count) {
+        Open-Bulk $Verb $Count
+        $label = "$Verb $Count task$(if ($Count -ne 1) { 's' })"
+        Confirm-Preview "^$label\?$" $label
+    }
+    # The lines added to the history after the first $Before, as "what which how", in order. No other must follow them.
+    function Expect-Lines([int]$Before, [string[]]$Expected) {
+        Wait-For "$($Expected.Count) more lines in the history" {
+            try {
+                $new = @(Get-History | Select-Object -Skip $Before)
+                $new.Count -ge $Expected.Count -and -not ($new | Where-Object { $_.outcome -eq 'pending' })
+            } catch { $false } # a line that is being written
+        } 90 | Out-Null
+        Start-Sleep 2
+        $found = @(Get-History | Select-Object -Skip $Before | ForEach-Object {
+            $command = @($_.commands)[0].PSObject.Properties | Select-Object -First 1
+            $how = if ($_.outcome -is [string]) { $_.outcome } else { $_.outcome.PSObject.Properties.Name }
+            "$($command.Name) $($command.Value.path -replace '.*bulk-') $how$(if ($_.PSObject.Properties['undoes']) { ' undo' })"
+        }) -join ', '
+        if ($found -ne ($Expected -join ', ')) { throw "the history has: $found" }
+    }
+    # From the history, where the newest comes first. $Answer is what follows: the preview, and the question if any.
+    function Undo-Newest([string]$Short, [scriptblock]$Answer) {
+        $before = @(Get-History).Count
+        Push-Button '^History of changes$'
+        [void](Wait-Element '^Any time$')
+        Start-Sleep -Milliseconds 700
+        try {
+            # Only what comes after the filters is in the history: the line under the list can have a button with the same name,
+            # and a press there, outside the history, would only close it.
+            $button = Wait-For "the history can undo the change to $Short" {
+                $inHistory = $false
+                foreach ($element in Find-All "^Any time$|^Undo the change to $(Get-BulkName $Short)$") {
+                    if ($element.Current.Name -eq 'Any time') { $inHistory = $true }
+                    elseif ($inHistory -and $element.Current.ControlType.ProgrammaticName -match 'Button' -and $element.Current.IsEnabled) { return $element }
+                }
+            }
+            $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+            & $Answer | Out-Null
+            Wait-For 'the undo ends' { try { $new = @(Get-History | Select-Object -Skip $before); $new.Count -and $new[-1].outcome -ne 'pending' } catch { $false } } 90 | Out-Null
+        } finally {
+            # Also after a failure, or the steps that follow would find it in the way. Twice: a preview can be on top of it.
+            foreach ($i in 1, 2) { if (Find-All '^Any time$') { Send-Key 0x1B; Start-Sleep -Milliseconds 800 } }
+        }
+    }
+
+    Step 'several tasks: choose three with Ctrl' {
+        $ping = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\PING.EXE" -Argument '-n 300 127.0.0.1'
+        $system = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount
+        $me = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
+        foreach ($short in $script:states.Keys) {
+            $task = @{ TaskPath = '\rsvc-test\'; TaskName = (Get-BulkName $short); Action = $ping
+                Principal = $(if ($short -in 'd', 'e') { $me } else { $system }) }
+            if ($short -eq 'f2') { $task.Settings = New-ScheduledTaskSettingsSet -DisallowDemandStart }
+            # These commands do not stop the script by themselves when they fail.
+            Register-ScheduledTask @task -Force -ErrorAction Stop | Out-Null
+            if ($script:states[$short] -eq 'Disabled') { Disable-ScheduledTask -TaskPath '\rsvc-test\' -TaskName $task.TaskName -ErrorAction Stop | Out-Null }
+        }
+        Expect-Tasks
+        $script:notChosen = @(foreach ($short in 'x', 'y') { Export-BulkTask $short; Get-LastRun $short }) -join "`n"
+        Push-Button '^Refresh everything'
+        Start-Sleep 5
+        Open-Tab 'Scheduled tasks'
+        Select-Tasks a, b, c
+    }
+    Step 'several tasks: answering no changes nothing' {
+        $before = @(Get-History).Count
+        if (Find-All '^Stop 0$' | Where-Object { $_.Current.IsEnabled }) { throw 'nothing runs, and Stop can be pressed' }
+        foreach ($choice in @(@('Run', 2), @('Enable', 1), @('Disable', 2), @('Delete', 3))) {
+            $verb, $count = $choice
+            Open-Bulk $verb $count
+            # Enter must not confirm.
+            Send-Key 0x0D
+            Start-Sleep 1
+            if (Find-All "^$verb $count tasks?\?$") { Push-Button '^Close$' }
+            Wait-For 'the question closes' { -not (Find-All "^$verb $count tasks?\?$") } | Out-Null
+            Start-Sleep -Milliseconds 800
+        }
+        Start-Sleep 2
+        if (@(Get-History).Count -ne $before) { throw 'something was asked for' }
+        Expect-Tasks
+        [void](Wait-Element '^3 tasks selected$')
+    }
+    Step 'disable several: the one already disabled is left alone' {
+        $before = @(Get-History).Count
+        Open-Bulk 'Disable' 2
+        [void](Wait-Element '^1 selected task is left as ')
+        Confirm-Preview '^Disable 2 tasks\?$' 'Disable 2 tasks'
+        Expect-Lines $before 'SetTaskEnabled a done', 'SetTaskEnabled b done'
+        Expect-Tasks @{ a = 'Disabled'; b = 'Disabled' }
+    }
+    Step 'undo them, one at a time, from the history' {
+        $before = @(Get-History).Count
+        foreach ($short in 'b', 'a') { Undo-Newest $short { Confirm-Preview "^Enable .*bulk-$short.*\?$" 'Enable' } }
+        Expect-Lines $before 'SetTaskEnabled b done undo', 'SetTaskEnabled a done undo'
+        Expect-Tasks @{ a = 'Ready'; b = 'Ready' }
+    }
+    Step 'enable several, one already enabled, and undo' {
+        Select-Tasks a, c, e
+        $before = @(Get-History).Count
+        Confirm-Bulk 'Enable' 2
+        Expect-Lines $before 'SetTaskEnabled c done', 'SetTaskEnabled e done'
+        Expect-Tasks @{ c = 'Ready'; e = 'Ready' }
+        $before = @(Get-History).Count
+        foreach ($short in 'e', 'c') { Undo-Newest $short { Confirm-Preview "^Disable .*bulk-$short.*\?$" 'Disable' } }
+        Expect-Lines $before 'SetTaskEnabled e done undo', 'SetTaskEnabled c done undo'
+        Expect-Tasks @{ c = 'Disabled'; e = 'Disabled' }
+    }
+    Step 'run several: the disabled one is not run' {
+        Select-Tasks a, b, c
+        $lastRun = Get-LastRun 'c'
+        $before = @(Get-History).Count
+        Confirm-Bulk 'Run' 2
+        Expect-Lines $before 'RunTask a done', 'RunTask b done'
+        Wait-For 'they run' { (Get-BulkTask 'a').State -eq 'Running' -and (Get-BulkTask 'b').State -eq 'Running' } 30 | Out-Null
+        Expect-Tasks @{ a = 'Running'; b = 'Running' }
+        if ((Get-LastRun 'c') -ne $lastRun) { throw 'the disabled one ran' }
+        if (Find-All '^Undo the change to .*bulk-') { throw 'a run can be undone' }
+    }
+    Step 'stop several: the one that does not run is left alone' {
+        Push-Button '^Refresh everything'
+        Start-Sleep 5
+        Select-Tasks a, b, d
+        $before = @(Get-History).Count
+        Confirm-Bulk 'Stop' 2
+        Expect-Lines $before 'StopTask a done', 'StopTask b done'
+        Wait-For 'they stop' { (Get-BulkTask 'a').State -eq 'Ready' -and (Get-BulkTask 'b').State -eq 'Ready' } 30 | Out-Null
+        Expect-Tasks @{ a = 'Ready'; b = 'Ready' }
+        if (Find-All '^Undo the change to .*bulk-') { throw 'a stop can be undone' }
+    }
+    Step 'delete several: a copy of each is kept' {
+        $script:deleted = @{ d = (Export-BulkTask 'd'); e = (Export-BulkTask 'e') }
+        Push-Button '^Refresh everything'
+        Start-Sleep 5
+        Select-Tasks a, d, e
+        $before = @(Get-History).Count
+        Confirm-Bulk 'Delete' 3
+        Expect-Lines $before 'DeleteTask a done', 'DeleteTask d done', 'DeleteTask e done'
+        Expect-Tasks @{ a = 'gone'; d = 'gone'; e = 'gone' }
+        $copies = @(Get-ChildItem $deletedFolder -Filter '*rsvc-test-bulk-*.xml')
+        if ($copies.Count -ne 3) { throw "$($copies.Count) copies" }
+    }
+    Step 'undo the deletions: each task is back as it was' {
+        Push-Button '^Refresh everything'
+        Start-Sleep 5
+        $before = @(Get-History).Count
+        # From the oldest: so each button is near the top of the history, where it can be pressed without scrolling.
+        # One with full rights is made again, and the helper asks.
+        Undo-Newest 'a' { Confirm-Preview '^Create .*bulk-a.*\?$' 'Create'; Answer-Question $true }
+        foreach ($short in 'd', 'e') { Undo-Newest $short { Confirm-Preview "^Put back .*bulk-$short.*\?$" 'Put back' } }
+        Expect-Lines $before 'CreateTask a done undo', 'RestoreTask d done undo', 'RestoreTask e done undo'
+        Expect-Tasks @{ a = 'Ready'; d = 'Ready'; e = 'Disabled' }
+        foreach ($short in 'd', 'e') { if ((Export-BulkTask $short) -ne $script:deleted[$short]) { throw "$short is different" } }
+        $task = Get-BulkTask 'a'
+        $found = $task.Principal.UserId, $task.Actions[0].Execute, $task.Actions[0].Arguments -join '|'
+        if ($found -notmatch '(SYSTEM|S-1-5-18)\|.*\\PING\.EXE\|-n 300 127\.0\.0\.1$') { throw $found }
+    }
+    Step 'one of several fails: it stops there, and says which' {
+        # Otherwise this step proves nothing.
+        $ran = $false
+        try { Start-ScheduledTask -TaskPath '\rsvc-test\' -TaskName (Get-BulkName 'f2') -ErrorAction Stop; $ran = $true } catch { }
+        if ($ran) { throw 'Windows runs "f2" by hand: another way to fail is needed' }
+        Push-Button '^Refresh everything'
+        Start-Sleep 5
+        # With Shift from "f1" to "f3", then with Ctrl the disabled one, which comes before them.
+        Select-Entry 'bulk' (Get-BulkName 'f1')
+        Push-Holding $shift (Get-BulkName 'f3')
+        Push-Holding $control (Get-BulkName 'c')
+        [void](Wait-Element '^4 tasks selected$')
+        $lastRun = Get-LastRun 'f3'
+        $before = @(Get-History).Count
+        Confirm-Bulk 'Run' 3
+        Expect-Lines $before 'RunTask f1 done', 'RunTask f2 failed'
+        # The one before stays done, the one after is not touched.
+        [void](Wait-Element '^Stopped after 1 of 3 changes')
+        [void](Wait-Element 'bulk-f2.*It did not work')
+        Wait-For 'the first one runs' { (Get-BulkTask 'f1').State -eq 'Running' } 30 | Out-Null
+        Expect-Tasks @{ f1 = 'Running' }
+        if ((Get-LastRun 'f3') -ne $lastRun) { throw 'the one after the failure ran' }
+    }
+    Step 'the tasks that were never chosen are as they were' {
+        $found = @(foreach ($short in 'x', 'y') { Export-BulkTask $short; Get-LastRun $short }) -join "`n"
+        if ($found -ne $script:notChosen) { throw $found }
+        Expect-Tasks
     }
     Step 'open the Event Viewer from the event logs' {
         Open-Tab 'Event logs'
