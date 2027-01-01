@@ -242,16 +242,11 @@ pub fn open(
             Page::General => general(properties, &shown, &user, cx),
             Page::Failure => failure(properties, &shown, cx),
         };
+        let title = text::properties_of(&properties.name);
+        let service = Some(properties.service.to_string());
+        let heading = look::dialog_heading(heading(EntryKind::Service, title.clone(), service, cx), cx);
         dialog
-            .title(look::dialog_heading(
-                heading(
-                    EntryKind::Service,
-                    text::properties_of(&properties.name),
-                    Some(properties.service.to_string()),
-                    cx,
-                ),
-                cx,
-            ))
+            .title(look::named(title, heading))
             .close_button(false)
             .w(px(560.))
             .margin_top(look::DIALOG_TOP)

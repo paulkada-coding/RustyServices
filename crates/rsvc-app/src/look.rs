@@ -5,6 +5,8 @@
 //! Copyright (c) 2026 denfry, MIT: see `docs/third-party.md`. Here every surface is opaque.
 
 use crate::{icons, text};
+#[cfg(test)]
+use gpui_kit::VisualTestContext;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, Theme, ThemeMode,
     alert::Alert,
@@ -341,10 +343,20 @@ pub fn close_button(id: impl Into<ElementId>, cx: &App) -> Button {
     Button::new(id).ghost().icon(Icon::new(IconName::Close).text_color(cx.theme().muted_foreground))
 }
 
-/// The title of a dialog, with the button that closes it at its right. It is a label because the library names a dialog only after a
-/// title that is just text: without either, a screen reader would not say what is being confirmed.
+/// The title of a dialog, with the button that closes it at its right. The words are a label, so that a screen reader finds them.
 pub fn dialog_title(title: impl Into<SharedString>, cx: &App) -> Div {
-    dialog_heading(Label::new(title).id("dialog-title-text"), cx)
+    let title = title.into();
+    named(title.clone(), dialog_heading(Label::new(title).id("dialog-title-text"), cx))
+}
+
+/// The top row of a dialog as a group with a name, for a screen reader to say the name when the dialog opens.
+///
+/// The library names a dialog only after a title that is just text, and offers no other way to name it: ours has a button
+/// next to it. It then moves the keyboard to the first button of the dialog, which is the one that closes it, inside this
+/// group. Not said by itself: the name of a dialog that opens on something else, and of one that has no button.
+pub fn named(name: impl Into<SharedString>, row: Div) -> Div {
+    let group = div().id("dialog-name").w_full().role(Role::Group).aria_label(name.into()).child(row);
+    div().w_full().child(group)
 }
 
 /// As `dialog_title`, for a title with more than a text. Its texts must be labels.
@@ -418,12 +430,50 @@ pub fn contrast(text: Hsla, ground: Hsla) -> f32 {
     (text.max(ground) + 0.05) / (text.min(ground) + 0.05)
 }
 
+/// What a screen reader connected to the window comes through to reach what has the keyboard, from the dialog inwards:
+/// the role and the name of each, without those that have no name. Empty if the keyboard is not inside a dialog.
+#[cfg(test)]
+pub fn heard_in_dialog(cx: &mut VisualTestContext) -> Vec<(String, String)> {
+    cx.simulate_accessibility_activation();
+    // The first frame after the connection is the one that describes itself.
+    cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+    let json = cx.update(|window, _| window.debug_a11y_tree_json()).expect("the tree of the last frame");
+    let tree: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let nodes = tree["nodes"].as_object().unwrap();
+    let parent_of = |id: &str| {
+        let holds = |node: &serde_json::Value| {
+            node["children"].as_array().is_some_and(|children| children.iter().any(|child| child == id))
+        };
+        nodes.iter().find(|(_, node)| holds(node)).map(|(id, _)| id.as_str())
+    };
+    let mut heard = Vec::new();
+    for id in std::iter::successors(tree["gpui_focus"].as_str(), |id| parent_of(id)) {
+        let aria = &nodes[id]["aria"];
+        let role = aria["role"].as_str().unwrap_or_default();
+        let name = aria["label"].as_str().or(aria["value"].as_str()).unwrap_or_default();
+        if role == "Dialog" {
+            heard.reverse();
+            return heard;
+        }
+        if !name.is_empty() {
+            heard.push((role.to_owned(), name.to_owned()));
+        }
+    }
+    Vec::new()
+}
+
 #[cfg(test)]
 mod tests {
     // Not `super::*`: it would bring in GPUI's own `test`, which then expands into itself without end.
-    use super::{Hsla, Palette, contrast, hex, over};
-    use gpui_kit::component::{Theme, ThemeMode};
-    use gpui_kit::{TestAppContext, WindowAppearance};
+    use super::{Hsla, Palette, contrast, dialog_title, heard_in_dialog, hex, over};
+    use gpui_kit::component::{Theme, ThemeMode, WindowExt as _};
+    use gpui_kit::{
+        AppContext as _, Context, IntoElement, Render, TestAppContext, VisualTestContext, Window,
+        WindowAppearance, base::Root, div,
+    };
 
     const NORMAL_TEXT: f32 = 4.5;
 
@@ -498,6 +548,47 @@ mod tests {
                 assert!(contrast(palette.accent, over(palette.selection, surface)) >= 3.);
             }
         }
+    }
+
+    /// What is behind the dialogs, which the library draws by itself.
+    struct Nothing;
+
+    impl Render for Nothing {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    /// Opens a dialog as the app does, and waits for the library to move the keyboard into it.
+    fn open(title: &'static str, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            window.open_dialog(cx, move |dialog, _, cx| {
+                dialog.title(dialog_title(title, cx)).close_button(false)
+            })
+        });
+        for _ in 0..2 {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_screen_reader_says_the_title_of_the_dialog_that_opens(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|_| Nothing);
+            Root::new(view, window, cx)
+        });
+        let heard = |title: &str| {
+            vec![("Group".to_owned(), title.to_owned()), ("Button".to_owned(), "Close".to_owned())]
+        };
+
+        open("Settings", cx);
+        assert_eq!(heard_in_dialog(cx), heard("Settings"));
+
+        // The one on top.
+        open("Replace the file?", cx);
+        assert_eq!(heard_in_dialog(cx), heard("Replace the file?"));
     }
 
     #[gpui_kit::test]

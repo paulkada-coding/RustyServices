@@ -1,13 +1,15 @@
 // Not `super::*`: `gpui_kit::*` would collide with `#[test]`. Name every import explicitly.
 
-use super::{FavoritesState, Registry, bytes, favorites_path, parse_favorite_target, resources, words};
+use super::{
+    FavoritesState, FontChoice, Registry, bytes, favorites_path, parse_favorite_target, resources, words,
+};
 use crate::{
     link::Link,
     window::{self, MainWindow},
 };
 use gpui_kit::{
     AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, base::Root,
-    component::menu::PopupMenu,
+    component::menu::PopupMenu, point, px, size,
 };
 use rsvc_core::{
     demo::Demo,
@@ -16,6 +18,7 @@ use rsvc_core::{
         binary::Width,
         demo::Invented,
         path::{KeyPath, Name},
+        remembered::MAX_FONT_SIZE,
         value::Kind,
     },
 };
@@ -284,6 +287,24 @@ fn binary_view_toggle_width_memory_and_one_megabyte_virtualization(cx: &mut Test
     h.select_value("OneMB", cx);
     let big_detail = h.reg.read_with(cx, |reg, _| reg.details.clone().unwrap());
     assert_eq!(big_detail.raw_bytes.as_ref().map(|b| b.len()), Some(MOST_DATA));
+
+    // With the largest font a row does not fit: what is cut at the right can be brought into view.
+    cx.simulate_resize(size(px(1000.), px(700.)));
+    let font = FontChoice { family: None, size: Some(MAX_FONT_SIZE) };
+    h.reg.update(cx, |reg, cx| reg.apply_font(font, false, cx));
+    draw(cx);
+    draw(cx);
+    let sideways = h.reg.read_with(cx, |reg, _| reg.binary_scroll.0.borrow().base_handle.max_offset().x);
+    assert!(sideways > px(0.), "{sideways:?}");
+
+    // Another value is not left scrolled to the right.
+    h.reg.read_with(cx, |reg, _| {
+        reg.binary_scroll.0.borrow().base_handle.set_offset(point(-sideways, px(0.)))
+    });
+    h.select_value("RawVal", cx);
+    draw(cx);
+    let left = h.reg.read_with(cx, |reg, _| reg.binary_scroll.0.borrow().base_handle.offset().x);
+    assert_eq!(left, px(0.));
 }
 
 #[gpui_kit::test]

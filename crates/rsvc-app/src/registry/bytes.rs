@@ -9,7 +9,7 @@ use gpui_kit::component::{
     button::{Button, ButtonGroup},
     h_flex,
     label::Label,
-    scroll::ScrollableElement as _,
+    scroll::{ScrollableElement as _, ScrollbarAxis},
     v_flex,
 };
 use gpui_kit::*;
@@ -100,6 +100,7 @@ pub fn render_rows(
                 let mut label = Label::new(line)
                     .id(("reg-bytes-row", ix))
                     .selectable(true)
+                    .flex_none()
                     .font_family(family.clone())
                     .line_height(line_height);
                 label = match font_size {
@@ -120,6 +121,8 @@ pub fn render_rows(
             .collect()
     })
     .track_scroll(scroll)
+    // A large font, or a narrow window, makes a row wider than the view: it scrolls sideways too.
+    .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
     .size_full();
 
     v_flex()
@@ -133,6 +136,6 @@ pub fn render_rows(
         .rounded(theme.radius)
         .bg(theme.muted)
         .py_1()
-        .child(div().relative().size_full().child(list).vertical_scrollbar(scroll))
+        .child(div().relative().size_full().child(list).scrollbar(scroll, ScrollbarAxis::Both))
         .into_any_element()
 }

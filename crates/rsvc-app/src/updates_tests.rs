@@ -1,6 +1,6 @@
 // Not `super::*`: it would bring in GPUI's own `test`, which then expands into itself without end.
 use super::{Ask, MainWindow, Request, Said, Stage, UpdateLink, Updates, text};
-use crate::{link::Link, window::bind_keys};
+use crate::{link::Link, look, window::bind_keys};
 use gpui_kit::{
     AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, base::Root,
     component::WindowExt as _,
@@ -236,6 +236,7 @@ fn the_settings_ask_about_the_updates(cx: &mut TestAppContext) {
     click("settings", cx);
     draw(cx);
     assert!(has_dialog(cx));
+    assert_eq!(look::heard_in_dialog(cx)[0], ("Group".to_owned(), text::SETTINGS.to_owned()));
     click("check-now", cx);
     click("check-always", cx);
     assert_eq!(test.asked(), [Ask::Check, Ask::Automatic(false)]);
