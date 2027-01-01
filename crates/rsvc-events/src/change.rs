@@ -69,7 +69,14 @@ fn state(log: &LogName) -> Result<LogState, SourceError> {
     let raw = event_lines::channel_properties(&log.0).map_err(or_not_found)?;
     // Windows does not count the events of a log that it has never written: it is not a failed read.
     let is_missing = !info.is_on && raw.file.as_ref().is_ok_and(RawLogFile::is_missing);
-    let contents = match info.events {
+    // Nor does it ever count those of an analytic or debug log. While it is on, they change all the time.
+    let events = match info.events {
+        Loadable::Failed(_) if !is_missing && info.kind.is_direct() && !info.is_on => {
+            Loadable::from(event_lines::count_by_reading(&log.0))
+        }
+        events => events,
+    };
+    let contents = match events {
         Loadable::Failed(_) if is_missing => Loadable::Ready(Contents::default()),
         Loadable::Pending => Loadable::Pending,
         Loadable::Denied => Loadable::Denied,
@@ -283,6 +290,15 @@ mod tests {
         let file = path.to_lowercase().replace("%systemroot%", &root);
         assert!(!Path::new(&file).exists(), "{file}");
         assert_eq!(state(&log).unwrap().contents, Loadable::Ready(Contents::default()), "{log:?}");
+    }
+
+    /// Counted in both ways, where Windows can do both.
+    #[test]
+    fn events_are_counted_by_reading_them() {
+        let events = || event_lines::channel_info("Setup").unwrap().events.ready().copied().unwrap();
+        let before = events();
+        let read = event_lines::count_by_reading("Setup").unwrap();
+        assert!((before..=events()).contains(&read), "{before} {read}");
     }
 
     #[test]

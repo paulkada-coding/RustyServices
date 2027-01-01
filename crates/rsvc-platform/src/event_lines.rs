@@ -433,24 +433,7 @@ pub fn channel_info(name: &str) -> Result<LogInfo, SourceError> {
     let channel = HSTRING::from(name);
     // SAFETY: the channel name lives until the end of the call.
     let config = unsafe { Owned::new(EvtOpenChannelConfig(None, &channel, 0).map_err(source_error)?) };
-    let kind_val = channel_property(*config, EvtChannelConfigType)?;
-    let kind = if kind_val.Type == EvtVarTypeUInt32.0 as u32 {
-        // SAFETY: `Type` was checked to be `EvtVarTypeUInt32` (non-array).
-        let raw = unsafe { kind_val.Anonymous.UInt32Val };
-        if raw == EvtChannelTypeAdmin.0 as u32 {
-            LogKind::Admin
-        } else if raw == EvtChannelTypeOperational.0 as u32 {
-            LogKind::Operational
-        } else if raw == EvtChannelTypeAnalytic.0 as u32 {
-            LogKind::Analytic
-        } else if raw == EvtChannelTypeDebug.0 as u32 {
-            LogKind::Debug
-        } else {
-            return Err(SourceError::Failed(Problem { code: 0, message: "Unknown log type.".into() }));
-        }
-    } else {
-        return Err(SourceError::Failed(Problem { code: 0, message: "Unexpected log type.".into() }));
-    };
+    let kind = kind_of(*config)?;
 
     let enabled_val = channel_property(*config, EvtChannelConfigEnabled)?;
     let is_on = if enabled_val.Type == EvtVarTypeBoolean.0 as u32 {
@@ -462,6 +445,35 @@ pub fn channel_info(name: &str) -> Result<LogInfo, SourceError> {
 
     let events = Loadable::from(record_count(&channel, EvtOpenChannelPath.0));
     Ok(LogInfo { kind, is_on, events })
+}
+
+/// Only its kind, without opening the log.
+pub fn channel_kind(name: &str) -> Result<LogKind, SourceError> {
+    // SAFETY: the channel name lives until the end of the call.
+    let config =
+        unsafe { Owned::new(EvtOpenChannelConfig(None, &HSTRING::from(name), 0).map_err(source_error)?) };
+    kind_of(*config)
+}
+
+fn kind_of(config: EVT_HANDLE) -> Result<LogKind, SourceError> {
+    let kind_val = channel_property(config, EvtChannelConfigType)?;
+    if kind_val.Type == EvtVarTypeUInt32.0 as u32 {
+        // SAFETY: `Type` was checked to be `EvtVarTypeUInt32` (non-array).
+        let raw = unsafe { kind_val.Anonymous.UInt32Val };
+        if raw == EvtChannelTypeAdmin.0 as u32 {
+            Ok(LogKind::Admin)
+        } else if raw == EvtChannelTypeOperational.0 as u32 {
+            Ok(LogKind::Operational)
+        } else if raw == EvtChannelTypeAnalytic.0 as u32 {
+            Ok(LogKind::Analytic)
+        } else if raw == EvtChannelTypeDebug.0 as u32 {
+            Ok(LogKind::Debug)
+        } else {
+            Err(SourceError::Failed(Problem { code: 0, message: "Unknown log type.".into() }))
+        }
+    } else {
+        Err(SourceError::Failed(Problem { code: 0, message: "Unexpected log type.".into() }))
+    }
 }
 
 /// How many events a log, or a file, has.
@@ -480,6 +492,18 @@ fn record_count(path: &HSTRING, flags: u32) -> Result<u64, SourceError> {
         let message = "Windows does not say how many events there are.".into();
         SourceError::Failed(Problem { code: 0, message })
     })
+}
+
+/// The same, by going through all of them: Windows does not say it for an analytic or debug log.
+pub fn count_by_reading(name: &str) -> Result<u64, SourceError> {
+    let channel = Channel::open(name, LogKind::Analytic, false, None)?;
+    let mut count = 0;
+    loop {
+        match next_events(*channel.results, TOGETHER)?.len() {
+            0 => return Ok(count),
+            events => count += events as u64,
+        }
+    }
 }
 
 /// How many events a saved log has. Windows does not say it for `.etl`.

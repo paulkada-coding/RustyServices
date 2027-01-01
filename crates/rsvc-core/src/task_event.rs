@@ -251,17 +251,22 @@ fn subject(condition: &str) -> Option<Subject> {
     Some(Subject::Service { name: name.into(), display_name: display_name.into() })
 }
 
+/// Inside XML, Windows does not find a text that has more than one of `'`, `&` and `<`, and does not say it: see "Tests" in
+/// `docs/events.md`. `'` with `<` was never tried.
+pub fn is_lost_in_xml(text: &str) -> bool {
+    ['\'', '&', '<'].into_iter().filter(|c| text.contains(*c)).count() > 1
+}
+
 /// The text between the quotes, and what comes after them.
 fn quoted(text: &str) -> Option<(&str, &str)> {
     let quote = text.chars().next().filter(|c| ['\'', '"'].contains(c))?;
     text[1..].split_once(quote)
 }
 
-/// Between quotes. Inside XML, Windows does not find a text that has both `'` and `&`, and does not say it: see "Tests" in
-/// `docs/events.md`. `<` was never tried.
+/// Between quotes. It refuses what Windows would not find.
 fn literal(text: &str) -> Result<String, Flaw> {
     let text = text.trim();
-    if text.contains('\'') && text.contains(['&', '<']) {
+    if is_lost_in_xml(text) {
         return Err(Flaw::EventName);
     }
     xpath_literal(text).map_err(|_| Flaw::EventName)

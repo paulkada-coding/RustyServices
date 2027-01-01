@@ -178,6 +178,11 @@ impl WindowsLogs {
     }
 }
 
+/// Only the kind of a log: it does not open it, so it can be asked about all of them.
+pub fn kind(name: &str) -> Result<LogKind, SourceError> {
+    event_lines::channel_kind(name)
+}
+
 impl LogSource for WindowsLogs {
     fn names(&mut self) -> Result<Vec<LogName>, SourceError> {
         Ok(event_lines::channel_names()?.into_iter().map(|name| LogName(name.into())).collect())

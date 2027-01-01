@@ -8,6 +8,7 @@ use rsvc_core::{
         EventTime, EventValue, Field, FullEvent, MAX_VALUE_CHARS, clean_inline, clean_multiline, clean_xml,
     },
     logs::{Level, LogName, Place, Sentence},
+    task_event::is_lost_in_xml,
     time::LocalTime,
 };
 
@@ -445,8 +446,8 @@ pub fn query_paths(text: &str) -> Vec<String> {
     paths
 }
 
-/// Windows finds nothing, and does not say it, when a question in XML looks for a text that has both `'` and `&`, however they
-/// are written. The same condition, given without XML, works. `>` is right; `<` was never tried, so it is taken as `&`.
+/// Windows finds nothing, and does not say it, when a question in XML looks for some texts ([`is_lost_in_xml`]), however they
+/// are written. The same condition, given without XML, works.
 pub fn has_text_lost_in_xml(text: &str) -> bool {
     let Ok(document) = Document::parse(text) else { return false };
     let mut conditions = document.descendants().filter(|node| node.is_text()).filter_map(|node| node.text());
@@ -455,7 +456,7 @@ pub fn has_text_lost_in_xml(text: &str) -> bool {
         while let Some(at) = rest.find(['"', '\'']) {
             let quote = &rest[at..=at];
             let Some((literal, after)) = rest[at + 1..].split_once(quote) else { return false };
-            if literal.contains('\'') && literal.contains(['&', '<']) {
+            if is_lost_in_xml(literal) {
                 return true;
             }
             rest = after;

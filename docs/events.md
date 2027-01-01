@@ -2,7 +2,7 @@
 
 Design of milestone [M6](roadmap.md#m6-why-it-failed). The first three parts are done and pass their [tests in a virtual
 machine](#tests): what is in the details, the [tab](#the-tab), and views, summary, saved logs and saving. The fourth, the [changes](#changes), and the fifth,
-[starting a task when an event happens](#start-a-task-when-an-event-happens), are written, but their tests in a virtual machine have not run yet. All the rest is only designed. When a part is done, what it says moves to the document it belongs to, and
+[starting a task when an event happens](#start-a-task-when-an-event-happens), are written, but do not pass their tests in a virtual machine yet. All the rest is only designed. When a part is done, what it says moves to the document it belongs to, and
 here only a link remains.
 
 ## Why
@@ -417,7 +417,7 @@ One question to 89 administrative logs answers in 0.2 s, and to 399 logs in 0.6 
 
 ## Changes
 
-The first three commands are written and tested on an invented PC; their [tests in a virtual machine](#tests) are written and have not run. The subscriptions are only designed.
+The first three commands are written and tested on an invented PC; their [tests in a virtual machine](#tests) do not all pass yet. The subscriptions are only designed.
 
 ```rust
 SetLog   { log: LogName, from: LogSettings, to: LogSettings } // on or off, largest size, what to do when it is full, file
@@ -444,8 +444,9 @@ the names that Windows lists in that moment. A path of a file is never a name of
 
 - **One request**, checked four times with the same rules (`rsvc_core::log_change`): by the app for the preview, again before the permission prompt, by the helper before its question and after the
   yes. Then the helper reads the settings back: if Windows did not keep them, it says so.
-- `System`, `Application` and `Security` cannot be turned off: it is Windows that does not allow it. The app says so instead of trying.
+- `System`, `Application` and `Security` cannot be turned off: it is Windows that does not allow it. The app says so instead of trying, and in the menu "Turn off" is off.
 - An analytic or debug log that is on can only be turned off: Windows changes nothing else in it, and does not clear it.
+- Windows does not say how many events an analytic or debug log has. Once it is off, the app and the helper count them by reading them all.
 - **Sizes** go from 1 MB to 16 TB. Windows rounds them to 64 KB and says 4 KB more than it was given: two sizes that differ only for this are the same, and what is
   written is rounded down, so an undo does not make the log grow.
 - **Clearing.** [`EvtClearLog`](https://learn.microsoft.com/windows/win32/api/winevt/nf-winevt-evtclearlog) saves and clears in one call, so no event is lost between
@@ -484,7 +485,7 @@ The price is a file that lasts longer: the app deletes it when a newer one takes
 Written, but not yet tried in a virtual machine. It is one more kind of start in the [form of the tasks](ui.md#new-task-and-edit), with the preview, the history and the undo of the others.
 
 - **Which events**: those of one kind, with log, source and number, or those of a question in XML, as in the Task Scheduler. An empty source or number means any. While a name is written, up to four
-  names of this PC that have those letters appear under the box.
+  names of this PC that have those letters appear under the box. Analytic and debug logs are not among them, and if one is written the form says that Windows starts no task from it.
 - **From a problem in the details**: "Do something when it happens again" opens the form of a new task that already has this start. The name, the program and the rest are to be chosen.
 - **Only about that service or task.** Windows uses the same number for every service, so the question has its name too, as a check that can be taken away: without it the failure of any service would
   start the task. Of 201, which Windows writes also when a task ends well, it takes only those with an error.
@@ -498,7 +499,7 @@ How the question is written and read:
 
 - The app writes one line, always in the same way. It recognizes as "of one kind" only a question that it would write with exactly those letters. Any other is shown as it is, in XML.
 - **A question written by others stays as it is**, letter by letter, unless the user changes it. Changing something else of the task does not touch it, nor the values below.
-- A name goes between quotes, so it stays a name even if it looks like a condition. One that cannot be written is refused: with both kinds of quotes, or with `'` together with `&` or `<`, which
+- A name goes between quotes, so it stays a name even if it looks like a condition. One that cannot be written is refused: with both kinds of quotes, or with more than one of `'`, `&` and `<`, which
   Windows [would not find](#tests) without saying it.
 - A new question has to be XML that begins with `<QueryList>`, about logs of this PC and not files. Windows is asked whether it understands it before anything is changed.
 - **Values of the event passed to the program** (`ValueQueries`, used as `$(Name)` in the arguments) are text of others that becomes arguments. The app never writes them. In a task that has them they stay,
@@ -513,7 +514,8 @@ What the preview says more:
 | Neither a source nor a number | That everything written in the log starts it, maybe thousands of times a day |
 | The history of the tasks, not about another task | That the task could start itself again and again |
 
-Whether Windows lets a normal user make such a task is not in the documentation that was read. The app tries, and says what Windows answers.
+A normal user can make such a task on `Application`, `System` and the history of the tasks. On `Security` Windows refuses, and the app asks for the administrator rights, as for every task that
+Windows refuses.
 
 ## Security
 
@@ -654,7 +656,7 @@ The tests of the tab are in `tools/vm/logs.ps1` and `tools/vm/windows/hand-logs.
 Windows 11 for ARM, and [on ordinary PCs](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/52765053056). The [first time](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/52541965778) they found two defects of the app, now corrected:
 
 - A filter about a service or a task with both `&` and `'` in its name found nothing. In a question in XML Windows does not find a text that has both,
-  however it is written, and does not say it. With `>` in place of `&` it does; `<` was not tried, and is taken as `&`. The app now gives the condition without XML. Where XML is needed, in a view or with events left out, it says
+  however it is written, and does not say it. With `>` in place of `&` it does; `<` is taken as `&` (below). The app now gives the condition without XML. Where XML is needed, in a view or with events left out, it says
   that Windows may not find that text, instead of showing an empty list.
 - The category and the operation could be those of another event. `EvtFormatMessage` repeats the first name that it gave with the same handle of a source, so the app now opens the source
   again for each kind of event. On one PC all the 242 kinds of event in `System` then had the names that Windows gives. `Get-WinEvent` has the same defect: to compare, use a new session for each kind.
@@ -662,13 +664,18 @@ Windows 11 for ARM, and [on ordinary PCs](https://github.com/paulkada-coding/Rus
 The tests had four: they took the categories from one session of `Get-WinEvent`, the text file has the sentence as its last column, the large log was given a limit too close to its size, so it probably lost its oldest events, and the Event Viewer sometimes refuses to be looked at.
 Those from the window had two more: the list of the logs is read when the tab is opened the first time, so a log made later is there only after `F5`; and Windows gives the title of a column the same kind as a line.
 
-Those of the changes are at the end of `Test-Logs`, in `tools/vm/logs.ps1` (`Test-LogChanges`), which starts the probe with `--vm-log-changes`. **They have not run yet.** From the window nothing tries them in a virtual machine: there are only the tests
+Those of the changes are at the end of `Test-Logs`, in `tools/vm/logs.ps1` (`Test-LogChanges`), which starts the probe with `--vm-log-changes`. The [first time](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/53135275550) all passed on both machines, except that an
+analytic log could not be cleared: the app waited for a number of events that Windows never gives. Corrected, **to be run again**. From the window nothing tries them in a virtual machine: there are only the tests
 on invented data.
 
 Those of the details are in `tools/vm/events.ps1`, except for: battery (no machine has one), a log that fills while the app is open, false events, Windows in another
 language, many events.
 
-The tests of the tasks that start with an event are in `tools/vm/task-events.ps1` and `tools/probe/src/vm_tasks/events.rs`. **They have not run yet.**
+The tests of the tasks that start with an event are in `tools/vm/task-events.ps1` and `tools/probe/src/vm_tasks/events.rs`. The [first time](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/53135275550) all passed on both machines, except for two things. Corrected, **to be run again**:
+
+- A task on the failure of a service called `RSVC on: à & <b>` never started. On a PC, questions in XML find texts with only `&`, only `<` or only `à`, so the cause is probably `&` together with `<`, like `&` with `'`.
+  The app now refuses these names. The tests print which mixtures Windows finds.
+- The test expected that a normal user would only be told that Windows refuses a task on `Security`; the app asks for the administrator rights, and it is right.
 
 | Tested | How |
 |---|---|
@@ -677,7 +684,7 @@ The tests of the tasks that start with an event are in `tools/vm/task-events.ps1
 | The window of the helper | It says who can write in the log, and shows a long question to its end |
 | Hostile requests | Values, files, logs that do not exist, hidden characters, names that try to change the question, a question too long: refused, and nobody is asked |
 | Real starts | An event with the right number and one with another; one about another service; a task that ends well and one that ends with an error |
-| A user without administrator rights | Asks for one on each of four logs. The answer of Windows is printed. Either the task is as it was asked, or there is an error and no task |
+| A user without administrator rights | Asks for one on each of four logs. The answer of Windows is printed. Either the task is as it was asked, or the app asks for the administrator rights, nobody gives them, and there is no task |
 
 Not covered: the real start of a task that runs as a user, because there nobody is signed in; and the form, which is tried by hand.
 
@@ -703,7 +710,7 @@ Learned from those of the details, on Windows Server 2025 and Windows 11 for ARM
 | Does a smaller size lose events at once, or only when the log is cleared? | 4 |
 | Can an analytic or debug log be copied? The app works in both cases, and the test prints the answer | 4 |
 | Does Windows let go of the copy made to read `Security` as soon as it is closed? Otherwise it is deleted only at the next start | 4 |
-| Can a normal user make a task that starts with an event, and for which logs? | 5 |
+| Are `&` and `<` together really what Windows does not find in a question in XML? And `'` with `<`? The tests print it | 5 |
 | Can a subscription be read, or its state, without administrator rights? | 6 |
 
 ## Choices

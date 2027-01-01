@@ -13,7 +13,7 @@ use gpui_kit::*;
 use rsvc_core::{
     change::{Change, Command},
     event_filter::Query,
-    log_change::{CLEARED_FOLDER, LogCopy, LogEntry, LogState, ReadCopy, ToRead},
+    log_change::{CLEARED_FOLDER, LogCopy, LogEntry, LogState, ReadCopy, ToRead, is_always_on},
     log_event::EventRead,
     logs::{LogKind, LogName, Place},
     model::{Access, Loadable, Snapshot},
@@ -360,7 +360,9 @@ pub(super) fn fill_menu(
 ) -> PopupMenu {
     let line = |label: &'static str, change: Change| {
         let (log, view) = (log.clone(), view.clone());
-        PopupMenuItem::new(label).icon(crate::icons::change(&change)).on_click(move |_, _, cx| {
+        let is_possible = is_offered(&log, &change);
+        let item = PopupMenuItem::new(label).icon(crate::icons::change(&change)).disabled(!is_possible);
+        item.on_click(move |_, _, cx| {
             view.update(cx, |this, cx| this.ask_change(log.clone(), change.clone(), 0, cx)).ok();
         })
     };
@@ -372,9 +374,14 @@ pub(super) fn fill_menu(
     menu.item(line(words::CLEAR_LOG, Change::ClearLog)).separator()
 }
 
+/// Not what Windows would refuse whoever asks.
+fn is_offered(log: &LogName, change: &Change) -> bool {
+    !(matches!(change, Change::TurnOff) && is_always_on(log))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{LogName, Query, ToRead, on_copy, to_read};
+    use super::{Change, LogName, Query, ToRead, is_offered, on_copy, to_read};
     use std::sync::Arc;
 
     #[test]
@@ -386,6 +393,13 @@ mod tests {
         for other in [LogName::file(r"C:\Cleared logs\a.evtx"), LogName::file("a.evtx"), LogName::view("1")] {
             assert_eq!(to_read(&other), None, "{other}");
         }
+    }
+
+    #[test]
+    fn a_log_that_windows_keeps_on_cannot_be_turned_off_from_the_menu() {
+        let (system, chat) = (LogName("System".into()), LogName("Example-Chat/Operational".into()));
+        assert!(!is_offered(&system, &Change::TurnOff));
+        assert!(is_offered(&system, &Change::ClearLog) && is_offered(&chat, &Change::TurnOff));
     }
 
     #[test]

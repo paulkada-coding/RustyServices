@@ -2729,6 +2729,7 @@ mod tests {
         };
         write("event-log", "cont", cx);
         assert_eq!(questions(&form, cx), kind("cont", "Example", Some(7)));
+        assert!(cx.debug_bounds("similar-log-1").is_none(), "Windows starts no task from a debug log");
         click("similar-log-0".into(), cx);
         assert_eq!(questions(&form, cx), kind("Contoso/Admin", "Example", Some(7)));
         assert!(cx.debug_bounds("similar-log-0").is_none(), "it is chosen");

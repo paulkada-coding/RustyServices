@@ -321,11 +321,14 @@ mod tests {
         give(&path, &rsvc_core::log_change::copy_permissions(&format!("O:BAG:SYD:(A;;0x1;;;{user})")))
             .unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"x");
-        assert!(fs::write(&path, "y").is_err(), "only administrators write");
+        // The tests on GitHub run as administrator, who can write.
+        let is_administrator = fs::write(&path, "x").is_ok();
+        assert!(!safety::lets_write(&path, &[&user, "S-1-1-0"]).unwrap(), "only administrators write");
         // The owner can always give it back.
         give(&path, &format!("D:P(A;;FA;;;{user})")).unwrap();
         give_to_reader(&path, &user).unwrap();
-        assert!(fs::write(&path, "y").is_err());
+        assert!(!safety::lets_write(&path, &[&user, "S-1-1-0"]).unwrap());
+        assert_eq!(fs::write(&path, "y").is_ok(), is_administrator);
         fs::remove_file(&path).unwrap();
         assert!(give(Path::new(r"C:\rsvc-nothing"), "D:P(A;;FA;;;SY)").is_err());
         assert!(give(&path, "O:SY").is_err() && give(&path, "nonsense").is_err());

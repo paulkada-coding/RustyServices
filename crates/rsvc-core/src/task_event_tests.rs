@@ -69,7 +69,7 @@ fn every_kind_is_written_and_recognized() {
 #[test]
 fn names_cannot_change_the_question() {
     for name in
-        ["x'] or *[System", "x\"] or \"", "A > B", "A & B < C", "</Select><Select Path=\"Security\">*", "]]>"]
+        ["x'] or *[System", "x\"] or \"", "A > B", "A & B > C", "</Select><Select Path=\"Security\">*", "]]>"]
     {
         for about in [service(name, name), Some(Subject::Task(name.into())), None] {
             let kind = kind("System", name, Some(1), about);
@@ -80,7 +80,7 @@ fn names_cannot_change_the_question() {
         }
     }
     // Windows would find nothing, without saying it.
-    for name in ["a'b\"c", "Bob's & Ann's", "Bob's <x>"] {
+    for name in ["a'b\"c", "Bob's & Ann's", "Bob's <x>", "A & B < C"] {
         assert_eq!(kind("System", name, None, None).text(), Err(Flaw::EventName));
         for about in [service(name, "a"), service("a", name), Some(Subject::Task(name.into()))] {
             assert_eq!(kind("System", "", None, about).text(), Err(Flaw::EventName));

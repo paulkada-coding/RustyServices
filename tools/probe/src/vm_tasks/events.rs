@@ -10,7 +10,7 @@ use rsvc_core::{
     model::TaskPath,
     protocol::Answer,
     row::EntryId,
-    source::{ChangeSource, SourceError, TaskControl as _, TaskSource as _},
+    source::{ChangeError, ChangeSource, SourceError, TaskControl as _, TaskSource as _},
     task_draft::{Flaw, Program, RunAs, Schedule, Start, TaskDraft},
     task_event::{
         EventKind, EventQuestion, EventStart, EventValue, SERVICE_MANAGER, Subject, TASK_SCHEDULER,
@@ -26,7 +26,7 @@ const HISTORY: &str = "Microsoft-Windows-TaskScheduler/Operational";
 /// Its events are written by the script.
 const SOURCE: &str = "rsvc-test";
 /// Of a service and of two tasks of the script.
-const SERVICE: (&str, &str) = ("rsvc-test-on-a", "RSVC on: à & <b>");
+const SERVICE: (&str, &str) = ("rsvc-test-on-a", "RSVC on: à & b > c");
 const ENDS_BADLY: &str = r"\rsvc-test\on-badly";
 const ENDS_WELL: &str = r"\rsvc-test\on-well";
 
@@ -106,11 +106,12 @@ pub fn run() -> usize {
 }
 
 /// Nobody knew whether Windows lets a user without administrator rights do it. Either answer is good, if the app tells it: the task
-/// is as it was asked, or there is an error and no task.
+/// is as it was asked, or there is none. When Windows refuses, the app asks for the administrator rights, and here nobody gives them.
 pub fn run_as_user() -> usize {
     assert!(is_virtual_machine(), "these tests change the PC: they run only in a virtual machine");
     let mut test = Test::new(super::Nobody);
     let path = named("on-as-user");
+    let mut refused = 0;
     for log in ["Application", "System", HISTORY, "Security"] {
         let wanted = TaskDraft { starts: vec![on(kind(log, "", Some(9999)))], ..draft(RunAs::Me) };
         let created = change::plan(
@@ -130,14 +131,15 @@ pub fn run_as_user() -> usize {
             test.there_and_back("  another question", &path, &Change::EditTask(to), false);
             test.delete(&path);
         } else {
-            let is_said = matches!(&answer, Ok(Answer::Failed { done: 0, .. }));
-            test.check(&format!("{log}: the app says why not"), is_said, &answer);
+            refused += 1;
+            let is_asked = answer == Err(ChangeError::Declined);
+            test.check(&format!("{log}: the app asks for the administrator rights"), is_asked, &answer);
             let status = test.tasks.status(&path);
             test.check("  it was not made", status == Err(SourceError::NotFound), &status);
         }
     }
     let asked = super::ASKED_NOBODY.load(Ordering::SeqCst);
-    test.check("the helper was never needed", asked == 0, asked);
+    test.check("the helper was asked only for what Windows refused", asked == refused, (asked, refused));
     // Theirs run with full rights, whatever starts them.
     for (name, run_as) in FULL_RIGHTS {
         let to = TaskDraft { starts: vec![on(kind("Application", "", None))], ..draft(run_as) };

@@ -112,6 +112,8 @@ impl EventForm {
 /// The logs and the sources of this PC, to choose from.
 pub(super) struct Names {
     logs: Option<Vec<String>>,
+    /// The analytic and debug ones, which are not among `logs`: Windows starts no task from them.
+    direct: Vec<String>,
     sources: Option<Vec<String>>,
 }
 
@@ -120,9 +122,13 @@ pub(super) struct Names {
 pub(super) fn read_names() -> Names {
     use rsvc_core::logs::LogSource as _;
     let mut windows = rsvc_events::logs::WindowsLogs::default();
-    let logs = windows.names().ok().map(|names| names.iter().map(|name| name.0.to_string()).collect());
+    let names = windows.names().ok();
+    // One whose kind cannot be read stays among the others.
+    let is_direct = |name: &String| rsvc_events::logs::kind(name).is_ok_and(|kind| kind.is_direct());
+    let (direct, logs) = names.iter().flatten().map(|name| name.0.to_string()).partition(is_direct);
+    let logs = names.is_some().then_some(logs);
     let sources = windows.publishers().ok().map(|names| names.iter().map(ToString::to_string).collect());
-    Names { logs, sources }
+    Names { logs, direct, sources }
 }
 
 #[cfg(test)]
@@ -130,6 +136,7 @@ pub(super) fn read_names() -> Names {
     let names = |names: &[&str]| Some(names.iter().map(|name| (*name).to_owned()).collect());
     Names {
         logs: names(&["Application", "Contoso/Admin", "System"]),
+        direct: vec!["Contoso/Debug".into()],
         sources: names(&["Contoso Agent", "Contoso Backup", "Example"]),
     }
 }
@@ -256,13 +263,15 @@ pub(super) fn lines(
             let only = check("only-about", text::only(&about.words()), event.only_about, set);
             lines.push(h_flex().w_full().py_2().child(only));
         }
-        let is_there = |logs: &Vec<String>| {
-            let written = event.log.trim().to_lowercase();
-            written.is_empty() || logs.iter().any(|log| log.to_lowercase() == written)
-        };
+        let written = event.log.trim().to_lowercase();
+        let is_written = |logs: &Vec<String>| logs.iter().any(|log| log.to_lowercase() == written);
+        let is_there = |logs: &Vec<String>| written.is_empty() || is_written(logs);
         match names {
             Some(Names { logs: None, .. } | Names { sources: None, .. }) => {
                 say("names-unknown", text::NAMES_UNKNOWN.into());
+            }
+            Some(Names { direct, .. }) if is_written(direct) => {
+                say("direct-log", text::DIRECT_LOG.into());
             }
             _ if !logs.is_none_or(is_there) => say("no-such-log", text::NO_SUCH_LOG.into()),
             _ => {}

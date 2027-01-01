@@ -124,7 +124,7 @@ This is tested on an invented PC and, with the real helper, on a virtual machine
 ### Event logs
 
 Who takes control of a PC wants to delete what it recorded, and `Security` says things that a normal program should not know. The changes, and why they are made in this way, are in
-[Event logs](events.md#changes). Their tests on an invented PC pass; those in a virtual machine have not run yet.
+[Event logs](events.md#changes). Their tests on an invented PC pass; those in a virtual machine do not all pass yet.
 
 | Threat | Measure |
 |---|---|

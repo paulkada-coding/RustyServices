@@ -435,6 +435,7 @@ pub const ANY_EVENT: &str =
     "Without a source and a number, everything that is written in the log starts the task.";
 pub const NAMES_UNKNOWN: &str =
     "The names of the logs and of the sources of this PC could not be read: they have to be written whole.";
+pub const DIRECT_LOG: &str = "Windows starts no task from an analytic or debug log.";
 pub const NO_SUCH_LOG: &str = "There is no log with this name on this PC.";
 
 pub fn events_by(question: bool) -> &'static str {
