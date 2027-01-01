@@ -2,10 +2,10 @@
 
 Changes are tested only here, never on a real PC. A new command is published only when it passes here.
 
-**Status:** everything on this page passes, apart from what is [left out](#left-out) the steps on
-[several tasks together](#several-tasks-together), the changes to the event logs and the tasks that start with an event, which **have not passed yet**: the automatic tests on Windows Server 2025, on
+**Status:** everything on this page passes, apart from what is [left out](#left-out): the automatic tests on Windows Server 2025, on
 Windows 11 for ARM, where the programs run emulated, and on Windows 11 for ordinary (x64) PCs; the tests by hand, done
-[without hands](#without-hands), on the last one. The last round, on 2026-12-30, is that of the release 0.3.0, all on the installer that was published.
+[without hands](#without-hands), on the last one. The last round, on 2027-01-01, is that
+of the commit `1146531`, after the release 0.3.0; "Installer" last passed with that release.
 
 Before a change reaches `main` it has to pass the light checks: format, clippy and `cargo test`, the same as the workflow "CI". These tests are for a release:
 before it, everything in `main` has to pass "Real changes" and "Installer" on GitHub, and all the tests on Windows 11 in
@@ -45,6 +45,8 @@ So `main` can hold code not yet tried here: the status above says which.
 | 2027-01-01 | GitHub Actions, Windows Server 2025 and Windows 11 Enterprise for ARM | [Automatic tests](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/53135275550), with the changes to the event logs and the tasks that start with an event for the first time: **not passed**, with the same 9 checks on both. They come from two defects of the app and one mistake of the tests ([which](events.md#tests)). From the window everything passed |
 | 2027-01-01 | The same two | [Automatic tests](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/53154086584), with the first corrections: **not passed**. The changes to the event logs all passed. The start on the failure of a service did not, because the cause was another one ([which](events.md#spaces)). From the window everything passed on Windows Server 2025; on ARM Windows opened its page "Choose privacy settings for your device" over the whole screen, and what came after failed. The workflow now turns that page off |
 | 2027-01-01 | The same two | [Automatic tests](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/53160016284), with the cause corrected and the page of Windows turned off: all passed on both, also from the window |
+| 2027-01-01 | The same two | [Automatic tests](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/53181190554), with the size that a log takes said before making it smaller: 5916 checks, all passed on both |
+| 2027-01-01 | GitHub Actions, Windows 11 Enterprise (x64) in three virtual machines | [All the tests of this page](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/53181280638), on the same code, with the changes to the event logs and the tasks that start with an event for the first time there: 96 steps by hand and 5861 automatic checks, all passed. The installation of Windows stopped on one machine, before any test, and was started again |
 
 The pictures of the run 51770912658 show a problem that no step noticed: after a wrong password, the second request opened behind the app, and
 the test brought it to the front by itself. The app now lets it come forward, and the test checks it.
@@ -120,11 +122,9 @@ and tests refuse to run if the firmware does not say that this is a virtual mach
 
 ### Several tasks together
 
-Part of `window.ps1`, so of the workflow "Real changes". **Not passed yet.** In their [first run](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/53009323638),
+Part of `window.ps1`, so of the workflow "Real changes". They [pass](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/53181190554) on both machines. In their [first run](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/53009323638),
 on 2026-12-31, two mistakes of the test made some fail: on ARM the window was not in front, and `Ctrl` pressed on the keyboard did not
-reach it; on both, the undo from the history pressed the button of the line under the list. Choosing, answering no, disabling, deleting
-and the failure in the middle passed on Windows Server 2025. **The corrected steps have not run**, and enabling, running and stopping
-several, and the two undos, have never passed. The steps make their own tasks in `\rsvc-test\`
+reach it; on both, the undo from the history pressed the button of the line under the list. The steps make their own tasks in `\rsvc-test\`
 (`rsvc-test-bulk-...`, most as Local System, two as the user), and choose them with a click while `Ctrl` or `Shift` is marked as held in the
 keyboard that the script shares with the window: no key is pressed, so the app need not be in front. After each step, what Windows says of all of them, chosen or not, has to be what is expected.
 

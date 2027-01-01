@@ -1,8 +1,8 @@
 # Why it failed
 
-Design of milestone [M6](roadmap.md#m6-why-it-failed). The first three parts are done and pass their [tests in a virtual
-machine](#tests): what is in the details, the [tab](#the-tab), and views, summary, saved logs and saving. The fourth, the [changes](#changes), and the fifth,
-[starting a task when an event happens](#start-a-task-when-an-event-happens), are written and pass them in "Real changes"; on Windows 11 on ordinary PCs they have not run yet. All the rest is only designed. When a part is done, what it says moves to the document it belongs to, and
+Design of milestone [M6](roadmap.md#m6-why-it-failed). The first five parts are done and pass their [tests in a virtual
+machine](#tests): what is in the details, the [tab](#the-tab), views, summary, saved logs and saving, the [changes](#changes), and
+[starting a task when an event happens](#start-a-task-when-an-event-happens). The last two pass them on [Windows 11 on ordinary PCs](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/53181280638) too. All the rest is only designed. When a part is done, what it says moves to the document it belongs to, and
 here only a link remains.
 
 ## Why
