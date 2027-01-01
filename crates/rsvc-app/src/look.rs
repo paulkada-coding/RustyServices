@@ -375,7 +375,35 @@ pub fn dialog_heading(heading: impl IntoElement, cx: &App) -> Div {
             .hover(move |style| style.bg(hover))
             .child(icon)
     });
-    h_flex().w_full().gap_3().items_start().child(div().flex_1().min_w_0().child(heading)).child(close)
+    h_flex()
+        .w_full()
+        .gap_3()
+        .items_start()
+        .child(div().flex_1().min_w_0().child(heading))
+        .child(close)
+        .child(Veil)
+}
+
+/// Makes the dialogs below this one darker, as the window is. The library draws its own veil below all the dialogs: the
+/// button that confirms the first one would look ready next to that of the second.
+#[derive(IntoElement)]
+struct Veil;
+
+impl RenderOnce for Veil {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        /// From the library: each dialog has 1000 priorities, the first from 1000, and is drawn at the tenth of its own.
+        const FIRST_DIALOG: usize = 1000;
+        const JUST_BELOW: usize = 9;
+        let is_first = gpui_kit::base::layer_priority(0) <= FIRST_DIALOG;
+        let size = window.viewport_size();
+        let veil =
+            div().debug_selector(|| "dialog-veil".into()).w(size.width).h(size.height).bg(cx.theme().overlay);
+        // Without `occlude` and without listeners it takes no click.
+        div().absolute().children((!is_first).then(|| {
+            deferred(anchored().position(point(px(0.), px(0.))).child(veil))
+                .with_priority(gpui_kit::base::layer_priority(JUST_BELOW))
+        }))
+    }
 }
 
 /// Makes a button evident without filling it with colour: what it does is important, not urged.
@@ -585,10 +613,16 @@ mod tests {
 
         open("Settings", cx);
         assert_eq!(heard_in_dialog(cx), heard("Settings"));
+        assert!(cx.debug_bounds("dialog-veil").is_none());
 
-        // The one on top.
+        // The one on top, which makes the other one darker.
         open("Replace the file?", cx);
         assert_eq!(heard_in_dialog(cx), heard("Replace the file?"));
+        let veil = cx.debug_bounds("dialog-veil").unwrap();
+        assert_eq!(
+            (veil.origin, veil.size),
+            (gpui_kit::Point::default(), cx.update(|window, _| window.viewport_size()))
+        );
     }
 
     #[gpui_kit::test]

@@ -45,6 +45,8 @@ pub struct LogState {
     pub by_policy: ByPolicy,
     /// Windows can say the settings and refuse this, as for Security.
     pub contents: Loadable<Contents>,
+    /// How large its file is. `None`: not known, or not there yet.
+    pub file_bytes: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -367,7 +369,23 @@ fn consequence(log: &LogName) -> &'static str {
     }
 }
 
-const LOSES_OLDEST: &str = "The oldest events can be lost, if the log is already larger than this.";
+/// What is said of a smaller size, and whether it is a warning.
+///
+/// When Windows deletes the events that do not fit any more is not known: that they can be lost is all that can be said.
+fn about_smaller(state: &LogState, to: u64) -> (String, bool) {
+    match state.file_bytes {
+        Some(now) if now > to.saturating_add(ROUNDING) => {
+            let (now, to) = (size(now), size(to));
+            (format!("This log already takes {now}, more than {to}: its oldest events can be lost."), true)
+        }
+        Some(now) if now <= to => {
+            (format!("This log takes {} now: all its events fit in the new size.", size(now)), false)
+        }
+        // So close to the new size that only Windows knows, or not known.
+        _ => ("The oldest events can be lost, if the log is already larger than this.".into(), true),
+    }
+}
+
 const STOPS_WRITING: &str = "When the log is full, new events will be lost until somebody clears it.";
 const DELETES_ON_START: &str = "Turning on an analytic or debug log deletes the events that it holds.";
 
@@ -391,7 +409,8 @@ fn explain_settings(plan: &mut Plan, log: &LogName, state: &LogState, to: &LogSe
     }
     if !is_same_size(from.max_bytes, to.max_bytes) {
         if to.max_bytes < from.max_bytes {
-            plan.warnings.push(LOSES_OLDEST.into());
+            let (text, is_warning) = about_smaller(state, to.max_bytes);
+            if is_warning { &mut plan.warnings } else { &mut plan.notes }.push(text);
             plan.notes.push("Undoing it puts back the size, not the events.".into());
         } else {
             plan.notes.push(format!("Its file can take up to {} of the disk.", size(to.max_bytes)));
@@ -483,6 +502,7 @@ pub(crate) fn may_ask(command: &Command) -> bool {
                 settings: from.clone(),
                 by_policy: ByPolicy::default(),
                 contents: Loadable::Pending,
+                file_bytes: None,
             };
             must_confirm(&state, to)
         }
@@ -504,7 +524,7 @@ fn question_about_settings(log: &LogName, state: &LogState, to: &LogSettings) ->
         warn(DELETES_ON_START);
     }
     if !is_same_size(from.max_bytes, to.max_bytes) && to.max_bytes < from.max_bytes {
-        warn(LOSES_OLDEST);
+        warn(&about_smaller(state, to.max_bytes).0);
     }
     if from.when_full != to.when_full && to.when_full == WhenFull::Stop {
         warn(STOPS_WRITING);

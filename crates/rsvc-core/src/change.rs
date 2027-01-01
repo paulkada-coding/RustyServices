@@ -260,7 +260,7 @@ impl fmt::Display for Refusal {
             Self::OnlyOnce => {
                 write!(f, "It starts only once, then Windows forgets it: there is no way to turn it off.")
             }
-            Self::AlwaysOn => write!(f, "Windows does not allow to turn off this log."),
+            Self::AlwaysOn => write!(f, "Windows does not allow this log to be turned off."),
             Self::TurnOffFirst => {
                 write!(f, "Windows allows it only while this log is off: turn it off first.")
             }

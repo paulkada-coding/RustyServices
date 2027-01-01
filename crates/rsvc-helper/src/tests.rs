@@ -157,7 +157,13 @@ impl LogStates for Pc {
             path: default_path(log).into(),
         };
         let contents = Loadable::Ready(Contents { events: 1, newest: Some(7), since: None });
-        Ok(LogState { kind: LogKind::Operational, settings, by_policy: Default::default(), contents })
+        Ok(LogState {
+            kind: LogKind::Operational,
+            settings,
+            by_policy: Default::default(),
+            contents,
+            file_bytes: None,
+        })
     }
 
     fn place(&mut self, _: &str) -> Result<Result<(), PathFlaw>, SourceError> {

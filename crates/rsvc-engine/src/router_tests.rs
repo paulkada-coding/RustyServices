@@ -268,6 +268,7 @@ impl LogStates for Pc {
             },
             by_policy: Default::default(),
             contents: Loadable::Ready(Contents { events: 3, newest: Some(9), since: None }),
+            file_bytes: None,
         })
     }
 

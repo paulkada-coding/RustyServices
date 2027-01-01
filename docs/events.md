@@ -434,7 +434,7 @@ the names that Windows lists in that moment. A path of a file is never a name of
 | Turn a log on | Up to which size it can grow. For analytic and debug ones, that they can slow the PC down and that turning them on deletes what they hold | Prompt; and a yes for an analytic or debug one that holds events | Turns it off. What it recorded stays |
 | Turn it off | What will not be known any more; for the history, why a task fails | Prompt, and a yes in the window of the helper | Turns it on. What happened in between is lost |
 | Larger size | How much space it can take | Prompt | The previous size, with a yes because it is smaller |
-| Smaller size | That the oldest events can be lost | Prompt and yes | The size, not the events: it says so |
+| Smaller size | How much the log takes now: if it is more than the new size, that its oldest events can be lost | Prompt and yes | The size, not the events: it says so |
 | When it is full: overwrite the oldest, keep a copy and start again, or stop writing | For the last one, that new events will be lost; for the copies, that they pile up | Prompt; and yes for "stop writing" | The previous choice |
 | Move the file | From where to where. That the events written until now stay in the old file | Prompt and yes | The previous place, with a yes |
 | Clear | How many events, since when, where the copy will be | Prompt and yes, always | **None.** Windows cannot put events back in a log. The history has "Open the copy" |
@@ -708,7 +708,7 @@ Learned from those of the details, on Windows Server 2025 and Windows 11 for ARM
 | Does the console see at once a view added by others, and are the details marked with (?) in [its files](#the-files-of-the-event-viewer) right? | 3 |
 | Why does Windows refuse to add the sentences for another PC (error 267 of `EvtArchiveExportedLog`) on the PC where it was written, also with `wevtutil al`? The app saves the events and says it. On the machines of GitHub it does not happen. To be tried as a normal user and as administrator | 3 |
 | Does the console list the analytic and debug logs in its table of the sizes, when they are shown? | 3 |
-| Does a smaller size lose events at once, or only when the log is cleared? | 4 |
+| Does a smaller size lose events at once, or only when the log is cleared? The tests do not say it: their logs were already smaller than the new size | 4 |
 | Does Windows let go of the copy made to read `Security` as soon as it is closed? Otherwise it is deleted only at the next start | 4 |
 | Can a subscription be read, or its state, without administrator rights? | 6 |
 

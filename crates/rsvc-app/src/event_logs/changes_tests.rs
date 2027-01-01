@@ -36,6 +36,7 @@ fn state(log: &str, is_on: bool) -> LogState {
         },
         by_policy: Default::default(),
         contents: Loadable::Ready(Contents { events: 3, newest: Some(3), since: None }),
+        file_bytes: None,
     }
 }
 

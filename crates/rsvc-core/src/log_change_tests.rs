@@ -33,6 +33,7 @@ fn state(log: &str) -> LogState {
         },
         by_policy: ByPolicy::default(),
         contents: events(12_397),
+        file_bytes: Some(12 * MB + 4096),
     }
 }
 
@@ -566,6 +567,36 @@ fn a_change_without_an_answer_is_understood_later() {
     assert_eq!(record(&clear).reconcile(&pc.snapshot()), Some(Outcome::Interrupted));
     let text = serde_json::to_string(&plan.commands).unwrap();
     assert_eq!(serde_json::from_str::<Vec<Command>>(&text).unwrap(), plan.commands);
+}
+
+#[test]
+fn a_smaller_size_says_how_much_the_log_takes_now() {
+    let unknown = "The oldest events can be lost, if the log is already larger than this.";
+    for (bytes, warnings, note) in [
+        (
+            Some(4_263_936),
+            vec!["This log already takes 4.1 MB, more than 2 MB: its oldest events can be lost."],
+            None,
+        ),
+        (Some(MB + 69_632), vec![], Some("This log takes 1.1 MB now: all its events fit in the new size.")),
+        // Full, with the 4 KB that Windows adds.
+        (Some(2 * MB + 4096), vec![unknown], None),
+        (None, vec![unknown], None),
+    ] {
+        let mut state = state(CHAT);
+        state.file_bytes = bytes;
+        let to = LogSettings { max_bytes: 2 * MB, ..state.settings.clone() };
+        let entry = LogEntry { name: name(CHAT), state: Loadable::Ready(Some(state.clone())) };
+        let snapshot = Snapshot { logs: vec![Arc::new(entry)], ..Default::default() };
+        let plan = plan(&snapshot, &name(CHAT), &[Change::SetLog(to.clone())]).unwrap();
+        assert_eq!(plan.warnings, warnings);
+        let undo = "Undoing it puts back the size, not the events.";
+        let notes: Vec<_> = note.into_iter().chain([undo, ASKED_AGAIN]).collect();
+        assert_eq!(plan.notes, notes);
+        // The program with administrator rights says the same.
+        let question = question_about_settings(&name(CHAT), &state, &to);
+        assert!(question.contains(warnings.first().copied().or(note).unwrap()), "{question}");
+    }
 }
 
 #[test]

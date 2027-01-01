@@ -99,6 +99,7 @@ fn state(log: &LogName) -> Result<LogState, SourceError> {
         },
         by_policy: event_settings::policy(&log.0),
         contents,
+        file_bytes: raw.file.ok().and_then(|file| file.bytes),
     })
 }
 
