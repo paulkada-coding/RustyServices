@@ -2,7 +2,7 @@
 
 Design of milestone [M6](roadmap.md#m6-why-it-failed). The first three parts are done and pass their [tests in a virtual
 machine](#tests): what is in the details, the [tab](#the-tab), and views, summary, saved logs and saving. The fourth, the [changes](#changes), and the fifth,
-[starting a task when an event happens](#start-a-task-when-an-event-happens), are written, but do not pass their tests in a virtual machine yet. All the rest is only designed. When a part is done, what it says moves to the document it belongs to, and
+[starting a task when an event happens](#start-a-task-when-an-event-happens), are written and pass them in "Real changes"; on Windows 11 on ordinary PCs they have not run yet. All the rest is only designed. When a part is done, what it says moves to the document it belongs to, and
 here only a link remains.
 
 ## Why
@@ -417,7 +417,7 @@ One question to 89 administrative logs answers in 0.2 s, and to 399 logs in 0.6 
 
 ## Changes
 
-The first three commands are written and tested on an invented PC; their [tests in a virtual machine](#tests) do not all pass yet. The subscriptions are only designed.
+The first three commands are written and tested on an invented PC; their [tests in a virtual machine](#tests) [pass](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/53160016284). The subscriptions are only designed.
 
 ```rust
 SetLog   { log: LogName, from: LogSettings, to: LogSettings } // on or off, largest size, what to do when it is full, file
@@ -672,7 +672,7 @@ on invented data.
 Those of the details are in `tools/vm/events.ps1`, except for: battery (no machine has one), a log that fills while the app is open, false events, Windows in another
 language, many events.
 
-The tests of the tasks that start with an event are in `tools/vm/task-events.ps1` and `tools/probe/src/vm_tasks/events.rs`. The [first time](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/53135275550) all passed on both machines, except for two things. Corrected, **to be run again**:
+The tests of the tasks that start with an event are in `tools/vm/task-events.ps1` and `tools/probe/src/vm_tasks/events.rs`. The [first time](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/53135275550) all passed on both machines, except for two things, now corrected: the third time they [all passed](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/53160016284).
 
 - A task on the failure of a service called `RSVC on: à & <b>` never started, because of [the space after `&`](#spaces). The app now refuses such a name. The [second time](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/53154086584) it still refused
   only `&` together with `<`, which was wrong, and the test failed again. Now the tests also ask Windows about eight texts, and say if one day it finds also those that the app refuses.
