@@ -823,17 +823,10 @@ pub(crate) fn xpath_literal(text: &str) -> Result<String, String> {
     if has_single { Ok(format!("\"{text}\"")) } else { Ok(format!("'{text}'")) }
 }
 
+/// `>` stays as it is where XML allows it: in what is between quotes Windows loses the spaces after a character written in another
+/// way, and finds nothing. For `&` and `<` there is no other way: see [`crate::task_event::is_lost_in_xml`].
 pub(crate) fn escape_xml_text(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            other => out.push(other),
-        }
-    }
-    out
+    text.replace('&', "&amp;").replace('<', "&lt;").replace("]]>", "]]&gt;")
 }
 
 fn escape_xml_attr(text: &str) -> String {
@@ -935,7 +928,7 @@ mod tests {
             f.to_xml(&sys),
             concat!(
                 "<QueryList><Query Id=\"0\" Path=\"System\"><Select Path=\"System\">",
-                "*[System[TimeCreated[@SystemTime&gt;='2026-12-27T10:00:00.000Z' ",
+                "*[System[TimeCreated[@SystemTime>='2026-12-27T10:00:00.000Z' ",
                 "and @SystemTime&lt;='2026-12-27T11:00:00.999Z']]]",
                 "</Select></Query></QueryList>",
             )
@@ -1008,7 +1001,7 @@ mod tests {
             concat!(
                 "<QueryList><Query Id=\"0\" Path=\"System\"><Select Path=\"System\">",
                 "*[System[Provider[@Name='a' or @Name='b'] and (Level=1 or Level=2) ",
-                "and ( (EventID=1 or (EventID &gt;= 5 and EventID &lt;= 99)) ) ",
+                "and ( (EventID=1 or (EventID >= 5 and EventID &lt;= 99)) ) ",
                 "and TimeCreated[timediff(@SystemTime) &lt;= 3600000]]]</Select>",
                 "<Suppress Path=\"System\">*[System[(EventID=76)]]</Suppress></Query></QueryList>",
             )
@@ -1035,7 +1028,7 @@ mod tests {
                 "and (band(Keywords,36028797018963968)) and ( (EventID=10) ) ",
                 "and TimeCreated[timediff(@SystemTime) &lt;= 86400000] ",
                 "and Security[@UserID='S-1-5-18'] and (Computer='PC1')]]</Select>",
-                "<Suppress Path=\"System\">*[System[((EventID &gt;= 20 and EventID &lt;= 30))]]",
+                "<Suppress Path=\"System\">*[System[((EventID >= 20 and EventID &lt;= 30))]]",
                 "</Suppress></Query></QueryList>",
             )
         );
@@ -1068,7 +1061,7 @@ mod tests {
             concat!(
                 "<QueryList><Query Id=\"0\" Path=\"System\"><Select Path=\"System\">*</Select>",
                 "<Suppress Path=\"System\">*[System[(EventID=76 or ",
-                "(EventID &gt;= 100 and EventID &lt;= 110))]]</Suppress></Query></QueryList>",
+                "(EventID >= 100 and EventID &lt;= 110))]]</Suppress></Query></QueryList>",
             )
         );
     }
@@ -1086,7 +1079,7 @@ mod tests {
         ] {
             assert_eq!(f.validate(), Ok(()));
             let xml = f.to_xml(&sys);
-            assert!(xml.contains("\"O'Brien ]]&gt; &amp; &lt;tag&gt;\""), "{xml}");
+            assert!(xml.contains("\"O'Brien ]]&gt; &amp; &lt;tag>\""), "{xml}");
             assert!(!xml.contains("]]>"), "must not contain raw CDATA end: {xml}");
             assert!(!xml.contains("<tag>"), "must escape tags: {xml}");
         }

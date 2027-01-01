@@ -104,7 +104,7 @@ fn on(question: EventQuestion) -> Start {
 /// With names that try to be a part of the question, or of the definition.
 fn kind() -> EventKind {
     let about = Some(Subject::Task(r"\Bob's > ]]>".into()));
-    EventKind { about, ..EventKind::new("Application", "B] or *</Select></Subscription>", Some(1)) }
+    EventKind { about, ..EventKind::new("Application", "A &B] or *</Select></Subscription>", Some(1)) }
 }
 
 /// As somebody else could write it: this app would write none of these.

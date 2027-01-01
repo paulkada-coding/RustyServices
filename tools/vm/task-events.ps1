@@ -6,7 +6,7 @@
 
 $eventSource = 'rsvc-test'
 # The letter outside ASCII is written as a number: this version of PowerShell would read it wrong.
-$eventService = "RSVC on: $([char]0xE0) & b > c"
+$eventService = "RSVC on: $([char]0xE0) &b <c> > 'd'"
 
 # As another program could make it: several lines, two logs, something taken away, and values for its program. It waits for an event
 # that nobody writes.
@@ -73,28 +73,31 @@ function Test-Started([string]$What, [datetime]$After, [string[]]$Expected) {
     Test-Fact $What ($found -eq $wanted) "'$found' and not '$wanted'"
 }
 
-# Which texts Windows finds when the question is in XML: the app refuses the others, because a task would never start. Only printed.
-function Show-FoundInXml {
+# In a question in XML Windows loses the spaces after a character written as &amp; or &lt;: the app refuses only these names, because
+# a task would never start. If one day Windows finds them, the app can accept them.
+function Test-FoundInXml {
     $number = 9000
-    $texts = [ordered]@{}
-    foreach ($text in 'a & b', 'a < b', 'a > b', "a ' b", 'a & < b', 'a & > b', 'a < > b', "a ' > b", "a ' < b", "a ' & b", "a $([char]0xE0) & b", "a $([char]0xE0) < b") {
-        $texts["$((++$number))"] = $text
+    foreach ($case in @(@('a &b', $true), @('a <b>', $true), @('a > b', $true), @("a ' &b", $true), @("a ' <b> > c", $true), @("$([char]0xE0) &b", $true), @('a & b', $false), @('a < b', $false))) {
+        $text, $isFound = $case
+        $number++
         Write-EventLog -LogName Application -Source $eventSource -EventId $number -EntryType Information -Message $text
-    }
-    Start-Sleep 2
-    "`nWhich texts Windows finds with a question in XML"
-    foreach ($id in $texts.Keys) {
-        $quote = if ($texts[$id].Contains("'")) { '"' } else { "'" }
-        $value = $texts[$id].Replace('&', '&amp;').Replace('<', '&lt;').Replace('>', '&gt;')
-        $question = "<QueryList><Query Id=`"0`" Path=`"Application`"><Select Path=`"Application`">*[System[EventID=$id] and EventData[Data=$quote$value$quote]]</Select></Query></QueryList>"
-        $found = @(Get-WinEvent -FilterXml ([xml]$question) -ErrorAction SilentlyContinue).Count
-        "        $($texts[$id]): $(if ($found) { 'found' } else { 'NOT FOUND' })"
+        $quote = if ($text.Contains("'")) { '"' } else { "'" }
+        $value = $text.Replace('&', '&amp;').Replace('<', '&lt;')
+        $question = "<QueryList><Query Id=`"0`" Path=`"Application`"><Select Path=`"Application`">*[System[EventID=$number] and EventData[Data=$quote$value$quote]]</Select></Query></QueryList>"
+        $log = [Diagnostics.Eventing.Reader.EventLogQuery]::new('Application', 'LogName', $question)
+        foreach ($attempt in 1..5) {
+            $found = $null -ne [Diagnostics.Eventing.Reader.EventLogReader]::new($log).ReadEvent()
+            if ($found) { break }
+            Start-Sleep 1
+        }
+        Test-Fact "a question in XML $(if ($isFound) { 'finds' } else { 'does not find' }) '$text'" ($found -eq $isFound) "found: $found"
     }
 }
 
 function Test-TasksOnEvents {
     Add-EventEntries
-    Show-FoundInXml
+    "`nWhich texts Windows finds with a question in XML"
+    Test-FoundInXml
     & "$PSScriptRoot\tests\rsvc-app.exe" --vm-task-events
     # A program that ended badly has a negative number, which must not be taken from the others.
     $script:failed += [Math]::Abs($LASTEXITCODE)

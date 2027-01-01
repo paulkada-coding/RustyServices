@@ -265,8 +265,8 @@ fn escaped(text: &str) -> String {
 
 #[test]
 fn starts_with_an_event() {
-    let ours = r#"<QueryList><Query Id="0" Path="System"><Select Path="System">*[System[Provider[@Name='A &amp; B'] and EventID=7034]]</Select></Query></QueryList>"#;
-    let kind = EventQuestion::Kind(EventKind::new("System", "A & B", Some(7034)));
+    let ours = r#"<QueryList><Query Id="0" Path="System"><Select Path="System">*[System[Provider[@Name='A &amp;B > C'] and EventID=7034]]</Select></Query></QueryList>"#;
+    let kind = EventQuestion::Kind(EventKind::new("System", "A &B > C", Some(7034)));
     let expected = |question, values, delay| Start {
         from: None,
         delay,

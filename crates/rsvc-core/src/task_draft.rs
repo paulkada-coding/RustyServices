@@ -646,7 +646,7 @@ impl fmt::Display for Flaw {
             Self::TooManyStarts => "It has too many starts.",
             Self::NoLog => "Choose the log of the event.",
             Self::EventName => {
-                "Windows cannot look for one of these names. That of a log cannot have these characters: < > & | \\ : ? * or quotes. A source cannot have both kinds of quotes, or more than one of these: ' & <."
+                "Windows cannot look for one of these names. That of a log cannot have these characters: < > & | \\ : ? * or quotes. A source cannot have both kinds of quotes, or a space after & or <."
             }
             Self::WrongQuestion => {
                 "This is not a question about the events that Windows understands. It has to be in XML, on logs of this PC, and to begin with <QueryList>."

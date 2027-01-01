@@ -28,6 +28,15 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
+      # Otherwise Windows 11 can open "Choose privacy settings for your device" over the whole screen, in the middle of the tests.
+      - name: No page of Windows over the tests
+        shell: powershell
+        run: |
+          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key DisablePrivacyExperience 1 -Type DWord
+          Stop-Process -Name WWAHost, WebExperienceHostApp, UserOOBEBroker -Force -ErrorAction SilentlyContinue
+          exit 0
       - uses: actions/download-artifact@v8
         with:
           name: vm-kit

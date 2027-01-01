@@ -499,7 +499,7 @@ How the question is written and read:
 
 - The app writes one line, always in the same way. It recognizes as "of one kind" only a question that it would write with exactly those letters. Any other is shown as it is, in XML.
 - **A question written by others stays as it is**, letter by letter, unless the user changes it. Changing something else of the task does not touch it, nor the values below.
-- A name goes between quotes, so it stays a name even if it looks like a condition. One that cannot be written is refused: with both kinds of quotes, or with more than one of `'`, `&` and `<`, which
+- A name goes between quotes, so it stays a name even if it looks like a condition. One that cannot be written is refused: with both kinds of quotes, or with a space after `&` or `<`, as in `A & B`, which
   Windows [would not find](#tests) without saying it.
 - A new question has to be XML that begins with `<QueryList>`, about logs of this PC and not files. Windows is asked whether it understands it before anything is changed.
 - **Values of the event passed to the program** (`ValueQueries`, used as `$(Name)` in the arguments) are text of others that becomes arguments. The app never writes them. In a task that has them they stay,
@@ -655,9 +655,10 @@ as before; no copy possible, nothing cleared; a file moved, with the refusals of
 The tests of the tab are in `tools/vm/logs.ps1` and `tools/vm/windows/hand-logs.ps1` ([steps 47 and 48](vm-tests.md#tests-by-hand)). They [pass](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/52774897662) on Windows Server 2025 and
 Windows 11 for ARM, and [on ordinary PCs](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/52765053056). The [first time](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/52541965778) they found two defects of the app, now corrected:
 
-- A filter about a service or a task with both `&` and `'` in its name found nothing. In a question in XML Windows does not find a text that has both,
-  however it is written, and does not say it. With `>` in place of `&` it does; `<` is taken as `&` (below). The app now gives the condition without XML. Where XML is needed, in a view or with events left out, it says
-  that Windows may not find that text, instead of showing an empty list.
+- A filter about a service or a task called `è & 'odd'` found nothing. <a id="spaces"></a>In a question in XML, in what is between quotes, **Windows loses the spaces after a character written as `&amp;`, `&lt;` or
+  `&gt;`**: it looks for `A &B` in place of `A & B`, and does not say it. At first the cause seemed to be `&` together with `'`; on 2027-01-01 it was found with the events of a real PC. Numbers such as `&#32;`, CDATA and
+  `xml:space` are not accepted, or do not help. `>` can be written as it is, and the app does it. With `&` and `<` the app gives the condition without XML. Where XML is needed, in a view or with events left out, it says
+  that Windows does not find that text, instead of showing an empty list.
 - The category and the operation could be those of another event. `EvtFormatMessage` repeats the first name that it gave with the same handle of a source, so the app now opens the source
   again for each kind of event. On one PC all the 242 kinds of event in `System` then had the names that Windows gives. `Get-WinEvent` has the same defect: to compare, use a new session for each kind.
 
@@ -665,7 +666,7 @@ The tests had four: they took the categories from one session of `Get-WinEvent`,
 Those from the window had two more: the list of the logs is read when the tab is opened the first time, so a log made later is there only after `F5`; and Windows gives the title of a column the same kind as a line.
 
 Those of the changes are at the end of `Test-Logs`, in `tools/vm/logs.ps1` (`Test-LogChanges`), which starts the probe with `--vm-log-changes`. The [first time](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/53135275550) all passed on both machines, except that an
-analytic log could not be cleared: the app waited for a number of events that Windows never gives. Corrected, **to be run again**. From the window nothing tries them in a virtual machine: there are only the tests
+analytic log could not be cleared: the app waited for a number of events that Windows never gives. Corrected, and the [second time](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/53154086584) they all passed. Windows allows the copy of an analytic log. From the window nothing tries them in a virtual machine: there are only the tests
 on invented data.
 
 Those of the details are in `tools/vm/events.ps1`, except for: battery (no machine has one), a log that fills while the app is open, false events, Windows in another
@@ -673,8 +674,8 @@ language, many events.
 
 The tests of the tasks that start with an event are in `tools/vm/task-events.ps1` and `tools/probe/src/vm_tasks/events.rs`. The [first time](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/53135275550) all passed on both machines, except for two things. Corrected, **to be run again**:
 
-- A task on the failure of a service called `RSVC on: à & <b>` never started. On a PC, questions in XML find texts with only `&`, only `<` or only `à`, so the cause is probably `&` together with `<`, like `&` with `'`.
-  The app now refuses these names. The tests print which mixtures Windows finds.
+- A task on the failure of a service called `RSVC on: à & <b>` never started, because of [the space after `&`](#spaces). The app now refuses such a name. The [second time](https://github.com/paulkada-coding/RustyWinAdmin/actions/runs/53154086584) it still refused
+  only `&` together with `<`, which was wrong, and the test failed again. Now the tests also ask Windows about eight texts, and say if one day it finds also those that the app refuses.
 - The test expected that a normal user would only be told that Windows refuses a task on `Security`; the app asks for the administrator rights, and it is right.
 
 | Tested | How |
@@ -708,9 +709,7 @@ Learned from those of the details, on Windows Server 2025 and Windows 11 for ARM
 | Why does Windows refuse to add the sentences for another PC (error 267 of `EvtArchiveExportedLog`) on the PC where it was written, also with `wevtutil al`? The app saves the events and says it. On the machines of GitHub it does not happen. To be tried as a normal user and as administrator | 3 |
 | Does the console list the analytic and debug logs in its table of the sizes, when they are shown? | 3 |
 | Does a smaller size lose events at once, or only when the log is cleared? | 4 |
-| Can an analytic or debug log be copied? The app works in both cases, and the test prints the answer | 4 |
 | Does Windows let go of the copy made to read `Security` as soon as it is closed? Otherwise it is deleted only at the next start | 4 |
-| Are `&` and `<` together really what Windows does not find in a question in XML? And `'` with `<`? The tests print it | 5 |
 | Can a subscription be read, or its state, without administrator rights? | 6 |
 
 ## Choices

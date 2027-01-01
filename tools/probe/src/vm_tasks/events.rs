@@ -26,7 +26,7 @@ const HISTORY: &str = "Microsoft-Windows-TaskScheduler/Operational";
 /// Its events are written by the script.
 const SOURCE: &str = "rsvc-test";
 /// Of a service and of two tasks of the script.
-const SERVICE: (&str, &str) = ("rsvc-test-on-a", "RSVC on: à & b > c");
+const SERVICE: (&str, &str) = ("rsvc-test-on-a", "RSVC on: à &b <c> > 'd'");
 const ENDS_BADLY: &str = r"\rsvc-test\on-badly";
 const ENDS_WELL: &str = r"\rsvc-test\on-well";
 
@@ -64,7 +64,7 @@ fn starts() -> Vec<(&'static str, Vec<Start>)> {
         ("a number of a log with a long name", vec![on(kind(HISTORY, "", Some(0)))]),
         (
             "a source with letters that XML does not hold",
-            vec![on(kind("Application", "à & \"b\" <c>", Some(1)))],
+            vec![on(kind("Application", "à &\"b\" <c> > d", Some(1)))],
         ),
         ("a source with an apostrophe", vec![on(kind("Application", "Bob's", Some(65535)))]),
         // It stays a name: this is not another condition.

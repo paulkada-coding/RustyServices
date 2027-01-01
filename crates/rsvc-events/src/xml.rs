@@ -8,7 +8,6 @@ use rsvc_core::{
         EventTime, EventValue, Field, FullEvent, MAX_VALUE_CHARS, clean_inline, clean_multiline, clean_xml,
     },
     logs::{Level, LogName, Place, Sentence},
-    task_event::is_lost_in_xml,
     time::LocalTime,
 };
 
@@ -446,23 +445,36 @@ pub fn query_paths(text: &str) -> Vec<String> {
     paths
 }
 
-/// Windows finds nothing, and does not say it, when a question in XML looks for some texts ([`is_lost_in_xml`]), however they
-/// are written. The same condition, given without XML, works.
+/// Windows finds nothing, and does not say it, when a question in XML looks for a text with a space after a character written as
+/// `&amp;`, `&lt;` or `&gt;`: it loses the space. The same condition, given without XML, works.
 pub fn has_text_lost_in_xml(text: &str) -> bool {
     let Ok(document) = Document::parse(text) else { return false };
-    let mut conditions = document.descendants().filter(|node| node.is_text()).filter_map(|node| node.text());
-    conditions.any(|condition| {
-        let mut rest = condition;
-        while let Some(at) = rest.find(['"', '\'']) {
-            let quote = &rest[at..=at];
-            let Some((literal, after)) = rest[at + 1..].split_once(quote) else { return false };
-            if is_lost_in_xml(literal) {
-                return true;
-            }
-            rest = after;
+    let conditions = document.descendants().filter(|node| node.is_text());
+    conditions.filter_map(|node| text.get(node.range())).any(has_lost_space)
+}
+
+/// As it is written in the XML. Only what is between quotes matters: elsewhere a space changes nothing.
+fn has_lost_space(condition: &str) -> bool {
+    let (mut quote, mut rest) = (None, condition);
+    while let Some(c) = rest.chars().next() {
+        let entity = if c == '&' { rest.split_once(';') } else { None };
+        let (c, after) = match entity {
+            Some(("&apos", after)) => ('\'', after),
+            Some(("&quot", after)) => ('"', after),
+            Some((_, after)) => ('&', after),
+            None => (c, &rest[c.len_utf8()..]),
+        };
+        if quote == Some(c) {
+            quote = None;
+        } else if quote.is_none() && ['\'', '"'].contains(&c) {
+            quote = Some(c);
         }
-        false
-    })
+        if entity.is_some() && quote.is_some() && after.starts_with(char::is_whitespace) {
+            return true;
+        }
+        rest = after;
+    }
+    false
 }
 
 /// The condition of a question that has only one, to be given to Windows without XML. `None`: there is more than that.
@@ -524,6 +536,32 @@ mod tests {
 
     const SYSTEM: &str = "<Provider Name='Service Control Manager'/><EventID Qualifiers='49152'>7034</EventID>\
         <Level>2</Level><TimeCreated SystemTime='2026-12-26T11:38:28.1234567Z'/>";
+
+    #[test]
+    fn spaces_that_windows_loses() {
+        let lost = |condition: &str| {
+            let select = format!("<Select Path='System'>{condition}</Select>");
+            has_text_lost_in_xml(&format!("<QueryList><Query Id='0'>{select}</Query></QueryList>"))
+        };
+        for condition in [
+            "*[A='B &amp; C']",
+            "*[A='B &lt;\tC']",
+            "*[A='> &gt; C']",
+            "*[A=\"Bob's &amp; C\"]",
+            "*[A=&apos; C']",
+        ] {
+            assert!(lost(condition), "{condition}");
+        }
+        for condition in [
+            "*[A='B > C']",
+            "*[A='B &amp;C &lt;D>']",
+            "*[A &lt; 5 and B='C']",
+            "*[A='B&amp;' and B='C']",
+            "*",
+        ] {
+            assert!(!lost(condition), "{condition}");
+        }
+    }
 
     #[test]
     fn an_event_as_windows_writes_it() {

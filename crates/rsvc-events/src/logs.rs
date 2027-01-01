@@ -496,7 +496,7 @@ pub(crate) fn query_xml(log: &LogName, query: Option<&Query>) -> Result<Option<S
         let alone = if is_view { None } else { xml::only_condition(&xml) };
         return alone.map(Some).ok_or_else(|| {
             SourceError::InvalidQuery(
-                "Windows may not find a text that has “'” together with “&” or “<”, except in one log and without events left out."
+                "Windows does not find a text with a space after “&” or “<”, except in one log and without events left out."
                     .into(),
             )
         });
@@ -797,7 +797,7 @@ mod tests {
         assert_eq!(ask(&LogName::file(r"C:\a.evtx"), odd, ""), Ok(Some(plain.into())));
         // Better than an empty list.
         assert!(matches!(ask(&log, odd, "-3"), Err(SourceError::InvalidQuery(_))));
-        for usual in [r"\A & b", r"\A 'b'", r"\A > 'b'"] {
+        for usual in [r"\A &b <c>", r"\A 'b'", r"\A > 'b'"] {
             assert!(ask(&log, usual, "-3").unwrap().unwrap().starts_with("<QueryList>"), "{usual}");
         }
     }
