@@ -20,8 +20,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::*;
 use rsvc_core::{
-    change::Change,
-    log_change::{LogSettings, LogState, default_path, when_full},
+    change::{Change, Refusal},
+    log_change::{LogSettings, LogState, check_settings, default_path, is_always_on, when_full},
     log_properties::{LogProperties, WhenFull},
     logs::{LogName, Place},
     model::Loadable,
@@ -75,7 +75,7 @@ impl LogForm {
 
     /// Shows what the log is now, unless the user has already chosen something else.
     fn update(&mut self, state: &LogState, window: &mut Window, cx: &mut Context<Self>) {
-        if self.before.as_ref() == Some(state) || self.before.is_some() && self.change(cx).is_some() {
+        if self.before.as_ref() == Some(state) || self.is_touched(cx) {
             return;
         }
         let settings = &state.settings;
@@ -90,16 +90,35 @@ impl LogForm {
         bytes_of(&self.size.read(cx).value())
     }
 
-    /// `None`: nothing is different, or what is written is not a size.
-    pub(super) fn change(&self, cx: &App) -> Option<Change> {
-        let before = &self.before.as_ref()?.settings;
-        let wanted = LogSettings {
+    /// `None`: what is written is not a size.
+    fn wanted(&self, cx: &App) -> Option<LogSettings> {
+        Some(LogSettings {
             is_on: self.is_on,
             max_bytes: self.bytes(cx)?,
             when_full: self.when_full,
             path: self.path.read(cx).value().trim().into(),
-        };
-        (!before.is_same(&wanted)).then_some(Change::SetLog(wanted))
+        })
+    }
+
+    /// Also with something wrong: it would be lost.
+    fn is_touched(&self, cx: &App) -> bool {
+        let Some(before) = &self.before else { return false };
+        self.wanted(cx).is_none_or(|wanted| !before.settings.is_same(&wanted))
+    }
+
+    /// `None`: nothing is different, or it cannot be done.
+    pub(super) fn change(&self, cx: &App) -> Option<Change> {
+        let (before, wanted) = (self.before.as_ref()?, self.wanted(cx)?);
+        check_settings(&self.log, before, &wanted).is_ok().then_some(Change::SetLog(wanted))
+    }
+
+    /// Why what was chosen cannot be done.
+    pub(super) fn refusal(&self, cx: &App) -> Option<Refusal> {
+        let (before, wanted) = (self.before.as_ref()?, self.wanted(cx)?);
+        let refusal = check_settings(&self.log, before, &wanted).err()?;
+        // Of the last two there is already a line, whatever is chosen.
+        let is_said = matches!(refusal, Refusal::NothingToDo | Refusal::ByPolicy | Refusal::TurnOffFirst);
+        (!is_said).then_some(refusal)
     }
 
     #[cfg(test)]
@@ -122,12 +141,13 @@ fn render_form(form: &Entity<LogForm>, cx: &App) -> Option<Div> {
     let shown = form.read(cx);
     let state = shown.before.as_ref()?;
     let policy = state.by_policy;
+    let is_always_on = state.settings.is_on && is_always_on(&shown.log);
     let is_on = {
         let form = form.clone();
         Checkbox::new("log-is-on")
             .label(words::STATE_ON)
             .checked(shown.is_on)
-            .disabled(policy.is_on)
+            .disabled(policy.is_on || is_always_on)
             .on_change(move |checked: &bool, _: &mut Window, cx: &mut App| {
                 form.update(cx, |form, cx| {
                     form.is_on = *checked;
@@ -181,6 +201,8 @@ fn render_form(form: &Entity<LogForm>, cx: &App) -> Option<Div> {
         .child(div().w_full().debug_selector(|| "log-file".into()).child(file));
     let is_any_by_policy = policy.is_on || policy.max_bytes || policy.when_full || policy.path;
     let is_direct_on = state.kind.is_direct() && state.settings.is_on;
+    let refusal = shown.refusal(cx).map(|refusal| hint("log-refused", refusal.to_string(), cx));
+    let always_on = is_always_on.then(|| hint("log-always-on", Refusal::AlwaysOn.to_string(), cx));
     let hints = [
         (shown.bytes(cx).is_none(), "log-not-a-size", words::NOT_A_SIZE),
         (is_any_by_policy, "log-by-policy", words::BY_POLICY),
@@ -201,6 +223,8 @@ fn render_form(form: &Entity<LogForm>, cx: &App) -> Option<Div> {
             .text_sm()
             .child(look::caption(words::SETTINGS, cx).px_0().pt_0())
             .child(card(lines, cx))
+            .children(refusal)
+            .children(always_on)
             .children(hints),
     )
 }
@@ -355,6 +379,10 @@ fn render(logs: &EventLogs, cx: &App) -> Div {
             // The form says the same, and lets change it.
             let has_form = form.is_some();
             let boxes = boxes.filter(|(title, _)| !has_form || *title != words::SETTINGS);
+            let boxes = boxes.map(|(title, mut fields)| {
+                fields.retain(|(name, _)| !has_form || *name != words::FILE_OF_LOG);
+                (title, fields)
+            });
             let titled = |(title, fields)| panel::titled(title, fields, cx);
             column.children(first.map(titled)).children(form).children(boxes.map(titled)).children(trouble)
         }

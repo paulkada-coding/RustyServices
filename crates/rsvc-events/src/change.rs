@@ -16,7 +16,7 @@ use rsvc_platform::{
     approval, clock,
     error::file_error,
     event_export::{ExportFrom, export},
-    event_lines::{self, Channel, RawLine},
+    event_lines::{self, Channel, RawLine, RawLogFile},
     event_settings::{self, NewSettings},
     log_folder::{self, Copies},
 };
@@ -67,7 +67,10 @@ fn names() -> Result<Vec<LogName>, SourceError> {
 fn state(log: &LogName) -> Result<LogState, SourceError> {
     let info = event_lines::channel_info(&log.0).map_err(or_not_found)?;
     let raw = event_lines::channel_properties(&log.0).map_err(or_not_found)?;
+    // Windows does not count the events of a log that it has never written: it is not a failed read.
+    let is_missing = !info.is_on && raw.file.as_ref().is_ok_and(RawLogFile::is_missing);
     let contents = match info.events {
+        Loadable::Failed(_) if is_missing => Loadable::Ready(Contents::default()),
         Loadable::Pending => Loadable::Pending,
         Loadable::Denied => Loadable::Denied,
         Loadable::Failed(problem) => Loadable::Failed(problem),
@@ -264,6 +267,22 @@ mod tests {
         // The tests on GitHub run as administrator.
         assert!(matches!(state.contents, Loadable::Denied | Loadable::Ready(_)), "{state:?}");
         assert!(state.settings.is_on);
+    }
+
+    /// If the PC has none, there is nothing to look at.
+    #[test]
+    fn a_log_never_written_is_empty_and_not_unknown() {
+        let never_written = names().unwrap().into_iter().find_map(|log| {
+            let raw = event_lines::channel_properties(&log.0).ok()?;
+            let is_missing = raw.file.is_ok_and(|file| file.is_missing());
+            let is_on = event_lines::channel_info(&log.0).ok()?.is_on;
+            (is_missing && !is_on).then_some((log, raw.path?))
+        });
+        let Some((log, path)) = never_written else { return };
+        let root = std::env::var("SystemRoot").unwrap();
+        let file = path.to_lowercase().replace("%systemroot%", &root);
+        assert!(!Path::new(&file).exists(), "{file}");
+        assert_eq!(state(&log).unwrap().contents, Loadable::Ready(Contents::default()), "{log:?}");
     }
 
     #[test]

@@ -218,8 +218,13 @@ fn find<'a>(snapshot: &'a Snapshot, log: &LogName) -> Result<&'a LogState, Refus
     }
 }
 
+/// Whether Windows refuses to turn off this log, whoever asks.
+pub fn is_always_on(log: &LogName) -> bool {
+    ALWAYS_ON.iter().any(|name| log.0.eq_ignore_ascii_case(name))
+}
+
 /// Whether these settings can be given to this log.
-fn check_settings(log: &LogName, state: &LogState, to: &LogSettings) -> Result<(), Refusal> {
+pub fn check_settings(log: &LogName, state: &LogState, to: &LogSettings) -> Result<(), Refusal> {
     let from = &state.settings;
     if from.is_same(to) {
         return Err(Refusal::NothingToDo);
@@ -227,7 +232,7 @@ fn check_settings(log: &LogName, state: &LogState, to: &LogSettings) -> Result<(
     let has_size = !is_same_size(from.max_bytes, to.max_bytes);
     let has_when = from.when_full != to.when_full;
     let has_path = !is_same_path(&from.path, &to.path);
-    if from.is_on && !to.is_on && ALWAYS_ON.iter().any(|name| log.0.eq_ignore_ascii_case(name)) {
+    if from.is_on && !to.is_on && is_always_on(log) {
         return Err(Refusal::AlwaysOn);
     }
     let policy = state.by_policy;
